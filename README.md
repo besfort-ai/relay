@@ -1,13 +1,13 @@
 # Besfort relay
 
-Lets AI assistants read your firewall. Credentials stay on your network.
+Connects AI assistants to the devices on your network. Credentials never leave it.
 
 - Works with Claude Desktop, Claude Code and any other MCP client, local models too
-- Read-only: it cannot change your firewall
+- Read-only: it cannot change your devices
 - Reviews your FortiGate rules and shows what to fix
 - Writes every call to a local audit file
 
-Early version. FortiGate is the first connector.
+Early version. Supported devices: FortiGate.
 
 ## Install
 

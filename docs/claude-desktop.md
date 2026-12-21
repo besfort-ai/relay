@@ -66,6 +66,6 @@ Goose, LM Studio and Cline start local MCP servers the same way: command
 |---|---|---|---|
 | Config | `~/Library/Application Support/besfort/relay/config.json` | `/etc/besfort/relay/config.json` | `%ProgramData%\Besfort\relay\config.json` |
 | Audit file | `audit.jsonl` next to the config | same | same |
-| Relay log | Claude Desktop's MCP log (stderr) | journal | Event log (later) |
+| Relay log | Claude Desktop's MCP log (stderr) | journal | Claude Desktop's MCP log (stderr) |
 
 Check the audit file at any time: `besfort audit verify`.

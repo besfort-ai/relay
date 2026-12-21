@@ -11,8 +11,8 @@
 //	systemd:fortigate-fw1       systemd credential (LoadCredentialEncrypted=)
 //	dpapi:fortigate-fw1         Windows DPAPI file, machine scope
 //
-// More backends (the customer's own vault, such as Infisical, OpenBao or
-// Azure Key Vault) plug in behind the same Store interface later.
+// Other vaults, such as Infisical, OpenBao or Azure Key Vault, can plug in
+// behind the same Store interface.
 package secrets
 
 import (
