@@ -1,0 +1,362 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+// Command besfort runs the Besfort relay. In this version it is a local
+// MCP server (stdio) with read-only FortiGate tools, plus a command-line
+// firewall review.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/term"
+
+	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/internal/secrets"
+)
+
+// version is set at build time with -ldflags "-X main.version=v0.1.0".
+var version = "dev"
+
+const usage = `besfort: read-only bridge between AI clients and your network devices.
+
+Usage:
+  besfort [--config FILE] <command> [arguments]
+
+Commands:
+  init                 write an example config file
+  fingerprint URL      show the SHA-256 fingerprint of a device certificate, for pin_sha256
+  secret set REF       store a device credential (REF like keychain:fortigate-fw1)
+  check                check the config and connect to every device
+  review [--device N] [--json]
+                       run the read-only firewall review and print it
+  mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
+  audit verify [FILE]  check the hash chain of the audit file
+  version              print the version
+
+The config file defaults to %s.
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
+	global.SetOutput(stderr)
+	cfgPath := global.String("config", config.DefaultPath(), "config file")
+	global.Usage = func() { fmt.Fprintf(stderr, usage, config.DefaultPath()) }
+	if err := global.Parse(args); err != nil {
+		return 2
+	}
+	rest := global.Args()
+	if len(rest) == 0 {
+		global.Usage()
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch rest[0] {
+	case "version":
+		fmt.Fprintf(stdout, "besfort %s (%s, %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	case "init":
+		err = cmdInit(*cfgPath, stdout)
+	case "fingerprint":
+		err = cmdFingerprint(ctx, rest[1:], stdout)
+	case "secret":
+		err = cmdSecret(ctx, rest[1:], stdin, stderr)
+	case "check":
+		err = cmdCheck(ctx, *cfgPath, stdout)
+	case "review":
+		err = cmdReview(ctx, *cfgPath, rest[1:], stdout, stderr)
+	case "mcp":
+		err = cmdMCP(ctx, *cfgPath, stderr)
+	case "audit":
+		err = cmdAudit(*cfgPath, rest[1:], stdout)
+	case "help", "-h", "--help":
+		global.Usage()
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n\n", rest[0])
+		global.Usage()
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+const exampleConfig = `{
+  "fortigate": [
+    {
+      "name": "fw1",
+      "url": "https://192.168.1.99",
+      "vdom": "root",
+      "credential": "%s",
+      "pin_sha256": "paste the output of: besfort fingerprint https://192.168.1.99"
+    }
+  ]
+}
+`
+
+func cmdInit(path string, stdout io.Writer) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("%s already exists; edit it instead", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	cred := "env:BESFORT_FW1_TOKEN" //nolint:gosec // a reference to where the token lives, not a token
+	switch runtime.GOOS {
+	case "darwin":
+		cred = "keychain:fortigate-fw1"
+	case "windows":
+		cred = "dpapi:fortigate-fw1" //nolint:gosec // a reference, not a token
+	case "linux":
+		cred = "systemd:fortigate-fw1"
+	}
+	if err := os.WriteFile(path, fmt.Appendf(nil, exampleConfig, cred), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Wrote %s. Next:\n  1. besfort fingerprint https://<your FortiGate>\n  2. edit the file: url and pin_sha256\n  3. besfort secret set %s\n  4. besfort check\n", path, cred)
+	return nil
+}
+
+func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: besfort fingerprint https://host[:port]")
+	}
+	pin, cert, err := fortigate.FetchPin(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate in the FortiGate GUI (System > Certificates) before you put it in pin_sha256.\n",
+		cert.Subject, cert.Issuer, cert.NotAfter.Format("2 Jan 2006"), pin)
+	return nil
+}
+
+func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) error {
+	if len(args) != 2 || args[0] != "set" {
+		return errors.New("usage: besfort secret set BACKEND:KEY")
+	}
+	backend, key, err := secrets.Parse(args[1])
+	if err != nil {
+		return err
+	}
+	store, ok := secrets.NewResolver().Store(backend)
+	if !ok {
+		return fmt.Errorf("unknown backend %q", backend)
+	}
+	setter, ok := store.(secrets.Setter)
+	if !ok {
+		switch backend {
+		case "env":
+			return errors.New("env: set the environment variable in the MCP client's config instead")
+		case "systemd":
+			return fmt.Errorf("systemd: run  systemd-creds encrypt --name=%s - /etc/credstore.encrypted/%s  and add  LoadCredentialEncrypted=%s  to the unit", key, key, key)
+		}
+		return fmt.Errorf("%s: cannot store secrets on %s", backend, runtime.GOOS)
+	}
+	if backend == "keychain" {
+		fmt.Fprintln(stderr, "macOS asks for the API token now (it is not shown while you type).")
+		return setter.Set(ctx, key, "")
+	}
+	value, err := readSecret(stdin, stderr)
+	if err != nil {
+		return err
+	}
+	return setter.Set(ctx, key, value)
+}
+
+func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(stderr, "API token (not shown): ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(stderr)
+		return strings.TrimSpace(string(b)), err
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
+// loadDevices reads the config and builds the FortiGate connector.
+func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigate.Connector, error) {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	res := secrets.NewResolver()
+	var clients []*fortigate.Client
+	for _, d := range cfg.FortiGate {
+		tok, err := res.Resolve(ctx, d.Credential)
+		if err != nil {
+			return nil, nil, fmt.Errorf("device %s: %w", d.Name, err)
+		}
+		cl, err := fortigate.NewClient(fortigate.DeviceConfig{
+			Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: tok,
+			CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		clients = append(clients, cl)
+	}
+	conn, err := fortigate.New(clients...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, conn, nil
+}
+
+func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
+	cfg, conn, err := loadDevices(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Config %s is valid. Audit file: %s\n", cfgPath, cfg.AuditFile)
+	failed := 0
+	for _, d := range cfg.FortiGate {
+		cl, _ := conn.Device(d.Name)
+		st, err := cl.SystemStatus(ctx)
+		if err != nil {
+			failed++
+			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "  %s: ok, %s %s, firmware %s build %d\n", d.Name, st.Hostname, st.Model, st.Firmware, st.Build)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))
+	}
+	return nil
+}
+
+func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("review", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	device := fs.String("device", "", "device name (needed when several are configured)")
+	asJSON := fs.Bool("json", false, "print JSON instead of Markdown")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, conn, err := loadDevices(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	log, err := audit.Open(cfg.AuditFile)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	d, err := conn.Device(*device)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	argJSON, _ := json.Marshal(map[string]string{"device": d.Name()})
+	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: "fortigate_review_policies", Access: "read", Args: argJSON, Decision: audit.Allowed}
+	rep, err := conn.Review(ctx, d)
+	if err != nil {
+		ev.Outcome, ev.Error = audit.Failed, err.Error()
+		ev.DurationMS = time.Since(start).Milliseconds()
+		if _, aerr := log.Append(ev); aerr != nil {
+			return errors.Join(err, aerr)
+		}
+		return err
+	}
+	checked, err := guard.Check(rep, cfg.MaxResultBytes())
+	if err != nil {
+		return err
+	}
+	ev.Outcome, ev.ResultBytes, ev.Removed = audit.OK, len(checked.JSON), len(checked.Warnings)
+	ev.DurationMS = time.Since(start).Milliseconds()
+	if _, err := log.Append(ev); err != nil {
+		return err
+	}
+	if *asJSON {
+		_, err = stdout.Write(append(checked.JSON, '\n'))
+		return err
+	}
+	var clean fortigate.Report
+	if err := json.Unmarshal(checked.JSON, &clean); err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, clean.Markdown())
+	return err
+}
+
+func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg, conn, err := loadDevices(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	log, err := audit.Open(cfg.AuditFile)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	srv, err := mcpserver.New(mcpserver.Options{
+		Version:        version,
+		Audit:          log,
+		MaxResultBytes: cfg.MaxResultBytes(),
+		CallsPerMinute: cfg.Rate(),
+		Logger:         logger,
+	}, conn)
+	if err != nil {
+		return err
+	}
+	logger.Info("besfort serving MCP on stdio", "version", version, "devices", len(cfg.FortiGate), "audit_file", cfg.AuditFile)
+	err = srv.Run(ctx, &mcp.StdioTransport{})
+	if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+func cmdAudit(cfgPath string, args []string, stdout io.Writer) error {
+	if len(args) == 0 || args[0] != "verify" || len(args) > 2 {
+		return errors.New("usage: besfort audit verify [FILE]")
+	}
+	path := ""
+	if len(args) == 2 {
+		path = args[1]
+	} else {
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			return err
+		}
+		path = cfg.AuditFile
+	}
+	n, last, err := audit.VerifyFile(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	fmt.Fprintf(stdout, "%s: %d events, chain intact. Last hash %s\n", path, n, last)
+	return nil
+}

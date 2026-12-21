@@ -1,0 +1,10 @@
+/besfort
+/besfort.exe
+/mock-fortios
+/dist/
+*.test
+*.out
+.DS_Store
+# Local configs and audit files from trying the relay in the repo folder
+/config.json
+/audit.jsonl

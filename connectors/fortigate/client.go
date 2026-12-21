@@ -1,0 +1,290 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+// Package fortigate is the read-only FortiGate connector. It talks to the
+// FortiOS REST API with a read-only API admin token and only ever sends GET
+// requests: a guard in the HTTP transport refuses every other method.
+package fortigate
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// maxResponseBytes caps what the relay reads from a FortiGate in one call.
+const maxResponseBytes = 32 << 20
+
+// DeviceConfig says how to reach one FortiGate.
+type DeviceConfig struct {
+	// Name is the device's name in the relay, used by the AI client.
+	Name string
+	// URL is the base URL, such as https://192.168.1.99 or https://fw.example.lan:8443.
+	URL string
+	// VDOM is the virtual domain to read. Empty means the token's default.
+	VDOM string
+	// Token is the REST API admin token. It never leaves the relay.
+	Token string
+	// CAFile is a PEM file with the CA that signed the FortiGate's certificate.
+	CAFile string
+	// PinSHA256 is the SHA-256 of the FortiGate's certificate (DER), hex.
+	// When set, the certificate must match it exactly; no CA is consulted.
+	PinSHA256 string
+	// Timeout per request. Zero means 20 seconds.
+	Timeout time.Duration
+}
+
+// Client is a read-only FortiOS REST API client.
+type Client struct {
+	name  string
+	base  *url.URL
+	vdom  string
+	token string
+	http  *http.Client
+}
+
+// ErrNotReadOnly is returned when anything tries a request that is not GET.
+var ErrNotReadOnly = errors.New("fortigate: only GET requests are allowed (read-only connector)")
+
+// readOnlyTransport refuses every request that could change the device.
+type readOnlyTransport struct{ next http.RoundTripper }
+
+func (t readOnlyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet {
+		return nil, ErrNotReadOnly
+	}
+	return t.next.RoundTrip(r)
+}
+
+// NewClient checks the config and builds a client.
+func NewClient(cfg DeviceConfig) (*Client, error) {
+	if cfg.Name == "" {
+		return nil, errors.New("fortigate: device needs a name")
+	}
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("fortigate %s: bad url: %w", cfg.Name, err)
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("fortigate %s: url must start with https://", cfg.Name)
+	}
+	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port]", cfg.Name)
+	}
+	if cfg.Token == "" {
+		return nil, fmt.Errorf("fortigate %s: no API token", cfg.Name)
+	}
+	tlsCfg, err := tlsConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("fortigate %s: %w", cfg.Name, err)
+	}
+	timeout := cfg.Timeout
+	if timeout == 0 {
+		timeout = 20 * time.Second
+	}
+	tr := &http.Transport{
+		// The FortiGate is on the local network: never send its traffic through a proxy.
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		TLSClientConfig:       tlsCfg,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       60 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+	return &Client{
+		name:  cfg.Name,
+		base:  &url.URL{Scheme: u.Scheme, Host: u.Host},
+		vdom:  cfg.VDOM,
+		token: cfg.Token,
+		http: &http.Client{
+			Transport: readOnlyTransport{next: tr},
+			Timeout:   timeout,
+			// Never follow redirects: a redirect could carry the token elsewhere.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
+}
+
+func tlsConfig(cfg DeviceConfig) (*tls.Config, error) {
+	c := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.PinSHA256 != "" {
+		want, err := ParsePin(cfg.PinSHA256)
+		if err != nil {
+			return nil, err
+		}
+		// The pin replaces CA checks. Go still runs VerifyConnection, which
+		// compares the leaf certificate with the pin and fails closed.
+		c.InsecureSkipVerify = true //nolint:gosec // replaced by the pin check in VerifyConnection below
+		c.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("no certificate from device")
+			}
+			got := sha256.Sum256(cs.PeerCertificates[0].Raw)
+			if hex.EncodeToString(got[:]) != want {
+				return fmt.Errorf("certificate does not match the pinned SHA-256 (got %s)", FormatPin(got[:]))
+			}
+			return nil
+		}
+		return c, nil
+	}
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read ca_file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("ca_file holds no PEM certificate")
+		}
+		c.RootCAs = pool
+	}
+	return c, nil
+}
+
+// ParsePin normalises a SHA-256 pin written as hex, with or without colons.
+func ParsePin(s string) (string, error) {
+	p := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(s))
+	b, err := hex.DecodeString(p)
+	if err != nil || len(b) != sha256.Size {
+		return "", errors.New("pin_sha256 must be 64 hex characters (SHA-256 of the certificate)")
+	}
+	return p, nil
+}
+
+// FormatPin prints a SHA-256 sum as colon-separated uppercase hex, the way
+// browsers and FortiOS show certificate fingerprints.
+func FormatPin(sum []byte) string {
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = strings.ToUpper(hex.EncodeToString([]byte{b}))
+	}
+	return strings.Join(parts, ":")
+}
+
+// FetchPin connects to a TLS server and returns the SHA-256 of its leaf
+// certificate, for the admin to compare with the FortiGate GUI before pinning.
+func FetchPin(ctx context.Context, rawURL string) (string, *x509.Certificate, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", nil, errors.New("url must look like https://host[:port]")
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), "443")
+	}
+	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}} //nolint:gosec // only reads the certificate to show its fingerprint
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", host)
+	if err != nil {
+		return "", nil, err
+	}
+	defer conn.Close()
+	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return "", nil, errors.New("server sent no certificate")
+	}
+	sum := sha256.Sum256(certs[0].Raw)
+	return FormatPin(sum[:]), certs[0], nil
+}
+
+// Name is the device's name in the relay.
+func (c *Client) Name() string { return c.name }
+
+// envelope is the common wrapper of FortiOS REST API answers.
+type envelope struct {
+	Status     string          `json:"status"`
+	HTTPStatus int             `json:"http_status"`
+	Results    json.RawMessage `json:"results"`
+	Serial     string          `json:"serial"`
+	Version    string          `json:"version"`
+	Build      int             `json:"build"`
+	VDOM       string          `json:"vdom"`
+}
+
+// APIError is a FortiOS answer that is not a success.
+type APIError struct {
+	Device string
+	Path   string
+	Status int
+}
+
+func (e *APIError) Error() string {
+	hint := ""
+	switch e.Status {
+	case http.StatusUnauthorized:
+		hint = ": token refused; check the API admin, its token and trusted hosts"
+	case http.StatusForbidden:
+		hint = ": permission denied; the API admin's profile needs read access to this area"
+	case http.StatusNotFound:
+		hint = ": not found on this FortiOS version or VDOM"
+	}
+	return fmt.Sprintf("fortigate %s: GET %s returned HTTP %d%s", e.Device, e.Path, e.Status, hint)
+}
+
+// get calls one API path and decodes the envelope. results receives the
+// "results" member when non-nil.
+func (c *Client) get(ctx context.Context, path string, results any) (*envelope, error) {
+	u := *c.base
+	u.Path = path
+	if c.vdom != "" {
+		u.RawQuery = url.Values{"vdom": {c.vdom}}.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// Do not echo the URL with a query that might one day hold secrets.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, err)
+	}
+	if len(body) > maxResponseBytes {
+		return nil, fmt.Errorf("fortigate %s: GET %s: answer larger than %d MB", c.name, path, maxResponseBytes>>20)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, &APIError{Device: c.name, Path: path, Status: resp.StatusCode}
+	}
+	var env envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w", c.name, path, err)
+	}
+	if env.Status != "" && env.Status != "success" {
+		st := env.HTTPStatus
+		if st == 0 {
+			st = resp.StatusCode
+		}
+		return nil, &APIError{Device: c.name, Path: path, Status: st}
+	}
+	if results != nil && len(env.Results) > 0 {
+		if err := json.Unmarshal(env.Results, results); err != nil {
+			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, err)
+		}
+	}
+	return &env, nil
+}

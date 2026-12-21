@@ -1,0 +1,217 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+// Package fortios is a mock of the FortiOS REST API for tests and demos. It
+// serves synthetic fixtures (see fixtures/7.4/README.md), checks the bearer
+// token like a FortiGate does and refuses everything but GET.
+package fortios
+
+import (
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed fixtures/7.4/*.json
+var fixtures embed.FS
+
+// Version and build the mock reports.
+const (
+	Version = "v7.4.8"
+	Build   = 2795
+	Serial  = "FGVMLAB000000001"
+)
+
+// fixtureFiles maps API paths to fixture files.
+var fixtureFiles = map[string]string{
+	"/api/v2/monitor/system/status":        "system_status.json",
+	"/api/v2/cmdb/system/interface":        "system_interface.json",
+	"/api/v2/cmdb/firewall/policy":         "firewall_policy.json",
+	"/api/v2/cmdb/firewall/address":        "firewall_address.json",
+	"/api/v2/cmdb/firewall/addrgrp":        "firewall_addrgrp.json",
+	"/api/v2/cmdb/firewall.service/custom": "firewall.service_custom.json",
+	"/api/v2/cmdb/firewall.service/group":  "firewall.service_group.json",
+	"/api/v2/monitor/vpn/ipsec":            "vpn_ipsec.json",
+}
+
+// PathPolicyHits is generated, not read from a fixture, so "last used" stays relative to now.
+const PathPolicyHits = "/api/v2/monitor/firewall/policy"
+
+// Server is the mock FortiGate.
+type Server struct {
+	Token string
+	// Now is the mock's clock. Nil means time.Now.
+	Now func() time.Time
+	// Hidden paths answer 403, to test a read-only profile without monitor access.
+	Hidden map[string]bool
+
+	mu      sync.Mutex
+	results map[string]json.RawMessage
+	hits    func(now time.Time) []map[string]any
+	// Requests counts requests by method, for tests.
+	Requests map[string]int
+}
+
+// New returns a mock with the lab fixtures.
+func New(token string) (*Server, error) {
+	s := &Server{Token: token, results: map[string]json.RawMessage{}, Requests: map[string]int{}, Hidden: map[string]bool{}}
+	for path, file := range fixtureFiles {
+		b, err := fixtures.ReadFile("fixtures/7.4/" + file)
+		if err != nil {
+			return nil, err
+		}
+		if !json.Valid(b) {
+			return nil, fmt.Errorf("fixture %s is not valid JSON", file)
+		}
+		s.results[path] = b
+	}
+	s.hits = labHits
+	return s, nil
+}
+
+// SetResults replaces what one path answers. Used for large-config tests.
+func (s *Server) SetResults(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.results[path] = b
+	if path == PathPolicyHits {
+		s.hits = nil
+	}
+	return nil
+}
+
+// labHits are the counters that go with the lab policies: policy 4 never
+// matched, policy 7 last matched about 200 days ago.
+func labHits(now time.Time) []map[string]any {
+	day := int64(24 * 60 * 60)
+	n := now.Unix()
+	h := func(id int, hits int64, firstDaysAgo, lastDaysAgo int64) map[string]any {
+		m := map[string]any{"policyid": id, "uuid": fmt.Sprintf("8f1c2d3e-%04d-51ee-0000-%012d", id, id),
+			"active_sessions": 0, "bytes": hits * 1400, "packets": hits * 2, "hit_count": hits, "session_count": hits}
+		if hits > 0 {
+			m["first_used"] = n - firstDaysAgo*day
+			m["last_used"] = n - lastDaysAgo*day
+		}
+		return m
+	}
+	return []map[string]any{
+		h(0, 5120, 300, 0),
+		h(1, 982311, 300, 0),
+		h(2, 120443, 300, 0),
+		h(3, 3021, 280, 1),
+		h(4, 0, 0, 0),
+		h(5, 0, 0, 0),
+		h(6, 0, 0, 0),
+		h(7, 88, 400, 200),
+		h(9, 4411, 300, 2),
+	}
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// ServeHTTP implements http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.Requests[r.Method]++
+	s.mu.Unlock()
+
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeStatus(w, http.StatusMethodNotAllowed)
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	tok, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || s.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
+		writeStatus(w, http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Query().Has("access_token") {
+		// Tokens in URLs end up in logs; the relay must never send one.
+		writeStatus(w, http.StatusBadRequest)
+		return
+	}
+	vdom := r.URL.Query().Get("vdom")
+	if vdom != "" && vdom != "root" {
+		writeStatus(w, http.StatusNotFound)
+		return
+	}
+	if vdom == "" {
+		vdom = "root"
+	}
+	if s.Hidden[r.URL.Path] {
+		writeStatus(w, http.StatusForbidden)
+		return
+	}
+
+	s.mu.Lock()
+	var results any
+	if r.URL.Path == PathPolicyHits && s.hits != nil {
+		results = s.hits(s.now())
+	} else if raw, ok := s.results[r.URL.Path]; ok {
+		results = raw
+	}
+	s.mu.Unlock()
+	if results == nil {
+		writeStatus(w, http.StatusNotFound)
+		return
+	}
+
+	kind := "cmdb"
+	if strings.HasPrefix(r.URL.Path, "/api/v2/monitor/") {
+		kind = "monitor"
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v2/"+kind+"/"), "/")
+	env := map[string]any{
+		"http_method": "GET",
+		"results":     results,
+		"vdom":        vdom,
+		"path":        parts[0],
+		"name":        strings.Join(parts[1:], "/"),
+		"status":      "success",
+		"http_status": 200,
+		"serial":      Serial,
+		"version":     Version,
+		"build":       Build,
+	}
+	if kind == "cmdb" {
+		env["revision"] = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(env)
+}
+
+func writeStatus(w http.ResponseWriter, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"http_status": code, "status": "error"})
+}
+
+// GeneratePolicies builds n simple policies for large-config tests.
+func GeneratePolicies(n int) []map[string]any {
+	out := make([]map[string]any, 0, n)
+	for i := 1; i <= n; i++ {
+		out = append(out, map[string]any{
+			"policyid": i, "name": fmt.Sprintf("rule-%04d", i), "status": "enable", "action": "accept",
+			"srcintf": []map[string]string{{"name": "port2"}}, "dstintf": []map[string]string{{"name": "port3"}},
+			"srcaddr": []map[string]string{{"name": fmt.Sprintf("host-%04d", i)}}, "dstaddr": []map[string]string{{"name": "DMZ-Fileserver"}},
+			"service": []map[string]string{{"name": "HTTPS"}}, "schedule": "always", "nat": "disable",
+			"logtraffic": "all", "utm-status": "disable", "comments": strings.Repeat("x", 40),
+		})
+	}
+	return out
+}

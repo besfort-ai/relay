@@ -1,0 +1,10 @@
+[
+  {"name": "to_branch", "rgwy": "198.51.100.200", "type": "automatic", "incoming_bytes": 48211000, "outgoing_bytes": 51870211, "creation_time": 86400,
+   "proxyid": [{"p2name": "to_branch_p2a", "status": "up", "incoming_bytes": 48211000, "outgoing_bytes": 51870211},
+               {"p2name": "to_branch_p2b", "status": "up", "incoming_bytes": 0, "outgoing_bytes": 0}]},
+  {"name": "to_datacenter", "rgwy": "192.0.2.50", "type": "automatic", "incoming_bytes": 0, "outgoing_bytes": 0, "creation_time": 0,
+   "proxyid": [{"p2name": "to_datacenter_p2", "status": "down", "incoming_bytes": 0, "outgoing_bytes": 0}]},
+  {"name": "to_partner", "rgwy": "192.0.2.77", "type": "automatic", "incoming_bytes": 1200, "outgoing_bytes": 900, "creation_time": 3600,
+   "proxyid": [{"p2name": "to_partner_web", "status": "up", "incoming_bytes": 1200, "outgoing_bytes": 900},
+               {"p2name": "to_partner_sql", "status": "down", "incoming_bytes": 0, "outgoing_bytes": 0}]}
+]

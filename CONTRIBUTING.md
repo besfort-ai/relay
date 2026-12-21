@@ -1,0 +1,36 @@
+# Contributing
+
+Thanks for helping. Small, focused pull requests are easiest to review.
+
+## Sign-off (DCO)
+
+Every commit needs a `Signed-off-by` line, which says you wrote the change or
+have the right to submit it under the licence of the
+folder it is in
+([Developer Certificate of Origin](https://developercertificate.org)):
+
+```sh
+git commit -s -m "Explain what changed and why"
+```
+
+There is no contributor licence agreement.
+
+## Rules for code
+
+- Go standard library first. A new dependency needs a reason in the pull request
+  and a permissive licence (MIT, BSD, Apache-2.0; MPL-2.0 only unmodified). GPL
+  and AGPL are refused by the licence check.
+- Tools are read-only unless an approval check exists for writes. Mark every tool
+  with `sdk.Read` or `sdk.Write`; the relay refuses `sdk.Write` today.
+- Never log or return a credential. Device output goes through the guard.
+- Tests run against the mock FortiOS API (`mock/fortios`), never a real device.
+- Before you push: `make check` (race tests, fuzz, cross-build, lint,
+  govulncheck and `scripts/third-party-notices.sh --check`). Pull requests
+  only run `make fast`; the full suite is `full.yml`, started by hand and on
+  release tags.
+
+## New connectors
+
+A connector implements `sdk.Connector` in `connectors/<name>`. Bring a mock of the
+device API with synthetic or scrubbed fixtures, and tests that prove the
+connector only reads.

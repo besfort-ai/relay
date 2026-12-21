@@ -1,0 +1,10 @@
+[
+  {"name": "all", "type": "ipmask", "subnet": "0.0.0.0 0.0.0.0", "associated-interface": "", "comment": ""},
+  {"name": "LAN-Subnet", "type": "ipmask", "subnet": "192.168.10.0 255.255.255.0", "associated-interface": "port2", "comment": "Office"},
+  {"name": "RDP-Server", "type": "ipmask", "subnet": "192.168.10.50 255.255.255.255", "associated-interface": "", "comment": "Terminal server"},
+  {"name": "DMZ-Fileserver", "type": "ipmask", "subnet": "172.16.10.20 255.255.255.255", "associated-interface": "", "comment": ""},
+  {"name": "Branch-LAN", "type": "ipmask", "subnet": "10.20.0.0 255.255.0.0", "associated-interface": "", "comment": ""},
+  {"name": "Tor-Exit-1", "type": "ipmask", "subnet": "198.51.100.7 255.255.255.255", "associated-interface": "", "comment": ""},
+  {"name": "Tor-Exit-2", "type": "iprange", "start-ip": "198.51.100.20", "end-ip": "198.51.100.29", "associated-interface": "", "comment": ""},
+  {"name": "login.microsoftonline.com", "type": "fqdn", "fqdn": "login.microsoftonline.com", "associated-interface": "", "comment": ""}
+]

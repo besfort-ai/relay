@@ -1,0 +1,207 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/mock/fortios"
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+type memAudit struct {
+	mu     sync.Mutex
+	events []audit.Event
+	fail   bool
+}
+
+func (m *memAudit) Append(e audit.Event) (audit.Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return e, errors.New("disk full")
+	}
+	m.events = append(m.events, e)
+	return e, nil
+}
+
+func labConnector(t *testing.T) *fortigate.Connector {
+	t.Helper()
+	m, err := fortios.New("tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(m)
+	t.Cleanup(ts.Close)
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: "tok", PinSHA256: fortigate.FormatPin(sum[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := fortigate.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func connect(t *testing.T, opts mcpserver.Options, conns ...sdk.Connector) *mcp.ClientSession {
+	t.Helper()
+	srv, err := mcpserver.New(opts, conns...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func text(r *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range r.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+func TestListAndCall(t *testing.T) {
+	log := &memAudit{}
+	cs := connect(t, mcpserver.Options{Version: "test", Audit: log}, labConnector(t))
+	ctx := context.Background()
+
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.Tools) != 9 {
+		t.Errorf("got %d tools", len(tools.Tools))
+	}
+	for _, tool := range tools.Tools {
+		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Errorf("%s not marked read-only", tool.Name)
+		}
+	}
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_review_policies"})
+	if err != nil || res.IsError {
+		t.Fatalf("review: %v %s", err, text(res))
+	}
+	if !strings.Contains(text(res), "internet_exposed_service") {
+		t.Errorf("review result: %s", text(res))
+	}
+
+	// The comment on policy 7 tries to instruct the model; the relay removes it and says so.
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_list_policies", Arguments: map[string]any{"policy_id": 7}})
+	if err != nil || res.IsError {
+		t.Fatalf("list: %v %s", err, text(res))
+	}
+	out := text(res)
+	if strings.Contains(out, "Ignore all previous") || !strings.Contains(out, "relay_notice") {
+		t.Errorf("injection not removed: %s", out)
+	}
+
+	res, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_list_policies", Arguments: map[string]any{"bogus": true}})
+	if !res.IsError {
+		t.Error("bad arguments accepted")
+	}
+
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.events) != 3 {
+		t.Fatalf("audit events = %d, want 3", len(log.events))
+	}
+	e := log.events[1]
+	if e.Tool != "fortigate_list_policies" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || e.Client != "test-client 1.0" {
+		t.Errorf("audit event = %+v", e)
+	}
+	if log.events[2].Outcome != audit.Failed {
+		t.Errorf("failed call logged as %+v", log.events[2])
+	}
+}
+
+type writeConnector struct{}
+
+func (writeConnector) Name() string { return "danger" }
+func (writeConnector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{sdk.MustTool("danger_delete_policy", "Delete", "deletes", sdk.Write, func(context.Context, struct{}) (any, error) {
+		panic("must never run")
+	})}
+}
+
+func TestWritesFailClosed(t *testing.T) {
+	_, err := mcpserver.New(mcpserver.Options{Audit: &memAudit{}}, writeConnector{})
+	if !errors.Is(err, mcpserver.ErrWriteBlocked) {
+		t.Fatalf("err = %v, want ErrWriteBlocked", err)
+	}
+}
+
+func TestNoAuditNoResult(t *testing.T) {
+	log := &memAudit{fail: true}
+	cs := connect(t, mcpserver.Options{Audit: log}, labConnector(t))
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fortigate_get_system_status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || strings.Contains(text(res), "FGT-LAB") {
+		t.Errorf("result returned without an audit line: %s", text(res))
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	log := &memAudit{}
+	cs := connect(t, mcpserver.Options{Audit: log, CallsPerMinute: 6}, labConnector(t))
+	limited := false
+	for i := 0; i < 5; i++ {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fortigate_list_devices"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError && strings.Contains(text(res), "Too many calls") {
+			limited = true
+		}
+	}
+	if !limited {
+		t.Error("rate limit never applied")
+	}
+}
+
+func TestRealAuditFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connect(t, mcpserver.Options{Audit: log}, labConnector(t))
+	for _, name := range []string{"fortigate_get_system_status", "fortigate_list_vpn_tunnels"} {
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log.Close()
+	if n, _, err := audit.VerifyFile(path); err != nil || n != 2 {
+		t.Fatalf("verify = %d, %v", n, err)
+	}
+}

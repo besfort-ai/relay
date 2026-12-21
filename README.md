@@ -1,0 +1,51 @@
+# Besfort relay
+
+Lets AI assistants read your firewall. Credentials stay on your network.
+
+- Works with Claude Desktop, Claude Code and any other MCP client, local models too
+- Read-only: it cannot change your firewall
+- Reviews your FortiGate rules and shows what to fix
+- Writes every call to a local audit file
+
+Early version. FortiGate is the first connector.
+
+## Install
+
+Needs Go 1.27.5 or newer.
+
+```sh
+go install github.com/besfort-ai/relay/cmd/besfort@latest
+```
+
+## Use
+
+```sh
+besfort init                                  # writes an example config
+besfort fingerprint https://192.168.1.99      # compare with the FortiGate GUI
+# edit the config: url and pin_sha256
+besfort secret set keychain:fortigate-fw1     # paste the API token
+besfort check
+besfort review                                # the firewall review
+```
+
+- [Set up the FortiGate](docs/fortigate-setup.md)
+- [Connect your AI client](docs/claude-desktop.md)
+- [Tools and checks](docs/tools.md)
+- [Threat model](docs/threat-model.md)
+
+No FortiGate? Run a mock: `go run ./cmd/mock-fortios`
+
+## Build
+
+```sh
+make fast    # build, vet, short tests
+make check   # everything
+```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). `pkg/sdk` and `internal/mcpserver` are under Apache-2.0.
+The [Besfort name and logo](TRADEMARKS.md) are not included.
+[Contributing](CONTRIBUTING.md), [security reports](SECURITY.md), [third-party licences](THIRD_PARTY_NOTICES).
+
+FortiGate and FortiOS are trademarks of Fortinet, Inc. This project is not affiliated with or endorsed by Fortinet.

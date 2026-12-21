@@ -1,0 +1,145 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package sdk is the public connector SDK of the Besfort relay.
+//
+// A connector describes its tools with [Tool]. Each tool says whether it only
+// reads ([Read]) or can change something ([Write]). The relay decides what runs:
+// in this version it refuses to register any [Write] tool, because write
+// approvals do not exist yet and writes must fail closed.
+package sdk
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+// Access says what a tool may do to a device.
+type Access int
+
+const (
+	// Read tools never change device state.
+	Read Access = iota + 1
+	// Write tools can change device state. They need an approval (later milestone).
+	Write
+)
+
+func (a Access) String() string {
+	switch a {
+	case Read:
+		return "read"
+	case Write:
+		return "write"
+	default:
+		return "unknown"
+	}
+}
+
+// Tool is one capability a connector offers to an AI client.
+type Tool struct {
+	// Name is the MCP tool name: lowercase letters, digits and underscores.
+	Name string
+	// Title is a short human-readable name.
+	Title string
+	// Description tells the model what the tool does and when to use it.
+	Description string
+	// Access is Read or Write.
+	Access Access
+	// InputSchema is the JSON Schema of the arguments (draft 2020-12).
+	InputSchema *jsonschema.Schema
+
+	resolved *jsonschema.Resolved
+	run      func(ctx context.Context, args json.RawMessage) (any, error)
+}
+
+var nameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{1,62}$`)
+
+// NewTool builds a tool whose arguments decode into In. The input schema is
+// inferred from In (use `json` and `jsonschema` struct tags). Unknown argument
+// fields are rejected.
+func NewTool[In any](name, title, description string, access Access, run func(ctx context.Context, in In) (any, error)) (*Tool, error) {
+	if !nameRE.MatchString(name) {
+		return nil, fmt.Errorf("sdk: tool name %q is not valid", name)
+	}
+	if access != Read && access != Write {
+		return nil, fmt.Errorf("sdk: tool %q has no access level", name)
+	}
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		return nil, fmt.Errorf("sdk: tool %q: %w", name, err)
+	}
+	if schema.Type != "object" {
+		return nil, fmt.Errorf("sdk: tool %q: arguments must be an object", name)
+	}
+	// Tools take no undeclared arguments.
+	schema.AdditionalProperties = &jsonschema.Schema{Not: &jsonschema.Schema{}}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return nil, fmt.Errorf("sdk: tool %q: %w", name, err)
+	}
+	t := &Tool{
+		Name:        name,
+		Title:       title,
+		Description: description,
+		Access:      access,
+		InputSchema: schema,
+		resolved:    resolved,
+	}
+	t.run = func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var in In
+		if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+			raw = json.RawMessage("{}")
+		}
+		var generic any
+		if err := json.Unmarshal(raw, &generic); err != nil {
+			return nil, &ArgError{Err: err}
+		}
+		if err := t.resolved.Validate(generic); err != nil {
+			return nil, &ArgError{Err: err}
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return nil, &ArgError{Err: err}
+		}
+		return run(ctx, in)
+	}
+	return t, nil
+}
+
+// MustTool is NewTool that panics on error. Use it for tools defined in code.
+func MustTool[In any](name, title, description string, access Access, run func(ctx context.Context, in In) (any, error)) *Tool {
+	t, err := NewTool(name, title, description, access, run)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// Call validates the raw JSON arguments and runs the tool.
+func (t *Tool) Call(ctx context.Context, args json.RawMessage) (any, error) {
+	if t.run == nil {
+		return nil, errors.New("sdk: tool was not built with NewTool")
+	}
+	return t.run(ctx, args)
+}
+
+// ArgError reports arguments that do not match the tool's schema.
+type ArgError struct{ Err error }
+
+func (e *ArgError) Error() string { return "invalid arguments: " + e.Err.Error() }
+func (e *ArgError) Unwrap() error { return e.Err }
+
+// Connector is a set of tools for one kind of device.
+type Connector interface {
+	// Name is a short lowercase id, such as "fortigate".
+	Name() string
+	// Tools lists the connector's tools.
+	Tools() []*Tool
+}

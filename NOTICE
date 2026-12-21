@@ -1,0 +1,8 @@
+Besfort relay
+Copyright 2026 The Besfort Relay Authors
+
+The folders pkg/sdk and internal/mcpserver are licensed under Apache-2.0.
+Everything else is licensed under MIT.
+
+This product includes software developed by other open-source projects.
+Their licences are listed in THIRD_PARTY_NOTICES.

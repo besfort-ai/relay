@@ -1,0 +1,256 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Connector holds the configured FortiGates and offers their tools.
+type Connector struct {
+	devices map[string]*Client
+	order   []string
+	now     func() time.Time
+}
+
+// New builds a connector for the given devices.
+func New(clients ...*Client) (*Connector, error) {
+	c := &Connector{devices: map[string]*Client{}, now: func() time.Time { return time.Now().UTC() }}
+	for _, cl := range clients {
+		if _, dup := c.devices[cl.Name()]; dup {
+			return nil, fmt.Errorf("fortigate: device name %q used twice", cl.Name())
+		}
+		c.devices[cl.Name()] = cl
+		c.order = append(c.order, cl.Name())
+	}
+	sort.Strings(c.order)
+	return c, nil
+}
+
+// Name implements sdk.Connector.
+func (c *Connector) Name() string { return "fortigate" }
+
+// Device picks a device by name. An empty name works when exactly one device is configured.
+func (c *Connector) Device(name string) (*Client, error) {
+	if name == "" {
+		if len(c.order) == 1 {
+			return c.devices[c.order[0]], nil
+		}
+		if len(c.order) == 0 {
+			return nil, fmt.Errorf("no FortiGate is configured")
+		}
+		return nil, fmt.Errorf("several FortiGates are configured; pass device, one of: %s", strings.Join(c.order, ", "))
+	}
+	d, ok := c.devices[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(c.order, ", "))
+	}
+	return d, nil
+}
+
+// DeviceArg is the argument every tool takes.
+type DeviceArg struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+}
+
+// PageArgs adds paging to list tools, so large configs fit a model's context.
+type PageArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
+// PolicyArgs filters list_policies.
+type PolicyArgs struct {
+	Device   string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+	PolicyID int    `json:"policy_id,omitempty" jsonschema:"Return only the policy with this ID."`
+	Offset   int    `json:"offset,omitempty" jsonschema:"Skip this many policies. Default 0."`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Return at most this many policies. Default 100, at most 500."`
+}
+
+// Page is a slice of a longer list.
+type Page[T any] struct {
+	Device string `json:"device"`
+	Total  int    `json:"total"`
+	Offset int    `json:"offset"`
+	Items  []T    `json:"items"`
+	More   bool   `json:"more"`
+}
+
+func page[T any](device string, all []T, offset, limit int) (*Page[T], error) {
+	if offset < 0 || limit < 0 {
+		return nil, &sdk.ArgError{Err: fmt.Errorf("offset and limit must not be negative")}
+	}
+	if limit == 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	p := &Page[T]{Device: device, Total: len(all), Offset: offset, Items: []T{}}
+	if offset < len(all) {
+		end := min(offset+limit, len(all))
+		p.Items = all[offset:end]
+		p.More = end < len(all)
+	}
+	return p, nil
+}
+
+// DeviceInfo is one entry of list_devices.
+type DeviceInfo struct {
+	Name string `json:"name"`
+	Host string `json:"host"`
+	VDOM string `json:"vdom,omitempty"`
+}
+
+// Tools implements sdk.Connector. Every tool here is read-only.
+func (c *Connector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{
+		sdk.MustTool("fortigate_list_devices", "List FortiGates",
+			"Lists the FortiGates this relay can read. Use the name as the device argument of the other FortiGate tools.",
+			sdk.Read, func(ctx context.Context, _ struct{}) (any, error) {
+				out := make([]DeviceInfo, 0, len(c.order))
+				for _, n := range c.order {
+					d := c.devices[n]
+					out = append(out, DeviceInfo{Name: n, Host: d.base.Host, VDOM: d.vdom})
+				}
+				return out, nil
+			}),
+		sdk.MustTool("fortigate_get_system_status", "FortiGate system status",
+			"Model, hostname, firmware version and serial number of a FortiGate.",
+			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return d.SystemStatus(ctx)
+			}),
+		sdk.MustTool("fortigate_list_interfaces", "FortiGate interfaces",
+			"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.Interfaces(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_list_policies", "FortiGate firewall policies",
+			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles.",
+			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.Policies(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if a.PolicyID != 0 {
+					for _, p := range all {
+						if p.ID == a.PolicyID {
+							return page(d.Name(), []Policy{p}, 0, 1)
+						}
+					}
+					return nil, fmt.Errorf("policy %d not found on %s", a.PolicyID, d.Name())
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_get_policy_hits", "FortiGate policy hit counters",
+			"Hit count, bytes and first and last use of each firewall policy since the counters were last reset. Shows unused policies.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.PolicyHits(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_list_addresses", "FortiGate address objects",
+			"Address objects and address groups, to resolve the names used in policies.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.Addresses(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_list_services", "FortiGate service objects",
+			"Custom services and service groups with their ports, to resolve the names used in policies. Predefined services such as HTTPS are included when the FortiGate lists them as custom.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.Services(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_list_vpn_tunnels", "FortiGate IPsec VPN tunnels",
+			"IPsec VPN tunnels with remote gateway, state (up, partly up, down) and traffic. Answers \"which tunnels are down?\"",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.VPNTunnels(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return page(d.Name(), all, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("fortigate_review_policies", "Review FortiGate firewall policies",
+			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity; explain them to the user and suggest fixes, but do not claim anything was changed.",
+			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
+				d, err := c.Device(a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return c.Review(ctx, d)
+			}),
+	}
+}
+
+// Review reads what the review needs from one device and runs it.
+func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
+	status, err := d.SystemStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := d.Policies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	interfaces, err := d.Interfaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Hit counters are helpful, not required: a profile without monitor access still gets a review.
+	hits, herr := d.PolicyHits(ctx)
+	if herr != nil {
+		hits = nil
+	}
+	return Review(ReviewInput{
+		Device: d.Name(), Status: status, Policies: policies, Hits: hits,
+		Interfaces: interfaces, Now: c.now(),
+	}), nil
+}

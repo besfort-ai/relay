@@ -1,0 +1,7 @@
+{
+  "model_name": "FortiGate",
+  "model_number": "VM64",
+  "model": "FGVM64",
+  "hostname": "FGT-LAB",
+  "log_disk_status": "available"
+}

@@ -1,0 +1,9 @@
+[
+  {"name": "ALL", "protocol": "IP", "category": "General", "comment": ""},
+  {"name": "DNS", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "53", "udp-portrange": "53", "category": "Network Services", "comment": ""},
+  {"name": "HTTP", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "80", "category": "Web Access", "comment": ""},
+  {"name": "HTTPS", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "443", "category": "Web Access", "comment": ""},
+  {"name": "RDP", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "3389", "category": "Remote Access", "comment": ""},
+  {"name": "SMB", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "445", "category": "File Access", "comment": ""},
+  {"name": "SSH", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "22", "category": "Remote Access", "comment": ""}
+]

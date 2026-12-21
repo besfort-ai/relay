@@ -1,0 +1,10 @@
+[
+  {"name": "port1", "vdom": "root", "alias": "Internet", "type": "physical", "role": "wan", "status": "up", "mode": "static",
+   "ip": "203.0.113.10 255.255.255.248", "allowaccess": "ping https ssh fgfm", "description": ""},
+  {"name": "port2", "vdom": "root", "alias": "Office LAN", "type": "physical", "role": "lan", "status": "up", "mode": "static",
+   "ip": "192.168.10.1 255.255.255.0", "allowaccess": "ping https ssh http fabric", "description": ""},
+  {"name": "port3", "vdom": "root", "alias": "Guest Wi-Fi and DMZ", "type": "physical", "role": "dmz", "status": "up", "mode": "static",
+   "ip": "172.16.10.1 255.255.255.0", "allowaccess": "ping", "description": ""},
+  {"name": "to_branch", "vdom": "root", "alias": "", "type": "tunnel", "role": "undefined", "status": "up", "mode": "static",
+   "ip": "0.0.0.0 0.0.0.0", "allowaccess": "ping", "description": "IPsec to the branch office"}
+]
