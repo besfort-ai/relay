@@ -10,9 +10,6 @@
 //	keychain:fortigate-fw1      macOS Keychain, service "besfort"
 //	systemd:fortigate-fw1       systemd credential (LoadCredentialEncrypted=)
 //	dpapi:fortigate-fw1         Windows DPAPI file, machine scope
-//
-// More backends (the customer's own vault, such as Infisical, OpenBao or
-// Azure Key Vault) plug in behind the same Store interface later.
 package secrets
 
 import (
@@ -59,7 +56,7 @@ func NewResolver() *Resolver {
 	}}
 }
 
-// With replaces or adds a backend. Used by tests and future vault backends.
+// With replaces or adds a backend. Used by tests.
 func (r *Resolver) With(name string, s Store) *Resolver {
 	r.stores[name] = s
 	return r

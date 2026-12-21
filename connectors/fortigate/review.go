@@ -239,7 +239,7 @@ func Review(in ReviewInput) *Report {
 	}
 	r.Notes = []string{
 		"Read-only review: nothing on the FortiGate was changed.",
-		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not computed yet.",
+		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}
 	if in.Hits == nil {

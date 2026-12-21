@@ -5,8 +5,8 @@
 //
 // A connector describes its tools with [Tool]. Each tool says whether it only
 // reads ([Read]) or can change something ([Write]). The relay decides what runs:
-// in this version it refuses to register any [Write] tool, because write
-// approvals do not exist yet and writes must fail closed.
+// it refuses to register any [Write] tool, because nothing can approve a write
+// and writes must fail closed.
 package sdk
 
 import (
@@ -26,7 +26,7 @@ type Access int
 const (
 	// Read tools never change device state.
 	Read Access = iota + 1
-	// Write tools can change device state. They need an approval (later milestone).
+	// Write tools can change device state. The relay refuses to register them.
 	Write
 )
 

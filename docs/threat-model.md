@@ -39,12 +39,11 @@ not trusted either: a comment field can carry text written for the model.
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 
-## Known gaps (accepted for now)
+## Known gaps
 
 - Someone with admin rights on the relay machine can read the token from the OS
   store and can delete the whole audit file. The chain proves edits, not deletion
-  of the entire file. Once the cloud connection exists, it will upload
-  audit events.
+  of the entire file. Copy the file to another machine if you need that proof.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.
 - Shadow detection compares object names, not IP ranges.
