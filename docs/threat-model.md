@@ -1,7 +1,7 @@
 # Threat model
 
 One page. Scope: the relay as a local MCP server with read-only FortiGate tools.
-The cloud connection gets its own section when it exists.
+The [connection to a server](#connection-to-a-besfort-server) has its own section.
 
 ## What we protect
 
@@ -38,6 +38,23 @@ not trusted either: a comment field can carry text written for the model.
 | Audit lines edited or deleted afterwards | Hash chain over RFC 8785 JSON; relay refuses to append to a broken chain; `audit verify` | `TestTamper` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
+
+## Connection to a Besfort server
+
+The package `pkg/link` connects a relay to a Besfort server. The `besfort` command does not
+use it. The relay opens the connection, so no port has to be opened on its network.
+
+| Threat | Control in code | Test |
+|---|---|---|
+| Someone pretends to be the server | HTTPS with a checked certificate, TLS 1.2 or newer, no option to skip it, no redirects. Plain HTTP works only with a server on the same computer | `TestEnroll` |
+| Someone pretends to be the relay | Ed25519 key made on the relay; the private half never leaves it. The relay signs a fresh random challenge for every connection | `TestOnlyTheRightRelayGetsIn` |
+| A recorded answer is used again, or at another server | The challenge, the server's address and the relay's id are part of what is signed. The server takes its address from its settings, not from the request | `TestOnlyTheRightRelayGetsIn`, `TestARefusedRelayStopsAndSaysWhy` |
+| A one-time code is used twice | The place that keeps the codes must use one up in a single step. That is up to the server, this package only passes the answer on | `TestEnroll` |
+| A tool that changes something is offered | The relay does not start with one, and the server refuses a relay that offers one | `TestTheListOfTools`, `TestNothingThatWrites` |
+| Broken, huge or endless messages | 4 KB before the relay is known and for everything to the relay, 2 MB to the server, 500 tools. A message or a first request that does not end is cut off. A relay has one connection at a time | `TestBrokenMessages`, `TestSilence`, `TestManyEmptyToolsTakeNoMemory`, `TestAnEndlessFirstRequest`, `TestARelayHasOneConnection`, `FuzzParse` |
+
+A company proxy that opens HTTPS connections and signs them with its own certificate authority
+can read and change what goes through, if the relay trusts that authority.
 
 ## Known gaps
 

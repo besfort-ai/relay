@@ -3,6 +3,7 @@ module github.com/besfort-ai/relay
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/google/jsonschema-go v0.4.4
 	github.com/gowebpki/jcs v1.0.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1

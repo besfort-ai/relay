@@ -9,9 +9,11 @@ cd "$(dirname "$0")/.."
 GO_LICENSES="go run github.com/google/go-licenses/v2@v2.0.1"
 SELF=github.com/besfort-ai/relay
 PKGS="./cmd/besfort"
+# Other programs import these, so their dependencies need an allowed licence as well.
+LIBS="./pkg/..."
 
 # forbidden = AGPL and the like, restricted = GPL and LGPL, unknown = no licence found.
-$GO_LICENSES check $PKGS --ignore "$SELF" --disallowed_types=forbidden,restricted,unknown
+$GO_LICENSES check $PKGS $LIBS --ignore "$SELF" --disallowed_types=forbidden,restricted,unknown
 
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
