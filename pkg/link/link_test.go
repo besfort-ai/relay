@@ -1,0 +1,633 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package link
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+var fast = times{
+	first: time.Second, write: time.Second, ping: 50 * time.Millisecond, silence: 400 * time.Millisecond,
+	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, stable: time.Hour,
+}
+
+// directory keeps relays and codes in memory.
+type directory struct {
+	mu    sync.Mutex
+	codes map[string]bool
+	keys  map[string]ed25519.PublicKey
+	down  chan bool // set while the database is away; gets a value for every question
+}
+
+func (d *directory) Enroll(_ context.Context, code string, key ed25519.PublicKey, name string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.codes[code] {
+		return "", ErrBadCode
+	}
+	delete(d.codes, code)
+	d.keys["relay-"+name] = key
+	return "relay-" + name, nil
+}
+
+func (d *directory) set(relay string, key ed25519.PublicKey) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.keys[relay] = key
+}
+
+func (d *directory) Key(_ context.Context, relay string) (ed25519.PublicKey, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		d.down <- true
+		return nil, errors.New("database away")
+	}
+	if key, ok := d.keys[relay]; ok {
+		return key, nil
+	}
+	return nil, ErrUnknownRelay
+}
+
+// site is a server and what a relay needs to reach it.
+type site struct {
+	url     string
+	dir     *directory
+	network Network
+	conns   chan *Conn
+	gone    chan *Conn
+}
+
+func newSite(t *testing.T, address ...string) *site {
+	t.Helper()
+	s := &site{dir: &directory{codes: map[string]bool{"code": true}, keys: map[string]ed25519.PublicKey{}}, conns: make(chan *Conn, 100), gone: make(chan *Conn, 100)}
+	var h http.Handler
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Like a server that gives every request a time limit. A connection outlives it.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*fast.silence)
+		defer cancel()
+		h.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	s.url = ts.URL
+	srv := &Server{Address: append(address, ts.URL)[0], Directory: s.dir, times: fast,
+		Connected: func(ctx context.Context, c *Conn) { s.conns <- c; <-ctx.Done(); s.gone <- c }}
+	var err error
+	if h, err = srv.Handler(); err != nil {
+		t.Fatal(err)
+	}
+	s.network.RootCAs = x509.NewCertPool()
+	s.network.RootCAs.AddCert(ts.Certificate())
+	return s
+}
+
+func (s *site) next(t *testing.T) *Conn {
+	t.Helper()
+	return soon(t, s.conns)
+}
+
+var readTools = []Tool{{Name: "echo", Access: ReadOnly}, {Name: "slow", Access: ReadOnly, Description: strings.Repeat("x", firstBytes)}} // more than a stranger may send
+
+// relay enrolls a relay and keeps it connected until the test ends. The channel gets what
+// Connect returns.
+func (s *site) relay(t *testing.T) chan error {
+	t.Helper()
+	id, key, err := Enroll(t.Context(), s.url, s.network, "code", "office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Relay{Server: s.url, Network: s.network, ID: id, Key: key, Version: "1.2.3", Tools: readTools, times: fast}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Connect(ctx) }()
+	t.Cleanup(cancel)
+	return done
+}
+
+func wantErr(t *testing.T, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func soon[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing happened within 5 seconds")
+		panic("unreachable")
+	}
+}
+
+func TestConnectsThroughAProxy(t *testing.T) {
+	s := newSite(t)
+	var tunnels atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tunnels.Add(1)
+		out, err := net.Dial("tcp", r.Host)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		in, _, _ := w.(http.Hijacker).Hijack()
+		_, _ = io.WriteString(in, "HTTP/1.1 200 OK\r\n\r\n")
+		go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+		go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+	}))
+	t.Cleanup(proxy.Close)
+	s.network.Proxy, _ = url.Parse(proxy.URL)
+	s.relay(t)
+	c := s.next(t)
+	if c.Relay != "relay-office" || c.Version != "1.2.3" || len(c.Tools) != 2 {
+		t.Errorf("the server sees %+v", c)
+	}
+	time.Sleep(3 * fast.silence) // the signs of life keep a quiet connection
+	if len(s.gone) != 0 || len(s.conns) != 0 {
+		t.Error("the quiet connection was lost")
+	}
+	if n := tunnels.Load(); n != 2 { // one for the code, one for the connection
+		t.Errorf("%d tunnels through the proxy", n)
+	}
+}
+
+func TestEnroll(t *testing.T) {
+	s := newSite(t)
+	if _, _, err := Enroll(t.Context(), s.url, s.network, "code", "office"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Enroll(t.Context(), s.url, s.network, "code", "office")
+	wantErr(t, err, ErrBadCode) // it is used up
+	if _, _, err := Enroll(t.Context(), s.url, Network{}, "code", "office"); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("an unknown certificate: %v", err)
+	}
+	other := newSite(t)
+	redirect := httptest.NewTLSServer(http.RedirectHandler(other.url+EnrollPath, http.StatusTemporaryRedirect))
+	defer redirect.Close()
+	other.network.RootCAs.AddCert(redirect.Certificate())
+	if _, _, err := Enroll(t.Context(), redirect.URL, other.network, "code", "office"); err == nil || len(other.dir.keys) != 0 {
+		t.Errorf("a code must not follow a redirect: %v", err)
+	}
+	// None of these may use up the code.
+	fresh := newSite(t)
+	if _, _, err := Enroll(t.Context(), fresh.url, fresh.network, "code", ""); err == nil || !strings.Contains(err.Error(), "name") {
+		t.Errorf("a relay without a name: %v", err)
+	}
+	client := fresh.network.client()
+	key := strings.Repeat("A", 43) + "="
+	for body, want := range map[string]string{
+		`{"protocol":2,"code":"code","name":"x","public_key":"` + key + `"}`:  "version",
+		`{"protocol":1,"code":"code","name":"x","public_key":"AAAA"}`:         "bad_code",
+		`{"protocol":1,"code":"code","public_key":"` + key + `"}`:             "bad_code",
+		`{"protocol":1,"code":"other","name":"x","public_key":"` + key + `"}`: "bad_code",
+		`[`: "failed", `{"code":"` + strings.Repeat("x", 5000) + `"}`: "failed",
+	} {
+		r, err := client.Post(fresh.url+EnrollPath, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(r.Body)
+		if r.StatusCode < 400 || !strings.Contains(string(answer), `"reason":"`+want+`"`) {
+			t.Errorf("%.60s = %d %s", body, r.StatusCode, answer)
+		}
+	}
+	if len(fresh.dir.keys) != 0 || !fresh.dir.codes["code"] {
+		t.Error("a refused request used up the code")
+	}
+}
+
+func TestAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://Besfort.Example.com": "https://besfort.example.com", "https://a.example:443/": "https://a.example", "https://a.example:8443": "https://a.example:8443",
+		"http://localhost:8080": "http://localhost:8080", "http://127.0.0.1": "http://127.0.0.1", "https://[::1]:9": "https://[::1]:9",
+		"http://a.example": "", "a.example": "", "https://a.example/x": "", "https://u:p@a.example": "", "https://a.example?x=1": "", "ftp://localhost": "", "": "",
+	} {
+		if got, err := Address(in); got != want || (err == nil) != (want != "") {
+			t.Errorf("%q = %q, %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+// raw is one end that sends whatever a test wants.
+func raw(t *testing.T, s *site) wire {
+	t.Helper()
+	ws, _, err := websocket.Dial(t.Context(), s.url+LinkPath, &websocket.DialOptions{HTTPClient: s.network.client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	return wire{ws, fast}
+}
+
+// connect is a relay that does only the first steps by itself.
+func (s *site) connect(t *testing.T, id string, key ed25519.PrivateKey) wire {
+	t.Helper()
+	w := raw(t, s)
+	ch := w.want(t, kindChallenge).Challenge
+	_ = w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
+	w.want(t, kindWelcome)
+	_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: readTools})
+	return w
+}
+
+func (w wire) want(t *testing.T, kind string) message {
+	t.Helper()
+	m, err := w.receive(t.Context(), time.Second)
+	if err != nil || m.Kind != kind {
+		t.Fatalf("got %+v, %v, want %s", m, err, kind)
+	}
+	return m
+}
+
+func TestOnlyTheRightRelayGetsIn(t *testing.T) {
+	s := newSite(t)
+	id, key, err := Enroll(t.Context(), s.url, s.network, "code", "office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stranger, _ := ed25519.GenerateKey(nil)
+	s.dir.set("twin", key.Public().(ed25519.PublicKey)) // the id counts, also with the same key
+	old := raw(t, s).want(t, kindChallenge).Challenge
+	for name, c := range map[string]struct {
+		relay   string
+		version int
+		sign    func(challenge []byte) []byte
+		want    string
+	}{
+		"right":          {id, 1, func(ch []byte) []byte { return sign(key, s.url, id, ch) }, ""},
+		"another key":    {id, 1, func(ch []byte) []byte { return sign(stranger, s.url, id, ch) }, "signature"},
+		"old answer":     {id, 1, func([]byte) []byte { return sign(key, s.url, id, old) }, "signature"},
+		"another server": {id, 1, func(ch []byte) []byte { return sign(key, "https://other.example", id, ch) }, "signature"},
+		"another relay":  {"twin", 1, func(ch []byte) []byte { return sign(key, s.url, id, ch) }, "signature"},
+		"no signature":   {id, 1, func([]byte) []byte { return nil }, "signature"},
+		"unknown relay":  {"x", 1, func(ch []byte) []byte { return sign(key, s.url, "x", ch) }, "unknown_relay"},
+		"no relay":       {"", 1, func([]byte) []byte { return nil }, "unknown_relay"},
+		"other version":  {id, 2, func(ch []byte) []byte { return sign(key, s.url, id, ch) }, "version"},
+	} {
+		w := raw(t, s)
+		signature := c.sign(w.want(t, kindChallenge).Challenge)
+		if err := w.send(t.Context(), message{Kind: kindAuth, Protocol: c.version, Relay: c.relay, Signature: signature}); err != nil {
+			t.Fatal(err)
+		}
+		if c.want == "" {
+			w.want(t, kindWelcome)
+		} else if got := w.want(t, kindRefused); got.Reason != c.want {
+			t.Errorf("%s: %q, want %q", name, got.Reason, c.want)
+		}
+	}
+	if len(s.conns) != 0 {
+		t.Error("connected without a hello")
+	}
+}
+
+func TestARefusedRelayStopsAndSaysWhy(t *testing.T) {
+	s := newSite(t)
+	stopped := s.relay(t)
+	c := s.next(t)
+	s.dir.mu.Lock()
+	clear(s.dir.keys) // an administrator disconnects it
+	s.dir.mu.Unlock()
+	c.Close()
+	wantErr(t, soon(t, stopped), ErrUnknownRelay)
+
+	elsewhere := newSite(t, "https://other.example")
+	stopped = elsewhere.relay(t)
+	wantErr(t, soon(t, stopped), ErrSignature)
+
+	newer := fake(t, func(_ int, w wire) {
+		_ = w.send(t.Context(), message{Kind: kindChallenge, Protocol: 2, Challenge: make([]byte, challengeSize)})
+		_, _ = w.receive(t.Context(), time.Second)
+		_ = w.send(t.Context(), message{Kind: kindRefused, Reason: "version"})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	wantErr(t, newer.Connect(ctx), ErrVersion)
+}
+
+// fake is a relay whose server does what the test says.
+func fake(t *testing.T, meet func(try int, w wire)) *Relay {
+	t.Helper()
+	var tries atomic.Int64
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		try := int(tries.Add(1))
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		meet(try, wire{ws, fast})
+	}))
+	t.Cleanup(ts.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(ts.Certificate())
+	_, key, _ := ed25519.GenerateKey(nil)
+	return &Relay{Server: ts.URL, Network: Network{RootCAs: roots}, ID: "x", Key: key, Version: "1", times: fast}
+}
+
+func TestALostConnection(t *testing.T) {
+	s := newSite(t)
+	s.relay(t)
+	for range 3 { // the relay comes back by itself, every time
+		c := s.next(t)
+		c.Close()
+		if soon(t, s.gone) != c {
+			t.Error("another connection ended")
+		}
+	}
+	// A server that has a problem of its own does not stop the relay for good.
+	c := s.next(t)
+	asked := make(chan bool, 100)
+	s.dir.mu.Lock()
+	s.dir.down = asked
+	s.dir.mu.Unlock()
+	c.Close()
+	soon(t, asked)
+	soon(t, asked)
+	s.dir.mu.Lock()
+	s.dir.down = nil
+	s.dir.mu.Unlock()
+	s.next(t)
+}
+
+// Both ends notice when the other one is there but says nothing any more.
+func TestSilence(t *testing.T) {
+	s := newSite(t)
+	id, key, err := Enroll(t.Context(), s.url, s.network, "code", "office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.connect(t, id, key)
+	c := s.next(t)
+	if soon(t, s.gone) != c {
+		t.Error("another connection ended")
+	}
+
+	ended := make(chan error, 1)
+	r := fake(t, func(_ int, server wire) {
+		_ = server.send(t.Context(), message{Kind: kindChallenge, Protocol: 1, Challenge: make([]byte, challengeSize)})
+		_, err := server.receive(t.Context(), time.Second)
+		_ = server.send(t.Context(), message{Kind: kindWelcome})
+		for err == nil {
+			_, err = server.receive(t.Context(), 3*time.Second)
+		}
+		ended <- err
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = r.Connect(ctx) }()
+	soon(t, ended)
+}
+
+func TestTheRelayWaitsLongerEachTime(t *testing.T) {
+	r := fake(t, func(try int, w wire) {
+		if try != 9 {
+			return // away
+		}
+		_ = w.send(t.Context(), message{Kind: kindChallenge, Protocol: 1, Challenge: make([]byte, challengeSize)})
+		_, _ = w.receive(t.Context(), time.Second)
+		_ = w.send(t.Context(), message{Kind: kindWelcome})
+		time.Sleep(200 * time.Millisecond)
+	})
+	r.times.stable = 150 * time.Millisecond
+	waits := make(chan time.Duration, 100)
+	r.Log = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == "next_try_in" {
+			waits <- a.Value.Duration()
+		}
+		return a
+	}}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = r.Connect(ctx) }()
+	// Twice as long every time, up to the limit, and short again after a good connection.
+	for n, most := range []time.Duration{20, 40, 80, 160, 200, 200, 200, 200, 20, 40} {
+		most *= time.Millisecond
+		if wait := soon(t, waits); wait < most/2 || wait > most {
+			t.Errorf("pause %d was %v, want %v to %v", n+1, wait, most/2, most)
+		}
+	}
+}
+
+func TestTheListOfTools(t *testing.T) {
+	many := make([]Tool, MaxTools+1)
+	for i := range many {
+		many[i] = Tool{Name: fmt.Sprintf("tool_%d", i), Access: ReadOnly}
+	}
+	if err := checkTools(many[:MaxTools]); err != nil {
+		t.Errorf("%d tools: %v", MaxTools, err)
+	}
+	s := newSite(t)
+	for name, c := range map[string]struct {
+		tools []Tool
+		want  string
+	}{
+		"writes":      {[]Tool{{Name: "reboot", Access: "write"}}, "does not only read"},
+		"no access":   {[]Tool{{Name: "reboot"}}, "does not only read"},
+		"another way": {[]Tool{{Name: "reboot", Access: "Read"}}, "does not only read"},
+		"too many":    {many, "501 tools"},
+		"twice":       {[]Tool{many[0], many[0]}, "there twice"},
+		"odd name":    {[]Tool{{Name: "a b", Access: ReadOnly}}, "not valid"},
+		"too large":   {[]Tool{{Name: "echo", Access: ReadOnly, Description: strings.Repeat("x", toServer)}}, "too large"},
+		"no schema":   {[]Tool{{Name: "echo", Access: ReadOnly, InputSchema: json.RawMessage("{")}}, "not valid"},
+	} {
+		r := &Relay{Server: s.url, ID: "x", Key: make([]byte, ed25519.PrivateKeySize), Version: "1", Tools: c.tools}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		if err := r.Connect(ctx); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		cancel()
+	}
+}
+
+// The relay does not even start with such a tool, see TestTheListOfTools. One that offers it
+// anyway is not connected.
+func TestNothingThatWrites(t *testing.T) {
+	s := newSite(t)
+	id, key, _ := Enroll(t.Context(), s.url, s.network, "code", "office")
+	w := raw(t, s)
+	ch := w.want(t, kindChallenge).Challenge
+	_ = w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
+	w.want(t, kindWelcome)
+	_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: []Tool{{Name: "reboot", Access: "write"}}})
+	if _, err := w.receive(t.Context(), time.Second); err == nil || len(s.conns) != 0 {
+		t.Errorf("a relay with a tool that writes was accepted: %v", err)
+	}
+}
+
+func TestBrokenMessages(t *testing.T) {
+	large := map[string]string{"huge": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", toServer) + `"}`,
+		"5 KB": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", 5000) + `"}`, "deep": strings.Repeat("[", 60<<10)}
+	s := newSite(t)
+	s.relay(t)
+	good := s.next(t)
+	send := func(w wire, what string) {
+		switch what {
+		case "endless":
+			out, err := w.ws.Writer(t.Context(), websocket.MessageText)
+			for err == nil { // one byte at a time, and never an end
+				_, err = out.Write([]byte("x"))
+				time.Sleep(20 * time.Millisecond)
+			}
+		case "binary":
+			_ = w.ws.Write(t.Context(), websocket.MessageBinary, []byte{0, 1, 2})
+		default:
+			if text := large[what]; text != "" {
+				what = text
+			}
+			_ = w.ws.Write(t.Context(), websocket.MessageText, []byte(what))
+		}
+	}
+	for _, what := range []string{"endless", "binary", "huge", "5 KB", "deep", "", "null", `{"kind":"auth"}`, `{"kind":"hello","version":"1"}`} {
+		// From a stranger to the server.
+		w := raw(t, s)
+		w.want(t, kindChallenge)
+		go send(w, what)
+		if m, err := w.receive(t.Context(), 3*time.Second); err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the server answers %q with %+v, or does not cut it off: %v", what, m, err)
+		}
+	}
+	if len(s.gone) != 0 || good == nil {
+		t.Error("another relay noticed it")
+	}
+	for _, what := range []string{"binary", "huge", "deep", "", "null", `{"kind":"hello"}`} {
+		// From the server to the relay, which then connects again.
+		send(good.wire, what)
+		good = s.next(t)
+	}
+	// From a known relay to the server.
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	for _, what := range []string{"binary", "huge", "deep", "null", `{"kind":"hello"}`, "", `{"kind":"something new"}`} {
+		w := s.connect(t, id, key)
+		go w.keepAlive(t.Context()) // so that only the message can end the connection
+		c := s.next(t)
+		for len(s.gone) > 0 {
+			<-s.gone
+		}
+		go send(w, what)
+		if what == `{"kind":"something new"}` { // a later version may add kinds
+			time.Sleep(200 * time.Millisecond)
+			if len(s.gone) != 0 {
+				t.Error("an unknown kind ended the connection")
+			}
+		} else if soon(t, s.gone) != c {
+			t.Errorf("%.20q ended another connection", what)
+		}
+	}
+}
+
+// A small text must not become a lot of memory, whatever kind it says it is.
+func TestManyEmptyToolsTakeNoMemory(t *testing.T) {
+	for _, kind := range []string{kindHello, kindPing} {
+		data := []byte(`{"kind":"` + kind + `","version":"1","tools":[{}` + strings.Repeat(",{}", 600_000) + `]}`)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := parse(data)
+		runtime.ReadMemStats(&after)
+		wantErr(t, err, ErrMessage)
+		if used := after.TotalAlloc - before.TotalAlloc; used > 5<<20 {
+			t.Errorf("%s: a message of %d KB took %d KB", kind, len(data)>>10, used>>10)
+		}
+	}
+}
+
+func TestARelayHasOneConnection(t *testing.T) {
+	s := newSite(t)
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	go s.connect(t, id, key).keepAlive(t.Context())
+	old := s.next(t)
+	for range 2 {
+		go s.connect(t, id, key).keepAlive(t.Context())
+		now := s.next(t)
+		if gone := soon(t, s.gone); gone != old {
+			t.Error("the new connection must end the one before")
+		}
+		old = now
+	}
+	time.Sleep(2 * fast.silence)
+	if len(s.gone) != 0 {
+		t.Error("the new connection ended as well")
+	}
+}
+
+// A request that never ends does not stay open. Everybody can send one.
+func TestAnEndlessFirstRequest(t *testing.T) {
+	s := newSite(t)
+	c, err := tls.Dial("tcp", strings.TrimPrefix(s.url, "https://"), &tls.Config{RootCAs: s.network.RootCAs, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte("POST " + EnrollPath + " HTTP/1.1\r\nHost: x\r\nContent-Length: 4000\r\n\r\n{"))
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if answer, err := io.ReadAll(c); err != nil || !strings.Contains(string(answer), `"reason":"failed"`) {
+		t.Errorf("answer %q, %v", answer, err)
+	}
+}
+
+// The environment is read once in a process, so another one takes this test's part of the relay.
+func TestTheProxyOfTheEnvironment(t *testing.T) {
+	const server = "besfort.example.com"
+	if os.Getenv("LINK_TEST_ENROLL") != "" {
+		_, _, _ = Enroll(t.Context(), "https://"+server, Network{}, "code", "office")
+		return
+	}
+	asked := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.Method + " " + r.Host
+		http.Error(w, "no", http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTheProxyOfTheEnvironment$")
+	cmd.Env = append(os.Environ(), "LINK_TEST_ENROLL=1", "HTTPS_PROXY="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got := soon(t, asked); got != "CONNECT "+server+":443" {
+		t.Errorf("the proxy was asked for %q", got)
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, s := range []string{`{"kind":"ping"}`, `{"kind":"hello","version":"1","tools":[{"name":"echo","access":"read"}]}`,
+		`{"kind":"auth","protocol":1,"relay":"r","signature":"AAAA"}`, `{"kind":"refused","reason":"version"}`, `[`, ``} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		m, err := parse(data)
+		if err != nil {
+			return
+		}
+		for _, tool := range m.Tools {
+			if m.Kind == kindHello && tool.Access != ReadOnly {
+				t.Errorf("a tool that writes got through: %s", data)
+			}
+		}
+	})
+}
