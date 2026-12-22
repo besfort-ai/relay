@@ -1,0 +1,77 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package activedirectory
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Connector holds the configured domains and offers their tools.
+type Connector struct {
+	clients []*Client
+}
+
+// New builds a connector for the given domains.
+func New(clients ...*Client) (*Connector, error) {
+	seen := map[string]bool{}
+	for _, c := range clients {
+		if seen[c.Name()] {
+			return nil, fmt.Errorf("active directory: name %q used twice", c.Name())
+		}
+		seen[c.Name()] = true
+	}
+	return &Connector{clients: clients}, nil
+}
+
+// Name implements sdk.Connector.
+func (c *Connector) Name() string { return "activedirectory" }
+
+func (c *Connector) client(name string) (*Client, error) {
+	var names []string
+	for _, cl := range c.clients {
+		if cl.Name() == name || name == "" && len(c.clients) == 1 {
+			return cl, nil
+		}
+		names = append(names, cl.Name())
+	}
+	return nil, fmt.Errorf("pass device, one of the configured domains: %s", strings.Join(names, ", "))
+}
+
+// DeviceArg is the argument of a tool that needs no other.
+type DeviceArg struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the domain as configured in the relay. Leave out when only one is configured."`
+}
+
+// with runs f in a signed-in session.
+func with[T any](ctx context.Context, c *Connector, device string, f func(*session) (T, error)) (T, error) {
+	var none T
+	cl, err := c.client(device)
+	if err != nil {
+		return none, err
+	}
+	s, end, err := cl.open(ctx)
+	if err != nil {
+		return none, err
+	}
+	defer end()
+	return f(s)
+}
+
+// Overview reads the domain with its password rules.
+func (c *Connector) Overview(ctx context.Context, device string) (*Domain, error) {
+	return with(ctx, c, device, (*session).domain)
+}
+
+// Tools implements sdk.Connector. Every tool here is read-only.
+func (c *Connector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{
+		sdk.MustTool("ad_get_domain", "Active Directory domain and password rules",
+			"Shows an Active Directory domain: its name, functional level and the password and lockout rules for everybody.",
+			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Overview(ctx, a.Device) }),
+	}
+}

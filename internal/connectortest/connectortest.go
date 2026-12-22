@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,6 +49,10 @@ type Harness struct {
 type Simulation struct {
 	// Handler answers like the device does. It is served over TLS.
 	Handler http.Handler
+	// Serve is for a device that does not speak HTTP. It turns what arrives on the listener
+	// into requests for the handler: GET for reading, anything else for the rest. And it
+	// turns the JSON answers into those of the device. It ends when the listener is closed.
+	Serve func(net.Listener, http.Handler)
 }
 
 // Device says how to reach the simulated device.
@@ -278,12 +283,12 @@ func (s *suite) newLab(o labOptions) (*lab, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start the simulated device: %w", err)
 	}
-	d, err := startDevice(sim.Handler)
+	d, err := startDevice(sim)
 	if err != nil {
 		return nil, fmt.Errorf("start the simulated device: %w", err)
 	}
 	l := &lab{suite: s, device: d, tools: map[string]*sdk.Tool{}}
-	target := Device{Name: deviceName, URL: l.device.srv.URL, Credential: credential, PinSHA256: l.device.pin(), Timeout: normalTimeout}
+	target := Device{Name: deviceName, URL: l.device.url, Credential: credential, PinSHA256: l.device.pin(), Timeout: normalTimeout}
 	if l.conn, err = s.h.Connect(target); err != nil {
 		l.close()
 		return nil, fmt.Errorf("build the connector: %w", err)

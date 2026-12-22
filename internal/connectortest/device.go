@@ -54,7 +54,9 @@ type answerFunc func(w http.ResponseWriter, r *http.Request, real answer)
 
 // device serves a simulation over TLS, records every request and can spoil the answers.
 type device struct {
-	srv *httptest.Server
+	url         string
+	certificate []byte
+	stop        func()
 
 	mu       sync.Mutex
 	tool     string
@@ -63,13 +65,13 @@ type device struct {
 	spoiled  bool
 }
 
-func startDevice(h http.Handler) (*device, error) {
+func startDevice(sim Simulation) (*device, error) {
 	cert, err := newCertificate()
 	if err != nil {
 		return nil, err
 	}
-	d := &device{}
-	d.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	d := &device{certificate: cert.Certificate[0]}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		seen := request{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, override: len(body) > 0}
@@ -85,17 +87,30 @@ func startDevice(h http.Handler) (*device, error) {
 		d.mu.Unlock()
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, r)
+		sim.Handler.ServeHTTP(rec, r)
 		real := answer{code: rec.Code, header: rec.Header(), body: rec.Body.Bytes()}
 		if change == nil {
 			real.write(w)
 			return
 		}
 		change(w, r, real)
-	}))
-	d.srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-	d.srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-	d.srv.StartTLS()
+	})
+	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	if sim.Serve != nil {
+		l, err := tls.Listen("tcp", "127.0.0.1:0", config)
+		if err != nil {
+			return nil, err
+		}
+		ended := make(chan struct{})
+		go func() { sim.Serve(l, handler); close(ended) }()
+		d.url, d.stop = "https://"+l.Addr().String(), func() { _ = l.Close(); <-ended }
+		return d, nil
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.TLS = config
+	srv.StartTLS()
+	d.url, d.stop = srv.URL, func() { srv.CloseClientConnections(); srv.Close() }
 	return d, nil
 }
 
@@ -115,13 +130,10 @@ func newCertificate() (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, err
 }
 
-func (d *device) close() {
-	d.srv.CloseClientConnections()
-	d.srv.Close()
-}
+func (d *device) close() { d.stop() }
 
 func (d *device) pin() string {
-	return fmt.Sprintf("%x", sha256.Sum256(d.srv.Certificate().Raw))
+	return fmt.Sprintf("%x", sha256.Sum256(d.certificate))
 }
 
 func (d *device) setAnswer(f answerFunc) {
