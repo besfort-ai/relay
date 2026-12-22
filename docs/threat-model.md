@@ -56,8 +56,14 @@ use it. The relay opens the connection, so no port has to be opened on its netwo
 | Too many or endless calls | 16 calls at a time and 2 minutes for a call. Each end keeps these limits by itself. On the relay, a call counts until it has stopped and its result is sent | `TestTheRelayKeepsTheLimits`, `TestACallKeepsItsPlace`, `TestTheServerKeepsTheLimits` |
 | An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. The server keeps no calls for later | `TestALostConnectionEndsTheCalls` |
 
-The person and the connection in a call are what the server says. They are no proof: who controls
-the server can name anyone.
+A call from a server passes the same steps on the relay as a local one: rate limit, output guard and
+audit line (`TestCallsFromAServerPassTheSameSteps`). A call that is canceled, or ends with the
+connection, has an audit line too (`TestCanceledCallsAreInTheAuditFile`). So does one the relay
+refuses, for example for a tool that it does not offer (`TestARefusedCallHasALine`).
+
+The person and the connection in a call are what the server says, and so are they in the audit
+line. They are no proof: who controls the server can name anyone. The relay checks and cuts these
+texts like the name of a local AI client (`TestNamesFromAServerAreChecked`).
 
 A company proxy that opens HTTPS connections and signs them with its own certificate authority
 can read and change what goes through, if the relay trusts that authority.

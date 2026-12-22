@@ -72,6 +72,11 @@ func connectAs(t *testing.T, name string, opts mcpserver.Options, conns ...sdk.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	return connectTo(t, name, srv)
+}
+
+func connectTo(t *testing.T, name string, srv *mcp.Server) *mcp.ClientSession {
+	t.Helper()
 	st, ct := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {

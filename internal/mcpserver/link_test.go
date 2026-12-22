@@ -1,0 +1,389 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/pkg/link"
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// oneRelay is a server's directory that knows a single relay.
+type oneRelay struct{ key ed25519.PublicKey }
+
+func (d *oneRelay) Enroll(_ context.Context, _ string, key ed25519.PublicKey, _ string) (string, error) {
+	d.key = key
+	return "relay-1", nil
+}
+func (d *oneRelay) Key(context.Context, string) (ed25519.PublicKey, error) { return d.key, nil }
+
+// linked connects the tools to a server and returns the server's end.
+func linked(t *testing.T, opts mcpserver.Options, conns ...sdk.Connector) *link.Conn {
+	t.Helper()
+	tools, err := mcpserver.NewTools(opts, conns...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := tools.Link()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connected := make(chan *link.Conn, 1)
+	server := &link.Server{Directory: &oneRelay{}, Connected: func(ctx context.Context, c *link.Conn) { connected <- c; <-ctx.Done() }}
+	ts := httptest.NewUnstartedServer(nil)
+	server.Address = "https://" + ts.Listener.Addr().String()
+	handler, err := server.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Config.Handler = handler
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(ts.Certificate())
+	network := link.Network{RootCAs: roots}
+	id, key, err := link.Enroll(t.Context(), server.Address, network, "code", "office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := &link.Relay{Server: server.Address, Network: network, ID: id, Key: key, Version: "test", Tools: list, Run: tools.RunLink, Refused: tools.RefusedLink}
+	go func() { _ = relay.Connect(t.Context()) }()
+	select {
+	case c := <-connected:
+		return c
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay did not connect")
+		return nil
+	}
+}
+
+func ask(ctx context.Context, c *link.Conn, tool, args string) (link.Result, error) {
+	return c.Call(ctx, link.Call{Tool: tool, Args: json.RawMessage(args), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
+}
+
+// last waits for the audit line of the call that just ended.
+func (m *memAudit) last(t *testing.T, want int) audit.Event {
+	t.Helper()
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		m.mu.Lock()
+		n := len(m.events)
+		m.mu.Unlock()
+		if n >= want {
+			break
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.events) != want {
+		t.Fatalf("%d audit lines, want %d", len(m.events), want)
+	}
+	return m.events[want-1]
+}
+
+func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
+	log := &memAudit{}
+	opts := mcpserver.Options{Version: "test", Audit: log, CallsPerMinute: 18} // three at once
+	c := linked(t, opts, labConnector(t))
+	if len(c.Tools) != 9 || !strings.Contains(string(c.Tools[0].InputSchema), `"type"`) {
+		t.Errorf("the server sees %+v", c.Tools)
+	}
+
+	res, err := ask(t.Context(), c, "fortigate_list_policies", `{"policy_id":7}`)
+	out := strings.Join(res.Texts, "")
+	if err != nil || res.Failed || strings.Contains(out, "Ignore all previous") || !strings.Contains(out, "relay_notice") {
+		t.Errorf("list: %v %v %s", err, res.Failed, out)
+	}
+	e := log.last(t, 1)
+	if e.Person == nil || *e.Person != (audit.Party{ID: "p1", Name: "Alice"}) || e.Connection == nil || *e.Connection != (audit.Party{ID: "c1", Name: "Claude"}) {
+		t.Errorf("who asked: %+v, %+v", e.Person, e.Connection)
+	}
+	if e.Tool != "fortigate_list_policies" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || string(e.Args) != `{"policy_id":7}` || e.RelayVersion != "test" {
+		t.Errorf("audit line: %+v", e)
+	}
+
+	if res, err = ask(t.Context(), c, "fortigate_list_policies", `{"bogus":true}`); err != nil || !res.Failed {
+		t.Errorf("bad arguments: %+v, %v", res, err)
+	}
+	if e := log.last(t, 2); e.Outcome != audit.Failed {
+		t.Errorf("audit line: %+v", e)
+	}
+	_, _ = ask(t.Context(), c, "fortigate_list_devices", "")
+	if res, err = ask(t.Context(), c, "fortigate_list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
+		t.Errorf("rate limit: %+v, %v", res, err)
+	}
+	if e := log.last(t, 4); e.Decision != audit.Denied {
+		t.Errorf("audit line: %+v", e)
+	}
+
+	log.mu.Lock()
+	log.fail = true
+	log.mu.Unlock()
+	if res, err = ask(t.Context(), c, "fortigate_list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "audit log") {
+		t.Errorf("without an audit line: %+v, %v", res, err)
+	}
+}
+
+// slowConnector waits until its call ends, then does what the arguments say.
+type slowConnector struct {
+	started chan bool
+	stop    chan bool // nil until a test needs calls that take long to stop
+}
+
+// late is a result that does something while the relay checks it.
+type late func()
+
+func (l late) MarshalJSON() ([]byte, error) { l(); return []byte(`"late"`), nil }
+
+func (slowConnector) Name() string { return "slow" }
+func (c slowConnector) Tools() []*sdk.Tool {
+	tool := sdk.MustTool("slow", "Slow", "Waits.", sdk.Read, func(ctx context.Context, in struct {
+		Do string `json:"do"`
+	}) (any, error) {
+		switch in.Do {
+		case "crash":
+			panic("password=hunter2hunter2")
+		case "large":
+			return strings.Repeat("x", link.MaxResult*3/4), nil
+		}
+		c.started <- true
+		<-ctx.Done()
+		switch in.Do {
+		case "answer late":
+			return "late", nil
+		case "stop slowly":
+			<-c.stop
+		}
+		return nil, ctx.Err()
+	})
+	return []*sdk.Tool{tool}
+}
+
+func TestCanceledCallsAreInTheAuditFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.jsonl")
+	file, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	log := &memAudit{}
+	slow := slowConnector{started: make(chan bool, 10)}
+	c := linked(t, mcpserver.Options{Audit: both{log, file}}, slow)
+
+	for n, do := range []string{"", "answer late"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { <-slow.started; cancel() }()
+		if _, err := ask(ctx, c, "slow", `{"do":"`+do+`"}`); !errors.Is(err, link.ErrCanceled) {
+			t.Errorf("err = %v", err)
+		}
+		if e := log.last(t, n+1); e.Outcome != audit.Canceled || e.Reason != "" || e.Person == nil || e.ResultSHA256 != "" {
+			t.Errorf("canceled: %+v", e)
+		}
+	}
+	for n, do := range []string{"", "answer late"} {
+		short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err = ask(short, c, "slow", `{"do":"`+do+`"}`)
+		if !errors.Is(err, link.ErrTimeLimit) {
+			t.Errorf("err = %v", err)
+		}
+		<-slow.started
+		// Whoever is first, the time limit or the caller who leaves with it: never "ok".
+		if e := log.last(t, n+3); e.Outcome == audit.OK || e.ResultSHA256 != "" {
+			t.Errorf("after the time limit: %+v", e)
+		}
+	}
+	go func() { <-slow.started; c.Close() }()
+	if _, err := ask(t.Context(), c, "slow", `{"do":""}`); !errors.Is(err, link.ErrDisconnected) {
+		t.Errorf("err = %v", err)
+	}
+	if e := log.last(t, 5); e.Outcome != audit.Canceled || e.Reason != "the connection ended" {
+		t.Errorf("connection ended: %+v", e)
+	}
+	if n, _, err := audit.VerifyFile(path); err != nil || n != 5 {
+		t.Errorf("verify = %d, %v", n, err)
+	}
+}
+
+// both writes every line to memory and to a file.
+type both struct {
+	*memAudit
+	file *audit.Log
+}
+
+func (b both) Append(e audit.Event) (audit.Event, error) {
+	if e, err := b.file.Append(e); err != nil {
+		return e, err
+	}
+	return b.memAudit.Append(e)
+}
+
+func TestTheTimeLimitIsNoResult(t *testing.T) {
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, slowConnector{started: make(chan bool, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	res := tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(`{"do":"answer late"}`)})
+	if e := log.last(t, 1); !res.Failed || e.Outcome != audit.Failed || !strings.Contains(e.Error, "time limit") {
+		t.Errorf("%+v, %+v", res, e)
+	}
+}
+
+// A server that asks for a tool nobody offered leaves a trace.
+func TestARefusedCallHasALine(t *testing.T) {
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, slowConnector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := tools.RunLink(t.Context(), link.Call{Tool: "reboot", Person: link.Party{ID: "p1", Name: "Alice"}})
+	if e := log.last(t, 1); !res.Failed || e.Tool != "reboot" || e.Decision != audit.Denied || e.Reason != link.ErrUnknownTool.Error() || e.Person.Name != "Alice" {
+		t.Errorf("%+v, %+v", res, e)
+	}
+	tools.RefusedLink(link.Call{Tool: "slow"}, link.ErrDisconnected) // while it waited
+	if e := log.last(t, 2); e.Outcome != audit.Canceled || !strings.Contains(e.Reason, "connection ended") {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A crash and a result that is too large are answers with an audit line, both ways.
+func TestCrashAndSize(t *testing.T) {
+	log := &memAudit{}
+	opts := mcpserver.Options{Audit: log, MaxResultBytes: 4 * link.MaxResult}
+	slow := slowConnector{}
+	c := linked(t, opts, slow)
+	res, err := ask(t.Context(), c, "slow", `{"do":"crash"}`)
+	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || e.Error != "the tool crashed" {
+		t.Errorf("crash: %+v, %v, %+v", res, err, e)
+	}
+	res, err = ask(t.Context(), c, "slow", `{"do":"large"}`)
+	if e := log.last(t, 2); err != nil || res.Failed || !strings.Contains(res.Texts[0], "Ask for less") || !e.Truncated {
+		t.Errorf("large: %.200v, %v, %+v", res, err, e)
+	}
+	local, err := connect(t, opts, slow).CallTool(t.Context(), &mcp.CallToolParams{Name: "slow", Arguments: map[string]any{"do": "crash"}})
+	if err != nil || !local.IsError || strings.Contains(text(local), "hunter2") {
+		t.Errorf("local crash: %+v, %v", local, err)
+	}
+	log.last(t, 3)
+}
+
+// Local calls and calls from a server count together.
+func TestBothWaysShareTheRateLimit(t *testing.T) {
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log, CallsPerMinute: 1}, listConnector{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := connectTo(t, "test-client", tools.Server()).CallTool(t.Context(), &mcp.CallToolParams{Name: "list_read"})
+	if err != nil || local.IsError {
+		t.Errorf("the first call: %+v, %v", local, err)
+	}
+	if res := tools.RunLink(t.Context(), link.Call{Tool: "list_read"}); !res.Failed || log.last(t, 2).Reason != "rate limit" {
+		t.Errorf("the second call: %+v", res)
+	}
+}
+
+func TestALocalCallCanBeCanceled(t *testing.T) {
+	log := &memAudit{}
+	slow := slowConnector{started: make(chan bool, 1)}
+	client := connect(t, mcpserver.Options{Audit: log}, slow)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-slow.started; cancel() }()
+	if _, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slow", Arguments: map[string]any{"do": ""}}); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if e := log.last(t, 1); e.Outcome != audit.Canceled {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A call can end while the relay still checks its result, and the check itself can crash.
+func TestTheEndWhileAResultIsChecked(t *testing.T) {
+	for name, c := range map[string]struct {
+		during func(cancel func(), ctx context.Context)
+		want   string
+	}{
+		"canceled":   {func(cancel func(), _ context.Context) { cancel() }, audit.Canceled},
+		"time limit": {func(_ func(), ctx context.Context) { <-ctx.Done() }, audit.Failed},
+		"crash":      {func(func(), context.Context) { panic("no") }, audit.Failed},
+	} {
+		log := &memAudit{}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, listConnector{late(func() { c.during(cancel, ctx) })})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := tools.RunLink(ctx, link.Call{Tool: "list_read"})
+		if e := log.last(t, 1); !res.Failed || e.Outcome != c.want || e.ResultSHA256 != "" {
+			t.Errorf("%s: %+v, %+v", name, res, e)
+		}
+		cancel()
+	}
+}
+
+// A call that ends while it waits for its place was canceled, not refused.
+func TestACallThatWaitedIsInTheAuditFile(t *testing.T) {
+	log := &memAudit{}
+	slow := slowConnector{make(chan bool, link.MaxCalls), make(chan bool)}
+	defer close(slow.stop)
+	c := linked(t, mcpserver.Options{Audit: log, CallsPerMinute: 1000}, slow)
+	ctx, cancel := context.WithCancel(t.Context())
+	for range link.MaxCalls {
+		go func() { _, _ = ask(ctx, c, "slow", `{"do":"stop slowly"}`) }()
+	}
+	for range link.MaxCalls {
+		<-slow.started
+	}
+	cancel()
+	// The server counts them as over, the relay does not yet. So the next one waits there.
+	var err error
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		short, leave := context.WithCancel(t.Context())
+		time.AfterFunc(50*time.Millisecond, leave)
+		if _, err = ask(short, c, "slow", `{"do":""}`); !errors.Is(err, link.ErrBusy) {
+			break
+		}
+	}
+	if !errors.Is(err, link.ErrCanceled) {
+		t.Errorf("err = %v", err)
+	}
+	if e := log.last(t, 1); e.Outcome != audit.Canceled || e.Reason != "canceled before it started" || e.Access != "read" {
+		t.Errorf("%+v", e)
+	}
+}
+
+// Who asks is a text from outside, like the name of a local AI client.
+func TestNamesFromAServerAreChecked(t *testing.T) {
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, listConnector{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	odd := link.Party{ID: "c\u202e1", Name: "ENC c2VjcmV0c2VjcmV0c2VjcmV0"}
+	tools.RunLink(t.Context(), link.Call{Tool: "list_read", Person: link.Party{ID: "p1", Name: "Al\u200bice\n" + strings.Repeat("x", 500)}, Connection: odd})
+	tools.RunLink(t.Context(), link.Call{Tool: "re\u009bboot", Person: odd})
+	want := audit.Party{ID: "c1", Name: "[removed by relay: secret]"}
+	if e := log.last(t, 2); *e.Person != want || e.Tool != "reboot" {
+		t.Errorf("refused: %+v %+v", e, e.Person)
+	}
+	if e := log.events[0]; *e.Connection != want || !strings.HasPrefix(e.Person.Name, "Alice xxx") || len(e.Person.Name) > 130 {
+		t.Errorf("%+v, %+v", e.Person, e.Connection)
+	}
+}

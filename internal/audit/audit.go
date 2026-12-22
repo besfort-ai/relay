@@ -32,6 +32,8 @@ type Event struct {
 	Time         time.Time       `json:"time"`
 	RelayVersion string          `json:"relay_version"`
 	Client       string          `json:"client,omitempty"`
+	Person       *Party          `json:"person,omitempty"`
+	Connection   *Party          `json:"connection,omitempty"`
 	Tool         string          `json:"tool"`
 	Access       string          `json:"access"`
 	Args         json.RawMessage `json:"args,omitempty"`
@@ -48,12 +50,20 @@ type Event struct {
 	Hash         string          `json:"hash"`
 }
 
+// Party is the person, or the connection of an AI client, a call from a Besfort server
+// names. The server says so; the relay cannot check it.
+type Party struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // Decisions and outcomes.
 const (
-	Allowed = "allowed"
-	Denied  = "denied"
-	OK      = "ok"
-	Failed  = "error"
+	Allowed  = "allowed"
+	Denied   = "denied"
+	OK       = "ok"
+	Failed   = "error"
+	Canceled = "canceled"
 )
 
 // Log appends events to one file.
