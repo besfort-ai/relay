@@ -265,6 +265,8 @@ func (r *Relay) answer(relay context.Context, w wire) error {
 			return err
 		}
 		switch m.Kind {
+		case kindRefused:
+			return errorOf(m.Reason)
 		case kindCancel:
 			run.mu.Lock()
 			if cancel := run.calls[m.ID]; cancel != nil {

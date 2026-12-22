@@ -293,6 +293,30 @@ func TestTheTimeIsUpWhileSending(t *testing.T) {
 	}
 }
 
+// A relay that answers a call before it has read it does not hold the caller past the limit.
+func TestAnAnswerBeforeTheCall(t *testing.T) {
+	s := newSite(t)
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	w := s.connect(t, id, key) // reads nothing
+	go w.keepAlive(t.Context())
+	c := s.next(t)
+	// The line is full, so the call gets its turn and then hangs.
+	go func() { _ = c.wire.ws.Write(t.Context(), websocket.MessageText, make([]byte, 32<<20)) }()
+	time.Sleep(50 * time.Millisecond)
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	time.AfterFunc(50*time.Millisecond, func() {
+		_ = w.send(t.Context(), message{Kind: kindResult, ID: 1, Result: &Result{Texts: []string{"too early"}}})
+	})
+	start := time.Now()
+	_, err := call(c, short, "echo", "")
+	wantErr(t, err, ErrTimeLimit)
+	if took := time.Since(start); took > fast.write/2 {
+		t.Errorf("it took %s", took)
+	}
+}
+
 // Many results on a slow line all arrive, and whoever leaves does not end the others' calls.
 func TestResultsOnASlowLine(t *testing.T) {
 	slow := fast // for a slow computer

@@ -607,6 +607,49 @@ func TestARelayHasOneConnection(t *testing.T) {
 	}
 }
 
+// Two relays with the same key take the place from each other. Each one's log says so.
+func TestARelayHearsThatAnotherTookItsPlace(t *testing.T) {
+	s := newSite(t)
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	logs := make(chan string, 100)
+	first := &Relay{Server: s.url, ID: id, Key: key, Version: "1", Tools: readTools, Network: s.network, times: fast,
+		Run: func(context.Context, Call) Result { return Result{} }, Log: slog.New(slog.NewTextHandler(lines(logs), nil))}
+	go func() { _ = first.Connect(t.Context()) }()
+	s.next(t)
+	soon(t, logs) // connected
+	go s.connect(t, id, key).keepAlive(t.Context())
+	if line := soon(t, logs); !strings.Contains(line, "another relay connected with the same key") {
+		t.Errorf("the log says %s", line)
+	}
+}
+
+// A relay whose line hangs does not keep the place from its next connection.
+func TestAConnectionThatHangsMakesRoom(t *testing.T) {
+	s := newSite(t)
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	go s.connect(t, id, key).keepAlive(t.Context()) // reads nothing
+	old := s.next(t)
+	full := old.wire
+	full.times.write = time.Minute
+	go func() { _ = full.sendRaw(t.Context(), make([]byte, 32<<20)) }()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	go s.connect(t, id, key).keepAlive(t.Context())
+	if gone := soon(t, s.gone); gone != old || time.Since(start) > time.Second {
+		t.Errorf("it took %s", time.Since(start))
+	}
+	s.next(t)
+}
+
+type lines chan string
+
+func (l lines) Write(b []byte) (int, error) {
+	l <- string(b)
+	return len(b), nil
+}
+
 // A request that never ends does not stay open. Everybody can send one.
 func TestAnEndlessFirstRequest(t *testing.T) {
 	s := newSite(t)

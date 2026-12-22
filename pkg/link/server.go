@@ -188,6 +188,9 @@ func (s *seats) enter(c *Conn) {
 	s.taken[c.Relay] = c
 	s.mu.Unlock()
 	if before != nil {
+		late := time.AfterFunc(200*time.Millisecond, before.Close) // the new one waits meanwhile
+		defer late.Stop()
+		_ = before.wire.send(context.Background(), message{Kind: kindRefused, Reason: reasonOf(ErrReplaced)})
 		before.Close()
 	}
 }
@@ -341,8 +344,13 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 	}()
 	select {
 	case m, ok := <-answer:
-		<-sent // it is, or the connection is over
-		free()
+		select {
+		case <-sent: // it is, or the connection is over
+			free()
+		case <-ctx.Done(): // an answer to a call that is not out yet: no honest relay does that
+			go func() { <-sent; free() }()
+			return Result{}, whyEnded(ctx)
+		}
 		switch {
 		case !ok:
 			return Result{}, ErrDisconnected
