@@ -223,7 +223,7 @@ func TestSizeCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Truncated || len(res.JSON) > 1024 || strings.Contains(string(res.JSON), "aaaa") {
+	if !res.Truncated || len(res.JSON) > 1024 || strings.Contains(string(res.JSON), "aaaa") || !strings.Contains(string(res.JSON), "use a smaller limit") {
 		t.Errorf("not capped: %s", res.JSON)
 	}
 	var m map[string]any

@@ -13,7 +13,20 @@
 | `fortigate_review_policies` | all of the above | The firewall review (below) |
 
 The review runs in the relay, not in the model, so a small local model gives the
-same findings as a large one. It reports:
+same findings as a large one.
+
+The AI gets the findings in pages. Every page also says how many findings there
+are in all, by severity and by kind, so nobody takes one page for the whole
+picture. If a page is too large for the AI, it gets a short note instead that says
+to ask for fewer. `besfort review` prints all findings at once, however many there are.
+
+If an answer of the FortiGate is cut, holds no results, is marked by the FortiGate
+as shortened (`limit_reached`), or is larger than 32 MB, there is no report but an
+error, and `besfort review` ends with exit code 3. Only the hit counters may be
+missing, all or some: then the report says for how many rules the use was not
+checked, and doesn't call them unused.
+
+The review looks for:
 
 | Finding | Severity |
 |---|---|

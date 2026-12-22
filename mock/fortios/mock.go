@@ -201,6 +201,15 @@ func writeStatus(w http.ResponseWriter, code int) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"http_status": code, "status": "error"})
 }
 
+// GeneratePolicyHits builds the counters that go with GeneratePolicies. No policy was used.
+func GeneratePolicyHits(n int) []map[string]any {
+	out := make([]map[string]any, n)
+	for i := range out {
+		out[i] = map[string]any{"policyid": i + 1, "hit_count": 0, "bytes": 0}
+	}
+	return out
+}
+
 // GeneratePolicies builds n simple policies for large-config tests.
 func GeneratePolicies(n int) []map[string]any {
 	out := make([]map[string]any, 0, n)

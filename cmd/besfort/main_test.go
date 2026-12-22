@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -121,6 +123,74 @@ func TestFailedReviewIsChecked(t *testing.T) {
 	shown = failReview(log, audit.Event{}, time.Now(), errors.New("bad name "+secret))
 	if !strings.Contains(shown.Error(), "log is closed") || !strings.Contains(shown.Error(), "removed by relay") || strings.Contains(shown.Error(), secret) {
 		t.Errorf("shown without an audit file: %q", shown)
+	}
+}
+
+// A person gets every finding, however many there are.
+func TestReviewOfManyRules(t *testing.T) {
+	const rules = 3000
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(rules)),
+		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(rules))); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(m)
+	defer ts.Close()
+	cfg := writeConfig(t, ts, "lab")
+	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
+
+	out, errOut, code := runCLI(t, "--config", cfg, "review", "--json")
+	var rep fortigate.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || code != 0 {
+		t.Fatalf("review --json: %d %s %v", code, errOut, err)
+	}
+	if len(out) <= guard.DefaultMaxBytes {
+		t.Fatalf("the report has only %d bytes, too few for this test", len(out))
+	}
+	if n := rep.CountsByRule["unused_policy"]; rep.PoliciesReviewed != rules || n != rules || len(rep.Findings) < n {
+		t.Errorf("review --json: %d policies, %d findings, %v", rep.PoliciesReviewed, len(rep.Findings), rep.CountsByRule)
+	}
+	out, errOut, code = runCLI(t, "--config", cfg, "review")
+	if n := strings.Count(out, "What to do: "); code != 0 || n != len(rep.Findings) || !strings.Contains(out, "## Notes") {
+		t.Errorf("review: %d %s, %d findings, want %d", code, errOut, n, len(rep.Findings))
+	}
+}
+
+// A review with gaps is an error with its own exit code, in the terminal and in the audit file.
+func TestIncompleteReview(t *testing.T) {
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == fortigate.PathPolicies {
+			_, _ = io.WriteString(w, `{"status":"success","results":[{"policyid":1}`)
+			return
+		}
+		m.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	cfg := writeConfig(t, ts, "lab")
+	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
+	out, errOut, code := runCLI(t, "--config", cfg, "review")
+	if code != 3 || out != "" || !strings.Contains(errOut, "not complete") || !strings.Contains(errOut, "There is no report") {
+		t.Errorf("review: %d %q %q", code, out, errOut)
+	}
+	e := onlyEvent(t, filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if e.Outcome != audit.Failed || !strings.Contains(e.Error, "not complete") {
+		t.Errorf("audit event = %+v", e)
+	}
+}
+
+func TestReportNotWritten(t *testing.T) {
+	cfg := labConfig(t)
+	var errOut bytes.Buffer
+	code := run([]string{"--config", cfg, "review"}, strings.NewReader(""), fullDisk{}, &errOut)
+	if code != 3 || !strings.Contains(errOut.String(), "could not be written completely: disk full") {
+		t.Errorf("review: %d %q", code, errOut.String())
 	}
 }
 
@@ -235,3 +305,7 @@ func TestStdioMCP(t *testing.T) {
 		t.Fatalf("audit after stdio session = %d, %v\n%s", n, err, stderr.String())
 	}
 }
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("disk full") }
