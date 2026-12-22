@@ -279,6 +279,16 @@ func Review(in ReviewInput) *Report {
 	if len(in.Policies) == 0 {
 		r.Notes = append(r.Notes, "The FortiGate sent no policies at all, so there was nothing to review. If it has some, check what the API profile may read.")
 	}
+	// len(wan) is 1 when only the SD-WAN zone is known, see above.
+	if len(wan) == 1 {
+		why, step := "No interface has the role WAN", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
+		if len(in.Interfaces) == 0 {
+			why, step = "The FortiGate sent no interfaces at all", "Check what the API profile may read and run the review again."
+		}
+		r.Notes = append(r.Notes, why+", so the review doesn't know which ones face the internet. It did not check admin access from the internet. "+
+			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
+			"and an outbound policy that allows everything can be rated too high. "+step)
+	}
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
 	}
