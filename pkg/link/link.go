@@ -22,17 +22,25 @@
 // answer for one server does not work at another. Then the relay says which
 // version it is and which tools it has.
 //
-// # Tools
+// # Calls
 //
-// Only tools that read can be offered. [Relay] refuses to start with any other
-// tool, and the server refuses a relay that offers one.
+// Only tools that read can be called. [Relay] refuses to start with any other
+// tool, and [Conn] refuses a relay that offers one. A call has a time limit and a
+// size limit in both directions, and several calls run at the same time.
+//
+// Every call says who asks: a person, and the connection of the AI client it
+// comes through. This is what the server says, and the relay cannot check it.
 //
 // # When the connection ends
 //
 // Both ends notice within a little more than a minute, also when the network just
-// goes silent. The relay connects again by itself, with growing pauses. It gives up
-// only when that cannot help, and says why: the server does not know it any more, does
-// not accept its signature, or one of the two ends is too old.
+// goes silent. The relay cancels its running calls and never sends their results
+// later. The server's side gives every waiting caller an error at once. It never
+// keeps a call for later: without a connected relay, a call is an error.
+//
+// The relay connects again by itself, with growing pauses. It gives up only when that
+// cannot help, and says why: the server does not know it any more, does not accept
+// its signature, or one of the two ends is too old.
 package link
 
 import (
@@ -41,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"time"
 	"unicode/utf8"
 )
 
@@ -55,12 +64,18 @@ const (
 
 // Limits of one connection.
 const (
-	MaxTools = 500 // tools of one relay
+	MaxArgs   = 64 << 10        // bytes of the arguments of a call
+	MaxResult = 1 << 20         // bytes of a result
+	MaxTexts  = 100             // texts of a result
+	MaxCalls  = 16              // calls at the same time
+	MaxTools  = 500             // tools of one relay
+	MaxLimit  = 2 * time.Minute // longest time limit of a call
 
-	firstBytes   = 4 << 10 // a message before the relay is known
-	toRelayBytes = 4 << 10 // any message to a relay
-	toServer     = 2 << 20 // any message to the server
-	maxName      = 200     // characters of a name or an id
+	defaultLimit = time.Minute
+	firstBytes   = 4 << 10             // a message before the relay is known
+	toRelayBytes = MaxArgs + 8<<10     // any message to a relay
+	toServer     = 2*MaxResult + 1<<10 // any message to the server; JSON may write a character longer
+	maxName      = 200                 // characters of a name or an id
 )
 
 // Errors both ends use. A refused relay gets the reason in words as well.
@@ -70,8 +85,13 @@ var (
 	ErrVersion      = errors.New("the relay and the server do not speak the same version: update the older one of the two")
 	ErrSignature    = errors.New("the server did not accept the proof of who this relay is: use the address from the server's own settings, or connect it with a new code")
 	ErrDisconnected = errors.New("the relay is not connected")
+	ErrCanceled     = errors.New("the call was canceled")
+	ErrBusy         = errors.New("the relay has too many calls at the same time: try again in a moment")
+	ErrTimeLimit    = errors.New("the relay did not answer in time")
+	ErrUnknownTool  = errors.New("the relay has no such tool")
 	ErrTooLarge     = errors.New("the message is too large")
 	ErrFailed       = errors.New("something went wrong at the other end: try again later")
+	ErrCallFailed   = errors.New("the call failed on the relay")
 	ErrMessage      = errors.New("not a valid message")
 )
 
@@ -87,52 +107,116 @@ type Tool struct {
 // ReadOnly is the only access a tool can have here.
 const ReadOnly = "read"
 
-// The kinds of messages. The server sends challenge, welcome and refused.
-// The relay sends auth and hello. Both send ping.
+// Party is someone or something that asks: a fixed id and a name to show.
+type Party struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Call asks a relay to run a tool.
+type Call struct {
+	Tool string
+	Args json.RawMessage
+	// Person asks, through Connection, the AI client's sign-in. The server says so;
+	// the relay cannot check it.
+	Person     Party
+	Connection Party
+}
+
+// Result is the answer of a tool: texts for the AI client. Failed says that the
+// texts explain an error.
+type Result struct {
+	Texts  []string `json:"texts"`
+	Failed bool     `json:"failed,omitempty"`
+}
+
+// The kinds of messages. The server sends challenge, welcome, refused, call and
+// cancel. The relay sends auth, hello, result and error. Both send ping.
 const (
 	kindChallenge = "challenge"
 	kindAuth      = "auth"
 	kindWelcome   = "welcome"
 	kindRefused   = "refused"
 	kindHello     = "hello"
+	kindCall      = "call"
+	kindCancel    = "cancel"
+	kindResult    = "result"
+	kindError     = "error"
 	kindPing      = "ping"
 )
 
 // message is every message in one form. Which fields count depends on Kind.
 type message struct {
-	Kind      string   `json:"kind"`
-	Protocol  int      `json:"protocol,omitempty"`
-	Challenge []byte   `json:"challenge,omitempty"`
-	Relay     string   `json:"relay,omitempty"`
-	Signature []byte   `json:"signature,omitempty"`
-	Version   string   `json:"version,omitempty"`
-	Tools     toolList `json:"tools,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	Kind       string          `json:"kind"`
+	Protocol   int             `json:"protocol,omitempty"`
+	Challenge  []byte          `json:"challenge,omitempty"`
+	Relay      string          `json:"relay,omitempty"`
+	Signature  []byte          `json:"signature,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Tools      toolList        `json:"tools,omitempty"`
+	ID         uint64          `json:"id,omitempty"`
+	Tool       string          `json:"tool,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	LimitMS    int64           `json:"limit_ms,omitempty"`
+	Person     *Party          `json:"person,omitempty"`
+	Connection *Party          `json:"connection,omitempty"`
+	Result     *Result         `json:"result,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+}
+
+// fits says whether a result keeps the limits.
+func (r *Result) fits() bool {
+	size := 0
+	for _, t := range r.Texts {
+		size += len(t)
+	}
+	return size <= MaxResult && len(r.Texts) <= MaxTexts
 }
 
 var toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,62}$`)
 
-// toolList stops at the first tool too many. A list of empty tools takes far more memory
-// than its text, so it must not be read to the end first.
 type toolList []Tool
 
-func (l *toolList) UnmarshalJSON(data []byte) error {
-	*l = nil
+func (l *toolList) UnmarshalJSON(data []byte) (err error) {
+	*l, err = readList[Tool](data, MaxTools)
+	return err
+}
+
+// UnmarshalJSON limits the number of texts while reading them.
+func (r *Result) UnmarshalJSON(data []byte) error {
+	var in struct {
+		Texts  json.RawMessage `json:"texts"`
+		Failed bool            `json:"failed"`
+	}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	texts, err := readList[string](in.Texts, MaxTexts)
+	*r = Result{Texts: texts, Failed: in.Failed}
+	return err
+}
+
+// readList stops at the first entry too many. A list of empty entries takes far more
+// memory than its text, so it must not be read to the end first.
+func readList[T any](data []byte, most int) ([]T, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
-	if start, err := d.Token(); err != nil || start != json.Delim('[') {
-		return errors.New("the tools are not a list")
+	if start, err := d.Token(); err == nil && start == nil {
+		return nil, nil // null: a tool that found nothing to say
+	} else if err != nil || start != json.Delim('[') {
+		return nil, errors.New("not a list")
 	}
+	var list []T
 	for d.More() {
-		if len(*l) == MaxTools {
-			return fmt.Errorf("more than %d tools", MaxTools)
+		if len(list) == most {
+			return nil, fmt.Errorf("more than %d entries", most)
 		}
-		var t Tool
-		if err := d.Decode(&t); err != nil {
-			return err
+		var entry T
+		if err := d.Decode(&entry); err != nil {
+			return nil, err
 		}
-		*l = append(*l, t)
+		list = append(list, entry)
 	}
-	return nil
+	return list, nil
 }
 
 // parse reads one message and checks that everything its kind needs is there.
@@ -155,12 +239,22 @@ func parse(data []byte) (message, error) {
 			return message{}, err
 		}
 		ok = named(m.Version)
+	case kindCall:
+		ok = m.ID > 0 && toolName.MatchString(m.Tool) && len(m.Args) <= MaxArgs && m.LimitMS > 0 && m.Person.ok() && m.Connection.ok()
+	case kindCancel:
+		ok = m.ID > 0
+	case kindResult:
+		ok = m.ID > 0 && m.Result != nil && m.Result.fits()
+	case kindError:
+		ok = m.ID > 0 && m.Reason != ""
 	}
 	if !ok {
 		return message{}, fmt.Errorf("%w: %q lacks something", ErrMessage, cut(m.Kind))
 	}
 	return m, nil
 }
+
+func (p *Party) ok() bool { return p != nil && named(p.ID) && named(p.Name) }
 
 func named(s string) bool { return s != "" && utf8.RuneCountInString(s) <= maxName }
 
@@ -191,7 +285,9 @@ func checkTools(tools []Tool) error {
 
 // reasons are the errors that travel by name.
 var reasons = map[string]error{
-	"unknown_relay": ErrUnknownRelay, "version": ErrVersion, "signature": ErrSignature, "bad_code": ErrBadCode, "failed": ErrFailed,
+	"unknown_relay": ErrUnknownRelay, "version": ErrVersion, "signature": ErrSignature, "busy": ErrBusy,
+	"time_limit": ErrTimeLimit, "unknown_tool": ErrUnknownTool, "too_large": ErrTooLarge, "failed": ErrFailed,
+	"bad_code": ErrBadCode, "call_failed": ErrCallFailed,
 }
 
 func reasonOf(err error) string {

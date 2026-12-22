@@ -30,7 +30,7 @@ import (
 )
 
 var fast = times{
-	first: time.Second, write: time.Second, ping: 50 * time.Millisecond, silence: 400 * time.Millisecond,
+	first: time.Second, write: time.Second, ping: 50 * time.Millisecond, silence: 400 * time.Millisecond, place: 100 * time.Millisecond,
 	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, stable: time.Hour,
 }
 
@@ -45,6 +45,9 @@ type directory struct {
 func (d *directory) Enroll(_ context.Context, code string, key ed25519.PublicKey, name string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.down != nil {
+		return "", errors.New("database away")
+	}
 	if !d.codes[code] {
 		return "", ErrBadCode
 	}
@@ -113,13 +116,16 @@ var readTools = []Tool{{Name: "echo", Access: ReadOnly}, {Name: "slow", Access: 
 
 // relay enrolls a relay and keeps it connected until the test ends. The channel gets what
 // Connect returns.
-func (s *site) relay(t *testing.T) chan error {
+func (s *site) relay(t *testing.T, change ...func(*Relay)) chan error {
 	t.Helper()
 	id, key, err := Enroll(t.Context(), s.url, s.network, "code", "office")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Relay{Server: s.url, Network: s.network, ID: id, Key: key, Version: "1.2.3", Tools: readTools, times: fast}
+	r := &Relay{Server: s.url, Network: s.network, ID: id, Key: key, Version: "1.2.3", Tools: readTools, Run: (&tools{}).run, times: fast}
+	for _, f := range change {
+		f(r)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- r.Connect(ctx) }()
@@ -174,6 +180,13 @@ func TestConnectsThroughAProxy(t *testing.T) {
 	if n := tunnels.Load(); n != 2 { // one for the code, one for the connection
 		t.Errorf("%d tunnels through the proxy", n)
 	}
+	// A server on the same computer can do without HTTPS, and then the proxy could read the code.
+	local := httptest.NewServer(http.NotFoundHandler())
+	defer local.Close()
+	_, _, _ = Enroll(t.Context(), local.URL, s.network, "code", "office")
+	if n := tunnels.Load(); n != 2 {
+		t.Error("the proxy got a code without HTTPS")
+	}
 }
 
 func TestEnroll(t *testing.T) {
@@ -219,6 +232,12 @@ func TestEnroll(t *testing.T) {
 	if len(fresh.dir.keys) != 0 || !fresh.dir.codes["code"] {
 		t.Error("a refused request used up the code")
 	}
+	fresh.dir.mu.Lock()
+	fresh.dir.down = make(chan bool)
+	fresh.dir.mu.Unlock()
+	if _, _, err := Enroll(t.Context(), fresh.url, fresh.network, "code", "office"); err == nil || !strings.Contains(err.Error(), "at the other end: try again later") {
+		t.Errorf("with the server's database away: %v", err)
+	}
 }
 
 func TestAddress(t *testing.T) {
@@ -241,7 +260,7 @@ func raw(t *testing.T, s *site) wire {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	return wire{ws, fast}
+	return newWire(ws, fast)
 }
 
 // connect is a relay that does only the first steps by itself.
@@ -258,6 +277,9 @@ func (s *site) connect(t *testing.T, id string, key ed25519.PrivateKey) wire {
 func (w wire) want(t *testing.T, kind string) message {
 	t.Helper()
 	m, err := w.receive(t.Context(), time.Second)
+	for err == nil && m.Kind == kindPing && kind != kindPing {
+		m, err = w.receive(t.Context(), time.Second)
+	}
 	if err != nil || m.Kind != kind {
 		t.Fatalf("got %+v, %v, want %s", m, err, kind)
 	}
@@ -340,13 +362,13 @@ func fake(t *testing.T, meet func(try int, w wire)) *Relay {
 			return
 		}
 		defer ws.CloseNow()
-		meet(try, wire{ws, fast})
+		meet(try, newWire(ws, fast))
 	}))
 	t.Cleanup(ts.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(ts.Certificate())
 	_, key, _ := ed25519.GenerateKey(nil)
-	return &Relay{Server: ts.URL, Network: Network{RootCAs: roots}, ID: "x", Key: key, Version: "1", times: fast}
+	return &Relay{Server: ts.URL, Network: Network{RootCAs: roots}, ID: "x", Key: key, Version: "1", Run: (&tools{}).run, times: fast}
 }
 
 func TestALostConnection(t *testing.T) {
@@ -455,7 +477,7 @@ func TestTheListOfTools(t *testing.T) {
 		"too large":   {[]Tool{{Name: "echo", Access: ReadOnly, Description: strings.Repeat("x", toServer)}}, "too large"},
 		"no schema":   {[]Tool{{Name: "echo", Access: ReadOnly, InputSchema: json.RawMessage("{")}}, "not valid"},
 	} {
-		r := &Relay{Server: s.url, ID: "x", Key: make([]byte, ed25519.PrivateKeySize), Version: "1", Tools: c.tools}
+		r := &Relay{Server: s.url, ID: "x", Key: make([]byte, ed25519.PrivateKeySize), Version: "1", Run: (&tools{}).run, Tools: c.tools}
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		if err := r.Connect(ctx); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
@@ -469,44 +491,52 @@ func TestTheListOfTools(t *testing.T) {
 func TestNothingThatWrites(t *testing.T) {
 	s := newSite(t)
 	id, key, _ := Enroll(t.Context(), s.url, s.network, "code", "office")
-	w := raw(t, s)
-	ch := w.want(t, kindChallenge).Challenge
-	_ = w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
-	w.want(t, kindWelcome)
-	_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: []Tool{{Name: "reboot", Access: "write"}}})
-	if _, err := w.receive(t.Context(), time.Second); err == nil || len(s.conns) != 0 {
-		t.Errorf("a relay with a tool that writes was accepted: %v", err)
+	for _, silent := range []bool{false, true} { // one that says nothing about itself does not stay either
+		w := raw(t, s)
+		ch := w.want(t, kindChallenge).Challenge
+		_ = w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
+		w.want(t, kindWelcome)
+		if !silent {
+			_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: []Tool{{Name: "reboot", Access: "write"}}})
+		}
+		start := time.Now()
+		if _, err := w.receive(t.Context(), 3*time.Second); err == nil || len(s.conns) != 0 || time.Since(start) >= 3*time.Second {
+			t.Errorf("silent %v: accepted, or not cut off: %v", silent, err)
+		}
+	}
+}
+
+// send sends what no honest end would.
+func send(t *testing.T, w wire, what string) {
+	t.Helper()
+	large := map[string]string{"huge": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", toServer) + `"}`,
+		"5 KB": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", 5000) + `"}`, "deep": strings.Repeat("[", 60<<10)}
+	switch what {
+	case "endless":
+		out, err := w.ws.Writer(t.Context(), websocket.MessageText)
+		for err == nil { // one byte at a time, and never an end
+			_, err = out.Write([]byte("x"))
+			time.Sleep(20 * time.Millisecond)
+		}
+	case "binary":
+		_ = w.ws.Write(t.Context(), websocket.MessageBinary, []byte{0, 1, 2})
+	default:
+		if text := large[what]; text != "" {
+			what = text
+		}
+		_ = w.ws.Write(t.Context(), websocket.MessageText, []byte(what))
 	}
 }
 
 func TestBrokenMessages(t *testing.T) {
-	large := map[string]string{"huge": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", toServer) + `"}`,
-		"5 KB": `{"kind":"auth","protocol":2,"reason":"` + strings.Repeat("x", 5000) + `"}`, "deep": strings.Repeat("[", 60<<10)}
 	s := newSite(t)
 	s.relay(t)
 	good := s.next(t)
-	send := func(w wire, what string) {
-		switch what {
-		case "endless":
-			out, err := w.ws.Writer(t.Context(), websocket.MessageText)
-			for err == nil { // one byte at a time, and never an end
-				_, err = out.Write([]byte("x"))
-				time.Sleep(20 * time.Millisecond)
-			}
-		case "binary":
-			_ = w.ws.Write(t.Context(), websocket.MessageBinary, []byte{0, 1, 2})
-		default:
-			if text := large[what]; text != "" {
-				what = text
-			}
-			_ = w.ws.Write(t.Context(), websocket.MessageText, []byte(what))
-		}
-	}
 	for _, what := range []string{"endless", "binary", "huge", "5 KB", "deep", "", "null", `{"kind":"auth"}`, `{"kind":"hello","version":"1"}`} {
 		// From a stranger to the server.
 		w := raw(t, s)
 		w.want(t, kindChallenge)
-		go send(w, what)
+		go send(t, w, what)
 		if m, err := w.receive(t.Context(), 3*time.Second); err == nil || errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("the server answers %q with %+v, or does not cut it off: %v", what, m, err)
 		}
@@ -516,7 +546,7 @@ func TestBrokenMessages(t *testing.T) {
 	}
 	for _, what := range []string{"binary", "huge", "deep", "", "null", `{"kind":"hello"}`} {
 		// From the server to the relay, which then connects again.
-		send(good.wire, what)
+		send(t, good.wire, what)
 		good = s.next(t)
 	}
 	// From a known relay to the server.
@@ -529,7 +559,7 @@ func TestBrokenMessages(t *testing.T) {
 		for len(s.gone) > 0 {
 			<-s.gone
 		}
-		go send(w, what)
+		go send(t, w, what)
 		if what == `{"kind":"something new"}` { // a later version may add kinds
 			time.Sleep(200 * time.Millisecond)
 			if len(s.gone) != 0 {
@@ -542,16 +572,17 @@ func TestBrokenMessages(t *testing.T) {
 }
 
 // A small text must not become a lot of memory, whatever kind it says it is.
-func TestManyEmptyToolsTakeNoMemory(t *testing.T) {
-	for _, kind := range []string{kindHello, kindPing} {
-		data := []byte(`{"kind":"` + kind + `","version":"1","tools":[{}` + strings.Repeat(",{}", 600_000) + `]}`)
+func TestManyEmptyEntriesTakeNoMemory(t *testing.T) {
+	tools := `"tools":[{}` + strings.Repeat(",{}", 600_000) + `]}`
+	texts := `"id":1,"result":{"texts":[""` + strings.Repeat(`,""`, 600_000) + `]}}`
+	for _, start := range []string{`{"kind":"hello","version":"1",` + tools, `{"kind":"ping",` + tools, `{"kind":"result",` + texts, `{"kind":"ping",` + texts} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		_, err := parse(data)
+		_, err := parse([]byte(start))
 		runtime.ReadMemStats(&after)
 		wantErr(t, err, ErrMessage)
 		if used := after.TotalAlloc - before.TotalAlloc; used > 5<<20 {
-			t.Errorf("%s: a message of %d KB took %d KB", kind, len(data)>>10, used>>10)
+			t.Errorf("%.40s: a message of %d KB took %d KB", start, len(start)>>10, used>>10)
 		}
 	}
 }
@@ -616,7 +647,9 @@ func TestTheProxyOfTheEnvironment(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{`{"kind":"ping"}`, `{"kind":"hello","version":"1","tools":[{"name":"echo","access":"read"}]}`,
-		`{"kind":"auth","protocol":1,"relay":"r","signature":"AAAA"}`, `{"kind":"refused","reason":"version"}`, `[`, ``} {
+		`{"kind":"auth","protocol":1,"relay":"r","signature":"AAAA"}`, `{"kind":"refused","reason":"version"}`,
+		`{"kind":"call","id":1,"tool":"echo","args":{},"limit_ms":5,"person":{"id":"a","name":"b"},"connection":{"id":"c","name":"d"}}`,
+		`{"kind":"result","id":1,"result":{"texts":["x"]}}`, `{"kind":"error","id":1,"reason":"busy"}`, `[`, ``} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {

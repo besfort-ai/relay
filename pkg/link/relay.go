@@ -18,6 +18,8 @@ import (
 	mathrand "math/rand/v2"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -34,7 +36,12 @@ type Network struct {
 func (n Network) client() *http.Client {
 	proxy := http.ProxyFromEnvironment
 	if n.Proxy != nil {
-		proxy = http.ProxyURL(n.Proxy)
+		proxy = func(r *http.Request) (*url.URL, error) {
+			if r.URL.Scheme != "https" { // a server on this computer, and the code would be readable
+				return nil, nil
+			}
+			return n.Proxy, nil
+		}
 	}
 	return &http.Client{
 		Transport: &http.Transport{
@@ -108,9 +115,15 @@ type Relay struct {
 	ID      string
 	Key     ed25519.PrivateKey
 	Version string
-	// Tools are what the relay offers. All must be [ReadOnly].
+	// Tools are the tools the server may call. All must be [ReadOnly].
 	Tools []Tool
-	Log   *slog.Logger
+	// Run does a call. This package passes the result on as it is and keeps no record,
+	// so removing secrets and writing the audit line are up to Run. When ctx ends, it
+	// must stop soon; its result is then dropped. context.Cause(ctx) says why:
+	// [ErrCanceled], [ErrTimeLimit], or [ErrDisconnected] also when the relay itself stops.
+	// A call takes one of the MaxCalls places until Run has returned.
+	Run func(ctx context.Context, c Call) Result
+	Log *slog.Logger
 
 	times times
 }
@@ -126,10 +139,10 @@ func (r *Relay) Connect(ctx context.Context) error {
 	if err := checkTools(r.Tools); err != nil {
 		return err
 	}
-	if len(r.Key) != ed25519.PrivateKeySize || !named(r.ID) || !named(r.Version) {
-		return errors.New("link: a relay needs its id, key and version")
+	if len(r.Key) != ed25519.PrivateKeySize || !named(r.ID) || !named(r.Version) || r.Run == nil {
+		return errors.New("link: a relay needs its id, key, version and a way to run calls")
 	}
-	if hello, err := json.Marshal(r.hello()); err != nil || len(hello) > toServer {
+	if hello, err := encode(r.hello()); err != nil || len(hello) > toServer {
 		return errors.New("link: the list of tools is not valid or too large")
 	}
 	c := *r
@@ -170,7 +183,7 @@ func (r *Relay) hello() message {
 	return message{Kind: kindHello, Version: r.Version, Tools: r.Tools}
 }
 
-// once connects and stays until the connection ends.
+// once connects and answers calls until the connection ends.
 func (r *Relay) once(ctx context.Context, address string) error {
 	first, cancel := context.WithTimeout(ctx, r.times.first)
 	defer cancel()
@@ -184,7 +197,7 @@ func (r *Relay) once(ctx context.Context, address string) error {
 	}
 	defer ws.CloseNow() //nolint:errcheck // the connection is over
 	ws.SetReadLimit(toRelayBytes)
-	w := wire{ws, r.times}
+	w := newWire(ws, r.times)
 
 	m, err := w.receive(first, r.times.first)
 	if err != nil {
@@ -211,12 +224,144 @@ func (r *Relay) once(ctx context.Context, address string) error {
 		return err
 	}
 	r.Log.Info("connected to the server", "server", address)
-	ctx, end := context.WithCancel(ctx)
-	defer end()
+	return r.answer(ctx, w)
+}
+
+// running are the calls a relay works on, by id.
+type running struct {
+	mu     sync.Mutex
+	calls  map[uint64]context.CancelCauseFunc
+	places chan struct{} // one for each call that runs or whose result is not out yet
+}
+
+func (r *Relay) answer(relay context.Context, w wire) error {
+	ctx, end := context.WithCancelCause(context.WithoutCancel(relay))
+	defer context.AfterFunc(relay, func() { end(ErrDisconnected) })()
+	run := &running{calls: map[uint64]context.CancelCauseFunc{}, places: make(chan struct{}, MaxCalls)}
+	var wg sync.WaitGroup
+	defer func() {
+		// Nobody waits for the running calls any more. They get a moment to stop, so
+		// that none of them runs next to the next connection.
+		end(ErrDisconnected)
+		_ = w.ws.CloseNow()
+		stopped := make(chan struct{})
+		go func() { wg.Wait(); close(stopped) }()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			r.Log.Error("a call did not stop after the connection ended")
+		}
+	}()
 	go w.keepAlive(ctx)
 	for {
-		if _, err := w.receive(ctx, r.times.silence); err != nil {
+		m, err := w.receive(ctx, r.times.silence)
+		if err != nil {
 			return err
 		}
+		switch m.Kind {
+		case kindCancel:
+			run.mu.Lock()
+			if cancel := run.calls[m.ID]; cancel != nil {
+				cancel(ErrCanceled)
+			}
+			run.mu.Unlock()
+		case kindCall:
+			run.mu.Lock()
+			_, twice := run.calls[m.ID]
+			busy := len(run.calls) >= 2*MaxCalls // half of them wait for a place
+			var callCtx context.Context
+			if !twice && !busy {
+				var cancel context.CancelCauseFunc
+				callCtx, cancel = context.WithCancelCause(ctx)
+				run.calls[m.ID] = cancel
+			}
+			run.mu.Unlock()
+			if twice {
+				return fmt.Errorf("%w: the same call twice", ErrMessage)
+			}
+			if busy {
+				if err := w.send(ctx, message{Kind: kindError, ID: m.ID, Reason: reasonOf(ErrBusy)}); err != nil {
+					return err
+				}
+				continue
+			}
+			place := false
+			select { // here, so that a free place goes to the call that came first
+			case run.places <- struct{}{}:
+				place = true
+			default:
+			}
+			wg.Go(func() { r.do(callCtx, w, run, m, place) })
+		}
 	}
+}
+
+// do runs one call and sends its result, unless the call was canceled. The server counts a
+// call as over a little earlier than the relay does, so one without a place waits a moment.
+func (r *Relay) do(ctx context.Context, w wire, run *running, m message, place bool) {
+	defer func() {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		run.calls[m.ID](nil)
+		delete(run.calls, m.ID)
+	}()
+	answer := message{Kind: kindError, ID: m.ID, Reason: reasonOf(ErrBusy)}
+	if !place {
+		select {
+		case run.places <- struct{}{}:
+			place = true
+		case <-time.After(r.times.place):
+		case <-ctx.Done():
+		}
+	}
+	if place {
+		defer func() { <-run.places }()
+		answer = r.run(ctx, m)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	data, err := encode(answer)
+	if err != nil || len(data) > toServer {
+		data, _ = encode(message{Kind: kindError, ID: m.ID, Reason: reasonOf(ErrTooLarge)})
+	}
+	if err := w.sendRaw(ctx, data); err != nil && !errors.Is(err, errNotSent) {
+		_ = w.ws.CloseNow() // the other end is gone or cannot keep up
+	}
+}
+
+func (r *Relay) run(ctx context.Context, m message) (answer message) {
+	failed := func(err error) message { return message{Kind: kindError, ID: m.ID, Reason: reasonOf(err)} }
+	known := false
+	for _, t := range r.Tools {
+		known = known || t.Name == m.Tool && t.Access == ReadOnly
+	}
+	if !known {
+		return failed(ErrUnknownTool)
+	}
+	limit := MaxLimit
+	if m.LimitMS < MaxLimit.Milliseconds() {
+		limit = time.Duration(m.LimitMS) * time.Millisecond
+	}
+	limited, cancel := context.WithTimeoutCause(ctx, limit, ErrTimeLimit)
+	defer cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			r.Log.Error("a call crashed", "tool", m.Tool, "panic", fmt.Sprint(v))
+			answer = failed(ErrCallFailed)
+		}
+	}()
+	res := r.Run(limited, Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection})
+	if limited.Err() != nil {
+		return failed(ErrTimeLimit)
+	}
+	// JSON holds only valid UTF-8, and what replaces the rest counts as well.
+	texts := make([]string, len(res.Texts))
+	for i, t := range res.Texts {
+		texts[i] = strings.ToValidUTF8(t, "\uFFFD")
+	}
+	if res.Texts = texts; !res.fits() {
+		return failed(ErrTooLarge)
+	}
+	return message{Kind: kindResult, ID: m.ID, Result: &res}
 }

@@ -4,6 +4,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -118,7 +119,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request) {
 	// The request's context can have a time limit for ordinary pages.
 	ctx, end := context.WithCancelCause(context.WithoutCancel(r.Context()))
 	defer end(ErrDisconnected)
-	c, err := s.meet(ctx, wire{ws, s.times})
+	c, err := s.meet(ctx, newWire(ws, s.times))
 	if err == nil {
 		c.end = end
 		s.open.enter(c)
@@ -172,7 +173,7 @@ func (s *Server) meet(ctx context.Context, w wire) (*Conn, error) {
 	if !verify(key, s.Address, m.Relay, challenge, m.Signature) {
 		return refuse(ErrSignature)
 	}
-	return &Conn{Relay: m.Relay, wire: w}, nil
+	return &Conn{Relay: m.Relay, wire: w, waiting: map[uint64]chan message{}}, nil
 }
 
 // seats holds the one connection of each relay.
@@ -207,6 +208,12 @@ type Conn struct {
 
 	wire wire
 	end  context.CancelCauseFunc
+
+	mu      sync.Mutex
+	last    uint64
+	waiting map[uint64]chan message // for the answer, by call
+	calls   int                     // that run, or whose messages are not out yet
+	over    bool
 }
 
 // hello welcomes the relay and takes what it says about itself.
@@ -233,10 +240,130 @@ func (c *Conn) Close() {
 }
 
 func (c *Conn) receive(ctx context.Context, silence time.Duration) {
-	defer c.Close()
+	defer func() {
+		c.mu.Lock()
+		c.over = true
+		for id, ch := range c.waiting {
+			close(ch)
+			delete(c.waiting, id)
+		}
+		c.mu.Unlock()
+		c.Close()
+	}()
 	for {
-		if _, err := c.wire.receive(ctx, silence); err != nil {
+		m, err := c.wire.receive(ctx, silence)
+		if err != nil {
 			return
 		}
+		if m.Kind != kindResult && m.Kind != kindError {
+			continue
+		}
+		c.mu.Lock()
+		ch := c.waiting[m.ID] // nil for a call nobody waits for any more
+		delete(c.waiting, m.ID)
+		c.mu.Unlock()
+		if ch != nil {
+			ch <- m // has room for one
+		}
 	}
+}
+
+// Call runs a tool on the relay and waits for its result. The deadline of ctx is
+// the time limit of the call, one minute without a deadline and two at most. When
+// ctx ends early, the relay stops the call, or never hears of it.
+func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
+	known := false
+	for _, t := range c.Tools {
+		known = known || t.Name == call.Tool && t.Access == ReadOnly
+	}
+	if !known {
+		return Result{}, ErrUnknownTool
+	}
+	args := bytes.TrimSpace(call.Args)
+	if len(args) == 0 {
+		args = []byte("{}")
+	}
+	if len(args) > MaxArgs {
+		return Result{}, ErrTooLarge
+	}
+	limit := defaultLimit
+	if end, ok := ctx.Deadline(); ok {
+		limit = min(time.Until(end), MaxLimit)
+	}
+	if limit < time.Millisecond {
+		return Result{}, ErrTimeLimit
+	}
+	ctx, stop := context.WithTimeout(ctx, limit)
+	defer stop()
+	if ctx.Err() != nil {
+		return Result{}, whyEnded(ctx)
+	}
+
+	c.mu.Lock()
+	c.last++
+	id := c.last
+	c.mu.Unlock()
+	data, err := encode(message{Kind: kindCall, ID: id, Tool: call.Tool, Args: args, LimitMS: limit.Milliseconds(), Person: &call.Person, Connection: &call.Connection})
+	if err == nil {
+		_, err = parse(data) // what the relay could not read would end the connection for everybody
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: a call needs valid arguments, a person and a connection", ErrMessage)
+	}
+
+	answer := make(chan message, 1)
+	c.mu.Lock()
+	switch {
+	case c.over:
+		c.mu.Unlock()
+		return Result{}, ErrDisconnected
+	case c.calls >= MaxCalls:
+		c.mu.Unlock()
+		return Result{}, ErrBusy
+	}
+	c.calls++
+	c.waiting[id] = answer
+	c.mu.Unlock()
+	free := func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.waiting, id)
+		c.calls--
+	}
+
+	sent := make(chan bool, 1)
+	go func() {
+		err := c.wire.sendRaw(ctx, data)
+		if err != nil && !errors.Is(err, errNotSent) {
+			c.Close()
+		}
+		sent <- err == nil
+	}()
+	select {
+	case m, ok := <-answer:
+		<-sent // it is, or the connection is over
+		free()
+		switch {
+		case !ok:
+			return Result{}, ErrDisconnected
+		case m.Kind == kindError:
+			return Result{}, errorOf(m.Reason)
+		}
+		return *m.Result, nil
+	case <-ctx.Done():
+		go func() {
+			if <-sent {
+				_ = c.wire.send(context.WithoutCancel(ctx), message{Kind: kindCancel, ID: id})
+			}
+			free() // only now, so that callers who leave cannot pile up messages
+		}()
+		return Result{}, whyEnded(ctx)
+	}
+}
+
+func whyEnded(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ErrTimeLimit
+	}
+	return ErrCanceled
 }
