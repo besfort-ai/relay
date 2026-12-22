@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -60,7 +61,21 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+const logNote = "note: Go's network code reported a problem with a connection. The details are left out, because they can quote the device."
+
+// quietLog replaces every line of Go's standard log with a fixed note. The
+// relay writes its own messages elsewhere.
+type quietLog struct{ out io.Writer }
+
+func (q quietLog) Write(p []byte) (int, error) {
+	if _, err := fmt.Fprintln(q.out, logNote); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	log.SetOutput(quietLog{stderr})
 	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
 	global.SetOutput(stderr)
 	cfgPath := global.String("config", config.DefaultPath(), "config file")

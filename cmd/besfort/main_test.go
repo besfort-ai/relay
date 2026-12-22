@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -41,11 +42,20 @@ func labConfig(t *testing.T) string {
 	}
 	ts := httptest.NewTLSServer(m)
 	t.Cleanup(ts.Close)
+	return writeConfig(t, ts, "lab")
+}
+
+func writeConfig(t *testing.T, ts *httptest.Server, names ...string) string {
+	t.Helper()
 	sum := sha256.Sum256(ts.Certificate().Raw)
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.json")
-	body := fmt.Sprintf(`{"fortigate":[{"name":"lab","url":%q,"vdom":"root","credential":"env:BESFORT_LAB_TOKEN","pin_sha256":%q}]}`,
-		ts.URL, fortigate.FormatPin(sum[:]))
+	var devices []string
+	for _, name := range names {
+		devices = append(devices, fmt.Sprintf(`{"name":%q,"url":%q,"vdom":"root","credential":"env:BESFORT_LAB_TOKEN","pin_sha256":%q}`,
+			name, ts.URL, fortigate.FormatPin(sum[:])))
+	}
+	body := `{"fortigate":[` + strings.Join(devices, ",") + `]}`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +135,41 @@ func onlyEvent(t *testing.T, path string) audit.Event {
 		t.Fatalf("want one audit line, got %q: %v", line, err)
 	}
 	return e
+}
+
+// Go's network code writes to the standard log when a device sends more than it
+// should. Its text can quote the device, so only a fixed note comes out.
+func TestStandardLogIsNotQuoted(t *testing.T) {
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, r)
+		time.Sleep(200 * time.Millisecond) // the note about the device before is written by now
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%shunter2", rec.Body.Len(), rec.Body)
+		time.Sleep(20 * time.Millisecond)
+	}))
+	defer ts.Close()
+	// Two devices with one request each, so no connection is used twice.
+	cfg := writeConfig(t, ts, "lab", "lab2")
+	cmd := exec.Command(os.Args[0], "--config", cfg, "check")
+	cmd.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil || !strings.Contains(stdout.String(), "lab2: ok") {
+		t.Fatalf("check: %v\n%s%s", err, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stderr.String(), "hunter2") || !strings.Contains(stderr.String(), logNote) {
+		t.Errorf("error output = %q, want the fixed note", stderr.String())
+	}
 }
 
 func TestWrongToken(t *testing.T) {
