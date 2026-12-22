@@ -22,9 +22,11 @@ to ask for fewer. `besfort review` prints all findings at once, however many the
 
 If an answer of the FortiGate is cut, holds no results, is marked by the FortiGate
 as shortened (`limit_reached`), or is larger than 32 MB, there is no report but an
-error, and `besfort review` ends with exit code 3. Only the hit counters may be
+error, and `besfort review` ends with exit code 3. Hit counters may be
 missing, all or some: then the report says for how many rules the use was not
-checked, and doesn't call them unused.
+checked, and doesn't call them unused. A FortiGate that sends no policies or no
+interfaces at all, or has no interface with the role WAN, still gets a report. A note
+in it says what was not checked and what to do.
 
 The review looks for:
 

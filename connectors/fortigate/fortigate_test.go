@@ -752,6 +752,39 @@ func TestReviewWithoutPolicies(t *testing.T) {
 	}
 }
 
+// A review that doesn't know which interfaces face the internet finds less. It says what is
+// missing and what to do.
+func TestReviewWithoutInternetInterfaces(t *testing.T) {
+	missing := []string{"admin access from the internet", "services open to the internet", "internet traffic that is not inspected", "rated too high"}
+	for name, c := range map[string]struct {
+		interfaces []map[string]any
+		want       []string
+	}{
+		"none":    {nil, append([]string{"sent no interfaces at all", "Check what the API profile may read"}, missing...)},
+		"no role": {[]map[string]any{{"name": "port1", "role": "undefined", "allowaccess": "https telnet"}}, append([]string{"No interface has the role WAN", "Set the role"}, missing...)},
+		"role":    {[]map[string]any{{"name": "port1", "role": "wan", "allowaccess": "ping"}}, nil},
+	} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathInterfaces, append([]map[string]any{}, c.interfaces...)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(context.Background(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := strings.Join(rep.Notes, " ")
+		for _, want := range c.want {
+			if !strings.Contains(notes, want) {
+				t.Errorf("%s: no note says %q: %q", name, want, rep.Notes)
+			}
+		}
+		if c.want == nil && strings.Contains(notes, "which ones face the internet") {
+			t.Errorf("%s: a note for nothing: %q", name, rep.Notes)
+		}
+	}
+}
+
 func TestEveryToolRuns(t *testing.T) {
 	conn, _ := lab(t, time.Now())
 	for _, tool := range conn.Tools() {
