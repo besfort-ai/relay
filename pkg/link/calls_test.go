@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -297,7 +298,7 @@ func TestResultsOnASlowLine(t *testing.T) {
 	slow := fast // for a slow computer
 	slow.write, slow.silence = 2*time.Second, 20*time.Second
 	var runs atomic.Int64
-	server, over := answering(t, t.Context(), slow, func(context.Context, Call) Result {
+	server, over, _ := answering(t, t.Context(), slow, func(context.Context, Call) Result {
 		runs.Add(1)
 		return Result{Texts: []string{strings.Repeat("x", MaxResult)}}
 	})
@@ -346,8 +347,9 @@ func TestResultsOnASlowLine(t *testing.T) {
 }
 
 // answering is a relay that is connected already, seen from a server that does what it wants.
-func answering(t *testing.T, ctx context.Context, times times, run func(context.Context, Call) Result) (server wire, over chan error) {
+func answering(t *testing.T, ctx context.Context, times times, run func(context.Context, Call) Result) (server wire, over, refused chan error) {
 	t.Helper()
+	refused = make(chan error, 1000)
 	ends := make(chan wire, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ws, err := websocket.Accept(w, r, nil); err == nil {
@@ -363,10 +365,12 @@ func answering(t *testing.T, ctx context.Context, times times, run func(context.
 	t.Cleanup(func() { _ = ws.CloseNow() })
 	server = soon(t, ends)
 	go server.keepAlive(t.Context())
-	r := &Relay{Tools: readTools, Log: slog.New(slog.DiscardHandler), times: times, Run: run}
+	r := &Relay{Tools: readTools, Log: slog.New(slog.DiscardHandler), times: times, Run: run, Refused: func(c Call, why error) {
+		refused <- why
+	}}
 	over = make(chan error, 1)
 	go func() { over <- r.answer(ctx, newWire(ws, times)) }()
-	return server, over
+	return server, over, refused
 }
 
 func (w wire) ask(t *testing.T, id uint64, tool, args string, limit time.Duration) error {
@@ -377,7 +381,7 @@ func (w wire) ask(t *testing.T, id uint64, tool, args string, limit time.Duratio
 func TestTheRelayKeepsTheLimits(t *testing.T) {
 	x := &tools{ended: make(chan error, 100)}
 	left := make(chan time.Duration, 1)
-	server, over := answering(t, t.Context(), fast, func(ctx context.Context, c Call) Result {
+	server, over, refused := answering(t, t.Context(), fast, func(ctx context.Context, c Call) Result {
 		if string(c.Args) == `"time"` {
 			end, _ := ctx.Deadline()
 			left <- time.Until(end)
@@ -411,6 +415,7 @@ func TestTheRelayKeepsTheLimits(t *testing.T) {
 	if m := server.want(t, kindError); m.ID != 50 || m.Reason != reasonOf(ErrBusy) {
 		t.Errorf("one call too many: %+v", m)
 	}
+	wantErr(t, soon(t, refused), ErrBusy)
 	// A canceled call makes room, and sends nothing any more.
 	if err := server.send(t.Context(), message{Kind: kindCancel, ID: 10}); err != nil {
 		t.Fatal(err)
@@ -434,7 +439,7 @@ func TestTheRelayKeepsTheLimits(t *testing.T) {
 func TestACallKeepsItsPlace(t *testing.T) {
 	// A server that cancels each call at once, while the calls take a moment to stop.
 	x := &tools{ended: make(chan error, 200), stopping: 50 * time.Millisecond}
-	server, _ := answering(t, t.Context(), fast, x.run)
+	server, _, _ := answering(t, t.Context(), fast, x.run)
 	for id := range uint64(100) {
 		if err := server.ask(t, id+1, "slow", `{}`, time.Minute); err != nil {
 			t.Fatal(err)
@@ -462,7 +467,7 @@ func TestACallKeepsItsPlace(t *testing.T) {
 	patient.place = time.Minute
 	ctx, stop := context.WithCancel(t.Context())
 	x = &tools{ended: make(chan error, 200)}
-	server, over := answering(t, ctx, patient, x.run)
+	server, over, refused := answering(t, ctx, patient, x.run)
 	for id := range uint64(2*MaxCalls + 1) {
 		if err := server.ask(t, id+1, "slow", `{}`, time.Minute); err != nil {
 			t.Fatal(err)
@@ -471,15 +476,23 @@ func TestACallKeepsItsPlace(t *testing.T) {
 	if m := server.want(t, kindError); m.ID != 2*MaxCalls+1 || m.Reason != reasonOf(ErrBusy) {
 		t.Errorf("one waiting call too many: %+v", m)
 	}
+	wantErr(t, soon(t, refused), ErrBusy)
 	stop()
 	soon(t, over)
-	for range MaxCalls {
-		wantErr(t, soon(t, x.ended), ErrDisconnected)
+	for range 2 * MaxCalls { // each is heard of once, whether it got a place or still waited
+		select {
+		case err := <-x.ended:
+			wantErr(t, err, ErrDisconnected)
+		case err := <-refused:
+			wantErr(t, err, ErrDisconnected)
+		case <-time.After(5 * time.Second):
+			t.Fatal("nobody heard of a call")
+		}
 	}
 
 	// A server that never reads a result.
 	var runs atomic.Int64
-	server, over = answering(t, t.Context(), fast, func(context.Context, Call) Result {
+	server, over, _ = answering(t, t.Context(), fast, func(context.Context, Call) Result {
 		runs.Add(1)
 		return Result{Texts: []string{strings.Repeat("x", MaxResult)}}
 	})
@@ -510,12 +523,17 @@ func TestParseLimitsTheArguments(t *testing.T) {
 func TestOnlyOfferedToolsThatRead(t *testing.T) {
 	x := &tools{ended: make(chan error, 1)}
 	r := &Relay{Tools: append([]Tool{{Name: "reboot", Access: "write"}}, readTools...), Run: x.run}
+	var refused []string
+	r.Refused = func(c Call, why error) { refused = append(refused, c.Tool+": "+why.Error()) }
 	for _, tool := range []string{"reboot", "other"} {
 		if m := r.run(t.Context(), message{ID: 1, Tool: tool, LimitMS: 1000, Person: &alice, Connection: &claude}); m.Reason != "unknown_tool" || x.runs.Load() != 0 {
 			t.Errorf("the relay ran %s: %+v", tool, m)
 		}
 		_, err := call(&Conn{Tools: r.Tools}, t.Context(), tool, "")
 		wantErr(t, err, ErrUnknownTool)
+	}
+	if want := []string{"reboot: " + ErrUnknownTool.Error(), "other: " + ErrUnknownTool.Error()}; !slices.Equal(refused, want) {
+		t.Errorf("refused %q, want %q", refused, want)
 	}
 }
 

@@ -123,7 +123,10 @@ type Relay struct {
 	// [ErrCanceled], [ErrTimeLimit], or [ErrDisconnected] also when the relay itself stops.
 	// A call takes one of the MaxCalls places until Run has returned.
 	Run func(ctx context.Context, c Call) Result
-	Log *slog.Logger
+	// Refused hears of every valid call that never reaches Run: with [ErrUnknownTool],
+	// [ErrBusy], or [ErrCanceled] and [ErrDisconnected] for one that waited for a place.
+	Refused func(c Call, why error)
+	Log     *slog.Logger
 
 	times times
 }
@@ -148,6 +151,9 @@ func (r *Relay) Connect(ctx context.Context) error {
 	c := *r
 	if c.times == (times{}) {
 		c.times = normal
+	}
+	if c.Refused == nil {
+		c.Refused = func(Call, error) {}
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -280,6 +286,7 @@ func (r *Relay) answer(relay context.Context, w wire) error {
 				return fmt.Errorf("%w: the same call twice", ErrMessage)
 			}
 			if busy {
+				r.Refused(m.call(), ErrBusy)
 				if err := w.send(ctx, message{Kind: kindError, ID: m.ID, Reason: reasonOf(ErrBusy)}); err != nil {
 					return err
 				}
@@ -318,6 +325,13 @@ func (r *Relay) do(ctx context.Context, w wire, run *running, m message, place b
 		defer func() { <-run.places }()
 		answer = r.run(ctx, m)
 	}
+	if !place {
+		why := context.Cause(ctx)
+		if why == nil {
+			why = ErrBusy
+		}
+		r.Refused(m.call(), why)
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -330,6 +344,10 @@ func (r *Relay) do(ctx context.Context, w wire, run *running, m message, place b
 	}
 }
 
+func (m message) call() Call {
+	return Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection}
+}
+
 func (r *Relay) run(ctx context.Context, m message) (answer message) {
 	failed := func(err error) message { return message{Kind: kindError, ID: m.ID, Reason: reasonOf(err)} }
 	known := false
@@ -337,6 +355,7 @@ func (r *Relay) run(ctx context.Context, m message) (answer message) {
 		known = known || t.Name == m.Tool && t.Access == ReadOnly
 	}
 	if !known {
+		r.Refused(m.call(), ErrUnknownTool)
 		return failed(ErrUnknownTool)
 	}
 	limit := MaxLimit
@@ -351,7 +370,7 @@ func (r *Relay) run(ctx context.Context, m message) (answer message) {
 			answer = failed(ErrCallFailed)
 		}
 	}()
-	res := r.Run(limited, Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection})
+	res := r.Run(limited, m.call())
 	if limited.Err() != nil {
 		return failed(ErrTimeLimit)
 	}
