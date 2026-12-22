@@ -79,6 +79,7 @@ func (q quietLog) Write(p []byte) (int, error) {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
 	log.SetOutput(quietLog{stderr})
 	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
 	global.SetOutput(stderr)
@@ -172,10 +173,10 @@ func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error 
 	}
 	pin, cert, err := fortigate.FetchPin(ctx, args[0])
 	if err != nil {
-		return err
+		return shownError(err)
 	}
 	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate in the FortiGate GUI (System > Certificates) before you put it in pin_sha256.\n",
-		cert.Subject, cert.Issuer, cert.NotAfter.Format("2 Jan 2006"), pin)
+		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin)
 	return nil
 }
 
@@ -267,10 +268,10 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		st, err := cl.SystemStatus(ctx)
 		if err != nil {
 			failed++
-			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, err)
+			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, shownError(err))
 			continue
 		}
-		fmt.Fprintf(stdout, "  %s: ok, %s %s, firmware %s build %d\n", d.Name, st.Hostname, st.Model, st.Firmware, st.Build)
+		fmt.Fprintf(stdout, "  %s: ok, %s build %d\n", d.Name, shown(shown(st.Hostname)+" "+shown(st.Model)+", firmware "+shown(st.Firmware)), st.Build)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))
@@ -340,7 +341,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	ev.Outcome, ev.Error, ev.Removed = audit.Failed, msg, removed
 	ev.DurationMS = time.Since(start).Milliseconds()
 	if _, aerr := log.Append(ev); aerr != nil {
-		return errors.Join(errors.New(msg), aerr)
+		return fmt.Errorf("%s. The audit line could not be written either: %w", msg, aerr)
 	}
 	if errors.Is(err, fortigate.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}

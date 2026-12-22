@@ -172,10 +172,11 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 // relay's output check would remove stays in one piece: cut into words, it
 // would pass that check.
 func accessNames(s string) []string {
-	if _, reason := guard.Text(s); reason != "" {
+	clean, reason := guard.Text(s)
+	if reason != "" {
 		return []string{s}
 	}
-	return strings.Fields(s)
+	return strings.Fields(clean)
 }
 
 // Policy is one trimmed firewall policy, in the order the FortiGate checks them.

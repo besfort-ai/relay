@@ -121,7 +121,7 @@ func TestFailedReviewIsChecked(t *testing.T) {
 	log.Close()
 	// The audit file can't be written: both problems are shown, still checked.
 	shown = failReview(log, audit.Event{}, time.Now(), errors.New("bad name "+secret))
-	if !strings.Contains(shown.Error(), "log is closed") || !strings.Contains(shown.Error(), "removed by relay") || strings.Contains(shown.Error(), secret) {
+	if !strings.Contains(shown.Error(), "log is closed") || !strings.Contains(shown.Error(), "removed by relay") || strings.ContainsAny(shown.Error(), "\n") || strings.Contains(shown.Error(), secret) {
 		t.Errorf("shown without an audit file: %q", shown)
 	}
 }

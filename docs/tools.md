@@ -56,7 +56,7 @@ The review looks for:
 - **Output guard.** Secrets (`ENC` values, keys, passwords) and text that looks
   like instructions to an AI are removed from every result. Error messages are
   checked for `ENC` values, private keys, tokens and such instructions. Both are
-  size-capped. The [threat model](threat-model.md) says what the guard can't
+  size-capped. Invisible characters are removed from every text. The [threat model](threat-model.md) says what the guard can't
   recognize.
 - **Audit or nothing.** Every call is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld.
