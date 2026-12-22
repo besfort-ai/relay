@@ -282,16 +282,11 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: "fortigate_review_policies", Access: "read", Args: argJSON, Decision: audit.Allowed}
 	rep, err := conn.Review(ctx, d)
 	if err != nil {
-		ev.Outcome, ev.Error = audit.Failed, err.Error()
-		ev.DurationMS = time.Since(start).Milliseconds()
-		if _, aerr := log.Append(ev); aerr != nil {
-			return errors.Join(err, aerr)
-		}
-		return err
+		return failReview(log, ev, start, err)
 	}
 	checked, err := guard.Check(rep, cfg.MaxResultBytes())
 	if err != nil {
-		return err
+		return failReview(log, ev, start, err)
 	}
 	ev.Outcome, ev.ResultBytes, ev.Removed = audit.OK, len(checked.JSON), len(checked.Warnings)
 	ev.DurationMS = time.Since(start).Milliseconds()
@@ -308,6 +303,18 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	}
 	_, err = io.WriteString(stdout, clean.Markdown())
 	return err
+}
+
+// failReview writes the audit line of a review that did not work out. It
+// returns the error to show, checked like the line, because it can quote the device.
+func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) error {
+	msg, removed := guard.Error(err)
+	ev.Outcome, ev.Error, ev.Removed = audit.Failed, msg, removed
+	ev.DurationMS = time.Since(start).Milliseconds()
+	if _, aerr := log.Append(ev); aerr != nil {
+		return errors.Join(errors.New(msg), aerr)
+	}
+	return errors.New(msg)
 }
 
 func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {

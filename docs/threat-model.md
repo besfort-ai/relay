@@ -31,10 +31,10 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | Token leaks to the model or logs | Token only in OS store; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
-| Secrets in device output reach the model | Guard removes `ENC` values, keys, passwords, PSKs, SNMP communities | `TestStripsSecrets` |
-| Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did | `TestRemovesInstructions`, `TestListAndCall` |
+| Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, key, token, SNMP community) from results. It removes `ENC` values, PEM private keys, bearer tokens and GitHub tokens from any text in results and errors | `TestStripsSecrets`, `TestText`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
+| Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did | `TestRemovesInstructions`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall` |
 | Man in the middle between relay and FortiGate | Certificate pinned by SHA-256 or own CA; no skip-verify option; no proxy; no redirects | `TestPinMismatch`, `TestNoPinNoCA` |
-| Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, 32 MB read cap, result cap 256 KB | `TestRateLimit`, `TestToolsLargeConfigPaging` |
+| Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, 32 MB read cap, result cap 256 KB, error messages cut at 2,000 bytes | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestError` |
 | Audit lines edited or deleted afterwards | Hash chain over RFC 8785 JSON; relay refuses to append to a broken chain; `audit verify` | `TestTamper` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
@@ -46,6 +46,10 @@ not trusted either: a comment field can carry text written for the model.
   of the entire file. Copy the file to another machine if you need that proof.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.
+- The guard knows a secret by its field name or its form. Inside a comment, an
+  error or any other free text, a password, PSK or SNMP community looks like any
+  other word and is passed on. The same goes for an `ENC` value under 16
+  characters or a bearer token under 20 characters inside a longer text.
 - Shadow detection compares object names, not IP ranges.
 - The stdio path trusts the local user who starts the relay; there is no sign-in.
   That is the same trust as the AI client running as that user.

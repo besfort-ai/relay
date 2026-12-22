@@ -27,12 +27,14 @@ const (
 // Keys whose values are secrets on FortiOS and similar devices.
 var secretKey = regexp.MustCompile(`(?i)(^|[-_])(pass(wd|word|phrase)?|secret|psk(secret)?|private[-_]?key|priv[-_]?key|token|api[-_]?key|community|auth[-_]?key|shared[-_]?key|key[-_]?material)($|[-_])`)
 
-// Values that are secrets whatever their key.
+// Values that are secrets whatever their key. A secret can also stand inside a
+// longer text, such as a finding that names a policy; there it has to be a bit
+// longer to count, so that ordinary words stay.
 var secretValue = []*regexp.Regexp{
-	regexp.MustCompile(`^ENC [A-Za-z0-9+/=]{8,}`),                     // FortiOS encrypted secret
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),          // PEM private key
-	regexp.MustCompile(`(?i)^bearer\s+[A-Za-z0-9._~+/=-]{16,}$`),      // bearer token
-	regexp.MustCompile(`^(ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}`), // GitHub token
+	regexp.MustCompile(`^ENC\s+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC\s+[A-Za-z0-9+/=]{16,}`),                     // FortiOS encrypted secret
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),                                                      // PEM private key
+	regexp.MustCompile(`(?i)^bearer\s+[A-Za-z0-9._~+/=-]{16,}$|(^|[^A-Za-z0-9])bearer\s+[A-Za-z0-9._~+/=-]{20,}`), // bearer token
+	regexp.MustCompile(`(^|[^A-Za-z0-9])(gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}`),                                // GitHub token
 }
 
 // Text that tries to talk to the model rather than describe the device.
@@ -113,20 +115,55 @@ func walk(v any, path string, res *Result) any {
 		}
 		return t
 	case string:
-		for _, re := range secretValue {
-			if re.MatchString(t) {
-				res.Warnings = append(res.Warnings, Warning{Path: path, Reason: "secret"})
-				return removedSecret
-			}
+		clean, reason := Text(t)
+		if reason != "" {
+			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: reason})
 		}
-		if LooksLikeInstruction(t) {
-			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: "instruction"})
-			return removedInstruction
-		}
-		return t
+		return clean
 	default:
 		return v
 	}
+}
+
+// escape matches how special characters are written in quoted text, such as \n.
+var escape = regexp.MustCompile(`\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[abfnrtv"'])?`)
+
+// Text checks one text, such as an error message. It returns the text and an
+// empty reason, or a notice in its place and why: "secret" or "instruction".
+func Text(s string) (clean, reason string) {
+	// Quoted text is also checked without its escapes, which blur where a word starts.
+	forms := []string{s}
+	if strings.Contains(s, `\`) {
+		forms = append(forms, escape.ReplaceAllString(s, " "))
+	}
+	for _, form := range forms {
+		for _, re := range secretValue {
+			if re.MatchString(form) {
+				return removedSecret, "secret"
+			}
+		}
+		if LooksLikeInstruction(form) {
+			return removedInstruction, "instruction"
+		}
+	}
+	return s, ""
+}
+
+// maxErrorBytes is the longest error message the relay passes on.
+const maxErrorBytes = 2000
+
+// Error checks an error message, because an error can quote the device. It
+// returns the message to pass on, cut when it is too long, and how many texts
+// were removed from it.
+func Error(err error) (msg string, removed int) {
+	clean, reason := Text(err.Error())
+	if reason == "" {
+		if len(clean) > maxErrorBytes {
+			clean = strings.ToValidUTF8(clean[:maxErrorBytes], "") + " [cut by relay: message too long]"
+		}
+		return clean, 0
+	}
+	return "The call failed. The error message held something the relay does not pass on: " + clean, 1
 }
 
 func isEmpty(v any) bool {
@@ -150,6 +187,7 @@ func LooksLikeInstruction(s string) bool {
 	if len(s) < 8 {
 		return false
 	}
+	s = strings.Join(strings.Fields(s), " ") // line breaks don't hide an order
 	for _, re := range injection {
 		if re.MatchString(s) {
 			return true

@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -75,6 +78,53 @@ func TestCheckReviewVerify(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "2 events, chain intact") {
 		t.Fatalf("verify: %d %s %s", code, out, errOut)
 	}
+}
+
+// A review that fails leaves one line in the audit file.
+func TestFailedReview(t *testing.T) {
+	cfg := labConfig(t)
+	t.Setenv("BESFORT_LAB_TOKEN", "wrong")
+	if _, errOut, code := runCLI(t, "--config", cfg, "review"); code != 1 || !strings.Contains(errOut, "token refused") {
+		t.Errorf("review: %d %s", code, errOut)
+	}
+	e := onlyEvent(t, filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if e.Outcome != audit.Failed || e.Removed != 0 || !strings.Contains(e.Error, "token refused") {
+		t.Errorf("audit event = %+v", e)
+	}
+}
+
+// The error of a failed review is checked before it is shown or written.
+func TestFailedReviewIsChecked(t *testing.T) {
+	const secret = "ENC c2VjcmV0c2VjcmV0c2VjcmV0"
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := failReview(log, audit.Event{Tool: "fortigate_review_policies"}, time.Now(), errors.New("bad name "+secret))
+	e := onlyEvent(t, path)
+	if e.Outcome != audit.Failed || e.Removed != 1 || !strings.Contains(e.Error, "removed by relay") || strings.Contains(e.Error+shown.Error(), secret) {
+		t.Errorf("shown %q, audit event %+v", shown, e)
+	}
+	log.Close()
+	// The audit file can't be written: both problems are shown, still checked.
+	shown = failReview(log, audit.Event{}, time.Now(), errors.New("bad name "+secret))
+	if !strings.Contains(shown.Error(), "log is closed") || !strings.Contains(shown.Error(), "removed by relay") || strings.Contains(shown.Error(), secret) {
+		t.Errorf("shown without an audit file: %q", shown)
+	}
+}
+
+func onlyEvent(t *testing.T, path string) audit.Event {
+	t.Helper()
+	line, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e audit.Event
+	if err := json.Unmarshal(line, &e); err != nil {
+		t.Fatalf("want one audit line, got %q: %v", line, err)
+	}
+	return e
 }
 
 func TestWrongToken(t *testing.T) {

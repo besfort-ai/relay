@@ -135,14 +135,21 @@ func handler(t *sdk.Tool, opts Options, limiter *rate.Limiter) mcp.ToolHandler {
 		}
 		ev.Decision = audit.Allowed
 
+		// failed notes an error in the audit line. Every error passes here, because
+		// it can quote the device. It returns the message that may be passed on.
+		failed := func(err error) string {
+			msg, removed := guard.Error(err)
+			ev.Outcome, ev.Error, ev.Removed = audit.Failed, truncate(msg, 500), removed
+			return msg
+		}
+
 		out, err := t.Call(ctx, args)
 		if err != nil {
-			ev.Outcome, ev.Error = audit.Failed, truncate(err.Error(), 500)
-			return finish(errorResult(err.Error()))
+			return finish(errorResult(failed(err)))
 		}
 		checked, err := guard.Check(out, opts.MaxResultBytes)
 		if err != nil {
-			ev.Outcome, ev.Error = audit.Failed, truncate(err.Error(), 500)
+			failed(err)
 			return finish(errorResult("The relay could not check this result, so it withheld it."))
 		}
 		sum := sha256.Sum256(checked.JSON)
