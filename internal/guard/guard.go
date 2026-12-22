@@ -89,7 +89,7 @@ func Check(v any, maxBytes int) (*Result, error) {
 		res.Truncated = true
 		out, _ = json.Marshal(map[string]any{
 			"truncated": true,
-			"message": fmt.Sprintf("The result was %d KB, over the relay's %d KB limit. Ask for less: use offset and limit, or a filter such as policy_id.",
+			"message": fmt.Sprintf("The result was %d KB, over the relay's %d KB limit. Ask for less: use a smaller limit, or a filter if the tool has one.",
 				len(out)>>10, maxBytes>>10),
 		})
 	}

@@ -76,6 +76,23 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// maybeInt is a flexInt that stays nil when the FortiGate sent no number.
+type maybeInt struct{ n *int64 }
+
+func (m *maybeInt) UnmarshalJSON(b []byte) error {
+	if s := strings.Trim(string(b), `"`); s == "" || s == "null" {
+		m.n = nil
+		return nil
+	}
+	var f flexInt
+	if err := f.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	n := int64(f)
+	m.n = &n
+	return nil
+}
+
 // SystemStatus is the trimmed answer of get_system_status.
 type SystemStatus struct {
 	Device   string `json:"device"`
@@ -263,7 +280,7 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 // PolicyHits are the counters of one policy since the last counter reset.
 type PolicyHits struct {
 	ID             int        `json:"id"`
-	HitCount       int64      `json:"hit_count"`
+	HitCount       *int64     `json:"hit_count,omitempty"` // nil when the FortiGate sent none
 	Bytes          int64      `json:"bytes"`
 	ActiveSessions int64      `json:"active_sessions"`
 	FirstUsed      *time.Time `json:"first_used,omitempty"`
@@ -273,12 +290,12 @@ type PolicyHits struct {
 // PolicyHits reads hit counters for all policies.
 func (c *Client) PolicyHits(ctx context.Context) ([]PolicyHits, error) {
 	var raw []struct {
-		PolicyID       flexInt `json:"policyid"`
-		HitCount       flexInt `json:"hit_count"`
-		Bytes          flexInt `json:"bytes"`
-		ActiveSessions flexInt `json:"active_sessions"`
-		FirstUsed      flexInt `json:"first_used"`
-		LastUsed       flexInt `json:"last_used"`
+		PolicyID       flexInt  `json:"policyid"`
+		HitCount       maybeInt `json:"hit_count"`
+		Bytes          flexInt  `json:"bytes"`
+		ActiveSessions flexInt  `json:"active_sessions"`
+		FirstUsed      flexInt  `json:"first_used"`
+		LastUsed       flexInt  `json:"last_used"`
 	}
 	if _, err := c.get(ctx, PathPolicyHits, &raw); err != nil {
 		return nil, err
@@ -289,7 +306,7 @@ func (c *Client) PolicyHits(ctx context.Context) ([]PolicyHits, error) {
 			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: a time after the year 9999", c.name, PathPolicyHits)
 		}
 		out = append(out, PolicyHits{
-			ID: int(r.PolicyID), HitCount: int64(r.HitCount), Bytes: int64(r.Bytes),
+			ID: int(r.PolicyID), HitCount: r.HitCount.n, Bytes: int64(r.Bytes),
 			ActiveSessions: int64(r.ActiveSessions),
 			FirstUsed:      unixPtr(int64(r.FirstUsed)), LastUsed: unixPtr(int64(r.LastUsed)),
 		})

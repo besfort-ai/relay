@@ -16,6 +16,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -53,6 +54,9 @@ Commands:
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
   audit verify [FILE]  check the hash chain of the audit file
   version              print the version
+
+Exit codes: 0 worked, 1 failed, 2 no such command, 3 there is no complete review,
+because a part of the device's answer or of the output is missing.
 
 The config file defaults to %s.
 `
@@ -118,6 +122,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
+		if errors.As(err, new(incompleteError)) {
+			return 3
+		}
 		return 1
 	}
 	return 0
@@ -299,7 +306,8 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if err != nil {
 		return failReview(log, ev, start, err)
 	}
-	checked, err := guard.Check(rep, cfg.MaxResultBytes())
+	// The size limit is there for an AI. A person gets all findings.
+	checked, err := guard.Check(rep, math.MaxInt)
 	if err != nil {
 		return failReview(log, ev, start, err)
 	}
@@ -308,17 +316,22 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if _, err := log.Append(ev); err != nil {
 		return err
 	}
-	if *asJSON {
-		_, err = stdout.Write(append(checked.JSON, '\n'))
-		return err
+	text := append(checked.JSON, '\n')
+	if !*asJSON {
+		var clean fortigate.Report
+		if err := json.Unmarshal(checked.JSON, &clean); err != nil {
+			return err
+		}
+		text = []byte(clean.Markdown())
 	}
-	var clean fortigate.Report
-	if err := json.Unmarshal(checked.JSON, &clean); err != nil {
-		return err
+	if _, err := stdout.Write(text); err != nil {
+		return incompleteError{fmt.Errorf("the report could not be written completely: %w", err)}
 	}
-	_, err = io.WriteString(stdout, clean.Markdown())
-	return err
+	return nil
 }
+
+// incompleteError is an error of a review that would have gaps.
+type incompleteError struct{ error }
 
 // failReview writes the audit line of a review that did not work out. It
 // returns the error to show, checked like the line, because it can quote the device.
@@ -328,6 +341,9 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	ev.DurationMS = time.Since(start).Milliseconds()
 	if _, aerr := log.Append(ev); aerr != nil {
 		return errors.Join(errors.New(msg), aerr)
+	}
+	if errors.Is(err, fortigate.ErrIncomplete) {
+		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)
 }

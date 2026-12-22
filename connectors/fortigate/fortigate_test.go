@@ -16,8 +16,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -30,6 +32,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -544,6 +547,208 @@ func TestToolsLargeConfigPaging(t *testing.T) {
 	d, _ := conn.Device("")
 	if _, err := conn.Review(context.Background(), d); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A page of the review never hides that there is more: the pages together are
+// the whole report, and each one says what the whole report holds.
+func TestReviewPages(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1234)),
+		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	whole, err := conn.Review(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.Findings) < 1000 {
+		t.Fatalf("only %d findings, too few for this test", len(whole.Findings))
+	}
+	sum := 0
+	for _, n := range whole.CountsByRule {
+		sum += n
+	}
+	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != 1234 {
+		t.Errorf("counts by rule = %v for %d findings", whole.CountsByRule, len(whole.Findings))
+	}
+	review := toolByName(t, conn, "fortigate_review_policies")
+	for args, most := range map[string]int{`{"offset":%d}`: 100, `{"offset":%d,"limit":7000}`: 200} {
+		var got []fortigate.Finding
+		for more := true; more; {
+			out, err := review.Call(context.Background(), json.RawMessage(fmt.Sprintf(args, len(got))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := out.(*fortigate.ReviewPage)
+			if len(p.Findings) == 0 || len(p.Findings) > most || p.Offset != len(got) {
+				t.Fatalf("offset %d: page with %d findings, offset %d", len(got), len(p.Findings), p.Offset)
+			}
+			if p.Total != len(whole.Findings) || !maps.Equal(p.Counts, whole.Counts) || !maps.Equal(p.CountsByRule, whole.CountsByRule) || p.PoliciesReviewed != 1234 {
+				t.Fatalf("offset %d: total %d, counts %v and %v", len(got), p.Total, p.Counts, p.CountsByRule)
+			}
+			if checked, err := guard.Check(p, 0); err != nil || checked.Truncated {
+				t.Fatalf("offset %d: the page is too large for the AI, or %v", len(got), err)
+			}
+			got, more = append(got, p.Findings...), p.More
+		}
+		if !slices.Equal(got, whole.Findings) {
+			t.Errorf("%s: the pages hold %d findings and differ from the report with %d", args, len(got), len(whole.Findings))
+		}
+	}
+	if _, err := review.Call(context.Background(), json.RawMessage(`{"offset":-1}`)); err == nil {
+		t.Error("negative offset accepted")
+	}
+}
+
+// deviceWith is a client for a simulated FortiGate that answers one path differently.
+func deviceWith(t *testing.T, m http.Handler, path string, answer func(http.ResponseWriter)) *fortigate.Client {
+	t.Helper()
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path {
+			answer(w)
+			return
+		}
+		m.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	return newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token)
+}
+
+// When a part of an answer is missing, there is no review of the rest.
+func TestIncompleteAnswer(t *testing.T) {
+	start := `{"status":"success","results":[{"policyid":1}`
+	for name, answer := range map[string]func(http.ResponseWriter){
+		"cut": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, start)
+		},
+		"ends in the middle": func(w http.ResponseWriter) { _, _ = io.WriteString(w, start) },
+		"empty":              func(http.ResponseWriter) {},
+		"no results":         func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"status":"success"}`) },
+		"limit reached": func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, `{"status":"success","size":5000,"limit_reached":true,"results":[{"policyid":1}]}`)
+		},
+		"null": func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"status":"success","results":null}`) },
+		"too large": func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, start+strings.Repeat(" ", 32<<20)+"]}")
+		},
+	} {
+		for _, path := range []string{fortigate.PathSystemStatus, fortigate.PathPolicies, fortigate.PathInterfaces, fortigate.PathPolicyHits} {
+			m, err := fortios.New(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := deviceWith(t, m, path, answer)
+			conn, err := fortigate.New(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := conn.Review(context.Background(), c)
+			if path == fortigate.PathPolicyHits {
+				if err != nil || rep.HitCountersRead || rep.CountsByRule["unused_policy"] > 0 {
+					t.Errorf("%s, hit counters: %+v, %v", name, rep, err)
+				}
+				continue
+			}
+			if rep != nil || !errors.Is(err, fortigate.ErrIncomplete) {
+				t.Errorf("%s, %s: err = %v, want %v", name, path, err, fortigate.ErrIncomplete)
+			}
+			if name == "too large" && !strings.Contains(err.Error(), "larger than 32 MB") {
+				t.Errorf("%s: err = %v", name, err)
+			}
+		}
+	}
+}
+
+// A policy is only called unused when the FortiGate sent a counter that says so.
+func TestMissingHitCounters(t *testing.T) {
+	noNumber := fortios.GeneratePolicyHits(1500)
+	for i, h := range noNumber[1000:] {
+		switch i % 3 {
+		case 0:
+			delete(h, "hit_count")
+		case 1:
+			h["hit_count"] = nil
+		case 2:
+			h["hit_count"] = ""
+		}
+	}
+	for name, c := range map[string]struct {
+		hits    []map[string]any
+		unused  int
+		missing string
+	}{
+		"all there":               {fortios.GeneratePolicyHits(1500), 1500, ""},
+		"some missing":            {fortios.GeneratePolicyHits(1000), 1000, "no hit counter for 500 policies"},
+		"some without the number": {noNumber, 1000, "no hit counter for 500 policies"},
+		"empty":                   {fortios.GeneratePolicyHits(0), 0, "no hit counter for 1500 policies"},
+	} {
+		conn, m := lab(t, time.Now())
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1500)), m.SetResults(fortigate.PathPolicyHits, c.hits)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(context.Background(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := strings.Join(rep.Notes, " ")
+		if n := rep.CountsByRule["unused_policy"]; n != c.unused || rep.HitCountersRead != (c.missing == "") || !strings.Contains(notes, c.missing) || strings.Contains(notes, "sent no hit counter") == rep.HitCountersRead {
+			t.Errorf("%s: %d unused, counters read: %v, notes: %s", name, n, rep.HitCountersRead, notes)
+		}
+	}
+}
+
+// The tool leaves out a counter the FortiGate did not send. It does not say 0.
+func TestHitCountersOfTheTool(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	if err := m.SetResults(fortigate.PathPolicyHits, json.RawMessage(`[{"policyid":1,"hit_count":0},{"policyid":2},{"policyid":3,"hit_count":""},{"policyid":4,"hit_count":"5"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := toolByName(t, conn, "fortigate_get_policy_hits").Call(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`{"id":1,"hit_count":0,`, `{"id":2,"bytes"`, `{"id":3,"bytes"`, `{"id":4,"hit_count":5,`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s is missing in %s", want, b)
+		}
+	}
+}
+
+// Only a clear no says that a list is whole. Many answers do not say anything.
+func TestLimitReached(t *testing.T) {
+	for value, whole := range map[string]bool{`false`: true, `null`: true, `true`: false, `"true"`: false, `1`: false} {
+		m, err := fortios.New(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := deviceWith(t, m, fortigate.PathPolicies, func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, `{"status":"success","limit_reached":`+value+`,"results":[{"policyid":1}]}`)
+		})
+		if _, err := c.Policies(context.Background()); (err == nil) != whole || (err != nil && !errors.Is(err, fortigate.ErrIncomplete)) {
+			t.Errorf("limit_reached %s: err = %v", value, err)
+		}
+	}
+}
+
+// A review without any policy says so.
+func TestReviewWithoutPolicies(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	if err := m.SetResults(fortigate.PathPolicies, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	rep, err := conn.Review(context.Background(), d)
+	if err != nil || !strings.Contains(strings.Join(rep.Notes, " "), "sent no policies at all") {
+		t.Errorf("report = %+v, %v", rep, err)
 	}
 }
 

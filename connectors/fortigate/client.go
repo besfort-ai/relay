@@ -25,6 +25,10 @@ import (
 	"time"
 )
 
+// ErrIncomplete says that a part of a device's answer is missing. What is left
+// can look like a short list, so none of it is used.
+var ErrIncomplete = errors.New("the answer is not complete")
+
 // maxResponseBytes caps what the relay reads from a FortiGate in one call.
 const maxResponseBytes = 32 << 20
 
@@ -222,6 +226,9 @@ type envelope struct {
 	Version    string          `json:"version"`
 	Build      int             `json:"build"`
 	VDOM       string          `json:"vdom"`
+	// LimitReached is true when the FortiGate left out the rest of a list. Not
+	// every answer has it. Anything but a clear no counts as yes.
+	LimitReached any `json:"limit_reached"`
 }
 
 // APIError is a FortiOS answer that is not a success.
@@ -362,16 +369,19 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, connectionError(err))
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, connectionError(err))
 	}
 	if len(body) > maxResponseBytes {
-		return nil, fmt.Errorf("fortigate %s: GET %s: answer larger than %d MB", c.name, path, maxResponseBytes>>20)
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &APIError{Device: c.name, Path: path, Status: resp.StatusCode}
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
+		if err.Error() == "unexpected end of JSON input" { // Go has no type for this one
+			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it ends in the middle", c.name, path, ErrIncomplete)
+		}
 		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w", c.name, path, jsonError(err))
 	}
 	if env.Status != "" && env.Status != "success" {
@@ -381,7 +391,13 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 		}
 		return nil, &APIError{Device: c.name, Path: path, Status: st}
 	}
-	if results != nil && len(env.Results) > 0 {
+	if env.LimitReached != nil && env.LimitReached != false {
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w: the FortiGate says that it reached its limit and left out the rest", c.name, path, ErrIncomplete)
+	}
+	if results != nil {
+		if len(env.Results) == 0 || string(env.Results) == "null" {
+			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it holds no results", c.name, path, ErrIncomplete)
+		}
 		if err := json.Unmarshal(env.Results, results); err != nil {
 			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, jsonError(err))
 		}

@@ -43,10 +43,31 @@ type Report struct {
 	GeneratedAt      time.Time      `json:"generated_at"`
 	PoliciesReviewed int            `json:"policies_reviewed"`
 	PoliciesEnabled  int            `json:"policies_enabled"`
-	HitCountersRead  bool           `json:"hit_counters_read"`
+	HitCountersRead  bool           `json:"hit_counters_read"` // for every policy that needs one
 	Counts           map[string]int `json:"counts"`
+	CountsByRule     map[string]int `json:"counts_by_rule"`
 	Findings         []Finding      `json:"findings"`
 	Notes            []string       `json:"notes"`
+}
+
+// ReviewPage is a part of a report. Findings holds only this page, everything
+// else, such as the counts, is about the whole report.
+type ReviewPage struct {
+	*Report
+	Total  int  `json:"total"`
+	Offset int  `json:"offset"`
+	More   bool `json:"more"`
+}
+
+// Page returns some of the findings. Limit 0 means 100, and 200 is the most.
+func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
+	p, err := page(r.Device, r.Findings, offset, min(limit, 200))
+	if err != nil {
+		return nil, err
+	}
+	part := *r
+	part.Findings = p.Items
+	return &ReviewPage{Report: &part, Total: p.Total, Offset: p.Offset, More: p.More}, nil
 }
 
 // ReviewInput is everything the review looks at.
@@ -84,6 +105,7 @@ func Review(in ReviewInput) *Report {
 		PoliciesReviewed: len(in.Policies),
 		HitCountersRead:  in.Hits != nil,
 		Counts:           map[string]int{},
+		CountsByRule:     map[string]int{},
 		Findings:         []Finding{},
 	}
 	if in.Status != nil {
@@ -110,6 +132,8 @@ func Review(in ReviewInput) *Report {
 	for _, h := range in.Hits {
 		hits[h.ID] = h
 	}
+
+	uncounted := 0 // policies whose use can't be judged
 
 	add := func(f Finding) { r.Findings = append(r.Findings, f) }
 
@@ -188,9 +212,11 @@ func Review(in ReviewInput) *Report {
 		}
 		// A shadowed policy has no hits because of the shadow; say that once.
 		if in.Hits != nil && !shadowed {
-			h, ok := hits[p.ID]
+			h := hits[p.ID]
 			switch {
-			case !ok || h.HitCount == 0:
+			case h.HitCount == nil:
+				uncounted++
+			case *h.HitCount == 0:
 				add(Finding{Rule: "unused_policy", Severity: Low, PolicyID: p.ID,
 					Title:          "Policy " + label + " has no hits",
 					Detail:         "No traffic matched it since the counters were last reset (reboot or manual reset).",
@@ -236,15 +262,24 @@ func Review(in ReviewInput) *Report {
 	}
 	for _, f := range r.Findings {
 		r.Counts[string(f.Severity)]++
+		r.CountsByRule[f.Rule]++
 	}
 	r.Notes = []string{
 		"Read-only review: nothing on the FortiGate was changed.",
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}
-	if in.Hits == nil {
-		r.Notes = append(r.Notes, "Hit counters could not be read, so unused policies were not checked.")
-	} else {
+	switch {
+	case in.Hits == nil:
+		r.Notes = append(r.Notes, "Hit counters could not be read completely, so unused policies were not checked.")
+	case uncounted > 0:
+		r.HitCountersRead = false
+		r.Notes = append(r.Notes, fmt.Sprintf("The FortiGate sent no hit counter for %d policies, so these were not checked for use.", uncounted))
+	}
+	if len(in.Policies) == 0 {
+		r.Notes = append(r.Notes, "The FortiGate sent no policies at all, so there was nothing to review. If it has some, check what the API profile may read.")
+	}
+	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
 	}
 	return r
