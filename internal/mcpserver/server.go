@@ -58,6 +58,7 @@ type Tools struct {
 	limiter *rate.Limiter
 	list    []*sdk.Tool
 	denied  denied
+	devices devices
 }
 
 // NewTools checks and collects the tools of the connectors.
@@ -74,6 +75,9 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
 	seen := map[string]bool{}
 	for _, c := range connectors {
+		if d, ok := c.(sdk.DeviceLister); ok {
+			ts.devices.listers = append(ts.devices.listers, d)
+		}
 		for _, t := range c.Tools() {
 			if seen[t.Name] {
 				return nil, fmt.Errorf("mcpserver: tool %q offered twice", t.Name)

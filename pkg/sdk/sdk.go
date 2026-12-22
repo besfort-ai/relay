@@ -143,3 +143,22 @@ type Connector interface {
 	// Tools lists the connector's tools.
 	Tools() []*Tool
 }
+
+// Device is one of a connector's devices. A Besfort server gets to see its texts, so they
+// must hold nothing secret.
+type Device struct {
+	Name    string
+	Type    string // such as "FortiGate"
+	Address string
+	// Check asks the device for the version of its software, with the credentials the
+	// relay has. An error means that the device does not answer. The relay limits the time
+	// and runs checks of many devices at the same time, so it has to stop when ctx ends.
+	Check func(ctx context.Context) (version string, err error)
+}
+
+// DeviceLister is a [Connector] that can say which devices it has.
+type DeviceLister interface {
+	Connector
+	// Devices lists all of them, without asking them anything.
+	Devices() []Device
+}

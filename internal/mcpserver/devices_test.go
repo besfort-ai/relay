@@ -1,0 +1,144 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// checked is a connector whose devices are what the test says.
+type checked struct {
+	listConnector
+	devices []sdk.Device
+}
+
+func (c *checked) Devices() []sdk.Device { return c.devices }
+
+func (c *checked) set(name string, check func(context.Context) (string, error)) {
+	c.devices = append(c.devices, sdk.Device{Name: name, Type: "FortiGate", Address: "ENC c2VjcmV0c2VjcmV0c2VjcmV0", Check: check})
+}
+
+func answers(version string, err error) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if ctx.Err() != nil { // asked too late
+			return "", ctx.Err()
+		}
+		return version, err
+	}
+}
+
+func hangs(ctx context.Context) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func crashes(context.Context) (string, error) { panic("oops") }
+
+func newChecked(t *testing.T) (*checked, *mcpserver.Tools) {
+	c := &checked{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: &memAudit{}}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, tools
+}
+
+func TestDevicesAndSinceWhen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, tools := newChecked(t)
+		start := time.Now().UTC()
+		away := answers("", errors.New("no answer"))
+		for i, step := range []struct {
+			name      string
+			check     func(context.Context) (string, error)
+			reachable bool
+			since     time.Duration
+			version   string
+		}{
+			{"fw", answers("v8.0.1", nil), true, 0, "v8.0.1"},
+			{"fw", answers("v8.0.2", nil), true, 0, "v8.0.2"},
+			{"fw", away, false, 2 * time.Minute, "v8.0.2"}, // the last version stays
+			{"fw", crashes, false, 2 * time.Minute, "v8.0.2"},
+			{"fw", answers("ENC c2VjcmV0c2VjcmV0c2VjcmV0", nil), true, 4 * time.Minute, "[removed by relay: secret]"},
+			{"other", answers("v8\u202e", nil), true, 5 * time.Minute, "v8"},
+		} {
+			c.devices = nil
+			c.set(step.name, step.check)
+			got := tools.Devices(t.Context())
+			if len(got) != 1 || got[0].Name != step.name || got[0].Reachable != step.reachable || got[0].Version != step.version || !got[0].Since.Equal(start.Add(step.since)) || strings.Contains(got[0].Address, "c2Vj") {
+				t.Errorf("step %d: %+v", i, got)
+			}
+			time.Sleep(time.Minute)
+		}
+	})
+}
+
+// Many devices that hang do not make a healthy one look away, wherever it waits.
+func TestDevicesThatHang(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, tools := newChecked(t)
+		for i := range 160 {
+			c.set(fmt.Sprint("hangs-", i), hangs)
+			if i%7 == 0 {
+				c.set("healthy", answers("v8", nil))
+			}
+		}
+		start := time.Now()
+		got := tools.Devices(t.Context())
+		if len(got) != len(c.devices) {
+			t.Errorf("%d of %d devices", len(got), len(c.devices))
+		}
+		for i, d := range got {
+			if d.Reachable != (d.Name == "healthy") {
+				t.Errorf("device %d: %+v", i, d)
+			}
+		}
+		if took := time.Since(start); took > time.Minute {
+			t.Errorf("it took %s", took)
+		}
+	})
+}
+
+// A connection that ends during a check says nothing about the devices.
+func TestACheckThatIsCutOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, tools := newChecked(t)
+		c.set("fw", answers("v8", nil))
+		first := tools.Devices(t.Context())
+		time.Sleep(time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		c.devices[0].Check = hangs
+		if got := tools.Devices(ctx); got != nil {
+			t.Errorf("cut off: %+v", got)
+		}
+		c.devices[0].Check = answers("v8", nil)
+		if got := tools.Devices(t.Context()); !got[0].Since.Equal(first[0].Since) {
+			t.Errorf("it was never away, but the list says since %s", got[0].Since)
+		}
+	})
+}
+
+// A server learns the devices over a real connection, and nothing but these fields.
+func TestTheServerKnowsTheDevices(t *testing.T) {
+	c := linked(t, mcpserver.Options{Audit: &memAudit{}}, labConnector(t))
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if list, at := c.Devices(); !at.IsZero() {
+			if len(list) != 1 || list[0].Name != "lab" || list[0].Type != "FortiGate" || !list[0].Reachable || !strings.HasPrefix(list[0].Version, "v") || !strings.HasPrefix(list[0].Address, "127.0.0.1:") {
+				t.Errorf("%+v", list)
+			}
+			return
+		}
+	}
+	t.Error("the server knows no devices")
+}

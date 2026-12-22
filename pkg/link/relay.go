@@ -126,6 +126,9 @@ type Relay struct {
 	// Refused hears of every valid call that never reaches Run: with [ErrUnknownTool],
 	// [ErrBusy], or [ErrCanceled] and [ErrDisconnected] for one that waited for a place.
 	Refused func(c Call, why error)
+	// Devices checks the devices and says what the server may know about them. It is asked
+	// about once a minute while the relay is connected. Leave it out to tell the server nothing.
+	Devices func(ctx context.Context) []Device
 	Log     *slog.Logger
 
 	times times
@@ -255,10 +258,13 @@ func (r *Relay) answer(relay context.Context, w wire) error {
 		select {
 		case <-stopped:
 		case <-time.After(5 * time.Second):
-			r.Log.Error("a call did not stop after the connection ended")
+			r.Log.Error("a call or a check of the devices did not stop after the connection ended")
 		}
 	}()
 	go w.keepAlive(ctx)
+	if r.Devices != nil {
+		wg.Go(func() { r.tellDevices(ctx, w) })
+	}
 	for {
 		m, err := w.receive(ctx, r.times.silence)
 		if err != nil {

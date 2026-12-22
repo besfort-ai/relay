@@ -1,0 +1,91 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/pkg/link"
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Each device has its own time, which starts when it is asked. So devices that hang never
+// take the time of another one.
+const (
+	checkTime    = 10 * time.Second
+	checksAtOnce = 50
+)
+
+// devices remembers what the last check found.
+type devices struct {
+	mu      sync.Mutex
+	listers []sdk.DeviceLister
+	last    map[string]link.Device // by connector and name
+}
+
+// Devices checks the devices of all connectors. It fits [link.Relay.Devices].
+func (ts *Tools) Devices(ctx context.Context) []link.Device {
+	ds := &ts.devices
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	var keys []string
+	var all []link.Device
+	var checks []func(context.Context) (string, error)
+	for _, c := range ds.listers {
+		for _, d := range c.Devices() {
+			keys = append(keys, c.Name()+"/"+d.Name)
+			all = append(all, link.Device{Name: guard.Cut(d.Name, 120), Type: guard.Cut(d.Type, 120), Address: guard.Cut(d.Address, 120)})
+			checks = append(checks, d.Check)
+		}
+	}
+	places := make(chan struct{}, checksAtOnce)
+	var wg sync.WaitGroup
+	for i := range all {
+		places <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-places }()
+			version, err := ts.checkDevice(ctx, keys[i], checks[i])
+			all[i].Reachable, all[i].Version = err == nil, guard.Cut(version, 120)
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil // the connection ended, so what did not answer says nothing about a device
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	last := map[string]link.Device{}
+	for i, key := range keys {
+		all[i].Since = now
+		if before, ok := ds.last[key]; ok {
+			if before.Reachable == all[i].Reachable {
+				all[i].Since = before.Since
+			}
+			if all[i].Version == "" {
+				all[i].Version = before.Version
+			}
+		}
+		last[key] = all[i]
+	}
+	ds.last = last
+	return all
+}
+
+// checkDevice asks one device. A check that crashes has read nothing, so it counts like a
+// device that does not answer.
+func (ts *Tools) checkDevice(ctx context.Context, device string, check func(context.Context) (string, error)) (version string, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			msg, _ := guard.Error(fmt.Errorf("%v", v))
+			ts.opts.Logger.Error("the check of a device crashed", "device", device, "panic", msg)
+			version, err = "", fmt.Errorf("the check crashed")
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, checkTime)
+	defer cancel()
+	return check(ctx)
+}

@@ -1,0 +1,76 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package link
+
+import (
+	"context"
+	"time"
+	"unicode/utf8"
+)
+
+// MaxDevices is how many devices a relay can tell the server about.
+const MaxDevices = 500
+
+// Device is what a relay tells the server about one device. It holds no credentials and
+// nothing from the device's settings.
+type Device struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"` // such as "FortiGate"
+	Address string `json:"address,omitempty"`
+	Version string `json:"version,omitempty"` // of its software, the last one the relay read
+	// Reachable says whether it answered the last check, and Since when that began, as far
+	// as the relay saw it.
+	Reachable bool      `json:"reachable"`
+	Since     time.Time `json:"since"`
+}
+
+type deviceList []Device
+
+func (l *deviceList) UnmarshalJSON(data []byte) (err error) {
+	*l, err = readList[Device](data, MaxDevices)
+	return err
+}
+
+func (l deviceList) ok() bool {
+	for _, d := range l {
+		if !named(d.Name) || !named(d.Type) || utf8.RuneCountInString(d.Address) > maxName || utf8.RuneCountInString(d.Version) > maxName || d.Since.IsZero() {
+			return false
+		}
+	}
+	return true
+}
+
+// tellDevices sends the list at once and then again and again, until ctx ends.
+func (r *Relay) tellDevices(ctx context.Context, w wire) {
+	for {
+		list := deviceList(r.Devices(ctx))
+		if ctx.Err() != nil {
+			return
+		}
+		if len(list) > MaxDevices || !list.ok() {
+			r.Log.Error("the server gets no list of devices: there are too many, or a text in it is missing or too long", "devices", len(list), "most", MaxDevices)
+		} else if err := w.send(ctx, message{Kind: kindDevices, Devices: list}); err != nil {
+			return // the connection is over
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(r.times.devices):
+		}
+	}
+}
+
+// Devices returns what the relay last said about its devices, and when. The time is zero
+// until it said something. Older relays never do.
+func (c *Conn) Devices() ([]Device, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.devices, c.told
+}
+
+func (c *Conn) keepDevices(list []Device) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.devices, c.told = list, time.Now()
+}

@@ -132,13 +132,14 @@ type Result struct {
 }
 
 // The kinds of messages. The server sends challenge, welcome, refused, call and
-// cancel. The relay sends auth, hello, result and error. Both send ping.
+// cancel. The relay sends auth, hello, devices, result and error. Both send ping.
 const (
 	kindChallenge = "challenge"
 	kindAuth      = "auth"
 	kindWelcome   = "welcome"
 	kindRefused   = "refused"
 	kindHello     = "hello"
+	kindDevices   = "devices"
 	kindCall      = "call"
 	kindCancel    = "cancel"
 	kindResult    = "result"
@@ -155,6 +156,7 @@ type message struct {
 	Signature  []byte          `json:"signature,omitempty"`
 	Version    string          `json:"version,omitempty"`
 	Tools      toolList        `json:"tools,omitempty"`
+	Devices    deviceList      `json:"devices,omitempty"`
 	ID         uint64          `json:"id,omitempty"`
 	Tool       string          `json:"tool,omitempty"`
 	Args       json.RawMessage `json:"args,omitempty"`
@@ -240,6 +242,8 @@ func parse(data []byte) (message, error) {
 			return message{}, err
 		}
 		ok = named(m.Version)
+	case kindDevices:
+		ok = m.Devices.ok()
 	case kindCall:
 		ok = m.ID > 0 && toolName.MatchString(m.Tool) && len(m.Args) <= MaxArgs && m.LimitMS > 0 && m.Person.ok() && m.Connection.ok()
 	case kindCancel:
