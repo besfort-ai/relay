@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/besfort-ai/relay/internal/devicetls"
 )
 
 type quotingError struct{ timeout bool }
@@ -32,10 +34,10 @@ func TestConnectionError(t *testing.T) {
 		{&net.DNSError{Err: "no such host", Name: "fw.example.lan"}, "lookup fw.example.lan: no such host", false},
 	} {
 		for _, err := range []error{c.err, &url.Error{Op: "Get", URL: "https://hunter2", Err: fmt.Errorf("hunter2: %w", c.err)}} {
-			got := connectionError(err)
+			got := devicetls.Error(err)
 			var network net.Error
 			if got.Error() != c.want || strings.Contains(got.Error(), "hunter2") || (errors.As(got, &network) && network.Timeout()) != c.timeout {
-				t.Errorf("connectionError(%v) = %v, want %q, timeout %v", err, got, c.want, c.timeout)
+				t.Errorf("devicetls.Error(%v) = %v, want %q, timeout %v", err, got, c.want, c.timeout)
 			}
 		}
 	}

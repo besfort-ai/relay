@@ -19,6 +19,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/mock/fortios"
@@ -50,7 +51,7 @@ func labConnector(t *testing.T) *fortigate.Connector {
 	ts := httptest.NewTLSServer(m)
 	t.Cleanup(ts.Close)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: "tok", PinSHA256: fortigate.FormatPin(sum[:])})
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: "tok", PinSHA256: devicetls.FormatPin(sum[:])})
 	if err != nil {
 		t.Fatal(err)
 	}

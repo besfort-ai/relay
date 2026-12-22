@@ -24,7 +24,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -48,7 +48,7 @@ func main() {
 		log.Fatal(err)
 	}
 	sum := sha256.Sum256(cert.Certificate[0])
-	fmt.Printf("Mock FortiOS %s on https://%s\n  token:      %s\n  pin_sha256: %s\n", fortios.Version, *addr, token, fortigate.FormatPin(sum[:]))
+	fmt.Printf("Mock FortiOS %s on https://%s\n  token:      %s\n  pin_sha256: %s\n", fortios.Version, *addr, token, devicetls.FormatPin(sum[:]))
 	hs := &http.Server{
 		Addr:              *addr,
 		Handler:           srv,
