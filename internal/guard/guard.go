@@ -10,7 +10,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,16 +101,22 @@ func Check(v any, maxBytes int) (*Result, error) {
 func walk(v any, path string, res *Result) any {
 	switch t := v.(type) {
 	case map[string]any:
-		for k, child := range t {
-			p := path + "." + k
-			if secretKey.MatchString(k) && !isEmpty(child) {
-				t[k] = removedSecret
+		out := make(map[string]any, len(t))
+		used := map[string]int{}
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			name, reason := fieldName(k, t, used)
+			p := path + "." + name
+			if reason != "" {
+				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
+			}
+			if secretKey.MatchString(k) && !isEmpty(t[k]) {
+				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
 			}
-			t[k] = walk(child, p, res)
+			out[name] = walk(t[k], p, res)
 		}
-		return t
+		return out
 	case []any:
 		for i, child := range t {
 			t[i] = walk(child, path+"["+strconv.Itoa(i)+"]", res)
@@ -122,6 +130,28 @@ func walk(v any, path string, res *Result) any {
 		return clean
 	default:
 		return v
+	}
+}
+
+// fieldName checks the name of a field, which can come from the device too. It
+// returns the name to pass on, and why it differs. A notice that is already
+// taken as a name gets a number, so that no field is lost. used holds the last
+// number of each notice in this object: starting over each time would let a
+// device keep the relay busy with many such names.
+func fieldName(k string, in map[string]any, used map[string]int) (name, reason string) {
+	clean, reason := Text(k)
+	if reason == "" {
+		return k, ""
+	}
+	for {
+		used[clean]++
+		name = clean
+		if n := used[clean]; n > 1 {
+			name += " " + strconv.Itoa(n)
+		}
+		if _, taken := in[name]; !taken {
+			return name, reason
+		}
 	}
 }
 
