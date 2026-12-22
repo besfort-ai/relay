@@ -360,7 +360,7 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 		return err
 	}
 	defer log.Close()
-	srv, err := mcpserver.New(mcpserver.Options{
+	tools, err := mcpserver.NewTools(mcpserver.Options{
 		Version:        version,
 		Audit:          log,
 		MaxResultBytes: cfg.MaxResultBytes(),
@@ -370,8 +370,9 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer tools.Flush() // before the audit log is closed
 	logger.Info("besfort serving MCP on stdio", "version", version, "devices", len(cfg.FortiGate), "audit_file", cfg.AuditFile)
-	err = srv.Run(ctx, &mcp.StdioTransport{})
+	err = tools.Server().Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
 		return nil
 	}

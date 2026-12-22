@@ -297,12 +297,22 @@ func TestStdioMCP(t *testing.T) {
 	if !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "to_datacenter") {
 		t.Errorf("tunnels: %+v", res.Content)
 	}
+	for range 25 {
+		if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "reboot"}); err == nil {
+			t.Fatal("a call to an unknown tool worked")
+		}
+	}
 	if err := cs.Close(); err != nil {
 		t.Logf("close: %v", err)
 	}
-	n, _, err := audit.VerifyFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
-	if err != nil || n != 1 {
+	// One call, 20 denied ones, and the number of the others when the relay stops.
+	path := filepath.Join(filepath.Dir(cfg), "audit.jsonl")
+	n, _, err := audit.VerifyFile(path)
+	if err != nil || n != 22 {
 		t.Fatalf("audit after stdio session = %d, %v\n%s", n, err, stderr.String())
+	}
+	if lines, err := os.ReadFile(path); err != nil || strings.Count(string(lines), `"left_out":5,`) != 1 {
+		t.Errorf("the denied calls without a line are not counted: %v\n%s", err, lines)
 	}
 }
 

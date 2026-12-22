@@ -59,7 +59,10 @@ use it. The relay opens the connection, so no port has to be opened on its netwo
 A call from a server passes the same steps on the relay as a local one: rate limit, output guard and
 audit line (`TestCallsFromAServerPassTheSameSteps`). A call that is canceled, or ends with the
 connection, has an audit line too (`TestCanceledCallsAreInTheAuditFile`). So does one the relay
-refuses, for example for a tool that it does not offer (`TestARefusedCallHasALine`).
+refuses, for example for a tool that it does not offer (`TestARefusedCallHasALine`), or with
+arguments that are no clean JSON (`TestArgumentsAreCleanJSON`). At most 20 denied calls a minute get
+a line of their own, so that nobody can fill the disk with them. The last of these lines says that
+the rest are only counted, and one more line gives the number (`TestManyDeniedCalls`).
 
 The person and the connection in a call are what the server says, and so are they in the audit
 line. They are no proof: who controls the server can name anyone. The relay checks and cuts these

@@ -46,6 +46,7 @@ type Event struct {
 	Removed      int             `json:"removed,omitempty"`
 	Truncated    bool            `json:"truncated,omitempty"`
 	DurationMS   int64           `json:"duration_ms"`
+	LeftOut      int             `json:"left_out,omitempty"` // denied calls that have no line of their own
 	PrevHash     string          `json:"prev_hash"`
 	Hash         string          `json:"hash"`
 }
@@ -126,6 +127,12 @@ func (l *Log) Append(e Event) (Event, error) {
 	}
 	l.seq, l.prev = e.Seq, e.Hash
 	return e, nil
+}
+
+// Fits reports whether arguments are clean JSON, as every event has to be.
+func Fits(args json.RawMessage) bool {
+	_, err := Hash(Event{Args: args})
+	return err == nil
 }
 
 // Close closes the file.
