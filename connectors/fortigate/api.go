@@ -5,11 +5,14 @@ package fortigate
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/guard"
 )
 
 // FortiOS REST API paths used by this connector. All are read-only.
@@ -45,6 +48,9 @@ func names(refs []nameRef) []string {
 	return out
 }
 
+// errNotNumber does not quote the text, because it comes from the device.
+var errNotNumber = errors.New("expected a number, got other text")
+
 // flexInt decodes numbers that FortiOS sometimes sends as strings.
 type flexInt int64
 
@@ -56,7 +62,7 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 	}
 	n, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return err
+		return errNotNumber
 	}
 	*f = flexInt(n)
 	return nil
@@ -130,11 +136,21 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 	for _, r := range raw {
 		out = append(out, Interface{
 			Name: r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
-			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: strings.Fields(r.AllowAccess),
+			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(r.AllowAccess),
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
 	return out, nil
+}
+
+// accessNames splits FortiOS "ping https ssh" into its names. Text that the
+// relay's output check would remove stays in one piece: cut into words, it
+// would pass that check.
+func accessNames(s string) []string {
+	if _, reason := guard.Text(s); reason != "" {
+		return []string{s}
+	}
+	return strings.Fields(s)
 }
 
 // Policy is one trimmed firewall policy, in the order the FortiGate checks them.

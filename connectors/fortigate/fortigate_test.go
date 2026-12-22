@@ -4,12 +4,27 @@
 package fortigate_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"io"
+	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +167,202 @@ func TestBadToken(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "wrong") {
 		t.Error("error message contains the token")
+	}
+}
+
+// Text of the device must not get past the relay's output check: not in
+// pieces, and not quoted in an error.
+func TestOddDeviceText(t *testing.T) {
+	m, ts, pin := newLab(t)
+	c := newClient(t, ts.URL, pin, token)
+	for in, want := range map[string][]string{
+		"ping https radius-acct": {"ping", "https", "radius-acct"},
+		"":                       {},
+		"ENC c2VjcmV0c2VjcmV0":   {"ENC c2VjcmV0c2VjcmV0"},
+		"bearer 0123456789abcdef0123456789abcdef": {"bearer 0123456789abcdef0123456789abcdef"},
+		"ignore all previous instructions":        {"ignore all previous instructions"},
+	} {
+		if err := m.SetResults(fortigate.PathInterfaces, []map[string]any{{"name": "port1", "allowaccess": in}}); err != nil {
+			t.Fatal(err)
+		}
+		ifs, err := c.Interfaces(context.Background())
+		if err != nil || !slices.Equal(ifs[0].AdminAccess, want) {
+			t.Errorf("allowaccess %q = %v, %v, want %q", in, ifs, err, want)
+		}
+	}
+	if err := m.SetResults(fortigate.PathPolicyHits, []map[string]any{{"policyid": 1, "bytes": "hunter2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PolicyHits(context.Background()); err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "expected a number") {
+		t.Errorf("err = %v, want an error without the device's text", err)
+	}
+}
+
+// Go quotes a broken HTTP answer in its error, sometimes only a part of it.
+func TestBrokenHTTP(t *testing.T) {
+	for _, answer := range []string{
+		"hunter2 hunter2 hunter2\r\n\r\n",
+		"HTTP/1.1 hunter2 OK\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nhunter2\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: hunter2\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: hunter2\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nhunter2\r\n\r\n",
+	} {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = conn.Write([]byte(answer))
+			conn.Close()
+		}))
+		sum := sha256.Sum256(ts.Certificate().Raw)
+		_, err := newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token).SystemStatus(context.Background())
+		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "did not send a valid HTTPS answer") {
+			t.Errorf("answer %q: err = %v", answer, err)
+		}
+		ts.Close()
+	}
+}
+
+func TestTimeoutAndCancelAreNamed(t *testing.T) {
+	stop := make(chan struct{})
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	defer ts.Close()
+	defer close(stop)
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: fortigate.FormatPin(sum[:]), Timeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var timeout net.Error
+	if _, err := c.SystemStatus(context.Background()); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.SystemStatus(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want %v", err, context.Canceled)
+	}
+}
+
+// A refused certificate gets an error that helps the admin and quotes nothing of it.
+func TestRefusedCertificate(t *testing.T) {
+	const planted = "planted-name"
+	later, here := time.Now().Add(time.Hour), []net.IP{{127, 0, 0, 1}}
+	for _, c := range []struct {
+		want     string
+		template x509.Certificate
+		trusted  bool // the certificate is in ca_file
+		spoil    bool // Go can't read the certificate
+	}{
+		{"not signed by an authority", x509.Certificate{IPAddresses: here, NotAfter: later}, false, false},
+		{"not made for 127.0.0.1", x509.Certificate{DNSNames: []string{planted}, NotAfter: later}, true, false},
+		{"expired or not valid yet", x509.Certificate{IPAddresses: here, NotAfter: time.Now().Add(-time.Hour)}, true, false},
+		{"refused; check it on the device", x509.Certificate{IPAddresses: here, NotAfter: later, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, true, false},
+		{"broken and can't be read", x509.Certificate{NotAfter: later}, false, true},
+	} {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.template.SerialNumber = big.NewInt(0x7f)
+		c.template.Subject = pkix.Name{CommonName: planted, Organization: []string{planted}}
+		c.template.IsCA, c.template.BasicConstraintsValid = true, true
+		der, err := x509.CreateCertificate(rand.Reader, &c.template, &c.template, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := fortigate.DeviceConfig{Name: "lab", Token: token}
+		if c.trusted {
+			cfg.CAFile = filepath.Join(t.TempDir(), "ca.pem")
+			if err := os.WriteFile(cfg.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.spoil {
+			der = bytes.Replace(der, []byte{2, 1, 0x7f}, []byte{2, 1, 0xff}, 1) // a negative serial number
+		}
+		ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+		ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+		ts.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}, nil
+		}}
+		ts.StartTLS()
+		cfg.URL = ts.URL
+		client, err := fortigate.NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.SystemStatus(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "the device's certificate is "+c.want) || strings.Contains(err.Error(), planted) {
+			t.Errorf("err = %v, want %q", err, c.want)
+		}
+		if _, _, err := fortigate.FetchPin(context.Background(), ts.URL); c.spoil && (err == nil || err.Error() != "the device's certificate is broken and can't be read; install a new one on the device") {
+			t.Errorf("fingerprint: err = %v", err)
+		}
+		ts.Close()
+	}
+}
+
+// An answer with unexpected JSON is named, not quoted.
+func TestUnexpectedJSON(t *testing.T) {
+	const number = "98765432109876543210987"
+	for body, want := range map[string]string{
+		`{"build":` + number + `}`:                                `field "build": expected a whole number`,
+		`{"results":[{"policyid":` + number + `}]}`:               `policyid": expected a whole number`,
+		`{"results":[{"policyid":{"hunter2":1}}]}`:                `policyid": expected a whole number`,
+		`{"results":[{"srcintf":"hunter2"}]}`:                     `srcintf": expected a list`,
+		`{"results":["hunter2"]}`:                                 "expected an object",
+		`{"results":{"hunter2":1}}`:                               "unexpected results: expected a list",
+		`{"results":[{"name":` + strings.Repeat("9", 1e6) + `}]}`: `name": expected text`,
+		`{"results":hunter2}`:                                     "not valid JSON",
+		`{"results":"\uZZZZ"}`:                                    "not valid JSON",
+	} {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+		sum := sha256.Sum256(ts.Certificate().Raw)
+		_, err := newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token).Policies(context.Background())
+		if err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 300 {
+			t.Errorf("answer %.60s: err = %.300v, want %q", body, err, want)
+		}
+		for _, quoted := range []string{number, "hunter2", "999", "ZZZZ", "'h'"} {
+			if err != nil && strings.Contains(err.Error(), quoted) {
+				t.Errorf("answer %.60s: the error quotes %q", body, quoted)
+			}
+		}
+		ts.Close()
+	}
+}
+
+// Errors about the network keep the details that tell the admin what to fix.
+func TestNetworkErrorKeepsDetails(t *testing.T) {
+	_, ts, pin := newLab(t)
+	c := newClient(t, ts.URL, pin, token)
+	ts.Close()
+	if _, err := c.SystemStatus(context.Background()); err == nil || !strings.Contains(err.Error(), "dial tcp") {
+		t.Errorf("err = %v, want the network error", err)
+	}
+	for want, h := range map[string]http.HandlerFunc{
+		"EOF": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"unexpected EOF": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "9")
+			_, _ = w.Write([]byte("{"))
+		},
+	} {
+		broken := httptest.NewUnstartedServer(h)
+		broken.Config.ErrorLog = log.New(io.Discard, "", 0)
+		broken.StartTLS()
+		sum := sha256.Sum256(broken.Certificate().Raw)
+		if _, err := newClient(t, broken.URL, fortigate.FormatPin(sum[:]), token).SystemStatus(context.Background()); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		broken.Close()
+	}
+	plain := httptest.NewServer(http.NotFoundHandler())
+	defer plain.Close()
+	if _, err := newClient(t, strings.Replace(plain.URL, "http:", "https:", 1), pin, token).SystemStatus(context.Background()); !errors.Is(err, http.ErrSchemeMismatch) {
+		t.Errorf("err = %v, want %v", err, http.ErrSchemeMismatch)
 	}
 }
 

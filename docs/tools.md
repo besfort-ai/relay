@@ -39,8 +39,10 @@ same findings as a large one. It reports:
 - **Pinned device certificate.** The relay checks the FortiGate's certificate
   against a SHA-256 pin or your own CA. No "ignore certificate errors" switch.
 - **Output guard.** Secrets (`ENC` values, keys, passwords) and text that looks
-  like instructions to an AI are removed from every result, and the result is
-  size-capped.
+  like instructions to an AI are removed from every result. Error messages are
+  checked for `ENC` values, private keys, tokens and such instructions. Both are
+  size-capped. The [threat model](threat-model.md) says what the guard can't
+  recognize.
 - **Audit or nothing.** Every call is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld.
 - **Rate limit.** 60 calls a minute by default.

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -135,7 +136,7 @@ func tlsConfig(cfg DeviceConfig) (*tls.Config, error) {
 			}
 			got := sha256.Sum256(cs.PeerCertificates[0].Raw)
 			if hex.EncodeToString(got[:]) != want {
-				return fmt.Errorf("certificate does not match the pinned SHA-256 (got %s)", FormatPin(got[:]))
+				return &pinError{got: FormatPin(got[:])}
 			}
 			return nil
 		}
@@ -153,6 +154,13 @@ func tlsConfig(cfg DeviceConfig) (*tls.Config, error) {
 		c.RootCAs = pool
 	}
 	return c, nil
+}
+
+// pinError says that the device showed another certificate than the pinned one.
+type pinError struct{ got string }
+
+func (e *pinError) Error() string {
+	return fmt.Sprintf("certificate does not match the pinned SHA-256 (got %s)", e.got)
 }
 
 // ParsePin normalises a SHA-256 pin written as hex, with or without colons.
@@ -191,7 +199,7 @@ func FetchPin(ctx context.Context, rawURL string) (string, *x509.Certificate, er
 	defer cancel()
 	conn, err := d.DialContext(ctx, "tcp", host)
 	if err != nil {
-		return "", nil, err
+		return "", nil, connectionError(err)
 	}
 	defer conn.Close()
 	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
@@ -236,6 +244,103 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("fortigate %s: GET %s returned HTTP %d%s", e.Device, e.Path, e.Status, hint)
 }
 
+// errBrokenAnswer stands for errors in which Go quotes what the device sent.
+var (
+	errBrokenAnswer      = errors.New("the device did not send a valid HTTPS answer")
+	errBrokenCertificate = errors.New("the device's certificate is broken and can't be read; install a new one on the device")
+)
+
+// connectionError keeps errors about the network, which tell the admin what to
+// fix. Any other error can quote pieces of the device's answer or certificate,
+// so a fixed text takes its place.
+func connectionError(err error) error {
+	// Do not echo the URL with a query that might one day hold secrets.
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	var network *net.OpError
+	var lookup *net.DNSError
+	var slow net.Error
+	var pin *pinError
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &certificate) {
+		return certificateError(certificate)
+	}
+	if errors.As(err, &network) {
+		return network
+	}
+	if errors.As(err, &lookup) {
+		return lookup
+	}
+	// Go can put a piece of the answer into its timeout error, so this one is ours.
+	if errors.As(err, &slow) && slow.Timeout() {
+		return timeoutError{}
+	}
+	if errors.As(err, &pin) {
+		return pin
+	}
+	for _, known := range []error{io.EOF, io.ErrUnexpectedEOF, context.Canceled, http.ErrSchemeMismatch, ErrNotReadOnly} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	// Go has no type for this one, and its text can quote the certificate.
+	if strings.HasPrefix(err.Error(), "tls: failed to parse certificate") {
+		return errBrokenCertificate
+	}
+	return errBrokenAnswer
+}
+
+// timeoutError is a net.Error for a device that is too slow.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "the device did not answer in time" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+// certificateError says why a certificate is refused. It quotes nothing of it:
+// at this point nobody knows who sent it.
+func certificateError(err error) error {
+	var name x509.HostnameError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &name):
+		return fmt.Errorf("the device's certificate is not made for %s; use an address it is made for, or set pin_sha256", name.Host)
+	case errors.As(err, &authority):
+		return errors.New("the device's certificate is not signed by an authority this relay trusts; set ca_file or pin_sha256")
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return errors.New("the device's certificate is expired or not valid yet; check it and the clocks")
+	}
+	return errors.New("the device's certificate is refused; check it on the device, or set pin_sha256")
+}
+
+// jsonError says what is wrong with an answer without quoting it: Go's own
+// errors hold numbers and characters from the device.
+func jsonError(err error) error {
+	var wrong *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &wrong):
+		want := "text"
+		switch wrong.Type.Kind() {
+		case reflect.Int, reflect.Int64:
+			want = "a whole number in the usual range"
+		case reflect.Slice:
+			want = "a list"
+		case reflect.Struct:
+			want = "an object"
+		}
+		if wrong.Field == "" {
+			return fmt.Errorf("expected %s", want)
+		}
+		return fmt.Errorf("field %q: expected %s", wrong.Field, want)
+	case errors.Is(err, errNotNumber):
+		return errNotNumber
+	}
+	return errors.New("not valid JSON")
+}
+
 // get calls one API path and decodes the envelope. results receives the
 // "results" member when non-nil.
 func (c *Client) get(ctx context.Context, path string, results any) (*envelope, error) {
@@ -252,17 +357,12 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// Do not echo the URL with a query that might one day hold secrets.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, err)
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, connectionError(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, err)
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, connectionError(err))
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("fortigate %s: GET %s: answer larger than %d MB", c.name, path, maxResponseBytes>>20)
@@ -272,7 +372,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w", c.name, path, err)
+		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w", c.name, path, jsonError(err))
 	}
 	if env.Status != "" && env.Status != "success" {
 		st := env.HTTPStatus
@@ -283,7 +383,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	}
 	if results != nil && len(env.Results) > 0 {
 		if err := json.Unmarshal(env.Results, results); err != nil {
-			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, err)
+			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, jsonError(err))
 		}
 	}
 	return &env, nil
