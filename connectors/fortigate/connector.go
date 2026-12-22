@@ -226,7 +226,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return page(d.Name(), all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_review_policies", "Review FortiGate firewall policies",
-			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. Explain the findings to the user and suggest fixes, but do not claim anything was changed.",
+			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. Explain the findings to the user and suggest fixes, but do not claim anything was changed.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {

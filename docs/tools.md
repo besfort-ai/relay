@@ -29,20 +29,9 @@ checked, and doesn't call them unused. A FortiGate that sends no policies or no
 interfaces at all, or has no interface with the role WAN, still gets a report. A note
 in it says what was not checked and what to do.
 
-The review looks for:
-
-| Finding | Severity |
-|---|---|
-| Rule allows everything (source all, destination all, service ALL) | high, medium for outbound internet |
-| RDP, SMB, SSH, Telnet or ALL open to the whole internet | high |
-| Rule hidden by an earlier rule with the opposite action | high |
-| Admin access (HTTP, Telnet) on an internet interface | high |
-| Admin access (HTTPS, SSH, SNMP) on an internet interface | medium |
-| Allowed traffic not logged | medium |
-| Rule hidden by an earlier rule | medium |
-| Internet traffic without security profiles | low |
-| Rule with no hits, or unused for 90 days | low |
-| Disabled rule | info |
+Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
+about. Why it matters and what to do stand once for each check in the answer.
+[All checks](checks.md).
 
 ## Safety rules in the code
 

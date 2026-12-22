@@ -9,29 +9,27 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 // Severity of a review finding.
-type Severity string
+type Severity = checks.Severity
 
 const (
-	High   Severity = "high"
-	Medium Severity = "medium"
-	Low    Severity = "low"
-	Info   Severity = "info"
+	High   = checks.High
+	Medium = checks.Medium
+	Low    = checks.Low
+	Info   = checks.Info
 )
-
-var severityRank = map[Severity]int{High: 0, Medium: 1, Low: 2, Info: 3}
 
 // Finding is one result of the firewall review.
 type Finding struct {
-	Rule           string   `json:"rule"`
-	Severity       Severity `json:"severity"`
-	PolicyID       int      `json:"policy_id,omitempty"`
-	Interface      string   `json:"interface,omitempty"`
-	Title          string   `json:"title"`
-	Detail         string   `json:"detail"`
-	Recommendation string   `json:"recommendation"`
+	checks.Finding
+	Rule           string `json:"rule"` // the name of the check from before it had an ID
+	PolicyID       int    `json:"policy_id,omitempty"`
+	Interface      string `json:"interface,omitempty"`
+	Recommendation string `json:"recommendation"`
 }
 
 // Report is the result of review_policies. The relay computes it; the model
@@ -47,7 +45,9 @@ type Report struct {
 	Counts           map[string]int `json:"counts"`
 	CountsByRule     map[string]int `json:"counts_by_rule"`
 	Findings         []Finding      `json:"findings"`
-	Notes            []string       `json:"notes"`
+	// Checks says once for every kind of finding why it matters and how to fix it.
+	Checks []*checks.Check `json:"checks"`
+	Notes  []string        `json:"notes"`
 }
 
 // ReviewPage is a part of a report. Findings holds only this page, everything
@@ -135,15 +135,17 @@ func Review(in ReviewInput) *Report {
 
 	uncounted := 0 // policies whose use can't be judged
 
-	add := func(f Finding) { r.Findings = append(r.Findings, f) }
+	add := func(c *checks.Check, f checks.Finding, policy int, ifc string) {
+		r.Findings = append(r.Findings, Finding{Finding: f, Rule: ruleNames[c.ID], PolicyID: policy, Interface: ifc, Recommendation: c.Fix})
+	}
 
 	for i, p := range in.Policies {
 		label := policyLabel(p)
+		object := "policy " + label
 		if !p.Enabled {
-			add(Finding{Rule: "disabled_policy", Severity: Info, PolicyID: p.ID,
-				Title:          "Disabled policy " + label,
-				Detail:         "The policy is switched off and matches no traffic.",
-				Recommendation: "Delete it if nobody needs it, or note in its comment why it is kept."})
+			add(switchedOff, switchedOff.Found(object,
+				"Disabled policy "+label,
+				"The policy is switched off and matches no traffic."), p.ID, "")
 			continue
 		}
 		r.PoliciesEnabled++
@@ -151,17 +153,12 @@ func Review(in ReviewInput) *Report {
 
 		if accept && !p.Negated && len(p.Users) == 0 && len(p.InternetServices) == 0 &&
 			hasAny(p.Sources, p.Sources6) && hasAny(p.Destinations, p.Destinations6) && slices.Contains(p.Services, "ALL") {
-			f := Finding{Rule: "any_any_accept", Severity: High, PolicyID: p.ID,
-				Title:          "Policy " + label + " allows everything",
-				Detail:         fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ",")),
-				Recommendation: "Limit it to the sources, destinations and services that are really needed."}
+			c, title := allowsEverything, "Policy "+label+" allows everything"
 			if isWAN(p.To) && !isWAN(p.From) {
-				// Outbound "allow all" is common in small offices; still worth tightening.
-				f.Severity = Medium
-				f.Title = "Outbound policy " + label + " allows every service to the internet"
-				f.Recommendation = "Allow only the services people need (web, DNS, mail, VPN clients) and keep security profiles on."
+				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
 			}
-			add(f)
+			add(c, c.Found(object, title,
+				fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))), p.ID, "")
 		}
 
 		if accept && isWAN(p.From) && !p.Negated && len(p.Users) == 0 && hasAny(p.Sources, p.Sources6) {
@@ -172,40 +169,36 @@ func Review(in ReviewInput) *Report {
 				}
 			}
 			if len(risky) > 0 {
-				add(Finding{Rule: "internet_exposed_service", Severity: High, PolicyID: p.ID,
-					Title:          "Policy " + label + " opens " + strings.Join(risky, ", ") + " to the whole internet",
-					Detail:         fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(p.From, ","), strings.Join(append(p.Destinations, p.Destinations6...), ","), strings.Join(p.Services, ",")),
-					Recommendation: "Put these services behind the VPN, or restrict the source to known addresses."})
+				add(opensService, opensService.Found(object,
+					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(p.From, ","), strings.Join(append(p.Destinations, p.Destinations6...), ","), strings.Join(p.Services, ","))), p.ID, "")
 			}
 		}
 
 		if accept && p.Logging == "disable" {
-			add(Finding{Rule: "logging_off", Severity: Medium, PolicyID: p.ID,
-				Title:          "Policy " + label + " does not log traffic",
-				Detail:         "Allowed traffic leaves no log entry, so it cannot be investigated later.",
-				Recommendation: "Set Log allowed traffic to Security events or All sessions."})
+			add(noLogging, noLogging.Found(object,
+				"Policy "+label+" does not log traffic",
+				"Allowed traffic leaves no log entry, so it cannot be investigated later."), p.ID, "")
 		}
 
 		if accept && isWAN(p.To) && !isWAN(p.From) && len(p.SecurityProfiles) == 0 {
-			add(Finding{Rule: "no_security_profiles", Severity: Low, PolicyID: p.ID,
-				Title:          "Internet traffic in policy " + label + " is not inspected",
-				Detail:         "No antivirus, web filter, IPS or application control profile is applied.",
-				Recommendation: "Apply at least IPS and web filtering if the license includes them."})
+			add(notInspected, notInspected.Found(object,
+				"Internet traffic in policy "+label+" is not inspected",
+				"No antivirus, web filter, IPS or application control profile is applied."), p.ID, "")
 		}
 
 		shadowed := false
 		for _, earlier := range in.Policies[:i] {
 			if covers(earlier, p) {
-				sev := Medium
+				sev := neverApplies.Severity
 				detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", policyLabel(earlier))
 				if earlier.Action != p.Action {
 					sev = High
 					detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", earlier.Action, p.Action)
 				}
-				add(Finding{Rule: "shadowed_policy", Severity: sev, PolicyID: p.ID,
-					Title:          "Policy " + label + " is hidden by an earlier policy",
-					Detail:         detail,
-					Recommendation: "Move it above the earlier policy, narrow the earlier one, or delete it."})
+				f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
+				f.Severity = sev
+				add(neverApplies, f, p.ID, "")
 				shadowed = true
 				break
 			}
@@ -217,15 +210,13 @@ func Review(in ReviewInput) *Report {
 			case h.HitCount == nil:
 				uncounted++
 			case *h.HitCount == 0:
-				add(Finding{Rule: "unused_policy", Severity: Low, PolicyID: p.ID,
-					Title:          "Policy " + label + " has no hits",
-					Detail:         "No traffic matched it since the counters were last reset (reboot or manual reset).",
-					Recommendation: "Check whether it is still needed; disable it for a while before deleting."})
+				add(neverUsed, neverUsed.Found(object,
+					"Policy "+label+" has no hits",
+					"No traffic matched it since the counters were last reset (reboot or manual reset)."), p.ID, "")
 			case h.LastUsed != nil && now.Sub(*h.LastUsed) > stale:
-				add(Finding{Rule: "stale_policy", Severity: Low, PolicyID: p.ID,
-					Title:          "Policy " + label + " was last used " + h.LastUsed.Format("2 Jan 2006"),
-					Detail:         fmt.Sprintf("No traffic matched it for %d days.", int(now.Sub(*h.LastUsed).Hours()/24)),
-					Recommendation: "Check whether it is still needed."})
+				add(longUnused, longUnused.Found(object,
+					"Policy "+label+" was last used "+h.LastUsed.Format("2 Jan 2006"),
+					fmt.Sprintf("No traffic matched it for %d days.", int(now.Sub(*h.LastUsed).Hours()/24))), p.ID, "")
 			}
 		}
 
@@ -236,7 +227,7 @@ func Review(in ReviewInput) *Report {
 			continue
 		}
 		var bad []string
-		sev := Medium
+		sev := adminFromInternet.Severity
 		for _, a := range ifc.AdminAccess {
 			switch a {
 			case "http", "telnet":
@@ -247,23 +238,25 @@ func Review(in ReviewInput) *Report {
 			}
 		}
 		if len(bad) > 0 {
-			add(Finding{Rule: "admin_access_on_wan", Severity: sev, Interface: ifc.Name,
-				Title:          "Admin access on internet interface " + ifc.Name + ": " + strings.Join(bad, ", "),
-				Detail:         "The firewall's own management can be reached from the internet on this interface.",
-				Recommendation: "Remove these from Administrative access on the WAN interface; manage it from the LAN or over VPN, and set trusted hosts for every admin."})
+			f := adminFromInternet.Found("interface "+ifc.Name,
+				"Admin access on internet interface "+ifc.Name+": "+strings.Join(bad, ", "),
+				"The firewall's own management can be reached from the internet on this interface.")
+			f.Severity = sev
+			add(adminFromInternet, f, 0, ifc.Name)
 		}
 	}
 
 	sort.SliceStable(r.Findings, func(a, b int) bool {
-		return severityRank[r.Findings[a].Severity] < severityRank[r.Findings[b].Severity]
+		return slices.Index(checks.Severities, r.Findings[a].Severity) < slices.Index(checks.Severities, r.Findings[b].Severity)
 	})
-	for _, s := range []Severity{High, Medium, Low, Info} {
+	for _, s := range checks.Severities {
 		r.Counts[string(s)] = 0
 	}
 	for _, f := range r.Findings {
 		r.Counts[string(f.Severity)]++
 		r.CountsByRule[f.Rule]++
 	}
+	r.Checks = checks.Used(Checks.Checks, r.Findings, func(f Finding) string { return f.ID })
 	r.Notes = []string{
 		"Read-only review: nothing on the FortiGate was changed.",
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
@@ -372,8 +365,13 @@ func (r *Report) Markdown() string {
 	if len(r.Findings) == 0 {
 		b.WriteString("No findings.\n\n")
 	}
+	reasons := map[string]string{}
+	for _, c := range r.Checks {
+		reasons[c.ID] = c.Reason
+	}
 	for _, f := range r.Findings {
-		fmt.Fprintf(&b, "## [%s] %s\n\n%s\n\nWhat to do: %s\n\n", strings.ToUpper(string(f.Severity)), f.Title, f.Detail, f.Recommendation)
+		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
+			strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail, reasons[f.ID], f.Recommendation)
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {
