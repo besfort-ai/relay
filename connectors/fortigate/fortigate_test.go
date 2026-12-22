@@ -306,6 +306,47 @@ func TestRefusedCertificate(t *testing.T) {
 	}
 }
 
+// FortiOS sends some numbers as text. Text that is no number is an error, not a wrong number.
+func TestNumbersAsText(t *testing.T) {
+	for value, want := range map[string]int64{
+		`7`: 7, `"7"`: 7, `7.0`: 7, `1e3`: 1000, `""`: 0, `null`: 0, `9007199254740993`: 9007199254740993, `9223372036854775807`: 9223372036854775807,
+		`"NaN"`: -1, `"Inf"`: -1, `"-infinity"`: -1, `9223372036854775808`: -1, `"1e300"`: -1, `"seven"`: -1,
+	} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathPolicyHits, []map[string]json.RawMessage{{"policyid": json.RawMessage(`1`), "bytes": json.RawMessage(value)}}); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		hits, err := d.PolicyHits(context.Background())
+		if want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "expected a number in the usual range") {
+				t.Errorf("%s = %+v, %v, want an error", value, hits, err)
+			}
+			continue
+		}
+		if err != nil || len(hits) != 1 || hits[0].Bytes != want {
+			t.Errorf("%s = %+v, %v, want %d", value, hits, err, want)
+		}
+	}
+}
+
+// JSON has no time after the year 9999, so such a time is an error of its own.
+func TestTimeOutOfRange(t *testing.T) {
+	for _, field := range []string{"first_used", "last_used"} {
+		for value, ok := range map[int64]bool{253402300799: true, 253402300800: false} {
+			conn, m := lab(t, time.Now())
+			if err := m.SetResults(fortigate.PathPolicyHits, []map[string]int64{{"policyid": 1, field: value}}); err != nil {
+				t.Fatal(err)
+			}
+			d, _ := conn.Device("")
+			hits, err := d.PolicyHits(context.Background())
+			if _, jerr := json.Marshal(hits); (err == nil) != ok || jerr != nil || (err != nil && !strings.Contains(err.Error(), "after the year 9999")) {
+				t.Errorf("%s %d: %v, %v", field, value, err, jerr)
+			}
+		}
+	}
+}
+
 // An answer with unexpected JSON is named, not quoted.
 func TestUnexpectedJSON(t *testing.T) {
 	const number = "98765432109876543210987"

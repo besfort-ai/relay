@@ -6,17 +6,20 @@ package mcpserver_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/mock/fortios"
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -224,6 +227,59 @@ func TestErrorsPassTheGuard(t *testing.T) {
 		}
 		if c.removed > 0 && strings.Contains(text(res), c.err) {
 			t.Errorf("%q reached the client", c.err)
+		}
+	}
+}
+
+// The error in the audit file is cut, but never in the middle of a character.
+func TestCutErrorIsText(t *testing.T) {
+	for before := range 4 {
+		log := &memAudit{}
+		cs := connect(t, mcpserver.Options{Audit: log}, failingConnector{errors.New(strings.Repeat("x", before) + strings.Repeat("🔥", 300))})
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "failing_read"}); err != nil {
+			t.Fatal(err)
+		}
+		if e := log.events[0].Error; !utf8.ValidString(e) || len(e) < 490 || len(e) > 503 || !strings.HasSuffix(e, "🔥…") {
+			t.Errorf("%d: the audit line has %d bytes and ends with %q", before, len(e), e[len(e)-8:])
+		}
+	}
+}
+
+type listConnector struct{ items any }
+
+func (listConnector) Name() string { return "list" }
+func (c listConnector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{sdk.MustTool("list_read", "Read", "returns a list", sdk.Read, func(context.Context, struct{}) (any, error) {
+		return c.items, nil
+	})}
+}
+
+// However much the relay removes, the list of it stays short and says how much it was.
+func TestManyRemovedTexts(t *testing.T) {
+	for _, n := range []int{3, 50, 51, 20_000} {
+		items := make([]map[string]string, n)
+		for i := range items {
+			items[i] = map[string]string{strings.Repeat("ä", 60_000/n): "ENC c2VjcmV0c2VjcmV0c2VjcmV0"}
+		}
+		log := &memAudit{}
+		cs := connect(t, mcpserver.Options{Audit: log}, listConnector{items})
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_read"})
+		if err != nil || res.IsError || len(res.Content) != 2 {
+			t.Fatalf("%d: %v, %d texts", n, err, len(res.Content))
+		}
+		notice := res.Content[1].(*mcp.TextContent).Text
+		var got struct {
+			Removed []guard.Warning `json:"removed"`
+			Total   int             `json:"removed_total"`
+		}
+		if err := json.Unmarshal([]byte(notice), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Removed) != min(n, 50) || got.Total != n || log.events[0].Removed != n {
+			t.Errorf("%d: %d listed, total %d, audit line %d", n, len(got.Removed), got.Total, log.events[0].Removed)
+		}
+		if len(notice) > 15_000 || strings.ContainsRune(notice, utf8.RuneError) {
+			t.Errorf("%d: the list has %d bytes", n, len(notice))
 		}
 	}
 }

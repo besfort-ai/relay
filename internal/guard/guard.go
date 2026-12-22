@@ -33,7 +33,7 @@ var secretKey = regexp.MustCompile(`(?i)(^|[-_])(pass(wd|word|phrase)?|secret|ps
 // longer text, such as a finding that names a policy; there it has to be a bit
 // longer to count, so that ordinary words stay.
 var secretValue = []*regexp.Regexp{
-	regexp.MustCompile(`^ENC\s+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC\s+[A-Za-z0-9+/=]{16,}`),                     // FortiOS encrypted secret
+	regexp.MustCompile(`^ENC[\s:="']+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC[\s:="']+[A-Za-z0-9+/=]{16,}`),         // FortiOS encrypted secret
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),                                                      // PEM private key
 	regexp.MustCompile(`(?i)^bearer\s+[A-Za-z0-9._~+/=-]{16,}$|(^|[^A-Za-z0-9])bearer\s+[A-Za-z0-9._~+/=-]{20,}`), // bearer token
 	regexp.MustCompile(`(^|[^A-Za-z0-9])(gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}`),                                // GitHub token
