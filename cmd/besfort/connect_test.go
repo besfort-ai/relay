@@ -1,0 +1,524 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/secrets"
+	"github.com/besfort-ai/relay/mock/fortios"
+	"github.com/besfort-ai/relay/pkg/link"
+)
+
+// folderStore stands in for the keychain, DPAPI or systemd.
+type folderStore string
+
+func (f folderStore) Get(_ context.Context, key string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(string(f), key))
+	if err != nil {
+		return "", secrets.ErrNotFound
+	}
+	return string(b), nil
+}
+
+func (f folderStore) Set(_ context.Context, key, value string) error {
+	return os.WriteFile(filepath.Join(string(f), key), []byte(value), 0o600)
+}
+
+func (f folderStore) Has(_ context.Context, key string) (bool, error) {
+	_, err := os.Stat(filepath.Join(string(f), key))
+	return err == nil, nil
+}
+
+func (f folderStore) Delete(_ context.Context, key string) error {
+	return os.RemoveAll(filepath.Join(string(f), key))
+}
+
+// useFolder makes this process, also a started one, keep its keys in a folder.
+func useFolder(folder string) {
+	openStores = func() *secrets.Resolver {
+		r := secrets.NewResolver()
+		for _, backend := range []string{"keychain", "dpapi", "systemd"} {
+			r.With(backend, folderStore(folder))
+		}
+		return r
+	}
+	beat = 100 * time.Millisecond
+}
+
+// besfortServer is the real other end of the connection, with one code.
+type besfortServer struct {
+	t        *testing.T
+	url      string
+	ca       string // file with its certificate authority
+	cfg      string
+	keys     string // folder
+	conns    chan *link.Conn
+	requests atomic.Int32
+	slow     atomic.Bool   // the FortiGate lists its VPN tunnels after a minute
+	down     atomic.Bool   // the server answers with an error
+	asked    chan struct{} // it got a request and is slow
+	gone     chan struct{} // and that request ended early
+
+	mu   sync.Mutex
+	code string
+	made int // relays
+	key  ed25519.PublicKey
+	name string
+}
+
+func (s *besfortServer) Enroll(_ context.Context, code string, key ed25519.PublicKey, name string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.code == "" || code != s.code {
+		return "", link.ErrBadCode
+	}
+	s.code, s.key, s.name = "", key, name
+	s.made++
+	return fmt.Sprintf("relay-%d", s.made), nil
+}
+
+func (s *besfortServer) Key(context.Context, string) (ed25519.PublicKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.key == nil {
+		return nil, link.ErrUnknownRelay
+	}
+	return s.key, nil
+}
+
+func newBesfortServer(t *testing.T) *besfortServer {
+	t.Helper()
+	s := &besfortServer{t: t, keys: t.TempDir(), conns: make(chan *link.Conn, 10), code: "good-code", asked: make(chan struct{}, 9), gone: make(chan struct{}, 9)}
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fortigate := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.slow.Load() || !strings.Contains(r.URL.Path, "/vpn/") { // the relay also asks for the status by itself
+			m.ServeHTTP(w, r)
+			return
+		}
+		s.asked <- struct{}{}
+		select {
+		case <-r.Context().Done():
+			s.gone <- struct{}{}
+		case <-time.After(time.Minute):
+		}
+	}))
+	fortigate.Config.ErrorLog = log.New(io.Discard, "", 0) // the standard log belongs to the relay
+	fortigate.StartTLS()
+	t.Cleanup(fortigate.Close)
+	s.cfg = writeConfig(t, fortigate, "lab")
+	var h http.Handler
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requests.Add(1)
+		if s.down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	ts.Config.ErrorLog = fortigate.Config.ErrorLog
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	s.url = ts.URL
+	srv := &link.Server{Address: ts.URL, Directory: s, Connected: func(ctx context.Context, c *link.Conn) { s.conns <- c; <-ctx.Done() }}
+	if h, err = srv.Handler(); err != nil {
+		t.Fatal(err)
+	}
+	s.ca = filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(s.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, beatBefore := openStores, beat
+	useFolder(s.keys)
+	t.Cleanup(func() { openStores, beat = before, beatBefore })
+	return s
+}
+
+func (s *besfortServer) next() *link.Conn {
+	s.t.Helper()
+	select {
+	case c := <-s.conns:
+		return c
+	case <-time.After(20 * time.Second):
+		s.t.Fatal("the relay did not connect")
+		return nil
+	}
+}
+
+// ask calls a tool like the app does for somebody.
+func ask(c *link.Conn, ctx context.Context, tool, args string) (link.Result, error) {
+	return c.Call(ctx, link.Call{Tool: tool, Args: json.RawMessage(args), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
+}
+
+// lines waits for the audit file to have this many lines and returns the last one.
+func (s *besfortServer) lines(want int) (last audit.Event) {
+	s.t.Helper()
+	n := 0
+	for end := time.Now().Add(5 * time.Second); n < want && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(s.cfg), "audit.jsonl"))
+		all := strings.Split(strings.TrimSpace(string(b)), "\n")
+		if n = len(all); json.Unmarshal([]byte(all[n-1]), &last) != nil {
+			n = 0 // nothing yet, or half a line
+		}
+	}
+	if n != want {
+		s.t.Fatalf("%d audit lines, want %d", n, want)
+	}
+	if last.Person == nil || last.Person.Name != "Alice" || last.Connection == nil || last.Connection.Name != "Claude" {
+		s.t.Errorf("the audit line does not say who asked: %+v", last)
+	}
+	return last
+}
+
+// relay is "besfort run" as a program of its own.
+type relay struct {
+	*exec.Cmd
+	out  bytes.Buffer
+	done chan int
+}
+
+func (s *besfortServer) start() *relay {
+	s.t.Helper()
+	r := &relay{Cmd: exec.Command(os.Args[0], "--config", s.cfg, "run"), done: make(chan int, 1)}
+	r.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1", "BESFORT_TEST_KEYS="+s.keys)
+	r.Stdout, r.Stderr = &r.out, &r.out
+	if err := r.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { _ = r.Process.Kill() })
+	go func() { _ = r.Wait(); r.done <- r.ProcessState.ExitCode() }()
+	return r
+}
+
+func (s *besfortServer) wantEnd(r *relay, code int, says string) {
+	s.t.Helper()
+	select {
+	case got := <-r.done:
+		if got != code || !strings.Contains(r.out.String(), says) {
+			s.t.Errorf("besfort run ended with %d, want %d and %q: %s", got, code, says, r.out.String())
+		}
+	case <-time.After(20 * time.Second):
+		s.t.Fatal("besfort run did not end")
+	}
+}
+
+func (s *besfortServer) cli(code int, says string, args ...string) {
+	s.t.Helper()
+	out, errOut, got := runCLI(s.t, append([]string{"--config", s.cfg}, args...)...)
+	if got != code || !strings.Contains(out+errOut, says) {
+		s.t.Errorf("besfort %s: %d, want %d and %q: %s%s", args[0], got, code, says, out, errOut)
+	}
+}
+
+// status waits until besfort status says something, because the program writes it down now and then.
+func (s *besfortServer) status(code int, says string) {
+	s.t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if out, errOut, got := runCLI(s.t, "--config", s.cfg, "status"); got == code && strings.Contains(out+errOut, says) {
+			return
+		}
+	}
+	s.cli(code, says, "status")
+}
+
+func TestConnectRunDisconnect(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(1, "not connected to a server", "status")
+	s.wantEnd(s.start(), 4, "run besfort connect")
+
+	s.cli(0, `as "office"`, "connect", "--name", "office", "--ca-file", s.ca, s.url, "good-code")
+	if s.name != "office" {
+		t.Errorf("the server knows it as %q", s.name)
+	}
+	s.cli(1, "already connected", "connect", "--ca-file", s.ca, s.url, "other-code")
+	s.cli(1, "not running", "status")
+
+	first := s.start()
+	c := s.next()
+	s.status(0, "Connected since")
+	devices, _ := c.Devices()
+	for end := time.Now().Add(10 * time.Second); len(devices) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		devices, _ = c.Devices()
+	}
+	if len(devices) != 1 || devices[0].Name != "lab" || !devices[0].Reachable {
+		t.Errorf("the server hears of these devices: %+v", devices)
+	}
+	if res, err := ask(c, t.Context(), "fortigate_list_vpn_tunnels", `{}`); err != nil || res.Failed || !strings.Contains(res.Texts[0], "to_datacenter") {
+		t.Errorf("a call: %v %+v", err, res)
+	}
+	if e := s.lines(1); e.Outcome != audit.OK || e.Tool != "fortigate_list_vpn_tunnels" {
+		t.Errorf("audit line %+v", e)
+	}
+	// Another command writes to the same audit file in between.
+	s.cli(0, "Firewall review", "review")
+	if res, err := ask(c, t.Context(), "fortigate_get_system_status", `{}`); err != nil || res.Failed {
+		t.Errorf("a call after the review: %v %+v", err, res)
+	}
+	s.cli(0, "", "audit", "verify")
+
+	s.down.Store(true)
+	c.Close()
+	s.status(1, "not connected since")
+	s.down.Store(false)
+	s.next()                       // comes back by itself
+	if runtime.GOOS == "windows" { // has no signal that asks a program to stop
+		_ = first.Process.Kill()
+	} else {
+		_ = first.Process.Signal(syscall.SIGTERM)
+		s.wantEnd(first, 0, "")
+	}
+	s.status(1, "not running")
+
+	killed := s.start() // leaves its last state behind
+	s.next()
+	s.status(0, "Connected since")
+	_ = killed.Process.Kill()
+	s.status(1, "not running")
+
+	last := s.start()
+	if res, err := ask(s.next(), t.Context(), "fortigate_get_system_status", `{}`); err != nil || res.Failed {
+		t.Errorf("a call after a restart: %v %+v", err, res)
+	}
+	s.lines(4)
+	key, err := os.ReadFile(filepath.Join(s.keys, "besfort-relay"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files string
+	_ = filepath.WalkDir(filepath.Dir(s.cfg), func(path string, d fs.DirEntry, _ error) error {
+		if !d.IsDir() {
+			b, _ := os.ReadFile(path)
+			files += string(b)
+		}
+		return nil
+	})
+	s.cli(0, "Disconnected from "+s.url, "disconnect")
+	s.wantEnd(last, 1, "was disconnected")
+	s.cli(1, "not connected to a server", "status")
+	if left, _ := os.ReadDir(s.keys); len(left) != 0 {
+		t.Error("the relay's key is still there")
+	}
+	if len(key) < 40 || !strings.Contains(files, "relay-1") || strings.Contains(files+first.out.String()+last.out.String(), string(key)) {
+		t.Error("the relay's key is in the log or in a file next to the config")
+	}
+}
+
+// What the server may not do is refused on the relay, also when the server does not check it.
+func TestRunRefusesCalls(t *testing.T) {
+	s := newBesfortServer(t)
+	b, err := os.ReadFile(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := strings.Replace(string(b), "{", `{"calls_per_minute":12,`, 1) // two at once
+	if err := os.WriteFile(s.cfg, []byte(limited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	r := s.start()
+	c := s.next()
+	c.Tools = append(c.Tools, link.Tool{Name: "fortigate_delete_policy", Access: link.ReadOnly})
+	_, _ = ask(c, t.Context(), "fortigate_delete_policy", `{}`)
+	if e := s.lines(1); e.Decision != audit.Denied || e.Tool != "fortigate_delete_policy" {
+		t.Errorf("a tool that does not exist: %+v", e)
+	}
+	if res, err := ask(c, t.Context(), "fortigate_list_policies", `{"bogus":1}`); err != nil || !res.Failed || s.lines(2).Outcome != audit.Failed {
+		t.Errorf("wrong arguments: %v %+v", err, res)
+	}
+	_, _ = ask(c, t.Context(), "fortigate_list_devices", `{}`)
+	if res, err := ask(c, t.Context(), "fortigate_list_devices", `{}`); err != nil || !res.Failed || s.lines(4).Decision != audit.Denied {
+		t.Errorf("too many calls: %v %+v", err, res)
+	}
+	// Of many refused calls the file holds the first 20, and at the end how many more there were.
+	for range 20 {
+		_, _ = ask(c, t.Context(), "fortigate_delete_policy", `{}`)
+	}
+	s.cli(0, "Disconnected", "disconnect")
+	s.wantEnd(r, 1, "was disconnected")
+	file, err := os.ReadFile(filepath.Join(filepath.Dir(s.cfg), "audit.jsonl"))
+	if n := bytes.Count(file, []byte("\n")); err != nil || n != 23 || !bytes.Contains(file, []byte(`"left_out":2`)) {
+		t.Errorf("%d audit lines after many refused calls (%v): %s", n, err, file)
+	}
+}
+
+// Whoever ends a call ends the request to the device too, and the call has its audit line.
+func TestTheEndOfACallReachesTheDevice(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	r := s.start()
+	c := s.next()
+	s.slow.Store(true)
+	for i, end := range []struct {
+		how string
+		do  func(cancel func())
+	}{
+		{"a cancel", func(cancel func()) { cancel() }},
+		{"a cut line", func(func()) { c.Close() }},
+		{"a normal stop", func(func()) { _ = r.Process.Signal(syscall.SIGTERM) }},
+	} {
+		if end.how == "a normal stop" {
+			if runtime.GOOS == "windows" {
+				return // has no signal that asks a program to stop
+			}
+			c = s.next() // the one after the cut line
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { _, _ = ask(c, ctx, "fortigate_list_vpn_tunnels", `{}`) }()
+		select {
+		case <-s.asked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the device got no request")
+		}
+		began := time.Now()
+		end.do(cancel)
+		select {
+		case <-s.gone:
+			if took := time.Since(began); took > time.Second {
+				t.Errorf("after %s the device saw the end only after %s", end.how, took)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("after %s the request to the device goes on", end.how)
+		}
+		if e := s.lines(i + 1); e.Outcome != audit.Canceled {
+			t.Errorf("after %s: %+v", end.how, e)
+		}
+		cancel()
+	}
+	s.wantEnd(r, 0, "")
+}
+
+// Without a place for the audit lines there is no connection.
+func TestRunNeedsTheAuditFile(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(s.cfg), "audit.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := s.requests.Load()
+	s.wantEnd(s.start(), 1, "audit")
+	if s.requests.Load() != before {
+		t.Error("the relay connected without an audit file")
+	}
+}
+
+// The server can end it for good. The program then says so and does not try again and again.
+func TestRunAfterTheServerForgetsTheRelay(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	r := s.start()
+	c := s.next()
+	s.mu.Lock()
+	s.key = nil
+	s.mu.Unlock()
+	c.Close()
+	s.wantEnd(r, 4, link.ErrUnknownRelay.Error())
+}
+
+// A relay that was connected anew must not go on as the old one.
+func TestRunAfterConnectingAnew(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	r := s.start()
+	s.next()
+	c, err := loadConnection(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Relay = "relay-2"
+	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
+		t.Fatal(err)
+	}
+	s.wantEnd(r, 1, "connected anew")
+}
+
+// A second relay on the same computer leaves the first one alone, also with the same audit file.
+func TestConnectASecondRelay(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	path := filepath.Join(s.keys, usualKey)
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.start()
+	s.next()
+	firstCfg, second := s.cfg, filepath.Join(t.TempDir(), "config.json")
+	config, _ := os.ReadFile(firstCfg)
+	audit, _ := json.Marshal(filepath.Join(filepath.Dir(firstCfg), "audit.jsonl"))
+	if err := os.WriteFile(second, append([]byte(`{"audit_file":`+string(audit)+`,`), config[1:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg = second
+	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
+	s.mu.Lock()
+	s.code = "next-code"
+	s.mu.Unlock()
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "next-code")
+	s.status(1, "not running")
+	r := s.start()
+	s.next()
+	s.status(0, "Connected since")
+	s.cfg = firstCfg
+	s.status(0, "Connected since")
+	s.cfg = second
+	s.cli(0, "Disconnected", "disconnect")
+	s.wantEnd(r, 1, "was disconnected")
+	s.cfg = firstCfg
+	s.cli(0, "Connected since", "status")
+	if after, _ := os.ReadFile(path); !bytes.Equal(first, after) {
+		t.Error("the key of the first relay has changed")
+	}
+}
+
+type brokenStore struct{ folderStore }
+
+func (brokenStore) Set(context.Context, string, string) error { return errors.New("no room") }
+
+// A code works once, so nothing may use it up in vain or show it to somebody else.
+func TestConnectSparesTheCode(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(1, "certificate", "connect", s.url, "good-code")
+	s.cli(1, "https", "connect", "http://besfort.example", "good-code")
+	working := openStores
+	openStores = func() *secrets.Resolver {
+		r := secrets.NewResolver()
+		for _, backend := range []string{"keychain", "dpapi", "systemd"} {
+			r.With(backend, brokenStore{})
+		}
+		return r
+	}
+	s.cli(1, "the code was not used", "connect", "--ca-file", s.ca, s.url, "good-code")
+	if n := s.requests.Load(); n != 0 {
+		t.Errorf("the server got %d requests", n)
+	}
+	openStores = working
+	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
+	s.cli(1, "not connected to a server", "status")
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+}

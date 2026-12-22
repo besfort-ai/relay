@@ -33,6 +33,16 @@ type Setter interface {
 	Set(ctx context.Context, key, value string) error
 }
 
+// Keeper is a store the relay can keep its own key in.
+type Keeper interface {
+	Store
+	Setter
+	// Has reports whether there is a secret under key.
+	Has(ctx context.Context, key string) (bool, error)
+	// Delete deletes a secret. Deleting one that is not there is no error.
+	Delete(ctx context.Context, key string) error
+}
+
 // ErrNotFound means the backend has no secret under that key.
 var ErrNotFound = errors.New("secret not found")
 
@@ -99,6 +109,15 @@ func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 func (r *Resolver) Store(backend string) (Store, bool) {
 	s, ok := r.stores[backend]
 	return s, ok
+}
+
+// exists is Has for a store that keeps every secret in a file.
+func exists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 type envStore struct{}

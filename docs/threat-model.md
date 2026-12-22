@@ -42,13 +42,15 @@ not trusted either: a comment field can carry text written for the model.
 
 ## Connection to a Besfort server
 
-The package `pkg/link` connects a relay to a Besfort server. The `besfort` command does not
-use it. The relay opens the connection, so no port has to be opened on its network.
+`besfort connect` and `besfort run` connect the relay to a Besfort server
+([guide](connect.md)). The relay opens the connection, so no port has to be opened on its network.
 
 | Threat | Control in code | Test |
 |---|---|---|
 | Someone pretends to be the server | HTTPS with a checked certificate, TLS 1.2 or newer, no option to skip it, no redirects. Plain HTTP works only with a server on the same computer | `TestEnroll` |
 | Someone pretends to be the relay | Ed25519 key made on the relay; the private half never leaves it. The relay signs a fresh random challenge for every connection | `TestOnlyTheRightRelayGetsIn` |
+| The relay's key leaks | It is kept where the device credentials are and never written to the config, the log or the terminal. `besfort disconnect` deletes it | `TestConnectRunDisconnect` |
+| A one-time code is lost or shown to somebody else | The code goes out only after the certificate was checked, and only when this computer can keep the key | `TestConnectSparesTheCode` |
 | A recorded answer is used again, or at another server | The challenge, the server's address and the relay's id are part of what is signed. The server takes its address from its settings, not from the request | `TestOnlyTheRightRelayGetsIn`, `TestARefusedRelayStopsAndSaysWhy` |
 | A one-time code is used twice | The place that keeps the codes must use one up in a single step. That is up to the server, this package only passes the answer on | `TestEnroll` |
 | A tool that changes something is offered or called | The relay does not start with one, and the server refuses a relay that offers one. Both ends refuse a call to a tool that was not offered or does not only read | `TestTheListOfTools`, `TestNothingThatWrites`, `TestOnlyOfferedToolsThatRead` |
@@ -87,6 +89,8 @@ can read and change what goes through, if the relay trusts that authority.
   error or any other free text, a password, PSK or SNMP community looks like any
   other word and is passed on. The same goes for an `ENC` value under 16
   characters or a bearer token under 20 characters inside a longer text.
+- The one-time code is an argument of `besfort connect`, so other users of the same computer can
+  see it while the command runs. It works once and only for a few minutes.
 - Shadow detection compares object names, not IP ranges.
 - The stdio path trusts the local user who starts the relay; there is no sign-in.
   That is the same trust as the AI client running as that user.

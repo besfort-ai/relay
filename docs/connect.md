@@ -1,0 +1,99 @@
+# Connect the relay to a Besfort server
+
+The relay opens one outgoing HTTPS connection to your Besfort server and keeps it.
+You open no port. The relay's key is made on this computer and never leaves it.
+
+The server's page can show your devices: once a minute the relay checks them and tells the server
+their name, address, firmware version and whether they answer. Their credentials stay with the relay.
+
+## 1. Connect
+
+Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
+`besfort check` must work; on Linux you run it in step 2.
+On the server, add a relay. It shows a command with a code that works once:
+
+```sh
+besfort connect https://besfort.example.com CODE
+```
+
+| Option | What it does |
+|---|---|
+| `--name NAME` | the name people see on the server, otherwise the name of this computer |
+| `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one |
+
+The certificate is always checked. Behind a proxy, set `HTTPS_PROXY` for this command
+and for the service.
+
+| System | Where the relay's key is kept | Run `connect` as |
+|---|---|---|
+| Linux | systemd credential, encrypted (`/etc/credstore.encrypted`) | root |
+| Windows | file encrypted for this computer (DPAPI) | Administrator |
+| macOS | your keychain | yourself |
+
+## 2. Keep it running
+
+`besfort run` stays connected until you stop it, and comes back by itself after a cut.
+
+### Linux
+
+Needs systemd 251 or newer. Copy the program to `/usr/local/bin/besfort` and
+[besfort.service](../service/besfort.service) to `/etc/systemd/system/`. Then give the
+service its own user, which can read the config and nothing else:
+
+```sh
+useradd --system --no-create-home --shell /usr/sbin/nologin besfort
+chown -R root:besfort /etc/besfort
+chmod 750 /etc/besfort
+chmod 2750 /etc/besfort/relay
+chmod 640 /etc/besfort/relay/*.json
+```
+
+In `config.json` set `"audit_file": "/var/lib/besfort/audit.jsonl"`, the only place the
+service can write to. For each device token add a line `LoadCredentialEncrypted=NAME` to the
+unit (`systemctl edit besfort`). A certificate file must be readable for the group `besfort`.
+
+Check the devices, with one `-p LoadCredentialEncrypted=NAME` for each device token. Only a
+service can read them, so systemd starts the check:
+
+```sh
+systemd-run --pipe --wait -p User=besfort -p LoadCredentialEncrypted=NAME /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
+```
+
+Then start the relay:
+
+```sh
+systemctl daemon-reload
+systemctl enable --now besfort
+besfort status
+```
+
+### Windows
+
+Start `besfort run` with the Task Scheduler, in PowerShell as Administrator:
+
+```powershell
+$run = New-ScheduledTaskAction -Execute "C:\Program Files\Besfort\besfort.exe" -Argument "run"
+$start = (New-ScheduledTaskTrigger -AtStartup),
+  (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5))
+$who = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount
+$how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
+Register-ScheduledTask -TaskName "Besfort relay" -Action $run -Trigger $start -Principal $who -Settings $how
+Start-ScheduledTask -TaskName "Besfort relay"
+```
+
+If the relay ever ends, Windows starts it again within five minutes. While it runs, nothing happens.
+
+## 3. Look, move, disconnect
+
+- `besfort status` says whether the relay is connected and since when.
+- `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
+- To move to another server, disconnect and connect again, then restart the service.
+
+If the server removed the relay, `besfort run` ends and says so. Connect it with a new code.
+
+## What was tried
+
+On Linux: `connect`, `check`, `run`, `status` and `disconnect` with encrypted systemd credentials
+and a simulated FortiGate. Not tried on a real computer: the service file, the `systemd-run` line,
+and everything on Windows and macOS. If a step doesn't work, please
+[open an issue](https://github.com/besfort-ai/relay/issues).

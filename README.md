@@ -30,6 +30,7 @@ besfort review                                # the firewall review
 
 - [Set up the FortiGate](docs/fortigate-setup.md)
 - [Connect your AI client](docs/claude-desktop.md)
+- [Connect the relay to a Besfort server](docs/connect.md)
 - [Tools and checks](docs/tools.md)
 - [Threat model](docs/threat-model.md)
 

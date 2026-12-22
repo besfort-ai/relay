@@ -130,6 +130,8 @@ type Relay struct {
 	// about once a minute while the relay is connected. Leave it out to tell the server nothing.
 	Devices func(ctx context.Context) []Device
 	Log     *slog.Logger
+	// Changed, if set, hears nil when the relay is connected and otherwise why it is not.
+	Changed func(error)
 
 	times times
 }
@@ -175,6 +177,9 @@ func (r *Relay) Connect(ctx context.Context) error {
 		}
 		if time.Since(start) > c.times.stable {
 			pause = c.times.pause
+		}
+		if c.Changed != nil {
+			c.Changed(err)
 		}
 		// A random part, so that many relays do not all come back in the same second.
 		wait := pause/2 + mathrand.N(pause/2) //nolint:gosec // no secret
@@ -233,6 +238,9 @@ func (r *Relay) once(ctx context.Context, address string) error {
 		return err
 	}
 	r.Log.Info("connected to the server", "server", address)
+	if r.Changed != nil {
+		r.Changed(nil)
+	}
 	return r.answer(ctx, w)
 }
 

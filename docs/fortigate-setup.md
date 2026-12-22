@@ -50,10 +50,11 @@ FortiOS shows the token once. Store it on the relay machine right away:
 ```sh
 besfort secret set keychain:fortigate-fw1   # macOS
 besfort secret set dpapi:fortigate-fw1      # Windows, as Administrator
+besfort secret set systemd:fortigate-fw1    # Linux with systemd 251 or newer, as root
 ```
 
-On Linux with systemd: `systemd-creds encrypt --name=fortigate-fw1 - /etc/credstore.encrypted/fortigate-fw1`
-and `LoadCredentialEncrypted=fortigate-fw1` in the unit, then `credential: systemd:fortigate-fw1`.
+On Linux the credential is only readable for a service with `LoadCredentialEncrypted=fortigate-fw1`
+in its unit ([example](../service/besfort.service)).
 
 ## 3. Certificate
 

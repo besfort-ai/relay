@@ -1,0 +1,351 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/internal/secrets"
+	"github.com/besfort-ai/relay/pkg/link"
+)
+
+// openStores is where the relay keeps its secrets. Tests replace it.
+var openStores = secrets.NewResolver
+
+// errStay means that starting again does not help: somebody has to do something first.
+// A service that sees its exit code does not start again.
+type errStay struct{ error }
+
+func (e errStay) Unwrap() error { return e.error }
+
+var errNotConnected = errors.New("this relay is not connected to a server: get a code there and run besfort connect")
+
+// connection is what the relay remembers about its server. The key is not in it, only
+// the reference to it.
+type connection struct {
+	Server string `json:"server"`
+	CAFile string `json:"ca_file,omitempty"`
+	Relay  string `json:"relay"`
+	Name   string `json:"name"`
+	Key    string `json:"key"`
+}
+
+func connectionPath(cfgPath string) string {
+	return filepath.Join(filepath.Dir(cfgPath), "server.json")
+}
+
+func loadConnection(cfgPath string) (c connection, err error) {
+	b, err := os.ReadFile(connectionPath(cfgPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return c, errNotConnected
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("%s: %w", connectionPath(cfgPath), err)
+	}
+	return c, nil
+}
+
+func (c connection) network() (n link.Network, err error) {
+	if c.CAFile == "" {
+		return n, nil
+	}
+	pem, err := os.ReadFile(c.CAFile)
+	if err != nil {
+		return n, err
+	}
+	n.RootCAs = x509.NewCertPool()
+	if !n.RootCAs.AppendCertsFromPEM(pem) {
+		return n, fmt.Errorf("%s holds no certificate in PEM form", c.CAFile)
+	}
+	return n, nil
+}
+
+// replaceFile leaves either the old or the new content, also when the power goes.
+func replaceFile(path string, content any) error {
+	b, err := json.MarshalIndent(content, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // gone after the rename
+	_, err = tmp.Write(append(b, '\n'))
+	if err = errors.Join(err, tmp.Chmod(0o640), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// The service file loads the key under this name.
+const usualKey = "besfort-relay"
+
+// keyStore is the place for the relay's own key on this system.
+func keyStore() (backend string, store secrets.Keeper, err error) {
+	backend = map[string]string{"darwin": "keychain", "windows": "dpapi", "linux": "systemd"}[runtime.GOOS]
+	s, _ := openStores().Store(backend)
+	store, ok := s.(secrets.Keeper)
+	if !ok {
+		return "", nil, fmt.Errorf("there is no safe place for the relay's key on %s", runtime.GOOS)
+	}
+	return backend, store, nil
+}
+
+func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stderr io.Writer) error {
+	host, _ := os.Hostname()
+	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	name := fs.String("name", host, "what people see on the server")
+	caFile := fs.String("ca-file", "", "PEM file with your own certificate authority, if the server's certificate comes from one")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return errors.New("usage: besfort connect [--name NAME] [--ca-file FILE] https://SERVER CODE")
+	}
+	if old, err := loadConnection(cfgPath); err == nil {
+		return fmt.Errorf("this relay is already connected to %s: run besfort disconnect first", old.Server)
+	} else if !errors.Is(err, errNotConnected) {
+		return err
+	}
+	address, err := link.Address(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	c := connection{Server: address, Name: *name}
+	if *caFile != "" {
+		if c.CAFile, err = filepath.Abs(*caFile); err != nil {
+			return err
+		}
+	}
+	network, err := c.network()
+	if err != nil {
+		return err
+	}
+	backend, store, err := keyStore()
+	if err != nil {
+		return err
+	}
+	// A name that is taken belongs to a relay with another config, or to a device.
+	key := usualKey
+	if taken, err := store.Has(ctx, key); err != nil {
+		return fmt.Errorf("the code was not used, because the place for the relay's key cannot be read: %w", err)
+	} else if taken {
+		key += "-" + strings.ToLower(rand.Text())
+	}
+	c.Key = backend + ":" + key
+	// The code works once. So find out before whether both places can be written.
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		return err
+	}
+	probe := connectionPath(cfgPath) + ".new"
+	if err := errors.Join(replaceFile(probe, c), os.Remove(probe), store.Set(ctx, key, "empty"), store.Delete(ctx, key)); err != nil {
+		return fmt.Errorf("the code was not used, because this computer cannot keep the connection: %w", err)
+	}
+
+	relay, private, err := link.Enroll(ctx, address, network, fs.Arg(1), *name)
+	if err != nil {
+		return err
+	}
+	c.Relay = relay
+	if err := store.Set(ctx, key, base64.StdEncoding.EncodeToString(private.Seed())); err != nil {
+		return fmt.Errorf("the relay's key could not be kept, so get a new code: %w", err)
+	}
+	if err := replaceFile(connectionPath(cfgPath), c); err != nil {
+		return errors.Join(fmt.Errorf("the connection could not be kept, so get a new code: %w", err), store.Delete(ctx, key))
+	}
+	fmt.Fprintf(stdout, "This relay is now known to %s as %q.\nStart it with besfort run, or restart its service.\n", address, *name)
+	if backend == "systemd" && key != usualKey {
+		fmt.Fprintf(stdout, "Its service needs the line LoadCredentialEncrypted=%s, because %s is taken.\n", key, usualKey)
+	}
+	return nil
+}
+
+func cmdDisconnect(ctx context.Context, cfgPath string, stdout io.Writer) error {
+	c, err := loadConnection(cfgPath)
+	if err != nil {
+		return err
+	}
+	_, store, err := keyStore()
+	if err != nil {
+		return err
+	}
+	_, key, err := secrets.Parse(c.Key)
+	if err != nil {
+		return err
+	}
+	// The key goes first: without it nothing can connect any more.
+	if err := store.Delete(ctx, key); err != nil {
+		return fmt.Errorf("the relay's key is still there: %w", err)
+	}
+	if err := os.Remove(connectionPath(cfgPath)); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Disconnected from %s. The relay's key is deleted, and a running relay stops within seconds.\nRemove the relay on the server too, so that it leaves the list there.\n", c.Server)
+	return nil
+}
+
+// state is what a running relay writes down for besfort status.
+type state struct {
+	Connected bool      `json:"connected"`
+	Since     time.Time `json:"since"`
+	Problem   string    `json:"problem,omitempty"`
+	Written   time.Time `json:"written"`
+}
+
+// A running relay writes its state this often. After three times without news it counts as stopped.
+var beat = 5 * time.Second
+
+// statePath is a file of its own for every relay, because two can share an audit file. The
+// server chose the relay's id, so the id itself is no part of a file name.
+func statePath(cfg *config.Config, relay string) string {
+	sum := sha256.Sum256([]byte(relay))
+	return filepath.Join(filepath.Dir(cfg.AuditFile), fmt.Sprintf("status-%x.json", sum[:8]))
+}
+
+func cmdStatus(cfgPath string, stdout io.Writer) error {
+	c, err := loadConnection(cfgPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q (%s)\n", c.Server, c.Name, c.Relay)
+	var s state
+	b, err := os.ReadFile(statePath(cfg, c.Relay))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// The file is replaced in one step, so a broken one means the same as none.
+	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written) > 3*beat {
+		return errors.New("the relay is not running: start it with besfort run, or start its service")
+	}
+	if !s.Connected {
+		return fmt.Errorf("not connected since %s, trying again: %q", s.Since.Local().Format(time.DateTime), s.Problem)
+	}
+	fmt.Fprintf(stdout, "Connected since %s.\n", s.Since.Local().Format(time.DateTime))
+	return nil
+}
+
+// cmdRun keeps the relay connected until it is stopped, disconnected or refused for good.
+func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
+	c, err := loadConnection(cfgPath)
+	if err != nil {
+		return errStay{err}
+	}
+	before, err := os.ReadFile(connectionPath(cfgPath))
+	if err != nil {
+		return err
+	}
+	cfg, devices, err := loadDevices(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	seed, err := openStores().Resolve(ctx, c.Key)
+	if err != nil {
+		return fmt.Errorf("the relay's own key: %w", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(seed)
+	if err != nil || len(raw) != ed25519.SeedSize {
+		return errStay{errors.New("the relay's own key is damaged: run besfort disconnect and connect it with a new code")}
+	}
+	network, err := c.network()
+	if err != nil {
+		return err
+	}
+
+	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	log, err := audit.Open(cfg.AuditFile)
+	if err != nil {
+		return err
+	}
+	defer log.Close() // after Connect has returned, so that stopped calls still get their line
+	tools, err := mcpserver.NewTools(mcpserver.Options{
+		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.Rate(), Logger: logger,
+	}, devices)
+	if err != nil {
+		return err
+	}
+	defer tools.Flush() // before the audit log is closed
+	offered, err := tools.Link()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	changes := make(chan error)
+	relay := link.Relay{
+		Server: c.Server, Network: network, ID: c.Relay, Key: ed25519.NewKeyFromSeed(raw), Version: version,
+		Tools: offered, Run: tools.RunLink, Refused: tools.RefusedLink, Devices: tools.Devices, Log: logger,
+		Changed: func(problem error) {
+			select {
+			case changes <- problem:
+			case <-ctx.Done():
+			}
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- relay.Connect(ctx) }()
+
+	now := state{Since: time.Now(), Problem: "still connecting"}
+	path := statePath(cfg, c.Relay)
+	defer os.Remove(path) // an old one counts as stopped anyway
+	tick := time.NewTicker(beat)
+	defer tick.Stop()
+	for {
+		now.Written = time.Now()
+		if err := replaceFile(path, now); err != nil {
+			logger.Warn("besfort status cannot see this relay", "err", err)
+		}
+		select {
+		case problem := <-changes:
+			if (problem == nil) != now.Connected {
+				now.Connected, now.Since = problem == nil, time.Now()
+			}
+			now.Problem = ""
+			if problem != nil {
+				now.Problem = problem.Error()
+			}
+		case <-tick.C:
+			if after, err := os.ReadFile(connectionPath(cfgPath)); err != nil || !bytes.Equal(before, after) {
+				stop(errors.New("this relay was disconnected or connected anew on this computer"))
+			}
+		case err := <-done:
+			if ctx.Err() == nil {
+				return errStay{err} // Connect only gives up when trying again cannot help
+			}
+			if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
+				return cause
+			}
+			return nil
+		}
+	}
+}

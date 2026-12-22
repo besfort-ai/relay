@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -47,6 +48,30 @@ func TestChain(t *testing.T) {
 		if st.Mode().Perm() != 0o600 {
 			t.Errorf("mode = %v", st.Mode().Perm())
 		}
+	}
+}
+
+// Two relay programs write to one file, for example besfort run and besfort review.
+func TestTwoWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	var both sync.WaitGroup
+	for range 2 {
+		l, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		both.Go(func() {
+			for range 50 {
+				if _, err := l.Append(Event{Tool: "x", Access: "read", Decision: Allowed, Outcome: OK}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	both.Wait()
+	if n, _, err := VerifyFile(path); err != nil || n != 100 {
+		t.Errorf("verify = %d %v", n, err)
 	}
 }
 
