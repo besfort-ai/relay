@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -33,7 +34,7 @@ type request struct {
 	override     bool   // a header or a body asks for more than the method says
 }
 
-// answer is what the simulated device wants to send.
+// answer is what the simulated device wants to send: data, never a page, because it can hold parts of the request.
 type answer struct {
 	code   int
 	header http.Header
@@ -41,11 +42,10 @@ type answer struct {
 }
 
 func (a answer) write(w http.ResponseWriter) {
-	for k, v := range a.header {
-		if k != "Content-Length" {
-			w.Header()[k] = v
-		}
-	}
+	maps.Copy(w.Header(), a.header)
+	w.Header().Del("Content-Length")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(a.code)
 	_, _ = w.Write(a.body)
 }
