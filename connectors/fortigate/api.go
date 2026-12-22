@@ -6,6 +6,8 @@ package fortigate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -49,7 +51,7 @@ func names(refs []nameRef) []string {
 }
 
 // errNotNumber does not quote the text, because it comes from the device.
-var errNotNumber = errors.New("expected a number, got other text")
+var errNotNumber = errors.New("expected a number in the usual range, got something else")
 
 // flexInt decodes numbers that FortiOS sometimes sends as strings.
 type flexInt int64
@@ -60,8 +62,14 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 		*f = 0
 		return nil
 	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		*f = flexInt(n)
+		return nil
+	}
 	n, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	// ParseFloat also takes "NaN" and "Inf". Neither they nor a number that is
+	// too large have a whole number to turn into.
+	if err != nil || math.IsNaN(n) || math.Abs(n) >= 1<<63 {
 		return errNotNumber
 	}
 	*f = flexInt(n)
@@ -277,6 +285,9 @@ func (c *Client) PolicyHits(ctx context.Context) ([]PolicyHits, error) {
 	}
 	out := make([]PolicyHits, 0, len(raw))
 	for _, r := range raw {
+		if max(r.FirstUsed, r.LastUsed) > lastTime {
+			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: a time after the year 9999", c.name, PathPolicyHits)
+		}
 		out = append(out, PolicyHits{
 			ID: int(r.PolicyID), HitCount: int64(r.HitCount), Bytes: int64(r.Bytes),
 			ActiveSessions: int64(r.ActiveSessions),
@@ -286,6 +297,9 @@ func (c *Client) PolicyHits(ctx context.Context) ([]PolicyHits, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
+
+// lastTime is the last second of the year 9999. JSON has no later times.
+const lastTime = 253402300799
 
 func unixPtr(s int64) *time.Time {
 	if s <= 0 {
