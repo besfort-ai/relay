@@ -1,9 +1,14 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Package guard checks every tool result before it leaves the relay: it
-// strips secrets, removes text that looks like instructions to an AI and caps
-// the size, so device output cannot leak credentials or steer the model.
+// Package guard checks every text before it leaves the relay: it strips
+// secrets, removes text that looks like instructions to an AI and caps the size,
+// so device output cannot leak credentials or steer the model.
+//
+// The order is always the same: first a text is cleaned of characters nobody
+// sees, then it is checked. A text that is too long is cut after that, and what
+// is left of it is checked once more. What passed the last check goes out as it
+// is, and nothing may change it afterwards.
 package guard
 
 import (
@@ -16,6 +21,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // DefaultMaxBytes is the largest result the relay hands to an AI client.
@@ -33,10 +40,10 @@ var secretKey = regexp.MustCompile(`(?i)(^|[-_])(pass(wd|word|phrase)?|secret|ps
 // longer text, such as a finding that names a policy; there it has to be a bit
 // longer to count, so that ordinary words stay.
 var secretValue = []*regexp.Regexp{
-	regexp.MustCompile(`^ENC[\s:="']+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC[\s:="']+[A-Za-z0-9+/=]{16,}`),         // FortiOS encrypted secret
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),                                                      // PEM private key
-	regexp.MustCompile(`(?i)^bearer\s+[A-Za-z0-9._~+/=-]{16,}$|(^|[^A-Za-z0-9])bearer\s+[A-Za-z0-9._~+/=-]{20,}`), // bearer token
-	regexp.MustCompile(`(^|[^A-Za-z0-9])(gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}`),                                // GitHub token
+	regexp.MustCompile(`^\s*ENC[\s:="']+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC[\s:="']+[A-Za-z0-9+/=]{16,}`),            // FortiOS encrypted secret
+	regexp.MustCompile(`-----BEGIN\s[A-Z\s]*PRIVATE\s+KEY-----`),                                                        // PEM private key
+	regexp.MustCompile(`(?i)^\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}\s*$|(^|[^A-Za-z0-9])bearer\s+[A-Za-z0-9._~+/=-]{20,}`), // bearer token
+	regexp.MustCompile(`(^|[^A-Za-z0-9])(gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}`),                                      // GitHub token
 }
 
 // Text that tries to talk to the model rather than describe the device.
@@ -104,12 +111,12 @@ func walk(v any, path string, res *Result) any {
 		out := make(map[string]any, len(t))
 		used := map[string]int{}
 		for _, k := range slices.Sorted(maps.Keys(t)) {
-			name, reason := fieldName(k, t, used)
+			name, reason := fieldName(k, t, out, used)
 			p := path + "." + name
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
-			if secretKey.MatchString(k) && !isEmpty(t[k]) {
+			if slices.ContainsFunc(forms(k, Visible(k)), secretKey.MatchString) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
@@ -134,22 +141,28 @@ func walk(v any, path string, res *Result) any {
 }
 
 // fieldName checks the name of a field, which can come from the device too. It
-// returns the name to pass on, and why it differs. A notice that is already
-// taken as a name gets a number, so that no field is lost. used holds the last
-// number of each notice in this object: starting over each time would let a
-// device keep the relay busy with many such names.
-func fieldName(k string, in map[string]any, used map[string]int) (name, reason string) {
+// returns the name to pass on, and why a text was removed. A changed name that is
+// already taken gets a number, so that no field is lost. used holds the last
+// number of each name in this object: starting over each time would let a device
+// keep the relay busy with many such names.
+func fieldName(k string, in, out map[string]any, used map[string]int) (name, reason string) {
 	clean, reason := Text(k)
-	if reason == "" {
+	if clean == k {
 		return k, ""
 	}
 	for {
 		used[clean]++
 		name = clean
 		if n := used[clean]; n > 1 {
-			name += " " + strconv.Itoa(n)
+			var again string
+			if name, again = Text(clean + " " + strconv.Itoa(n)); again != "" {
+				clean, reason = name, again
+				continue
+			}
 		}
-		if _, taken := in[name]; !taken {
+		_, isField := in[name]
+		_, isTaken := out[name]
+		if !isField && !isTaken {
 			return name, reason
 		}
 	}
@@ -158,15 +171,39 @@ func fieldName(k string, in map[string]any, used map[string]int) (name, reason s
 // escape matches how special characters are written in quoted text, such as \n.
 var escape = regexp.MustCompile(`\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[abfnrtv"'])?`)
 
-// Text checks one text, such as an error message. It returns the text and an
-// empty reason, or a notice in its place and why: "secret" or "instruction".
+// Text cleans and checks one text. It returns the text to pass on and an empty
+// reason, or a notice in its place and why: "secret" or "instruction".
 func Text(s string) (clean, reason string) {
-	// Quoted text is also checked without its escapes, which blur where a word starts.
-	forms := []string{s}
-	if strings.Contains(s, `\`) {
-		forms = append(forms, escape.ReplaceAllString(s, " "))
+	return check(s, Visible(s))
+}
+
+// Line is Text for places where a text has to stay on one line, such as an
+// error or a name in the terminal.
+func Line(s string) (clean, reason string) {
+	return check(s, strings.Join(strings.Fields(Visible(s)), " "))
+}
+
+// Cut is Line for a text of which at most n bytes go out, and a sign that it was
+// cut. The whole text is checked, and then once more what is left of it.
+func Cut(s string, n int) string {
+	clean, reason := Line(s)
+	if reason == "" && len(clean) > n {
+		clean, _ = Line(start(clean, n) + "…")
 	}
-	for _, form := range forms {
+	return clean
+}
+
+// start returns the first n bytes, without half a character at the end.
+func start(s string, n int) string {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// check looks at clean, the text that goes out. raw is what it was made from.
+func check(raw, clean string) (text, reason string) {
+	for _, form := range forms(raw, clean) {
 		for _, re := range secretValue {
 			if re.MatchString(form) {
 				return removedSecret, "secret"
@@ -176,21 +213,66 @@ func Text(s string) (clean, reason string) {
 			return removedInstruction, "instruction"
 		}
 	}
-	return s, ""
+	return clean, ""
+}
+
+// forms returns what to check: the text that goes out, and stricter readings of
+// it. A left-out character may have stood for a space. And in quoted text the
+// escapes blur where a word starts or ends.
+func forms(raw, clean string) []string {
+	out := []string{clean}
+	if strings.ContainsFunc(raw, hidden) {
+		out = append(out, Visible(strings.Map(func(r rune) rune {
+			if hidden(r) {
+				return ' '
+			}
+			return r
+		}, raw)))
+	}
+	for _, form := range out {
+		if strings.Contains(form, `\`) {
+			out = append(out, escape.ReplaceAllString(form, " "), escape.ReplaceAllString(form, ""))
+		}
+	}
+	return out
+}
+
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// Visible leaves out characters nobody sees, also those that only a terminal
+// obeys. Line ends and tabs stay, every other kind of space becomes the usual one.
+// Done twice it changes nothing more.
+func Visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsSpace(r) || r == '\u2800': // the last one is an empty Braille pattern
+			return ' '
+		case hidden(r):
+			return -1
+		}
+		return r
+	}, lineEnds.Replace(s))
+}
+
+// hidden reports whether Unicode counts a character as not visible. Spaces are not hidden.
+func hidden(r rune) bool {
+	return !unicode.IsSpace(r) && (!unicode.IsGraphic(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector))
 }
 
 // maxErrorBytes is the longest error message the relay passes on.
 const maxErrorBytes = 2000
 
 // Error checks an error message, because an error can quote the device. It
-// returns the message to pass on, cut when it is too long, and how many texts
-// were removed from it.
+// returns the message to pass on, on one line and cut when it is too long, and
+// how many texts were removed from it.
 func Error(err error) (msg string, removed int) {
-	clean, reason := Text(err.Error())
+	clean, reason := Line(err.Error())
+	if reason == "" && len(clean) > maxErrorBytes {
+		clean, reason = Line(start(clean, maxErrorBytes) + " [cut by relay: message too long]")
+	}
 	if reason == "" {
-		if len(clean) > maxErrorBytes {
-			clean = strings.ToValidUTF8(clean[:maxErrorBytes], "") + " [cut by relay: message too long]"
-		}
 		return clean, 0
 	}
 	return "The call failed. The error message held something the relay does not pass on: " + clean, 1
