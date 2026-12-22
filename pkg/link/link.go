@@ -84,6 +84,7 @@ var (
 	ErrBadCode      = errors.New("this code is wrong, was used already or has expired: get a new one")
 	ErrVersion      = errors.New("the relay and the server do not speak the same version: update the older one of the two")
 	ErrSignature    = errors.New("the server did not accept the proof of who this relay is: use the address from the server's own settings, or connect it with a new code")
+	ErrReplaced     = errors.New("another relay connected with the same key: stop one of the two, or connect it with a new code")
 	ErrDisconnected = errors.New("the relay is not connected")
 	ErrCanceled     = errors.New("the call was canceled")
 	ErrBusy         = errors.New("the relay has too many calls at the same time: try again in a moment")
@@ -287,7 +288,7 @@ func checkTools(tools []Tool) error {
 var reasons = map[string]error{
 	"unknown_relay": ErrUnknownRelay, "version": ErrVersion, "signature": ErrSignature, "busy": ErrBusy,
 	"time_limit": ErrTimeLimit, "unknown_tool": ErrUnknownTool, "too_large": ErrTooLarge, "failed": ErrFailed,
-	"bad_code": ErrBadCode, "call_failed": ErrCallFailed,
+	"replaced": ErrReplaced, "bad_code": ErrBadCode, "call_failed": ErrCallFailed,
 }
 
 func reasonOf(err error) string {
