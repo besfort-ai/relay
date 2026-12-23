@@ -2,12 +2,13 @@
 
 Connects AI assistants to the devices on your network. Credentials never leave it.
 
-- Works with Claude Desktop, Claude Code and any other MCP client, local models too
+- Works with Claude Desktop, Claude Code and other MCP clients, local models too
 - Read-only: it cannot change your devices
-- Reviews your FortiGate rules and shows what to fix
+- Reviews your FortiGate rules with [10 checks](docs/checks.md), and says for each finding why it matters and what to do
 - Writes every call to a local audit file, and counts denied ones above 20 a minute
+- Runs on its own, or connected to a [Besfort server](docs/connect.md), so that people can ask from other computers
 
-Early version. Supported devices: FortiGate.
+Early version. Supported devices: FortiGate, [tried on a real one](docs/real-device-tests.md) with FortiOS 7.4.14.
 
 ## Install
 
