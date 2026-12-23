@@ -34,7 +34,10 @@ work=$(mktemp -d)
 mock_id=
 clean_up() {
   status=$?
-  [ -z "$mock_id" ] || kill "$mock_id" 2>/dev/null || true
+  if [ -n "$mock_id" ]; then
+    kill "$mock_id" 2>/dev/null || true
+    wait "$mock_id" 2>/dev/null || true
+  fi
   # Everything below was not there when the script began.
   [ ! -e "$program" ] || sudo rm -f "$program"
   rm -rf "$folder" "$work"
@@ -111,6 +114,7 @@ grep -q '^  fw1: ok, ' "$work/said" || stop "check does not say ok"
 step "besfort review" besfort review
 grep -qE '^## \[(HIGH|MEDIUM|LOW)\] ' "$work/said" || stop "review lists no findings"
 
+grep -rqF -f "$work/key" "$work/key" || stop "the search does not find the key where it is"
 ! grep -rqF -f "$work/key" "$folder" || stop "the key is in a file next to the config"
 
 echo

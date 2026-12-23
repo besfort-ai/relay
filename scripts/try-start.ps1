@@ -39,6 +39,15 @@ function Step([string[]]$Words, [string]$Typed) {
     if ($code -ne 0) { throw "it ended with code $code" }
 }
 
+# Test-Key looks for the key in a file, written as one byte or as two bytes for each letter.
+function Test-Key([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    foreach ($form in [Text.Encoding]::ASCII, [Text.Encoding]::Unicode) {
+        if ([BitConverter]::ToString($bytes).Contains([BitConverter]::ToString($form.GetBytes($key)))) { return $true }
+    }
+    return $false
+}
+
 if ($Part) {
     # From here on this is the user without admin rights.
     if (Test-Admin) { throw 'this user has admin rights' }
@@ -72,10 +81,11 @@ if ($Part) {
         exit 0
     }
 
+    if (-not (Test-Key "$Work\key")) { throw 'the search does not find the key where it is' }
     foreach ($folder in "$settings\relay", $stored) {
         $files = @(Get-ChildItem $folder -Recurse -File -Force)
         if (-not $files) { throw "there are no files in $folder" }
-        if ($files | Select-String -SimpleMatch $key -Quiet) { throw "the key can be read in a file in $folder" }
+        foreach ($file in $files) { if (Test-Key $file.FullName) { throw "the key can be read in $($file.FullName)" } }
         Remove-Item $folder -Recurse -Force
         Write-Output "Removed $folder"
     }
