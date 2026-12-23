@@ -410,15 +410,22 @@ func live(field string, entry object) bool {
 	return field == "active_sessions" || tunnel && (field == "status" || field == "up_selectors" || field == "selectors")
 }
 
-type report struct {
-	out       io.Writer
-	fields    int      // that were compared
+// seen is what one look found.
+type seen struct {
 	different []string // the places
-	onPurpose int      // changed by the check of the relay that removes secrets
-	moved     bool     // the list changed while the relay was asked, or minutes went by
-	missing   bool     // the FortiGate left out a field that the relay needs
-	version   string   // what the answers have to say about its version of FortiOS
-	refused   int      // tools whose addresses the key may not read
+	unclear   int      // values that moved, so nobody can tell whether the relay is right
+	unread    []string // addresses of the FortiGate whose values the key may not read
+}
+
+type report struct {
+	seen
+	out       io.Writer
+	fields    int    // that were compared
+	onPurpose int    // changed by the check of the relay that removes secrets
+	moved     bool   // the list changed while the relay was asked, or minutes went by
+	missing   bool   // the FortiGate left out a field that the relay needs
+	version   string // what the answers have to say about its version of FortiOS
+	refused   int    // tools whose addresses the key may not read
 }
 
 func (r *report) differ(format string, args ...any) {
@@ -465,6 +472,7 @@ func (r *report) object(where string, got, before, after object) {
 			fmt.Fprintf(r.out, "  removed on purpose: %s, %s\n", where, k)
 		case reflect.DeepEqual(g, w), reflect.DeepEqual(g, cleaned(l)), counters[k] && between(g, w, l):
 		case live(k, before) && g != nil && r.moved:
+			r.unclear++
 			fmt.Fprintf(r.out, "  can't tell: %s, %s: the relay says %s, the FortiGate %s before and %s after\n", where, k, quote(g), quote(w), quote(l))
 		default:
 			r.differ("%s, %s: the relay says %s, the FortiGate %s", where, k, quote(g), quote(w))
@@ -530,35 +538,47 @@ func everything(ctx context.Context, d *device) (map[string]*reading, error) {
 
 var errChanged = errors.New("the FortiGate's list got longer or shorter while it was read, so it can't be compared; try again")
 
+var errMoves = errors.New("no look was without a difference or a value that moved, and no difference was there in every look, so nobody can tell whether the relay is right; try again when the FortiGate has less to do")
+
 // again compares up to three times. The FortiGate goes on working while it is read, so only what
-// differs every time counts. once is for answers that are there already.
-func again(out io.Writer, once bool, look func(io.Writer) ([]string, error)) (int, error) {
+// differs every time counts, and the two are the same only after a look in which nothing differed or
+// moved, and the FortiGate refused nothing. once is for answers that are there already.
+func again(out io.Writer, once bool, look func(io.Writer) (seen, error)) (int, error) {
 	var always []string
 	for i, looks := 0, 0; ; i++ {
 		var text strings.Builder
-		places, err := look(&text)
+		found, err := look(&text)
+		places := found.different
 		if errors.Is(err, errChanged) && !once && i < 5 {
 			continue
 		}
+		clean := len(places) == 0 && found.unclear == 0
 		if looks++; looks > 1 {
 			places = slices.DeleteFunc(places, func(p string) bool { return !slices.Contains(always, p) })
 		}
-		if always = places; err == nil && len(always) > 0 && !once && looks < 3 {
+		if always = places; err == nil && !clean && !once && looks < 3 {
 			continue
 		}
 		fmt.Fprint(out, text.String())
 		if looks > 1 {
 			fmt.Fprintf(out, "%d looks, because values move. Only what was different every time counts: %s\n", looks, cmp.Or(strings.Join(always, "; "), "nothing"))
 		}
+		switch {
+		case err != nil || len(always) > 0:
+		case !clean:
+			err = errMoves
+		case len(found.unread) > 0:
+			err = fmt.Errorf("the FortiGate refused these values, so not everything was compared: %s; everything else is the same", strings.Join(found.unread, ", "))
+		}
 		return len(always), err
 	}
 }
 
-// compare returns the places that are different.
-func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings string) ([]string, error) {
+// compare compares everything once.
+func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings string) (seen, error) {
 	before, err := everything(ctx, d)
 	if err != nil {
-		return nil, err
+		return seen{}, err
 	}
 	type answer struct {
 		pages  []string
@@ -572,23 +592,28 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	for _, t := range tools {
 		var a answer
 		if a.pages, a.failed, err = ask(ctx, t); err != nil {
-			return nil, err
+			return seen{}, err
 		}
 		if a.failed == "" && (len(a.pages) == 0 || slices.Contains(a.pages, "")) {
-			return nil, fmt.Errorf("the answer of %s is empty", t)
+			return seen{}, fmt.Errorf("the answer of %s is empty", t)
 		}
 		for _, p := range a.pages {
 			if o, _ := plain(json.RawMessage(p)).(object); o["truncated"] == true {
-				return nil, fmt.Errorf("the answer of %s is larger than max_result_kb in the relay's config file allows, so it can't be compared", t)
+				return seen{}, fmt.Errorf("the answer of %s is larger than max_result_kb in the relay's config file allows, so it can't be compared", t)
 			}
 		}
 		answers[t] = a
 	}
 	after, err := everything(ctx, d)
 	if err != nil {
-		return nil, err
+		return seen{}, err
 	}
 	r := &report{out: out}
+	for _, path := range slices.Sorted(maps.Keys(before)) {
+		if !before[path].read() || path == "cmdb/system/sdwan" && noSDWAN(before) {
+			r.unread = append(r.unread, path)
+		}
+	}
 
 	// refused is about a tool whose address the key may not read. The tool has to say so.
 	refused := func(tool string, paths ...string) bool {
@@ -633,7 +658,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		for i, f := range all[:min(len(list), len(all))] {
 			u, err := url.Parse(f.URL)
 			if err != nil {
-				return nil, err
+				return seen{}, err
 			}
 			got, _ := list[i].(object)
 			want := object{"name": f.Name, "type": "FortiGate", "url": u.Scheme + "://" + u.Host, "vdom": f.VDOM}
@@ -702,7 +727,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		}
 		got := r.items(l.tool, d.Name, "items", len(want), answers[l.tool].pages)
 		if len(second) != len(want) {
-			return nil, fmt.Errorf("%s: %w", l.tool, errChanged)
+			return seen{}, fmt.Errorf("%s: %w", l.tool, errChanged)
 		}
 		if len(got) != len(want) {
 			r.differ("%s: the relay has %d entries, the FortiGate %d", l.tool, len(got), len(want))
@@ -728,9 +753,16 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	}
 	fmt.Fprintf(out, "%d fields compared, %d different, %d removed on purpose, %d of %d tools refused by the FortiGate\n", r.fields, len(r.different), r.onPurpose, r.refused, len(tools))
 	if r.refused == len(tools)-1 { // only the list of devices needs no answer of the FortiGate
-		return r.different, errors.New("the FortiGate refused everything, so nothing about it was compared")
+		return r.seen, errors.New("the FortiGate refused everything, so nothing about it was compared")
 	}
-	return r.different, nil
+	return r.seen, nil
+}
+
+// noSDWAN reports whether the FortiGate sent no zone of SD-WAN, not even its own. That is how it
+// refuses them, without an error.
+func noSDWAN(before map[string]*reading) bool {
+	e := before["cmdb/system/sdwan"].entries
+	return len(e) == 1 && reflect.DeepEqual(e[0]["zone"], []any{})
 }
 
 // unset reports whether a field has no value of its own.
@@ -917,8 +949,7 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" || o["role"] == nil }) {
 		add("FGT-002", "FGT-003", "FGT-005", "FGT-010")
 	}
-	sdwan := before["cmdb/system/sdwan"]
-	if !before["cmdb/system/zone"].read() || !sdwan.read() || len(sdwan.entries) == 1 && reflect.DeepEqual(sdwan.entries[0]["zone"], []any{}) {
+	if !before["cmdb/system/zone"].read() || !before["cmdb/system/sdwan"].read() || noSDWAN(before) {
 		add("FGT-002", "FGT-003", "FGT-005")
 	}
 	if !allCounted {
