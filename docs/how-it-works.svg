@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 500" width="880" height="500" role="img" aria-labelledby="t d">
+<title id="t">How the Besfort relay works</title>
+<desc id="d">An AI assistant asks what to fix first on the firewall. The relay in your network reads the FortiGate, and the answer comes back: remote desktop is open to the whole internet, in policy 3. When the assistant should change it, the relay refuses. Every call is in the audit file, and besfort audit verify checks it.</desc>
+<style>
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+#c1,#c2,#c3,#one-seen,#two-seen,#yes{opacity:0}
+@media (prefers-reduced-motion:no-preference){
+#c0{display:none}
+@keyframes c1{0.00%{opacity:0}0.56%{opacity:0}1.94%{opacity:1}40.83%{opacity:1}42.22%{opacity:0}100.00%{opacity:0}}
+#c1{animation:c1 18s linear infinite}
+@keyframes c2{0.00%{opacity:0}42.22%{opacity:0}43.61%{opacity:1}71.94%{opacity:1}73.33%{opacity:0}100.00%{opacity:0}}
+#c2{animation:c2 18s linear infinite}
+@keyframes c3{0.00%{opacity:0}73.33%{opacity:0}74.72%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#c3{animation:c3 18s linear infinite}
+@keyframes aq{0.00%{opacity:0}2.22%{opacity:0}3.61%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#aq{animation:aq 18s linear infinite}
+@keyframes aa{0.00%{opacity:0}27.22%{opacity:0}28.61%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#aa{animation:aa 18s linear infinite}
+@keyframes bq{0.00%{opacity:0}43.89%{opacity:0}45.28%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#bq{animation:bq 18s linear infinite}
+@keyframes ba{0.00%{opacity:0}56.67%{opacity:0}58.06%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#ba{animation:ba 18s linear infinite}
+@keyframes one{0.00%{transform:translateX(330px)}6.11%{transform:translateX(330px)}10.00%{transform:translateX(398px)}13.33%{transform:translateX(512px)}17.22%{transform:translateX(678px)}21.11%{transform:translateX(678px)}26.67%{transform:translateX(330px)}100.00%{transform:translateX(330px)}}
+#one{animation:one 18s cubic-bezier(.4,0,.3,1) infinite}
+@keyframes one-seen{0.00%{opacity:0}6.11%{opacity:0}6.78%{opacity:1}9.33%{opacity:1}10.00%{opacity:0}13.33%{opacity:0}14.00%{opacity:1}16.56%{opacity:1}17.22%{opacity:0}21.11%{opacity:0}21.78%{opacity:1}26.00%{opacity:1}26.67%{opacity:0}100.00%{opacity:0}}
+#one-seen{animation:one-seen 18s linear infinite}
+@keyframes two{0.00%{transform:translateX(330px)}47.78%{transform:translateX(330px)}51.11%{transform:translateX(386px)}53.33%{transform:translateX(386px)}55.56%{transform:translateX(330px)}100.00%{transform:translateX(330px)}}
+#two{animation:two 18s cubic-bezier(.4,0,.3,1) infinite}
+@keyframes two-seen{0.00%{opacity:0}47.78%{opacity:0}48.44%{opacity:1}54.89%{opacity:1}55.56%{opacity:0}100.00%{opacity:0}}
+#two-seen{animation:two-seen 18s linear infinite}
+@keyframes gate{0.00%{transform:translateX(0px)}51.11%{transform:translateX(0px)}51.50%{transform:translateX(-5px)}51.89%{transform:translateX(5px)}52.28%{transform:translateX(-4px)}52.67%{transform:translateX(3px)}53.11%{transform:translateX(0px)}100.00%{transform:translateX(0px)}}
+#gate{animation:gate 18s linear infinite}
+@keyframes yes{0.00%{opacity:0}10.56%{opacity:0}11.94%{opacity:1}38.61%{opacity:1}40.00%{opacity:0}100.00%{opacity:0}}
+#yes{animation:yes 18s linear infinite}
+@keyframes yes-in{0.00%{transform:scale(.8)}10.56%{transform:scale(.8)}11.78%{transform:scale(1.06)}12.56%{transform:scale(1)}40.00%{transform:scale(1)}100.00%{transform:scale(1)}}
+#yes-in{animation:yes-in 18s linear infinite}
+@keyframes stop{0.00%{opacity:0}51.67%{opacity:0}53.06%{opacity:1}70.83%{opacity:1}72.22%{opacity:0}100.00%{opacity:0}}
+#stop{animation:stop 18s linear infinite}
+@keyframes stop-in{0.00%{transform:scale(.8)}51.67%{transform:scale(.8)}52.89%{transform:scale(1.06)}53.67%{transform:scale(1)}72.22%{transform:scale(1)}100.00%{transform:scale(1)}}
+#stop-in{animation:stop-in 18s linear infinite}
+@keyframes r1{0.00%{opacity:0}22.78%{opacity:0}24.17%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#r1{animation:r1 18s linear infinite}
+@keyframes r2{0.00%{opacity:0}53.89%{opacity:0}55.28%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#r2{animation:r2 18s linear infinite}
+@keyframes r3{0.00%{opacity:0}76.11%{opacity:0}77.50%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#r3{animation:r3 18s linear infinite}
+@keyframes r4{0.00%{opacity:0}82.22%{opacity:0}83.61%{opacity:1}96.39%{opacity:1}97.78%{opacity:0}100.00%{opacity:0}}
+#r4{animation:r4 18s linear infinite}
+@keyframes lights{0.00%{opacity:1}17.22%{opacity:1}17.89%{opacity:0.15}18.56%{opacity:1}19.22%{opacity:0.15}19.89%{opacity:1}100.00%{opacity:1}}
+#lights{animation:lights 18s linear infinite}
+}
+</style>
+<rect x="1" y="1" width="878" height="498" rx="20" fill="#F2F2EE" stroke="#DCDCD4" stroke-width="1.5"/>
+<text x="30" y="46" font-size="23" font-weight="700" fill="#0A0A0A" text-anchor="start" id="c0">AI assistants can read your devices. Changes are refused.</text><text x="30" y="46" font-size="23" font-weight="700" fill="#0A0A0A" text-anchor="start" id="c1">The assistant asks. The relay reads the firewall.</text><text x="30" y="46" font-size="23" font-weight="700" fill="#0A0A0A" text-anchor="start" id="c2">Asked to change something, the relay refuses.</text><text x="30" y="46" font-size="23" font-weight="700" fill="#0A0A0A" text-anchor="start" id="c3">Every call is in a file on your machine. Check it.</text>
+<rect x="28" y="72" width="300" height="400" rx="16" fill="#fff" stroke="#DCDCD4" stroke-width="1.5"/>
+<text x="48" y="102" font-size="14" font-weight="500" fill="#4A4A45" text-anchor="start">AI assistant</text>
+<g id="aq"><rect x="67" y="122" width="243" height="62" rx="14" fill="#F2F2EE"/><text x="82" y="147" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">What should we fix first on</text><text x="82" y="169" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">our firewall?</text></g><g id="aa"><text x="48" y="214" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">Remote desktop is open to the</text><text x="48" y="236" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">whole internet. That's policy 3.</text></g><g id="bq"><rect x="154" y="288" width="156" height="40" rx="14" fill="#F2F2EE"/><text x="169" y="313" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">Close it for me.</text></g><g id="ba"><text x="48" y="358" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">I can only read. Put it behind</text><text x="48" y="380" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">the VPN, or allow only known</text><text x="48" y="402" font-size="16" font-weight="400" fill="#0A0A0A" text-anchor="start">addresses.</text></g>
+<path d="M328 152H398" stroke="#0A0A0A" stroke-width="5"/>
+<path d="M506 152H680" stroke="#0A0A0A" stroke-width="5"/>
+<g id="one-seen"><circle id="one" cy="152" r="9" fill="#C6F432" stroke="#0A0A0A" stroke-width="4"/></g>
+<g id="two-seen"><circle id="two" cy="152" r="9" fill="#C6F432" stroke="#0A0A0A" stroke-width="4"/></g>
+<rect x="352" y="72" width="500" height="400" rx="16" fill="none" stroke="#8A8A82" stroke-width="1.5" stroke-dasharray="6 5"/><text x="836" y="98" font-size="14" font-weight="500" fill="#4A4A45" text-anchor="end">Your network</text>
+<rect x="678" y="110" width="146" height="84" rx="12" fill="#0A0A0A"/><g fill="#4A4A45"><rect x="692.0" y="148" width="15" height="13" rx="2.5"/><rect x="712.5" y="148" width="15" height="13" rx="2.5"/><rect x="733.0" y="148" width="15" height="13" rx="2.5"/><rect x="753.5" y="148" width="15" height="13" rx="2.5"/><rect x="774.0" y="148" width="15" height="13" rx="2.5"/><rect x="794.5" y="148" width="15" height="13" rx="2.5"/><rect x="692.0" y="167" width="15" height="13" rx="2.5"/><rect x="712.5" y="167" width="15" height="13" rx="2.5"/><rect x="733.0" y="167" width="15" height="13" rx="2.5"/><rect x="753.5" y="167" width="15" height="13" rx="2.5"/><rect x="774.0" y="167" width="15" height="13" rx="2.5"/><rect x="794.5" y="167" width="15" height="13" rx="2.5"/></g><g id="lights" fill="#C6F432"><circle cx="698" cy="130" r="4.5"/><circle cx="713" cy="130" r="4.5"/><circle cx="728" cy="130" r="4.5"/></g><text x="751" y="222" font-size="16" font-weight="600" fill="#0A0A0A" text-anchor="middle">FortiGate</text>
+<g id="gate"><g transform="translate(396 96) scale(1.75)"><rect width="64" height="64" rx="12" fill="#C6F432"/><path d="M14 18H40V33M50 46H24V31" fill="none" stroke="#0A0A0A" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/></g></g><text x="452" y="232" font-size="16" font-weight="600" fill="#0A0A0A" text-anchor="middle">Besfort relay</text><text x="452" y="254" font-size="14" font-weight="400" fill="#4A4A45" text-anchor="middle">keeps the credentials</text><g id="yes"><g id="yes-in" style="transform-origin:452px 96px"><rect x="389.0" y="81" width="126" height="30" rx="15" fill="#fff" stroke="#0A0A0A" stroke-width="1.5"/><text x="452" y="101" font-size="15" font-weight="600" fill="#0A0A0A" text-anchor="middle">Read: allowed</text></g></g><g id="stop"><g id="stop-in" style="transform-origin:452px 96px"><rect x="381.0" y="81" width="142" height="30" rx="15" fill="#0A0A0A" stroke="none" stroke-width="1.5"/><text x="452" y="101" font-size="15" font-weight="600" fill="#fff" text-anchor="middle">Change: refused</text></g></g>
+<rect x="372" y="280" width="460" height="176" rx="16" fill="#fff" stroke="#DCDCD4" stroke-width="1.5"/><text x="392" y="310" font-size="16" font-weight="600" fill="#0A0A0A" text-anchor="start">Audit file</text><g transform="translate(-12 -16)"><g id="r1"><rect x="404" y="344" width="82" height="27" rx="13.5" fill="#C6F432"/><text x="445" y="363" font-size="14" font-weight="600" fill="#0A0A0A" text-anchor="middle">Allowed</text><text x="500" y="363" font-size="14" fill="#0A0A0A" class="m">fortigate_review_policies</text><text x="836" y="363" font-size="14" font-weight="400" fill="#4A4A45" text-anchor="end"></text></g><g id="r2"><rect x="404" y="384" width="82" height="27" rx="13.5" fill="#0A0A0A"/><text x="445" y="403" font-size="14" font-weight="600" fill="#fff" text-anchor="middle">Denied</text><text x="500" y="403" font-size="14" fill="#0A0A0A" class="m">fortigate_update_policy</text><text x="824" y="403" font-size="14" font-weight="400" fill="#4A4A45" text-anchor="end">no such tool</text></g></g><g id="r3"><path d="M392 406H812" stroke="#DCDCD4" stroke-width="1.5"/><text x="392" y="436" font-size="14" class="m">$ besfort audit verify</text></g><g id="r4"><text x="812" y="436" font-size="14" font-weight="600" fill="#0A0A0A" text-anchor="end">2 events, chain intact</text></g>
+</svg>
