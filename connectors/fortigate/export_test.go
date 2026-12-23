@@ -13,3 +13,6 @@ func TransportForTest(c *Client) http.RoundTripper { return c.http.Transport }
 
 // SetNowForTest sets the connector's clock.
 func SetNowForTest(c *Connector, now func() time.Time) { c.now = now }
+
+// SetClientNowForTest sets the client's clock.
+func SetClientNowForTest(c *Client, now func() time.Time) { c.now = now }

@@ -60,7 +60,18 @@ type Server struct {
 	hits    func(now time.Time) []map[string]any
 	// Requests counts requests by method, for tests.
 	Requests map[string]int
+
+	refused int           // wrong keys since the last block
+	blocked time.Time     // until then every key gets 429
+	block   time.Duration // how long the last block was
 }
+
+// A FortiGate blocks the address that wrong keys come from, at first for a minute and then twice as
+// long each time, until a key is right. These are its default settings. This one has one visitor.
+const (
+	keysUntilBlocked = 3
+	firstBlock       = time.Minute
+)
 
 // New returns a mock with the lab fixtures.
 func New(token string) (*Server, error) {
@@ -140,8 +151,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth := r.Header.Get("Authorization")
 	tok, ok := strings.CutPrefix(auth, "Bearer ")
-	if !ok || s.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
-		writeStatus(w, http.StatusUnauthorized)
+	right := ok && s.Token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) == 1
+	if code := s.admit(right); code != http.StatusOK {
+		writeStatus(w, code)
 		return
 	}
 	if r.URL.Query().Has("access_token") {
@@ -236,6 +248,25 @@ func withoutNetwork(path string, raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return b
+}
+
+// admit says how the FortiGate answers a key.
+func (s *Server) admit(right bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	switch {
+	case now.Before(s.blocked):
+		return http.StatusTooManyRequests
+	case right:
+		s.refused, s.block = 0, 0
+		return http.StatusOK
+	}
+	if s.refused++; s.refused == keysUntilBlocked {
+		s.refused, s.block = 0, max(firstBlock, 2*s.block)
+		s.blocked = now.Add(s.block)
+	}
+	return http.StatusUnauthorized
 }
 
 func writeStatus(w http.ResponseWriter, code int) {

@@ -88,12 +88,19 @@ from your own CA, set `ca_file` instead.
 besfort check
 ```
 
-`HTTP 401` means the token or trusted hosts are wrong. `HTTP 403` means the
-profile lacks read access to that area. Without the right for Network the FortiGate
-answers, but with wrong values, for example no admin access on any interface. The relay
-passes none of them on and names the missing right. The review still runs without the
-interfaces or the hit counters, and lists the checks it could not do. `besfort check` reads
-only the status of the FortiGate, so it doesn't notice such a gap. Hit counters reset when the
+When something is wrong, the text says what to look at. `HTTP 401` means the token
+or trusted hosts are wrong. `HTTP 403` means the profile lacks read access to that
+area. `HTTP 429` means that the FortiGate blocks the relay's address for a while. It
+does that after three refused tries, then refuses the right key too, and
+[each further block takes twice as long](https://community.fortinet.com/fortigate-3/technical-tip-administrative-lockout-durations-for-fortigate-api-users-191740).
+So the relay tries a refused key only once more by itself, after 5 minutes. When the key is
+right again, restart the relay. Too many requests also lead to `HTTP 429`.
+
+Without the right for Network the FortiGate answers, but with wrong values, for example no
+admin access on any interface. The relay passes none of them on and names the missing right.
+The review still runs without the interfaces or the hit counters, and lists the checks it
+could not do. `besfort check` reads only the status of the FortiGate, so it doesn't notice
+such a gap. Hit counters reset when the
 FortiGate restarts, so "no hits" findings right after a boot mean little. The
 review says so.
 

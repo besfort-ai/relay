@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -54,7 +55,62 @@ type Client struct {
 	vdom  string
 	token string
 	http  *http.Client
+	now   func() time.Time
+
+	mu      sync.Mutex
+	refused *APIError // why the relay holds back: a refused key (401) or a blocked address (429)
+	since   time.Time
+	second  bool // the second try of a refused key was made
+	stopped bool // no more tries
 }
+
+// A FortiGate that refused a few keys, 3 by default, blocks the address they came from. Each further
+// block takes twice as long. So the relay tries a refused key only once more by itself, because a
+// FortiGate that is just starting can refuse a right one.
+const (
+	secondTry   = 5 * time.Minute // after a refused key
+	whenBlocked = time.Minute     // after an answer 429
+)
+
+// holdBack returns the answer to give without a new request, or nil.
+func (c *Client) holdBack() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.refused == nil {
+		return nil
+	}
+	key, wait := c.refused.Status == http.StatusUnauthorized, whenBlocked
+	if key {
+		wait = secondTry
+	}
+	if c.stopped || c.now().Sub(c.since) < wait {
+		return c.refused
+	}
+	c.since, c.second = c.now(), key // this question tries it, the others wait for what it finds out
+	return nil
+}
+
+// failed keeps what an answer says about the key. Of many questions at once, all can come back
+// with a 401. Together they are the first try.
+func (c *Client) failed(e *APIError) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case e.Status == http.StatusUnauthorized:
+		c.refused, c.since = e, c.now()
+		c.stopped = c.stopped || c.second
+	case e.Status == http.StatusTooManyRequests && c.refused != nil && c.refused.Status == http.StatusUnauthorized:
+		c.stopped = true // blocked because of the key, so the key stays the reason
+	case e.Status == http.StatusTooManyRequests:
+		c.refused, c.since = e, c.now()
+	case e.Status >= 400 && e.Status < 500:
+		c.accepted() // it knows the key, and refuses something else
+	}
+	return e
+}
+
+// accepted forgets what was wrong with the key. The caller holds mu.
+func (c *Client) accepted() { c.refused, c.second, c.stopped = nil, false, false }
 
 // ErrNotReadOnly is returned when anything tries a request that is not GET.
 var ErrNotReadOnly = errors.New("fortigate: only GET requests are allowed (read-only connector)")
@@ -111,6 +167,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 		base:  &url.URL{Scheme: u.Scheme, Host: u.Host},
 		vdom:  cfg.VDOM,
 		token: cfg.Token,
+		now:   time.Now,
 		http: &http.Client{
 			Transport: readOnlyTransport{next: tr},
 			Timeout:   timeout,
@@ -150,13 +207,22 @@ func (e *APIError) Error() string {
 	hint := ""
 	switch e.Status {
 	case http.StatusUnauthorized:
-		hint = ": token refused; check the API admin, its token and trusted hosts"
+		hint = ": token refused; check on the FortiGate that the API admin is enabled, that this is its newest token, and that its trusted hosts hold the address of the relay, then restart the relay; by itself it tries a refused key at most once more, after 5 minutes, because the FortiGate would block its address"
 	case http.StatusForbidden:
-		hint = ": permission denied; the API admin's profile needs read access to this area"
+		hint = ": permission denied; the API admin's profile needs read access to this area, see the table in docs/fortigate-setup.md"
 	case http.StatusNotFound, http.StatusBadRequest:
 		hint = ": not found on this FortiOS version or VDOM"
 	case http.StatusFailedDependency:
 		hint = ": the FortiGate does not know this VDOM; check vdom in the settings"
+	case http.StatusTooManyRequests:
+		hint = ": the FortiGate blocks the relay's address for a while; it does that after a key was refused a few times, longer each time, and also after too many requests; wait a few minutes, then run \"besfort check\" to see whether the key is right"
+	default:
+		switch {
+		case e.Status >= 500:
+			hint = ": the FortiGate has a problem of its own; try again in a minute, and check the FortiGate if it happens again"
+		case e.Status >= 300 && e.Status < 400:
+			hint = ": the answer leads to another page; check that the address and the port are those of the FortiGate's admin page"
+		}
 	}
 	return fmt.Sprintf("fortigate %s: GET %s returned HTTP %d%s", e.Device, e.Path, e.Status, hint)
 }
@@ -189,6 +255,9 @@ func jsonError(err error) error {
 // get calls one API path and decodes the envelope. results receives the
 // "results" member when non-nil.
 func (c *Client) get(ctx context.Context, path string, results any) (*envelope, error) {
+	if err := c.holdBack(); err != nil {
+		return nil, err
+	}
 	u := *c.base
 	u.Path = path
 	if c.vdom != "" {
@@ -213,22 +282,25 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &APIError{Device: c.name, Path: path, Status: resp.StatusCode}
+		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: resp.StatusCode})
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
 		if err.Error() == "unexpected end of JSON input" { // Go has no type for this one
-			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it ends in the middle", c.name, path, ErrIncomplete)
+			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it ends in the middle; try again", c.name, path, ErrIncomplete)
 		}
-		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w", c.name, path, jsonError(err))
+		return nil, fmt.Errorf("fortigate %s: GET %s: answer is not FortiOS JSON: %w; check that the address and the port are those of the FortiGate's admin page", c.name, path, jsonError(err))
 	}
 	if env.Status != "" && env.Status != "success" {
 		st := env.HTTPStatus
 		if st == 0 {
 			st = resp.StatusCode
 		}
-		return nil, &APIError{Device: c.name, Path: path, Status: st}
+		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: st})
 	}
+	c.mu.Lock()
+	c.accepted()
+	c.mu.Unlock()
 	if limited(body) {
 		return nil, &RightError{Device: c.name, Path: path}
 	}
@@ -248,7 +320,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 			}
 		}
 		if wrong != nil {
-			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, jsonError(wrong))
+			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w; please open an issue and name the FortiOS version", c.name, path, jsonError(wrong))
 		}
 	}
 	return &env, nil
