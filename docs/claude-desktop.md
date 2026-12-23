@@ -75,8 +75,12 @@ Goose, LM Studio and Cline start local MCP servers the same way: command
 
 | What | macOS | Linux (root) | Windows |
 |---|---|---|---|
-| Config | `~/Library/Application Support/besfort/relay/config.json` | `/etc/besfort/relay/config.json` | `%ProgramData%\Besfort\relay\config.json` |
+| Config | `~/Library/Application Support/besfort/relay/config.json` | `/etc/besfort/relay/config.json` | `%LocalAppData%\Besfort\relay\config.json` |
 | Audit file | `audit.jsonl` next to the config | same | same |
 | Relay log | Claude Desktop's MCP log (stderr) | journal | Claude Desktop's MCP log (stderr) |
+
+On Windows this is the config of the person who starts Claude Desktop. The service that connects to a
+Besfort server has its own in `%ProgramData%\Besfort\relay`, which only Administrators can open. Older
+versions used that one for everybody. If yours is still there, `besfort check` says how to copy it.
 
 Check the audit file at any time: `besfort audit verify`.

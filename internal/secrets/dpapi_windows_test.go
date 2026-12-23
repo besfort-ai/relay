@@ -26,16 +26,40 @@ func rightsOf(t *testing.T, path string) string {
 // open gives everybody on the computer the right to read, as in a new folder of ProgramData.
 func open(t *testing.T, path string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString("D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)")
-	if err != nil {
+	allow(t, path, "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)")
+}
+
+// allow sets the list of who may do what. An empty text takes the list away. Without "D:P" the rights
+// of the folder above come on top.
+func allow(t *testing.T, path, rights string) {
+	t.Helper()
+	var list *windows.ACL
+	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION)
+	if strings.HasPrefix(rights, "D:P") {
+		info |= windows.PROTECTED_DACL_SECURITY_INFORMATION
+	}
+	if rights != "" {
+		sd, err := windows.SecurityDescriptorFromString(rights)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list, _, err = sd.DACL(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, nil, nil, list, nil); err != nil {
 		t.Fatal(err)
 	}
-	list, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, list, nil); err != nil {
-		t.Fatal(err)
+}
+
+// needAdmin skips a test for somebody without the rights of an Administrator, but not on GitHub.
+func needAdmin(t *testing.T) {
+	t.Helper()
+	if admin, err := isAdmin(); err != nil || !admin {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the checks on Windows have to run as Administrator", err)
+		}
+		t.Skip("needs an Administrator", err)
 	}
 }
 
@@ -55,18 +79,19 @@ func giveTo(t *testing.T, path string, owner *windows.SID) {
 	if err := windows.AdjustTokenPrivileges(token, false, &right, 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	defer func() { // with it the tests could open what the relay can't
+		right.Privileges[0].Attributes = 0
+		if err := windows.AdjustTokenPrivileges(token, false, &right, 0, nil, nil); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWindowsPlaces(t *testing.T) {
-	if admin, err := isAdmin(); err != nil || !admin {
-		if os.Getenv("CI") != "" {
-			t.Fatal("the checks on Windows have to run as Administrator", err)
-		}
-		t.Skip("needs an Administrator", err)
-	}
+	needAdmin(t)
 	service, err := servicePlace()
 	if err != nil {
 		t.Fatal(err)
