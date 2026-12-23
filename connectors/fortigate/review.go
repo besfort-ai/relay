@@ -115,7 +115,11 @@ type ReviewInput struct {
 	// ZonesUnread, SDWANUnread and HitsUnread say why the zones, those of SD-WAN or the hit
 	// counters could not be read.
 	ZonesUnread, SDWANUnread, HitsUnread error
-	Now                                  time.Time
+	// ScheduleEnds is what the client's ScheduleEnds returns, and SchedulesUnread why that is not
+	// complete.
+	ScheduleEnds    map[string]time.Time
+	SchedulesUnread error
+	Now             time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
 }
@@ -209,6 +213,7 @@ func Review(in ReviewInput) *Report {
 	}
 
 	var uncounted, unclear []string         // policies whose use can't be judged, and those that allow everything to nobody knows where
+	var endless []string                    // policies that end, but not clearly when
 	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
 
 	left := map[*checks.Check]map[string][]string{} // what the FortiGate left out, such as "status of policy", and where
@@ -262,6 +267,14 @@ func Review(in ReviewInput) *Report {
 			continue
 		}
 		enabled++
+		over, when, unclearEnd := in.ending(p, now)
+		if over != "" {
+			add(switchedOff, switchedOff.Found(object, "Policy "+label+" has run out", over+" It matches no traffic any more."), p.ID, "")
+			continue
+		}
+		if unclearEnd {
+			endless = append(endless, label)
+		}
 		accept := p.Action == "accept"
 
 		// found reports the policy when it is open for sure, and names it when a further condition
@@ -289,7 +302,7 @@ func Review(in ReviewInput) *Report {
 				unclear = append(unclear, label)
 			} else {
 				found(open, c, c.Found(object, title,
-					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","))))
+					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.%s", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","), when)))
 			}
 		}
 
@@ -314,7 +327,7 @@ func Review(in ReviewInput) *Report {
 			if len(risky) > 0 || others {
 				found(open, opensService, opensService.Found(object,
 					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(slices.Concat(p.Destinations, p.Destinations6)), ","), strings.Join(checks.Names(p.Services), ","))))
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(slices.Concat(p.Destinations, p.Destinations6)), ","), strings.Join(checks.Names(p.Services), ","), when)))
 			}
 		}
 
@@ -326,7 +339,7 @@ func Review(in ReviewInput) *Report {
 		if accept && p.Logging == "disable" {
 			add(noLogging, noLogging.Found(object,
 				"Policy "+label+" does not log traffic",
-				"Allowed traffic leaves no log entry, so it cannot be investigated later."), p.ID, "")
+				"Allowed traffic leaves no log entry, so it cannot be investigated later."+when), p.ID, "")
 		} else if accept && p.Logging == "utm" && p.ProfileGroup != "" {
 			groups[noLogging] = append(groups[noLogging], label+" with "+checks.Name(p.ProfileGroup))
 		} else if accept && p.Logging == "utm" && !p.inspected() {
@@ -335,7 +348,7 @@ func Review(in ReviewInput) *Report {
 			} else {
 				add(noLogging, noLogging.Found(object,
 					"Policy "+label+" does not log traffic",
-					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."), p.ID, "")
+					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."+when), p.ID, "")
 			}
 		}
 
@@ -348,7 +361,7 @@ func Review(in ReviewInput) *Report {
 				if p.NoProfileChosen {
 					detail += ": " + none
 				}
-				add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."), p.ID, "")
+				add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."+when), p.ID, "")
 			case p.ProfileGroup != "":
 				groups[notInspected] = append(groups[notInspected], label+" with "+checks.Name(p.ProfileGroup))
 			case readable(p.ports(false)) && readable(p.ports(true)):
@@ -358,7 +371,7 @@ func Review(in ReviewInput) *Report {
 			case p.SSLInspection == "" || p.SSLInspection == "no-inspection":
 				add(notInspected, notInspected.Found(object,
 					"Encrypted internet traffic in policy "+label+" is not inspected",
-					"It has security profiles, but no SSL inspection. So they see nothing of encrypted traffic, such as HTTPS."), p.ID, "")
+					"It has security profiles, but no SSL inspection. So they see nothing of encrypted traffic, such as HTTPS."+when), p.ID, "")
 			case p.SSLInspection == "certificate-inspection":
 				serverOnly = append(serverOnly, label)
 			case p.SSLInspection != "deep-inspection": // the only one with this name that nobody can change
@@ -371,6 +384,9 @@ func Review(in ReviewInput) *Report {
 		for k, earlier := range in.Policies[:i] {
 			if !clear {
 				break
+			}
+			if over, _, _ := in.ending(earlier, now); over != "" {
+				continue
 			}
 			if earlier.missing(neededFields[neverApplies]) {
 				continue // it was named itself
@@ -411,12 +427,12 @@ func Review(in ReviewInput) *Report {
 			case *h.HitCount == 0:
 				add(neverUsed, neverUsed.Found(object,
 					"Policy "+label+" has no hits",
-					"No traffic matched it since the counters were last reset (reboot or manual reset)."), p.ID, "")
+					"No traffic matched it since the counters were last reset (reboot or manual reset)."+when), p.ID, "")
 			case !can(longUnused, "policy", label, h.NotSent):
 			case h.LastUsed != nil && now.Sub(*h.LastUsed) > stale:
 				add(longUnused, longUnused.Found(object,
 					"Policy "+label+" was last used "+h.LastUsed.Format("2 Jan 2006"),
-					fmt.Sprintf("No traffic matched it for %d days.", int(now.Sub(*h.LastUsed).Hours()/24))), p.ID, "")
+					fmt.Sprintf("No traffic matched it for %d days.%s", int(now.Sub(*h.LastUsed).Hours()/24), when)), p.ID, "")
 			}
 		}
 
@@ -505,6 +521,12 @@ func Review(in ReviewInput) *Report {
 		}
 		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. The reason: "+zonesReason(in.ZonesUnread, in.SDWANUnread)+".")
+	}
+	if in.SchedulesUnread != nil {
+		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
+	}
+	if len(endless) > 0 {
+		r.alsoGap("Not judged: whether "+these("policy", endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
 	}
 	switch {
 	case in.Hits == nil:
@@ -610,6 +632,37 @@ func Review(in ReviewInput) *Report {
 		r.Notes[i] = checks.Sentence(n)
 	}
 	return r
+}
+
+// ending says when a policy stops by itself: why it is over already, or when that will be, or that
+// this is not clear.
+func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, unclear bool) {
+	const day = "2 Jan 2006 15:04 UTC"
+	unclear = p.missing([]string{"schedule", "policy-expiry"})
+	if p.Schedule != "" && p.Schedule != "always" {
+		end, ends := in.ScheduleEnds[p.Schedule]
+		_, nameless := in.ScheduleEnds[""]
+		later = " It applies only during its schedule, " + checks.Name(p.Schedule)
+		switch {
+		case ends && !end.IsZero() && end.Before(now):
+			return "Its schedule " + checks.Name(p.Schedule) + " ended on " + end.Format(day) + ".", "", false
+		case ends && !end.IsZero():
+			later += ", which ends on " + end.Format(day)
+		case ends || nameless || in.SchedulesUnread != nil:
+			unclear = true
+		}
+		later += "."
+	}
+	switch {
+	case p.Expires == "":
+	case p.ends.IsZero():
+		unclear = true
+	case p.ends.Before(now):
+		return "Its end date was " + p.ends.Format(day) + ".", "", false
+	default:
+		later += " Its end date is " + p.ends.Format(day) + "."
+	}
+	return "", later, unclear
 }
 
 // whomFields say who may go where with a policy.

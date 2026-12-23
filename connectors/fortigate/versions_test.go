@@ -84,7 +84,7 @@ func TestMissingField(t *testing.T) {
 		{fortigate.PathPolicies, "action", who + " FGT-004 FGT-005"},
 		{fortigate.PathPolicies, "srcintf", who + " FGT-005"},
 		{fortigate.PathPolicies, "dstintf", who + " FGT-005"},
-		{fortigate.PathPolicies, "schedule", "FGT-006"},
+		{fortigate.PathPolicies, "schedule", "FGT-006 FGT-009"},
 		{fortigate.PathPolicies, "logtraffic", "FGT-004"},
 		{fortigate.PathPolicies, "utm-status", "FGT-004 FGT-005"},
 		{fortigate.PathPolicyHits, "policyid", "FGT-007 FGT-008"},
@@ -98,7 +98,11 @@ func TestMissingField(t *testing.T) {
 	for _, f := range append([]string{"srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups",
 		"srcaddr-negate", "dstaddr-negate", "service-negate", "internet-service", "internet-service-src"}, fortigate.LimitFields("v7.4.14")...) {
 		if f != "match-vip" { // it means something only in a policy that blocks
-			cases = append(cases, missing{fortigate.PathPolicies, f, who})
+			checks := who
+			if f == "policy-expiry" {
+				checks += " FGT-009" // nobody knows whether the policy has run out
+			}
+			cases = append(cases, missing{fortigate.PathPolicies, f, checks})
 		}
 	}
 	key := func(f fortigate.Finding) string { return fmt.Sprint(f.ID, f.Severity, f.Title) }
@@ -149,8 +153,11 @@ func TestMissingField(t *testing.T) {
 				names = "left out the role of an interface"
 			}
 			left := 0
-			if c.field == "utm-status" && id == "FGT-004" {
+			switch {
+			case c.field == "utm-status" && id == "FGT-004":
 				names, left = "security profiles of policies 4", 1 // policy 2 logs nothing in any case
+			case c.field != "status" && id == "FGT-009":
+				names, left = "whether policies 1, 2, 3, 4, 5, 6, 7, 9 ran out", 1 // policy 8 is disabled in any case
 			}
 			if len(of(found)) != left || i < 0 || !strings.Contains(rep.NotChecked[i].Reason, names) {
 				t.Errorf("without %s: %s found %q, not checked %v", c.field, id, of(found), rep.NotChecked)
@@ -338,6 +345,133 @@ func TestMissingField(t *testing.T) {
 		}
 		if b := answer(t, conn, c.tool); !strings.Contains(b, c.want) || strings.Contains(b, `"bytes_in"`) {
 			t.Errorf("%s: %s, want %s", c.tool, b, c.want)
+		}
+	}
+}
+
+// A policy whose one-time schedule or end date is over matches nothing: it opens nothing and hides
+// nothing, and the review says that it has run out. An end that is not clear is never guessed.
+func TestPolicyThatHasRunOut(t *testing.T) {
+	now := time.Now()
+	past, future := now.Add(-time.Hour), now.Add(48*time.Hour)
+	day := func(d time.Time) string { return d.UTC().Format("2 Jan 2006 15:04 UTC") }
+	utc := func(d time.Time) string {
+		return `"policy-expiry":"enable","policy-expiry-date-utc":"` + fmt.Sprint(d.Unix()) + `"`
+	}
+	const open, over, notJudged = "FGT-001 1, FGT-001 2", "FGT-001 2, FGT-009 1", "whether policy 1 ran out"
+	for name, x := range map[string]struct {
+		first    string // more fields of policy 1
+		hidden   string
+		findings string
+		says     string
+		unclear  bool
+		leaveOut string // the path whose first entry comes without its name
+	}{
+		"over":                       {`"schedule":"past"`, "", over, "Its schedule past ended on " + day(past) + ".", false, ""},
+		"not yet":                    {`"schedule":"future"`, "", open, "only during its schedule, future, which ends on " + day(future) + ".", false, ""},
+		"no time sent":               {`"schedule":"no time"`, "", open, "only during its schedule, no time.", true, ""},
+		"no end":                     {`"schedule":"office-hours"`, "", open, "only during its schedule, office-hours.", false, ""},
+		"group is over":              {`"schedule":"all past"`, "", over, "Its schedule all past ended on " + day(past) + ".", false, ""},
+		"group ends with its last":   {`"schedule":"both"`, "", open, "only during its schedule, both, which ends on " + day(future) + ".", false, ""},
+		"group without a time":       {`"schedule":"unclear"`, "", open, "only during its schedule, unclear.", true, ""},
+		"group with a recurring one": {`"schedule":"endless"`, "", open, "only during its schedule, endless.", false, ""},
+		"empty group":                {`"schedule":"empty"`, "", open, "only during its schedule, empty.", true, ""},
+		"schedules not read":         {`"schedule":"past"`, fortigate.PathSchedules, open, "schedules could not be read completely", true, ""},
+		"groups not read":            {`"schedule":"all past"`, fortigate.PathScheduleGroups, open, "schedules could not be read completely", true, ""},
+		"over without the groups":    {`"schedule":"past"`, fortigate.PathScheduleGroups, over, "schedules could not be read completely", false, ""},
+		"end date is over":           {`"schedule":"always",` + utc(past), "", over, "Its end date was " + day(past) + ".", false, ""},
+		"end date is to come":        {`"schedule":"always",` + utc(future), "", open, "Its end date is " + day(future) + ".", false, ""},
+		"end date only local":        {`"schedule":"always","policy-expiry":"enable","policy-expiry-date":"2020-01-01 00:00:00"`, "", open, "", true, ""},
+		"end date missing":           {`"schedule":"always","policy-expiry":"enable"`, "", open, "", true, ""},
+		"end date switched off":      {strings.Replace(`"schedule":"always",`+utc(past), "enable", "disable", 1), "", open + ", FGT-006 2", "", false, ""},
+		"group, member without name": {`"schedule":"nameless member"`, "", open, "only during its schedule, nameless member.", true, ""},
+		"schedule without name":      {`"schedule":"past"`, "", open, "only during its schedule, past.", true, fortigate.PathSchedules},
+		"group without name":         {`"schedule":"all past"`, "", open, "only during its schedule, all past.", true, fortigate.PathScheduleGroups},
+	} {
+		conn, m := lab(t, now)
+		var policies []json.RawMessage
+		for i, more := range []string{x.first, `"schedule":"always"`} {
+			policies = append(policies, json.RawMessage(fmt.Sprintf(`{"policyid":%d,"status":"enable","action":"accept","srcintf":[{"name":"port2"}],"dstintf":[{"name":"port3"}],"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"logtraffic":"all",%s}`, i+1, more)))
+		}
+		var groups []any
+		for group, members := range map[string][]string{"all past": {"past"}, "both": {"past", "future", "past"}, "nameless member": {"past", ""}, "unclear": {"past", "no time"}, "endless": {"past", "office-hours"}, "empty": {}} {
+			list := []map[string]string{}
+			for _, member := range members {
+				list = append(list, map[string]string{"name": member})
+			}
+			if group == "all past" && x.leaveOut == fortigate.PathScheduleGroups {
+				group = ""
+			}
+			groups = append(groups, map[string]any{"name": group, "member": list})
+		}
+		once := "past"
+		if x.leaveOut == fortigate.PathSchedules {
+			once = ""
+		}
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, policies), m.SetResults(fortigate.PathPolicyHits, []any{}), m.SetResults(fortigate.PathScheduleGroups, groups),
+			m.SetResults(fortigate.PathSchedules, []map[string]string{{"name": once, "end-utc": fmt.Sprint(past.Unix())}, {"name": "future", "end-utc": fmt.Sprint(future.Unix())}, {"name": "no time", "end": "18:00 2020/11/06"}})); err != nil {
+			t.Fatal(err)
+		}
+		m.Hidden[x.hidden] = true
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, f := range rep.Findings {
+			if f.PolicyID > 0 {
+				found = append(found, fmt.Sprintf("%s %d", f.ID, f.PolicyID))
+			}
+		}
+		slices.Sort(found)
+		text := rep.Markdown()
+		if strings.Join(found, ", ") != x.findings || !strings.Contains(text, x.says) || strings.Contains(text, notJudged) != x.unclear {
+			t.Errorf("%s: %v\n%s", name, found, text)
+		}
+		// One that has run out hides nothing, so there is nothing to ask about it either.
+		if x.findings == over && strings.Contains(text, "hides later ones") {
+			t.Errorf("%s: %s", name, text)
+		}
+		list, err := d.Policies(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[string]string{"end date is over": past.UTC().Format("2006-01-02 15:04:05 UTC"), "end date only local": "2020-01-01 00:00:00", "end date missing": "(date unknown)"}[name]; want != "" && list[0].Expires != want {
+			t.Errorf("%s: the list says %q, want %q", name, list[0].Expires, want)
+		}
+	}
+}
+
+// A policy that applies at some hours only is still a finding, and what it opens, logs or inspects
+// and how it is used comes with the schedule.
+func TestScheduleIsNamed(t *testing.T) {
+	list := func(name string) []map[string]string { return []map[string]string{{"name": name}} }
+	for _, schedule := range []string{"office-hours", "always"} {
+		conn, m := lab(t, time.Now())
+		var policies []map[string]any
+		for i, way := range [][2]string{{"port2", "port1"}, {"port1", "port2"}, {"port2", "port1"}, {"port2", "port1"}} { // the last two are hidden by the first
+			policies = append(policies, map[string]any{"policyid": i + 1, "status": "enable", "action": "accept", "srcintf": list(way[0]), "dstintf": list(way[1]),
+				"srcaddr": list("all"), "dstaddr": list("all"), "service": list("ALL"), "schedule": schedule, "logtraffic": []string{"disable", "utm", "disable", "all"}[i], "utm-status": []string{"disable", "disable", "disable", "enable"}[i], "av-profile": "x", "ssl-ssh-profile": "no-inspection"})
+		}
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, policies),
+			m.SetResults(fortigate.PathPolicyHits, []map[string]any{{"policyid": 1, "hit_count": 0}, {"policyid": 2, "hit_count": 1, "last_used": 1}})); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		r, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked := map[string]bool{}
+		for _, f := range r.Findings {
+			checked[f.ID] = true
+			if want := schedule != "always" && f.PolicyID != 0 && f.ID != "FGT-006"; strings.Contains(f.Detail, "only during its schedule, "+schedule) != want {
+				t.Errorf("schedule %s: %s says %q", schedule, f.ID, f.Detail)
+			}
+		}
+		if len(checked) != 9 { // all but the one about policies that are switched off
+			t.Errorf("schedule %s: findings of %v", schedule, checked)
 		}
 	}
 }

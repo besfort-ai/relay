@@ -44,8 +44,8 @@ var (
 	longUnused = &checks.Check{ID: "FGT-008", Title: "A policy was not used for 90 days", Severity: checks.Low,
 		Reason: "What it was made for may be gone. If it allows something, the opening is still there.",
 		Fix:    "Check whether it is still needed."}
-	switchedOff = &checks.Check{ID: "FGT-009", Title: "A policy is disabled", Severity: checks.Info,
-		Reason: "It has no effect now, but it makes the list longer, and somebody can switch it on by mistake.",
+	switchedOff = &checks.Check{ID: "FGT-009", Title: "A policy is disabled or has run out", Severity: checks.Info,
+		Reason: "It has no effect now, but it makes the list longer, and somebody can switch it on or change its dates by mistake.",
 		Fix:    "Delete it if nobody needs it, or note in its comment why it is kept."}
 	adminFromInternet = &checks.Check{ID: "FGT-010", Title: "Admin access on an internet interface", Severity: checks.Medium,
 		Unless: "high for HTTP and Telnet, because they send passwords unencrypted; HTTPS, SSH and SNMP stay medium",

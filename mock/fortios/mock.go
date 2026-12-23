@@ -29,16 +29,18 @@ const (
 
 // fixtureFiles maps API paths to fixture files.
 var fixtureFiles = map[string]string{
-	"/api/v2/monitor/system/status":        "system_status.json",
-	"/api/v2/cmdb/system/interface":        "system_interface.json",
-	"/api/v2/cmdb/system/zone":             "system_zone.json",
-	"/api/v2/cmdb/system/sdwan":            "system_sdwan.json",
-	"/api/v2/cmdb/firewall/policy":         "firewall_policy.json",
-	"/api/v2/cmdb/firewall/address":        "firewall_address.json",
-	"/api/v2/cmdb/firewall/addrgrp":        "firewall_addrgrp.json",
-	"/api/v2/cmdb/firewall.service/custom": "firewall.service_custom.json",
-	"/api/v2/cmdb/firewall.service/group":  "firewall.service_group.json",
-	"/api/v2/monitor/vpn/ipsec":            "vpn_ipsec.json",
+	"/api/v2/monitor/system/status":          "system_status.json",
+	"/api/v2/cmdb/system/interface":          "system_interface.json",
+	"/api/v2/cmdb/system/zone":               "system_zone.json",
+	"/api/v2/cmdb/system/sdwan":              "system_sdwan.json",
+	"/api/v2/cmdb/firewall/policy":           "firewall_policy.json",
+	"/api/v2/cmdb/firewall/address":          "firewall_address.json",
+	"/api/v2/cmdb/firewall/addrgrp":          "firewall_addrgrp.json",
+	"/api/v2/cmdb/firewall.service/custom":   "firewall.service_custom.json",
+	"/api/v2/cmdb/firewall.service/group":    "firewall.service_group.json",
+	"/api/v2/cmdb/firewall.schedule/onetime": "firewall.schedule_onetime.json",
+	"/api/v2/cmdb/firewall.schedule/group":   "firewall.schedule_group.json",
+	"/api/v2/monitor/vpn/ipsec":              "vpn_ipsec.json",
 }
 
 // PathPolicyHits is generated, not read from a fixture, so "last used" stays relative to now.

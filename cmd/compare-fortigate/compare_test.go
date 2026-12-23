@@ -131,6 +131,7 @@ func TestSame(t *testing.T) {
 		[]any{limited, object{"policyid": 2, "action": "deny", "match-vip": "disable"}},
 		[]any{object{"policyid": 1, "tos-mask": "0x00", "reputation-minimum": 0, "match-vip": "disable", "action": "accept", "ztna-ems-tag": []any{}, "vlan-filter": ""}},
 		[]any{object{"policyid": 1, "action": "accept", "srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "ALL"}}, "ztna-geo-tag": []object{{"name": "CH"}}}},
+		[]any{object{"policyid": 1, "policy-expiry": "enable", "policy-expiry-date-utc": "1801353600"}, object{"policyid": 2, "policy-expiry": "enable", "policy-expiry-date-utc": "0"}},
 	} {
 		must("", m.SetResults(fortigate.PathPolicies, policies))
 		if n, out := check(t, d, ask, ""); n != 0 {
