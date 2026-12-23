@@ -57,6 +57,7 @@ type Tools struct {
 	opts    Options
 	limiter *rate.Limiter
 	list    []*sdk.Tool
+	denied  denied
 }
 
 // NewTools checks and collects the tools of the connectors.
@@ -107,6 +108,15 @@ func (ts *Tools) Server() *mcp.Server {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
+	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			// The library answers a call to an unknown tool itself.
+			if c, ok := req.(*mcp.CallToolRequest); ok && c.Params != nil && ts.find(c.Params.Name) == nil {
+				ts.refused(audit.Event{Client: clientName(c)}, c.Params.Name, link.ErrUnknownTool)
+			}
+			return next(ctx, method, req)
+		}
+	})
 	for _, t := range ts.list {
 		s.AddTool(&mcp.Tool{
 			Name:        t.Name,
@@ -135,6 +145,16 @@ func (ts *Tools) Server() *mcp.Server {
 	return s
 }
 
+// find returns the tool with this name, or nil.
+func (ts *Tools) find(name string) *sdk.Tool {
+	for _, t := range ts.list {
+		if t.Name == name {
+			return t
+		}
+	}
+	return nil
+}
+
 func boolPtr(b bool) *bool { return &b }
 
 // call runs one tool with all steps and returns the texts for the caller. ev says who
@@ -142,13 +162,20 @@ func boolPtr(b bool) *bool { return &b }
 func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev audit.Event, maxBytes int) (texts []string, isError bool) {
 	start := time.Now()
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
-	if len(args) > 0 && json.Valid(args) && len(args) <= 4096 {
+	clean := len(args) == 0 || audit.Fits(args)
+	if clean && len(args) <= 4096 {
 		ev.Args = args
 	}
 
 	finish := func(isError bool, texts ...string) ([]string, bool) {
 		ev.DurationMS = time.Since(start).Milliseconds()
-		if _, err := ts.opts.Audit.Append(ev); err != nil {
+		var err error
+		if ev.Decision == audit.Denied {
+			err = ts.deny(ev)
+		} else {
+			_, err = ts.opts.Audit.Append(ev)
+		}
+		if err != nil {
 			// No audit line, no result: the call fails closed.
 			ts.opts.Logger.Error("audit write failed", "tool", t.Name, "err", err)
 			return []string{"The relay could not write its audit log, so it withheld the result. Ask the administrator to check the relay."}, true
@@ -163,6 +190,10 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 	if !ts.limiter.Allow() {
 		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "rate limit", audit.Failed
 		return finish(true, "Too many calls in a short time. Wait a minute and try again with fewer calls.")
+	}
+	if !clean {
+		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments that are no clean JSON", audit.Failed
+		return finish(true, "The arguments are no clean JSON.")
 	}
 	ev.Decision = audit.Allowed
 

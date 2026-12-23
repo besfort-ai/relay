@@ -33,11 +33,9 @@ func (ts *Tools) Link() ([]link.Tool, error) {
 // RunLink does a call that came from a Besfort server, with the same steps as a local
 // one. It fits [link.Relay.Run].
 func (ts *Tools) RunLink(ctx context.Context, c link.Call) link.Result {
-	for _, t := range ts.list {
-		if t.Name == c.Tool {
-			texts, failed := ts.call(ctx, t, c.Args, who(c), min(ts.opts.MaxResultBytes, maxLinkResult))
-			return link.Result{Texts: texts, Failed: failed}
-		}
+	if t := ts.find(c.Tool); t != nil {
+		texts, failed := ts.call(ctx, t, c.Args, who(c), min(ts.opts.MaxResultBytes, maxLinkResult))
+		return link.Result{Texts: texts, Failed: failed}
 	}
 	ts.RefusedLink(c, link.ErrUnknownTool)
 	return link.Result{Texts: []string{"This relay has no such tool."}, Failed: true}
@@ -45,13 +43,13 @@ func (ts *Tools) RunLink(ctx context.Context, c link.Call) link.Result {
 
 // RefusedLink writes the audit line for a call from a server that no tool gets to see. It fits
 // [link.Relay.Refused].
-func (ts *Tools) RefusedLink(c link.Call, why error) {
-	ev := who(c)
-	ev.RelayVersion, ev.Tool = ts.opts.Version, guard.Cut(c.Tool, 120)
-	for _, t := range ts.list {
-		if t.Name == c.Tool {
-			ev.Access = t.Access.String()
-		}
+func (ts *Tools) RefusedLink(c link.Call, why error) { ts.refused(who(c), c.Tool, why) }
+
+// refused writes the audit line for a call that no tool gets to see. ev says who asks.
+func (ts *Tools) refused(ev audit.Event, tool string, why error) {
+	ev.RelayVersion, ev.Tool = ts.opts.Version, guard.Cut(tool, 120)
+	if t := ts.find(tool); t != nil {
+		ev.Access = t.Access.String()
 	}
 	ev.Decision, ev.Reason, ev.Outcome = audit.Denied, why.Error(), audit.Failed
 	switch {
@@ -60,8 +58,8 @@ func (ts *Tools) RefusedLink(c link.Call, why error) {
 	case errors.Is(why, link.ErrDisconnected):
 		ev.Reason, ev.Outcome = "the connection ended before it started", audit.Canceled
 	}
-	if _, err := ts.opts.Audit.Append(ev); err != nil {
-		ts.opts.Logger.Error("audit write failed", "tool", c.Tool, "err", err)
+	if err := ts.deny(ev); err != nil {
+		ts.opts.Logger.Error("audit write failed", "tool", ev.Tool, "err", err)
 	}
 }
 

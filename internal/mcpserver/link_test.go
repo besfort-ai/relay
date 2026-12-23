@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -261,6 +262,59 @@ func TestARefusedCallHasALine(t *testing.T) {
 	if e := log.last(t, 2); e.Outcome != audit.Canceled || !strings.Contains(e.Reason, "connection ended") {
 		t.Errorf("%+v", e)
 	}
+	if _, err := connectTo(t, "my-client", tools.Server()).CallTool(t.Context(), &mcp.CallToolParams{Name: "reboot"}); err == nil {
+		t.Error("a local call to an unknown tool worked")
+	}
+	if e := log.last(t, 3); e.Tool != "reboot" || e.Decision != audit.Denied || !strings.Contains(e.Client, "my-client") {
+		t.Errorf("%+v", e)
+	}
+}
+
+// Denied calls must not fill the disk, and the file says how many have no line.
+func TestManyDeniedCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "a.jsonl")
+		file, err := audit.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := &memAudit{}
+		// One allowed call, and then the rate limit denies the calls to a tool that exists.
+		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: both{log, file}, CallsPerMinute: 1}, listConnector{"x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools.RunLink(t.Context(), link.Call{Tool: "list_read"})
+		deny := func(n int) {
+			for i := range n {
+				tools.RunLink(t.Context(), link.Call{Tool: []string{"list_read", "reboot"}[i%2]})
+			}
+		}
+		deny(1000)
+		if e := log.last(t, 21); !strings.Contains(e.Reason, "only counted") {
+			t.Errorf("the last line does not say that more follow: %+v", e)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if e := log.last(t, 22); e.LeftOut != 980 || e.Decision != audit.Denied {
+			t.Errorf("after a minute: %+v", e)
+		}
+		tools.RunLink(t.Context(), link.Call{Tool: "list_read"}) // allowed again
+		deny(23)
+		tools.Flush() // the relay stops
+		if e := log.last(t, 44); e.LeftOut != 3 {
+			t.Errorf("when the relay stops: %+v", e)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		log.last(t, 44) // nothing is counted twice
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if n, _, err := audit.VerifyFile(path); n != 44 || err != nil {
+			t.Errorf("%d lines, %v", n, err)
+		}
+	})
 }
 
 // A crash and a result that is too large are answers with an audit line, both ways.
@@ -385,5 +439,32 @@ func TestNamesFromAServerAreChecked(t *testing.T) {
 	}
 	if e := log.events[0]; *e.Connection != want || !strings.HasPrefix(e.Person.Name, "Alice xxx") || len(e.Person.Name) > 130 {
 		t.Errorf("%+v, %+v", e.Person, e.Connection)
+	}
+}
+
+// Arguments that are no clean JSON are refused before the tool runs.
+func TestArgumentsAreCleanJSON(t *testing.T) {
+	file, err := audit.Open(filepath.Join(t.TempDir(), "a.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	log := &memAudit{}
+	slow := slowConnector{started: make(chan bool, 1)}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: both{log, file}}, slow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	large := `{"do":"` + strings.Repeat("a", 5000) + `\ud800"}` // too long for the line anyway
+	for i, args := range []string{`{"do":"\ud800"}`, `{"do":"","do":""}`, "{\"do\":\"\xff\"}", large} {
+		res := tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(args)})
+		if len(slow.started) != 0 {
+			t.Fatalf("%q reached the tool", args)
+		}
+		if e := log.last(t, i+1); !res.Failed || e.Decision != audit.Denied || e.Args != nil {
+			t.Errorf("%q: %+v, %+v", args, res, e)
+		}
 	}
 }

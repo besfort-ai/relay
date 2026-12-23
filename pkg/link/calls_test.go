@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -268,25 +269,34 @@ func TestTheTimeIsUpWhileSending(t *testing.T) {
 	go w.keepAlive(t.Context())
 	c := s.next(t)
 	const size = 32 << 20 // more than the line holds while the relay does not read
-	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
+	caller, leave := context.WithCancel(t.Context())
+	defer leave()
 	sent := make(chan error, 1)
 	out := c.wire
 	out.times.write = time.Minute
-	go func() { sent <- out.sendRaw(short, make([]byte, size)) }()
-	<-short.Done()
-	select {
-	case err := <-sent:
-		t.Fatalf("it was over before its time was up: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
+	go func() { sent <- out.sendRaw(caller, make([]byte, size)) }()
 	w.ws.SetReadLimit(size + 1)
-	for got := 0; got != size; { // signs of life come first
-		_, b, err := w.ws.Read(t.Context())
-		if err != nil {
+	var message io.Reader
+	for first := []byte{'{'}; first[0] == '{'; { // signs of life come first
+		var err error
+		if _, message, err = w.ws.Reader(t.Context()); err != nil {
 			t.Fatalf("the connection ended: %v", err)
 		}
-		got = len(b)
+		if _, err = io.ReadFull(message, first); err != nil {
+			t.Fatal(err)
+		}
+		if first[0] == '{' {
+			_, _ = io.Copy(io.Discard, message)
+		}
+	}
+	leave() // now that it is on the way
+	select {
+	case err := <-sent:
+		t.Fatalf("it was over before the relay had read it: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if rest, err := io.Copy(io.Discard, message); err != nil || rest != size-1 {
+		t.Fatalf("%d bytes arrived: %v", rest+1, err)
 	}
 	if err := <-sent; err != nil {
 		t.Error(err)

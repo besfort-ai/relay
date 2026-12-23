@@ -5,7 +5,7 @@ Connects AI assistants to the devices on your network. Credentials never leave i
 - Works with Claude Desktop, Claude Code and any other MCP client, local models too
 - Read-only: it cannot change your devices
 - Reviews your FortiGate rules and shows what to fix
-- Writes every call to a local audit file
+- Writes every call to a local audit file, and counts denied ones above 20 a minute
 
 Early version. Supported devices: FortiGate.
 

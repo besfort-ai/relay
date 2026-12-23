@@ -58,8 +58,9 @@ The review looks for:
   checked for `ENC` values, private keys, tokens and such instructions. Both are
   size-capped. Invisible characters are removed from every text. The [threat model](threat-model.md) says what the guard can't
   recognize.
-- **Audit or nothing.** Every call is a line in a hash-chained audit file. If
+- **Audit or nothing.** Every call that reaches a tool is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld. A call that was canceled
   has a line too, with the outcome `canceled`. The decision `denied` says that the
-  call never reached its tool.
+  call never reached its tool. In one minute, 20 denied calls get their own line.
+  The others are counted, and a line with `left_out` gives their number.
 - **Rate limit.** 60 calls a minute by default.
