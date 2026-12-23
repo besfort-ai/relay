@@ -138,7 +138,10 @@ func (p Policy) negates(field string) bool {
 // limited reports whether the policy applies to less than its interfaces, addresses, internet
 // services, services and schedule say.
 func (p Policy) limited() bool {
-	return len(p.Users) > 0 || slices.ContainsFunc(p.OtherLimits, func(l string) bool { return !strings.HasPrefix(l, "internet-service6") })
+	return len(p.Users) > 0 || slices.ContainsFunc(p.OtherLimits, func(l string) bool {
+		field, _, _ := strings.Cut(l, ":")
+		return field != "internet-service6" && field != "internet-service6-src"
+	})
 }
 
 // covers reports whether policy a matches every packet policy b matches, for sure.

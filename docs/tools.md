@@ -12,6 +12,9 @@
 | `fortigate_list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `fortigate_review_policies` | the status, interfaces, policies and hits above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
 
+A policy field that the relay doesn't know, for example from a newer FortiOS, stands in
+`other_limits`, because it may limit when the policy applies.
+
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.
 

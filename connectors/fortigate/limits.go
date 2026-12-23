@@ -4,50 +4,68 @@
 package fortigate
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
 
-// policyAnswer is a policy as the FortiGate sends it. all has every field, for the many that
-// limit a policy and are rarely set.
-type policyAnswer struct {
-	rawPolicy
-	all map[string]any
-}
-
-func (p *policyAnswer) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &p.rawPolicy); err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	return dec.Decode(&p.all)
-}
-
 // otherLimits are the fields that make a policy apply to less than its interfaces, addresses,
-// services and users say. From Fortinet's command reference for FortiOS 7.4, 7.6 and 8.0.
+// services and users say. Those that translate between IPv4 and IPv6 are here too: Fortinet's guide
+// has "all" in the lists they don't use. From Fortinet's command reference for FortiOS 7.4, 7.6 and 8.0.
 var otherLimits = []string{
-	"from", "internet-service6", "internet-service6-src", "match-vip", "match-vip-only", "reputation-minimum", "reputation-minimum6", "sgt-check", "src-vendor-mac",
+	"from", "internet-service6", "internet-service6-src", "match-vip", "match-vip-only", "nat46", "nat64", "reputation-minimum", "reputation-minimum6", "sgt-check", "src-vendor-mac",
 	"to", "tos-mask", "vlan-filter", "ztna-destination", "ztna-device-ownership", "ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag",
 }
 
 // someService stands for internet services that the FortiGate doesn't name.
 const someService = "(internet service)"
 
+// KnownPolicyField reports whether the relay knows what a field of a policy does.
+func KnownPolicyField(name string) bool {
+	return slices.Contains(knownFields, name) || slices.Contains(otherLimits, name)
+}
+
+// knownFields are the other fields of a policy in Fortinet's command reference for FortiOS 7.4, 7.6
+// and 8.0, and in the answers of a FortiGate 7.4.14. They limit nothing, or the relay reads them
+// already. A field that stands in neither list counts as a limit: nobody checked what it does.
+//
+//nolint:misspell // one name has the British spelling, and it is FortiOS's own
+var knownFields = strings.Fields(`
+action anti-replay app-monitor application-list auth-cert auth-path auth-redirect-addr auto-asic-offload av-profile block-notification
+captive-portal-exempt capture-packet casb-profile cifs-profile comments custom-log-fields custom-tags decrypted-traffic-mirror delay-tcp-npu-session
+diameter-filter-profile diffserv-copy diffserv-forward diffserv-reverse diffservcode-forward diffservcode-rev disclaimer dlp-profile dnsfilter-profile
+dsri dstaddr dstaddr-negate dstaddr6 dstaddr6-negate dstintf dynamic-shaping email-collect emailfilter-profile fabric-force-sync fabric-object fec
+file-filter-profile firewall-session-dirty fixedport fsso-agent-for-ntlm fsso-groups geoip-anycast geoip-match global-label groups
+http-policy-redirect icap-profile identity-based-route inbound inspection-mode internet-service internet-service-custom internet-service-custom-group
+internet-service-fortiguard internet-service-group internet-service-name internet-service-negate internet-service-src internet-service-src-custom
+internet-service-src-custom-group internet-service-src-fortiguard internet-service-src-group internet-service-src-name internet-service-src-negate
+internet-service6-custom internet-service6-custom-group internet-service6-fortiguard internet-service6-group internet-service6-name
+internet-service6-negate internet-service6-src-custom internet-service6-src-custom-group internet-service6-src-fortiguard internet-service6-src-group
+internet-service6-src-name internet-service6-src-negate ip-version-type ippool ips-sensor ips-voip-filter label log-http-transaction logtraffic
+logtraffic-start name nat natinbound natip natoutbound network-service-dynamic network-service-src-dynamic np-acceleration ntlm
+ntlm-enabled-browsers ntlm-guest outbound passive-wan-health-measurement pcp-inbound pcp-outbound pcp-poolname per-ip-shaper permit-any-host
+permit-stun-host policy-behaviour-type policy-expiry policy-expiry-date policy-expiry-date-utc policyid poolname poolname6 port-preserve port-random
+profile-group profile-protocol-options profile-type q_origin_key radius-ip-auth-bypass radius-mac-auth-bypass redirect-url replacemsg-override-group
+reputation-direction reputation-direction6 rtp-addr rtp-nat schedule schedule-timeout sctp-filter-profile send-deny-packet service service-negate
+session-ttl sgt skip-vrf-match srcaddr srcaddr-negate srcaddr6 srcaddr6-negate srcintf ssh-filter-profile ssh-policy-redirect ssl-ssh-profile status
+tcp-mss-receiver tcp-mss-sender tcp-session-without-syn telemetry-profile timeout-send-rst tos tos-negate traffic-shaper traffic-shaper-reverse users
+utm-status uuid uuid-idx videofilter-profile virtual-patch-profile vlan-cos-fwd vlan-cos-rev voip-profile vpntunnel waf-profile wanopt
+wanopt-detection wanopt-passive-opt wanopt-peer wanopt-profile wccp webcache webcache-https webfilter-profile webproxy-forward-server webproxy-profile
+ztna-ems-tag-negate ztna-ems-tag6-negate ztna-policy-redirect ztna-status ztna-tags-match-logic`)
+
 // limits fills in what else limits the policy.
-func (p *policyAnswer) limits(out *Policy) {
-	on := func(field string) bool { return p.all[field] == "enable" }
-	services := func(kind string) (all []string) {
+func limits(all map[string]any, out *Policy) {
+	on := func(field string) bool { return all[field] == "enable" }
+	services := func(kind string) (names []string) {
 		if !on(kind) {
 			return nil
 		}
 		for _, end := range []string{"-name", "-custom", "-group", "-custom-group", "-fortiguard"} {
-			all = append(all, values(p.all[kind+end])...)
+			names = append(names, values(all[kind+end])...)
 		}
-		return append(all, values(p.all[strings.Replace(kind, "internet", "network", 1)+"-dynamic"])...)
+		return append(names, values(all[strings.Replace(kind, "internet", "network", 1)+"-dynamic"])...)
 	}
 	for kind, list := range map[string]*[]string{"internet-service": &out.InternetServices, "internet-service-src": &out.SourceServices} {
 		if *list = services(kind); on(kind) && len(*list) == 0 {
@@ -56,20 +74,20 @@ func (p *policyAnswer) limits(out *Policy) {
 	}
 	for _, field := range otherLimits {
 		if field == "match-vip" { // a policy that blocks can leave out traffic to virtual IPs
-			if out.Action == "deny" && p.all[field] == "disable" {
+			if out.Action == "deny" && all[field] == "disable" {
 				out.OtherLimits = append(out.OtherLimits, "match-vip: disable")
 			}
 			continue
 		}
-		v, negate := values(p.all[field]), field+"-negate"
+		v, negate := values(all[field]), field+"-negate"
 		switch {
 		case field == "sgt-check" && on(field):
-			v = values(p.all["sgt"])
+			v = values(all["sgt"])
 		case field == "tos-mask" && len(v) > 0: // the mask says which bits of tos count
-			tos, _ := p.all["tos"].(string)
+			tos, _ := all["tos"].(string)
 			v, negate = []string{tos, "mask " + v[0]}, "tos-negate"
 		case strings.HasPrefix(field, "reputation-minimum") && len(v) > 0: // of the source or of the destination
-			if s, _ := p.all[strings.Replace(field, "minimum", "direction", 1)].(string); s != "" {
+			if s, _ := all[strings.Replace(field, "minimum", "direction", 1)].(string); s != "" {
 				v = append(v, s)
 			}
 		case on(field):
@@ -86,13 +104,18 @@ func (p *policyAnswer) limits(out *Policy) {
 				not = "not "
 			}
 			out.OtherLimits = append(out.OtherLimits, field+": "+not+strings.Join(v, ", "))
-		} else if on(field) {
+		} else if filled(all[field]) {
 			out.OtherLimits = append(out.OtherLimits, field)
 		}
 	}
-	if tags := len(values(p.all["ztna-ems-tag"])) + len(values(p.all["ztna-ems-tag-secondary"])) + len(values(p.all["ztna-ems-tag6"])); tags > 1 {
-		if s, _ := p.all["ztna-tags-match-logic"].(string); s != "" {
+	if tags := len(values(all["ztna-ems-tag"])) + len(values(all["ztna-ems-tag-secondary"])) + len(values(all["ztna-ems-tag6"])); tags > 1 {
+		if s, _ := all["ztna-tags-match-logic"].(string); s != "" {
 			out.OtherLimits = append(out.OtherLimits, "ztna-tags-match-logic: "+s)
+		}
+	}
+	for _, field := range slices.Sorted(maps.Keys(all)) {
+		if !KnownPolicyField(field) && filled(all[field]) {
+			out.OtherLimits = append(out.OtherLimits, field) // without the value, which could be a secret
 		}
 	}
 	for _, field := range []string{"srcaddr", "dstaddr", "service", "srcaddr6", "dstaddr6", "internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
@@ -102,7 +125,7 @@ func (p *policyAnswer) limits(out *Policy) {
 	}
 	if on("policy-expiry") {
 		out.Expires = "(date unknown)"
-		if v := values(p.all["policy-expiry-date"]); len(v) > 0 {
+		if v := values(all["policy-expiry-date"]); len(v) > 0 {
 			out.Expires = v[0]
 		}
 	}
@@ -126,10 +149,25 @@ func values(v any) []string {
 		return all
 	case string, json.Number:
 		s := fmt.Sprint(x)
-		if slices.Contains([]string{"disable", "enable"}, s) || strings.Trim(s, "0x") == "" { // 0 and 0x00 are not set
+		if slices.Contains([]string{"disable", "enable"}, s) || strings.Trim(strings.TrimPrefix(s, "0x"), "0") == "" { // 0 and 0x00 are not set
 			return nil
 		}
 		return []string{s}
 	}
 	return nil
+}
+
+// filled reports whether a field has a value that says something.
+func filled(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	return v == "enable" || len(values(v)) > 0
 }

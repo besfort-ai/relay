@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/guard"
 )
@@ -101,7 +102,8 @@ type source struct {
 }
 
 // lists are the tools that answer with a list. They are written from what docs/tools.md
-// promises and what FortiOS sends, without the code of the connector.
+// promises and what FortiOS sends, without the code of the connector. Only the
+// names of the known fields come from there.
 var lists = []struct {
 	tool    string
 	sources []source
@@ -164,10 +166,12 @@ func policy(e entry) object {
 	limit("from", false, some(e.text("from"))...)
 	limit("internet-service6", e.on("internet-service6"), services("internet-service6")...)
 	limit("internet-service6-src", e.on("internet-service6-src"), services("internet-service6-src")...)
-	if p["action"] == "deny" && e.text("match-vip") == "disable" {
+	if e.text("match-vip") == "disable" && p["action"] == "deny" {
 		limit("match-vip", true, "disable")
 	}
 	limit("match-vip-only", e.on("match-vip-only"))
+	limit("nat46", e.on("nat46"))
+	limit("nat64", e.on("nat64"))
 	for _, f := range []string{"reputation-minimum", "reputation-minimum6"} {
 		if n := e.count(f); n > 0 {
 			limit(f, true, append([]any{n}, some(e.text(strings.Replace(f, "minimum", "direction", 1)))...)...)
@@ -210,6 +214,12 @@ func policy(e entry) object {
 	}
 	if logic := some(e.text("ztna-tags-match-logic")); tags > 1 {
 		limit("ztna-tags-match-logic", false, logic...)
+	}
+	for _, f := range slices.Sorted(maps.Keys(e.raw)) { // nobody knows what these do, so they count as limits
+		if v := e.raw[f]; !fortigate.KnownPolicyField(f) && !unset(v) && strings.Trim(strings.TrimPrefix(fmt.Sprint(v), "0x"), "0") != "" {
+			e.used[f] = true
+			limit(f, true)
+		}
 	}
 	p["other_limits"] = limits
 	if e.on("policy-expiry") {
@@ -618,6 +628,10 @@ func unset(v any) bool {
 		return x == "disable"
 	case json.Number:
 		return x == "0"
+	case bool:
+		return !x
+	case object:
+		return len(x) == 0
 	}
 	return false
 }
