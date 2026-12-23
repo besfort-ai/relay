@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -139,9 +140,9 @@ func (ts *Tools) Server() *mcp.Server {
 			if req.Params != nil {
 				args = req.Params.Arguments
 			}
-			texts, failed := ts.call(ctx, t, args, audit.Event{Client: clientName(req)}, ts.opts.MaxResultBytes)
-			res := &mcp.CallToolResult{IsError: failed}
-			for _, text := range texts {
+			out := ts.call(ctx, t, args, audit.Event{Client: clientName(req)}, ts.opts.MaxResultBytes)
+			res := &mcp.CallToolResult{IsError: out.Failed}
+			for _, text := range out.Texts {
 				res.Content = append(res.Content, &mcp.TextContent{Text: text})
 			}
 			return res, nil
@@ -162,9 +163,32 @@ func (ts *Tools) find(name string) *sdk.Tool {
 
 func boolPtr(b bool) *bool { return &b }
 
+// asked keeps which device a call is about, as far as it is a single one.
+type asked struct {
+	mu      sync.Mutex // a tool may work on several things at once
+	devices []string
+}
+
+func (a *asked) note(device string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !slices.Contains(a.devices, device) {
+		a.devices = append(a.devices, device)
+	}
+}
+
+func (a *asked) device() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.devices) != 1 {
+		return ""
+	}
+	return guard.Cut(a.devices[0], 120)
+}
+
 // call runs one tool with all steps and returns the texts for the caller. ev says who
 // asks; the rest of the audit line is filled in here.
-func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev audit.Event, maxBytes int) (texts []string, isError bool) {
+func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev audit.Event, maxBytes int) link.Result {
 	start := time.Now()
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
 	clean := len(args) == 0 || audit.Fits(args)
@@ -172,7 +196,11 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 		ev.Args = guard.Arguments(args)
 	}
 
-	finish := func(isError bool, texts ...string) ([]string, bool) {
+	var about asked
+	ctx = sdk.OnAsks(ctx, about.note)
+
+	finish := func(isError bool, texts ...string) link.Result {
+		ev.Device = about.device()
 		ev.DurationMS = time.Since(start).Milliseconds()
 		var err error
 		if ev.Decision == audit.Denied {
@@ -183,9 +211,9 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 		if err != nil {
 			// No audit line, no result: the call fails closed.
 			ts.opts.Logger.Error("audit write failed", "tool", t.Name, "err", err)
-			return []string{"The relay could not write its audit log, so it withheld the result. Ask the administrator to check the relay."}, true
+			return link.Result{Texts: []string{"The relay could not write its audit log, so it withheld the result. Ask the administrator to check the relay."}, Failed: true}
 		}
-		return texts, isError
+		return link.Result{Texts: texts, Failed: isError, Device: ev.Device}
 	}
 
 	if t.Access != sdk.Read {
@@ -236,7 +264,7 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 	ev.Removed = len(checked.Warnings)
 	ev.Truncated = checked.Truncated
 
-	texts = []string{string(checked.JSON)}
+	texts := []string{string(checked.JSON)}
 	if len(checked.Warnings) > 0 {
 		// The size limit of a result does not count this list, so it has its own.
 		listed := slices.Clone(checked.Warnings[:min(len(checked.Warnings), maxListed)])

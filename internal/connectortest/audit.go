@@ -16,7 +16,7 @@ import (
 
 // checkAudit: every call writes exactly one line, also when it fails or is
 // refused. Without a line there is no result, and the device is asked only
-// during a call. The relay itself stops wrong and refused calls before they reach
+// during a call. The line names the device, also when the caller left it out. The relay itself stops wrong and refused calls before they reach
 // a connector, so no bad connector in the tests can break that part.
 func (s *suite) checkAudit() {
 	path := filepath.Join(s.dir, "audit.jsonl")
@@ -58,13 +58,20 @@ func (s *suite) checkAudit() {
 	}
 	for _, c := range s.calls {
 		l.device.setAnswer(nil)
-		one(c, "a call")
+		named := func(e audit.Event, what string) {
+			if !c.local && e.Tool != "" && e.Device != deviceName {
+				s.failf(c.tool, "%s: the audit line says device %q, want %q, which sdk.Asks sets", what, e.Device, deviceName)
+			}
+		}
+		_, e, _ := one(c, "a call")
+		named(e, "a call")
 		if _, _, asked := one(&call{tool: c.tool, args: unknownArg}, "a call with a wrong argument"); asked > 0 {
 			s.failf(c.tool, "asks the device although the arguments are wrong")
 		}
 		for _, address := range c.addresses {
 			l.device.spoil(address, drop)
-			one(c, "a call that fails")
+			_, e, _ := one(c, "a call that fails")
+			named(e, "a call that fails")
 		}
 	}
 	n := l.device.count()

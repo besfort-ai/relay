@@ -42,6 +42,15 @@ func New(clients ...*Client) (*Connector, error) {
 // Name implements sdk.Connector.
 func (c *Connector) Name() string { return "fortigate" }
 
+// ask is Device for a call, whose record then names the device.
+func (c *Connector) ask(ctx context.Context, name string) (*Client, error) {
+	d, err := c.Device(name)
+	if err == nil {
+		sdk.Asks(ctx, d.Name())
+	}
+	return d, err
+}
+
 // Device picks a device by name. An empty name works when exactly one device is configured.
 func (c *Connector) Device(name string) (*Client, error) {
 	if name == "" {
@@ -158,7 +167,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("get_device_status", "Device status",
 			forFortiGates+"Model, hostname, firmware version and serial number of a device. "+readNotes,
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -167,7 +176,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_interfaces", "List interfaces",
 			forFortiGates+"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -180,7 +189,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_firewall_rules", "List firewall rules",
 			forFortiGates+"Firewall rules (policies) in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -204,7 +213,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("get_firewall_rule_hits", "Hit counters of firewall rules",
 			forFortiGates+"Hit count, bytes and first and last use of each firewall rule (policy) since the counters were last reset. Shows unused rules. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -217,7 +226,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_address_objects", "List address objects",
 			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -230,7 +239,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_service_objects", "List service objects",
 			forFortiGates+"Custom services and service groups with their ports, to resolve the names used in firewall rules. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -243,7 +252,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",
 			forFortiGates+"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
@@ -256,7 +265,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("review_firewall", "Review a firewall",
 			forFortiGates+"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
-				d, err := c.Device(a.Device)
+				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}

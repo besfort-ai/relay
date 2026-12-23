@@ -54,6 +54,7 @@ func with[T any](ctx context.Context, c *Connector, device string, f func(*sessi
 	if err != nil {
 		return none, err
 	}
+	sdk.Asks(ctx, cl.Name())
 	s, end, err := cl.open(ctx)
 	if err != nil {
 		return none, err

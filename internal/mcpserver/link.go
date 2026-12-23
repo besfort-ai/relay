@@ -34,8 +34,7 @@ func (ts *Tools) Link() ([]link.Tool, error) {
 // one. It fits [link.Relay.Run].
 func (ts *Tools) RunLink(ctx context.Context, c link.Call) link.Result {
 	if t := ts.find(c.Tool); t != nil {
-		texts, failed := ts.call(ctx, t, c.Args, who(c), min(ts.opts.MaxResultBytes, maxLinkResult))
-		return link.Result{Texts: texts, Failed: failed}
+		return ts.call(ctx, t, c.Args, who(c), min(ts.opts.MaxResultBytes, maxLinkResult))
 	}
 	ts.RefusedLink(c, link.ErrUnknownTool)
 	return link.Result{Texts: []string{"This relay has no such tool."}, Failed: true}
