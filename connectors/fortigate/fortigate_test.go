@@ -272,6 +272,7 @@ func TestRefusedCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.template.SerialNumber = big.NewInt(0x7f)
+		c.template.NotBefore = time.Now().Add(-2 * time.Hour) // Windows can't read the year 1
 		c.template.Subject = pkix.Name{CommonName: planted, Organization: []string{planted}}
 		c.template.IsCA, c.template.BasicConstraintsValid = true, true
 		der, err := x509.CreateCertificate(rand.Reader, &c.template, &c.template, &key.PublicKey, key)

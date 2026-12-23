@@ -145,7 +145,7 @@ func (c *toy) get(ctx context.Context, path string, into any) error {
 		case "takes any answer":
 			return nil
 		case "quotes a number in an error":
-			return fmt.Errorf("%s sent a broken answer: %.45s", c.device.Name, err) // up to the first digits
+			return fmt.Errorf("%s sent a broken answer: %.45s", c.device.Name, err) //nolint:errorlint // only the text up to the first digits
 		}
 		return fmt.Errorf("%s sent a broken answer", c.device.Name)
 	}
