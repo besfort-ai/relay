@@ -24,6 +24,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
@@ -58,7 +59,7 @@ func writeConfig(t *testing.T, ts *httptest.Server, names ...string) string {
 	var devices []string
 	for _, name := range names {
 		devices = append(devices, fmt.Sprintf(`{"name":%q,"url":%q,"vdom":"root","credential":"env:BESFORT_LAB_TOKEN","pin_sha256":%q}`,
-			name, ts.URL, fortigate.FormatPin(sum[:])))
+			name, ts.URL, devicetls.FormatPin(sum[:])))
 	}
 	body := `{"fortigate":[` + strings.Join(devices, ",") + `]}`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {

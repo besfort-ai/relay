@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -23,7 +24,7 @@ func TestDevicesThatAnswerAndNot(t *testing.T) {
 	off.Close()
 	var clients []*fortigate.Client
 	for _, d := range []fortigate.DeviceConfig{{Name: "a", URL: up.URL, Token: "tok"}, {Name: "b", URL: off.URL, Token: "tok"}, {Name: "c", URL: up.URL, Token: "wrong"}} {
-		d.PinSHA256 = fortigate.FormatPin(sum[:])
+		d.PinSHA256 = devicetls.FormatPin(sum[:])
 		c, err := fortigate.NewClient(d)
 		if err != nil {
 			t.Fatal(err)

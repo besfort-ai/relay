@@ -31,6 +31,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/internal/secrets"
@@ -188,7 +189,7 @@ func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error 
 	if len(args) != 1 {
 		return errors.New("usage: besfort fingerprint https://host[:port]")
 	}
-	pin, cert, err := fortigate.FetchPin(ctx, args[0])
+	pin, cert, err := devicetls.FetchPin(ctx, args[0])
 	if err != nil {
 		return shownError(err)
 	}

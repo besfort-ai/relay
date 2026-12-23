@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
@@ -47,7 +48,7 @@ func newLab(t *testing.T) (*fortios.Server, *httptest.Server, string) {
 	ts := httptest.NewTLSServer(m)
 	t.Cleanup(ts.Close)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	return m, ts, fortigate.FormatPin(sum[:])
+	return m, ts, devicetls.FormatPin(sum[:])
 }
 
 func newClient(t *testing.T, url, pin, tok string) *fortigate.Client {
@@ -221,7 +222,7 @@ func TestBrokenHTTP(t *testing.T) {
 			conn.Close()
 		}))
 		sum := sha256.Sum256(ts.Certificate().Raw)
-		_, err := newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token).SystemStatus(context.Background())
+		_, err := newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token).SystemStatus(context.Background())
 		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "did not send a valid HTTPS answer") {
 			t.Errorf("answer %q: err = %v", answer, err)
 		}
@@ -235,7 +236,7 @@ func TestTimeoutAndCancelAreNamed(t *testing.T) {
 	defer ts.Close()
 	defer close(stop)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: fortigate.FormatPin(sum[:]), Timeout: 100 * time.Millisecond})
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +303,7 @@ func TestRefusedCertificate(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "the device's certificate is "+c.want) || strings.Contains(err.Error(), planted) {
 			t.Errorf("err = %v, want %q", err, c.want)
 		}
-		if _, _, err := fortigate.FetchPin(context.Background(), ts.URL); c.spoil && (err == nil || err.Error() != "the device's certificate is broken and can't be read; install a new one on the device") {
+		if _, _, err := devicetls.FetchPin(context.Background(), ts.URL); c.spoil && (err == nil || err.Error() != "the device's certificate is broken and can't be read; install a new one on the device") {
 			t.Errorf("fingerprint: err = %v", err)
 		}
 		ts.Close()
@@ -366,7 +367,7 @@ func TestUnexpectedJSON(t *testing.T) {
 	} {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 		sum := sha256.Sum256(ts.Certificate().Raw)
-		_, err := newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token).Policies(context.Background())
+		_, err := newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token).Policies(context.Background())
 		if err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 300 {
 			t.Errorf("answer %.60s: err = %.300v, want %q", body, err, want)
 		}
@@ -398,7 +399,7 @@ func TestNetworkErrorKeepsDetails(t *testing.T) {
 		broken.Config.ErrorLog = log.New(io.Discard, "", 0)
 		broken.StartTLS()
 		sum := sha256.Sum256(broken.Certificate().Raw)
-		if _, err := newClient(t, broken.URL, fortigate.FormatPin(sum[:]), token).SystemStatus(context.Background()); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
+		if _, err := newClient(t, broken.URL, devicetls.FormatPin(sum[:]), token).SystemStatus(context.Background()); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 		broken.Close()
@@ -614,7 +615,7 @@ func deviceWith(t *testing.T, m http.Handler, path string, answer func(http.Resp
 	}))
 	t.Cleanup(ts.Close)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	return newClient(t, ts.URL, fortigate.FormatPin(sum[:]), token)
+	return newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token)
 }
 
 // When a part of an answer is missing, there is no review of the rest.
