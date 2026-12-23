@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/besfort-ai/relay/internal/crash"
 )
 
 // Network says how a relay reaches the server.
@@ -382,7 +384,7 @@ func (r *Relay) run(ctx context.Context, m message) (answer message) {
 	defer cancel()
 	defer func() {
 		if v := recover(); v != nil {
-			r.Log.Error("a call crashed", "tool", m.Tool, "panic", fmt.Sprint(v))
+			r.Log.Error("a call crashed", "tool", m.Tool, "panic", crash.Where(v))
 			answer = failed(ErrCallFailed)
 		}
 	}()

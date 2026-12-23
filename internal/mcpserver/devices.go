@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/link"
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -86,8 +87,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 func (ts *Tools) checkDevice(ctx context.Context, device string, check func(context.Context) (string, error)) (version string, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			msg, _ := guard.Error(fmt.Errorf("%v", v))
-			ts.opts.Logger.Error("the check of a device crashed", "device", device, "panic", msg)
+			ts.opts.Logger.Error("the check of a device crashed", "device", device, "panic", crash.Where(v))
 			version, err = "", fmt.Errorf("the check crashed")
 		}
 	}()

@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"slices"
@@ -283,7 +284,8 @@ func (s *session) failed(what string, err error) error {
 
 // search calls each for every object found, through all pages.
 func (s *session) search(base string, scope int, filter string, attributes []string, each func(*ldap.Entry) error) error {
-	r := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 0, int(s.c.cfg.Timeout.Seconds()), false, filter, attributes, nil)
+	limit := int(math.Ceil(s.c.cfg.Timeout.Seconds())) // 0 would mean no limit
+	r := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 0, limit, false, filter, attributes, nil)
 	page := ldap.NewControlPaging(pageSize)
 	if scope != ldap.ScopeBaseObject {
 		r.Controls = []ldap.Control{page}

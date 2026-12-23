@@ -477,3 +477,30 @@ func FuzzCheck(f *testing.F) {
 		}
 	})
 }
+
+// The audit file keeps what was asked, without the passwords in it.
+func TestArguments(t *testing.T) {
+	const gone = `"` + removedSecret + `"`
+	for args, want := range map[string]string{
+		`{ "rule_id": 9007199254740993, "device":"office" }`:        `{ "rule_id": 9007199254740993, "device":"office" }`,
+		`{"password":"hunter2","n":9007199254740993,"b":[1.50,{}]}`: `{"b":[1.50,{}],"n":9007199254740993,"password":` + gone + `}`,
+		`{"device":"https://admin:hunter2@fw1/"}`:                   `{"device":` + gone + `}`,
+		`[{"a":{"snmpCommunity":["corp"]}},"psk=hunter22"]`:         `[{"a":{"snmpCommunity":` + gone + `}},` + gone + `]`,
+		`{"password=hunter21":1,"password=hunter22":2}`:             `{` + gone + `:` + gone + `,"` + removedSecret + ` 2":` + gone + `}`,
+		`{"password=hunter21":null,"password=hunter22":null}`:       `{` + gone + `:null,"` + removedSecret + ` 2":null}`,
+		`{"PASSWORD=hunter2":1,"` + removedSecret + `":2}`:          `{"` + removedSecret + `":2,"` + removedSecret + ` 2":` + gone + `}`,
+		`{"pass\u200bword":"hunter2"}`:                              "{\"pass\u200bword\":" + gone + "}",
+		`{"device":"pass\u200bword=hunter2"}`:                       `{"device":` + gone + `}`,
+		``:                                                          ``, `no JSON`: ``,
+	} {
+		if got := string(Arguments(json.RawMessage(args))); got != want {
+			t.Errorf("%s\n got %s\nwant %s", args, got, want)
+		}
+	}
+	for _, text := range append(slices.Clone(secrettest.Texts), secrettest.Forms...) {
+		b, _ := json.Marshal(map[string]string{"device": text})
+		if got := string(Arguments(b)); got != `{"device":`+gone+`}` {
+			t.Errorf("%s still holds the secret", got)
+		}
+	}
+}

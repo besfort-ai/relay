@@ -81,7 +81,7 @@ func (s *session) run() {
 			if err != nil {
 				return
 			}
-			q := url.Values{"base": {text(op.Children[0])}, "scope": {fmt.Sprint(op.Children[1].Value)}, "filter": {filter}}
+			q := url.Values{"base": {text(op.Children[0])}, "scope": {fmt.Sprint(op.Children[1].Value)}, "filter": {filter}, "seconds": {fmt.Sprint(op.Children[4].Value)}}
 			for _, a := range op.Children[7].Children {
 				q.Add("attribute", text(a))
 			}

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/link"
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -168,7 +169,7 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
 	clean := len(args) == 0 || audit.Fits(args)
 	if clean && len(args) <= 4096 {
-		ev.Args = args
+		ev.Args = guard.Arguments(args)
 	}
 
 	finish := func(isError bool, texts ...string) ([]string, bool) {
@@ -258,8 +259,7 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 func (ts *Tools) run(ctx context.Context, t *sdk.Tool, args json.RawMessage, maxBytes int) (res *guard.Result, withheld bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			msg, _ := guard.Error(fmt.Errorf("%v", v))
-			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", msg)
+			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", crash.Where(v))
 			res, withheld, err = nil, false, errors.New("the tool crashed")
 		}
 	}()

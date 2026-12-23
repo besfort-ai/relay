@@ -66,6 +66,10 @@ arguments that are no clean JSON (`TestArgumentsAreCleanJSON`). At most 20 denie
 a line of their own, so that nobody can fill the disk with them. The last of these lines says that
 the rest are only counted, and one more line gives the number (`TestManyDeniedCalls`).
 
+The audit file keeps the arguments of a call without the secrets that somebody put into them, by the
+same rules as for results (`TestArguments`). When a tool crashes, the log says what kind of crash it
+was and where, not its text, which could quote a device (`TestWhere`).
+
 The person and the connection in a call are what the server says, and so are they in the audit
 line. They are no proof: who controls the server can name anyone. The relay checks and cuts these
 texts like the name of a local AI client (`TestNamesFromAServerAreChecked`).

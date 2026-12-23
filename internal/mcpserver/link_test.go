@@ -4,11 +4,13 @@
 package mcpserver_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -117,11 +119,11 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 		t.Errorf("audit line: %+v", e)
 	}
 
-	if res, err = ask(t.Context(), c, "fortigate_list_policies", `{"bogus":true}`); err != nil || !res.Failed {
+	if res, err = ask(t.Context(), c, "fortigate_list_policies", `{"bogus":"password=hunter2hunter2"}`); err != nil || !res.Failed {
 		t.Errorf("bad arguments: %+v, %v", res, err)
 	}
-	if e := log.last(t, 2); e.Outcome != audit.Failed {
-		t.Errorf("audit line: %+v", e)
+	if e := log.last(t, 2); e.Outcome != audit.Failed || !strings.Contains(string(e.Args), "bogus") || strings.Contains(string(e.Args)+e.Error, "hunter2") {
+		t.Errorf("audit line: %+v, %s", e, e.Args)
 	}
 	_, _ = ask(t.Context(), c, "fortigate_list_devices", "")
 	if res, err = ask(t.Context(), c, "fortigate_list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
@@ -320,13 +322,21 @@ func TestManyDeniedCalls(t *testing.T) {
 // A crash and a result that is too large are answers with an audit line, both ways.
 func TestCrashAndSize(t *testing.T) {
 	log := &memAudit{}
-	opts := mcpserver.Options{Audit: log, MaxResultBytes: 4 * link.MaxResult}
+	var logged bytes.Buffer
+	opts := mcpserver.Options{Audit: log, MaxResultBytes: 4 * link.MaxResult, Logger: slog.New(slog.NewTextHandler(&logged, nil))}
 	slow := slowConnector{}
 	c := linked(t, opts, slow)
 	res, err := ask(t.Context(), c, "slow", `{"do":"crash"}`)
 	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || e.Error != "the tool crashed" {
 		t.Errorf("crash: %+v, %v, %+v", res, err, e)
 	}
+	says := func(crashes int) {
+		t.Helper()
+		if s := logged.String(); strings.Count(s, `tool=slow panic="string at mcpserver/link_test.go:`) != crashes || strings.Contains(s, "hunter2") {
+			t.Errorf("after %d crashes the log says %s", crashes, s)
+		}
+	}
+	says(1)
 	res, err = ask(t.Context(), c, "slow", `{"do":"large"}`)
 	if e := log.last(t, 2); err != nil || res.Failed || !strings.Contains(res.Texts[0], "Ask for less") || !e.Truncated {
 		t.Errorf("large: %.200v, %v, %+v", res, err, e)
@@ -335,6 +345,7 @@ func TestCrashAndSize(t *testing.T) {
 	if err != nil || !local.IsError || strings.Contains(text(local), "hunter2") {
 		t.Errorf("local crash: %+v, %v", local, err)
 	}
+	says(2)
 	log.last(t, 3)
 }
 

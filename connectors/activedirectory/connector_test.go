@@ -29,6 +29,6 @@ func TestConnector(t *testing.T) {
 			return activedirectory.New(c)
 		},
 		ReadPaths: []string{"/bind", "/search"},
-		Query:     []string{"base", "scope", "filter", "attribute", "size", "cookie"},
+		Query:     []string{"base", "scope", "filter", "attribute", "size", "cookie", "seconds"},
 	})
 }

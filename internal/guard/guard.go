@@ -312,6 +312,59 @@ func Error(err error) (msg string, removed int) {
 	return "The call failed. The error message held something the relay does not pass on: " + clean, 1
 }
 
+// Arguments returns the arguments of a call for the audit file, without the secrets that a
+// person or an AI put into them. Without a secret they stay byte for byte as they came.
+// Arguments that are no JSON are left out. It relies on audit.Fits, which refuses doubled names
+// and text behind the JSON before.
+func Arguments(args json.RawMessage) json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(args))
+	d.UseNumber() // a large number keeps all its digits
+	var v any
+	if d.Decode(&v) != nil {
+		return nil
+	}
+	if v, found := withoutSecrets(v); found {
+		b, _ := json.Marshal(v) // it was JSON before
+		return b
+	}
+	return args
+}
+
+func withoutSecrets(v any) (out any, found bool) {
+	switch t := v.(type) {
+	case map[string]any:
+		clean := make(map[string]any, len(t))
+		used := 0 // the names without a secret so far
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			name, inName := withoutSecrets(k)
+			value, inValue := withoutSecrets(t[k])
+			if slices.ContainsFunc(forms(k, Visible(k)), secret.Field) && !isEmpty(t[k]) {
+				value, inValue = removedSecret, true
+			}
+			field := name.(string)
+			for taken := inName; taken; { // a number, so that no field is lost
+				if used++; used > 1 {
+					field = fmt.Sprint(name, " ", used)
+				}
+				_, taken = t[field]
+			}
+			clean[field], found = value, found || inName || inValue
+		}
+		return clean, found
+	case []any:
+		for i := range t {
+			clean, in := withoutSecrets(t[i])
+			t[i], found = clean, found || in
+		}
+		return t, found
+	case string:
+		if slices.ContainsFunc(forms(t, Visible(t)), secret.In) {
+			return removedSecret, true
+		}
+	}
+	return v, false
+}
+
 func isEmpty(v any) bool {
 	switch t := v.(type) {
 	case nil:
