@@ -1,10 +1,13 @@
 # FortiGate setup: read-only API admin
 
-The relay needs a REST API admin with a **read-only** profile. The steps below follow FortiOS 7.4.
+The relay needs a REST API admin with a **read-only** profile. The steps below follow FortiOS 7.4
+and were compared with the admin pages of 7.4.14.
 
 ## 1. Admin profile
 
-System > Admin Profiles > Create New, name `besfort-read-only`:
+System > Admin Profiles > Create New, name `besfort-read-only`. In a new profile every area
+starts on "Read/Write". So first set all of them to None with "Set All" at the top, then these
+four to Read:
 
 | Area | Access |
 |---|---|
@@ -19,6 +22,11 @@ System > Admin Profiles > Create New, name `besfort-read-only`:
 | VPN | Read |
 | WAN Opt & Cache | None |
 | WiFi & Switch | None |
+
+Below the areas, "Permit usage of CLI commands" is on in a new profile, seen on 7.4.14. Fortinet describes
+it for the [command line of the FortiGate](https://docs.fortinet.com/document/fortigate/7.4.5/administration-guide/294491/administrator-profiles)
+and writes that these options are off by default. So a profile that you make with the commands below probably
+has them off. The relay does not use the command line, but it was not tried with this switched off.
 
 CLI:
 
@@ -39,11 +47,12 @@ System > Administrators > Create New > REST API Admin:
 
 - Username: `besfort`
 - Administrator profile: `besfort-read-only`
-- PKI group: off
-- CORS: off
-- **Trusted hosts: the IP address of the machine that runs the relay.** Required.
-  A stolen token is then useless from anywhere else.
-- Virtual domains: the VDOM to read (usually `root`)
+- PKI Group: off. It is on by default
+- CORS Allow Origin: off, as it is by default
+- **Trusted Hosts, under "Restrict login to trusted hosts": the IP address of the machine that runs
+  the relay.** Required. It is off by default: switch it on and enter the address in the form
+  `192.0.2.10/32`. A stolen token is then useless from anywhere else.
+- Virtual domains: the VDOM to read (usually `root`). Only there when the FortiGate has virtual domains
 
 FortiOS shows the token once. Store it on the relay machine right away:
 
@@ -77,7 +86,9 @@ FortiGates usually present a self-signed certificate. Pin it:
 besfort fingerprint https://192.168.1.99
 ```
 
-Compare the SHA-256 with System > Certificates in the GUI, then put it in
+Compare it with the certificate on the FortiGate itself: System > Settings, "HTTPS server
+certificate" says which one it uses. Under System > Certificates select that one, click
+"View Details" and look for SHA-256 under "Fingerprints". When both are the same, put it in
 `pin_sha256`. When the certificate changes (renewal, firmware upgrade), the relay
 refuses to connect until you update the pin. If your FortiGate has a certificate
 from your own CA, set `ca_file` instead.
