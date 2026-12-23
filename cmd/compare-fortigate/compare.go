@@ -128,17 +128,92 @@ var lists = []struct {
 func policy(e entry) object {
 	p := object{"id": e.count("policyid"), "name": e.text("name"), "enabled": e.text("status") != "disable", "action": cmp.Or(e.text("action"), "deny"),
 		"from": e.names("srcintf"), "to": e.names("dstintf"), "sources": e.names("srcaddr"), "destinations": e.names("dstaddr"),
-		"sources6": e.names("srcaddr6"), "destinations6": e.names("dstaddr6"), "services": e.names("service"), "users": append(e.names("users"), e.names("groups")...),
+		"sources6": e.names("srcaddr6"), "destinations6": e.names("dstaddr6"), "services": e.names("service"), "users": slices.Concat(e.names("users"), e.names("groups"), e.names("fsso-groups")),
 		"ssl_inspection": e.text("ssl-ssh-profile"), "inspection_mode": e.text("inspection-mode"), "schedule": e.text("schedule"), "nat": e.on("nat"), "logging": cmp.Or(e.text("logtraffic"), "utm"), "comment": e.text("comments")}
 	group := e.text("profile-type") == "group"
 	if group { // the group's profiles count, not the policy's own
 		p["ssl_inspection"] = nil
 	}
-	if e.on("srcaddr-negate") || e.on("dstaddr-negate") || e.on("service-negate") {
-		p["negated"] = true
+	for _, f := range []string{"srcaddr", "dstaddr", "service", "srcaddr6", "dstaddr6", "internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
+		if e.on(f + "-negate") {
+			p["negated"] = true
+		}
+	}
+	services := func(f string) (all []any) {
+		for _, x := range []string{f + "-name", f + "-custom", f + "-group", f + "-custom-group", f + "-fortiguard", strings.Replace(f, "internet", "network", 1) + "-dynamic"} {
+			all = append(all, e.names(x)...)
+		}
+		return all
 	}
 	if e.on("internet-service") {
-		p["internet_services"] = orElse(e.names("internet-service-name"), "(internet service)")
+		p["internet_services"] = orElse(services("internet-service"), "(internet service)")
+	}
+	if e.on("internet-service-src") {
+		p["source_internet_services"] = orElse(services("internet-service-src"), "(internet service)")
+	}
+	var limits []any // by name
+	limit := func(f string, set bool, values ...any) {
+		text := f
+		for i, v := range values {
+			text += []string{": ", ", "}[min(i, 1)] + fmt.Sprint(v)
+		}
+		if set || len(values) > 0 {
+			limits = append(limits, text)
+		}
+	}
+	limit("from", false, some(e.text("from"))...)
+	limit("internet-service6", e.on("internet-service6"), services("internet-service6")...)
+	limit("internet-service6-src", e.on("internet-service6-src"), services("internet-service6-src")...)
+	if p["action"] == "deny" && e.text("match-vip") == "disable" {
+		limit("match-vip", true, "disable")
+	}
+	limit("match-vip-only", e.on("match-vip-only"))
+	for _, f := range []string{"reputation-minimum", "reputation-minimum6"} {
+		if n := e.count(f); n > 0 {
+			limit(f, true, append([]any{n}, some(e.text(strings.Replace(f, "minimum", "direction", 1)))...)...)
+		}
+	}
+	ids := func(f string) (all []any) {
+		list, _ := e.get(f).([]any)
+		for _, x := range list {
+			all = append(all, x.(object)["id"])
+		}
+		return all
+	}
+	// not marks the first value when the policy is for everything else.
+	not := func(on bool, values []any) []any {
+		if on && len(values) > 0 {
+			values[0] = fmt.Sprint("not ", values[0])
+		}
+		return values
+	}
+	if tags := ids("sgt"); e.on("sgt-check") {
+		limit("sgt-check", true, tags...)
+	}
+	limit("src-vendor-mac", false, ids("src-vendor-mac")...)
+	limit("to", false, some(e.text("to"))...)
+	if m, tos := e.text("tos-mask"), e.text("tos"); m != "" && m != "0x00" {
+		limit("tos-mask", true, not(e.on("tos-negate"), []any{tos, "mask " + m})...)
+	}
+	if v := e.text("vlan-filter"); v != "" {
+		limit("vlan-filter", true, v)
+	}
+	limit("ztna-destination", false, e.names("ztna-destination")...)
+	limit("ztna-device-ownership", e.on("ztna-device-ownership"))
+	tags := 0
+	for _, f := range []string{"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag"} {
+		names := e.names(f)
+		if f != "ztna-geo-tag" {
+			tags += len(names)
+		}
+		limit(f, false, not(e.on(f+"-negate"), names)...)
+	}
+	if logic := some(e.text("ztna-tags-match-logic")); tags > 1 {
+		limit("ztna-tags-match-logic", false, logic...)
+	}
+	p["other_limits"] = limits
+	if e.on("policy-expiry") {
+		p["expires"] = cmp.Or(e.text("policy-expiry-date"), "(date unknown)")
 	}
 	if e.on("utm-status") {
 		if group {
@@ -153,6 +228,14 @@ func policy(e entry) object {
 		p["security_profiles"] = orElse(profiles, "(enabled)")
 	}
 	return p
+}
+
+// some is a list with the text, or an empty one.
+func some(text string) []any {
+	if text == "" {
+		return nil
+	}
+	return []any{text}
 }
 
 func orElse(list []any, text string) []any {
@@ -657,10 +740,13 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 	}
 	var open []string
 	for _, g := range first.Gaps {
-		open = append(open, g.ID)
+		if !strings.HasPrefix(g.Reason, "Not judged: ") {
+			open = append(open, g.ID)
+		}
 		fmt.Fprintf(r.out, "  not checked: %s, %s\n", g.ID, g.Reason)
 	}
-	if due := leftOut(before, allCounted); !slices.Equal(slices.Sorted(slices.Values(open)), due) {
+	due := leftOut(before, allCounted)
+	if !slices.Equal(slices.Sorted(slices.Values(open)), due) {
 		r.differ("%s: it has to name as not checked: %s", review, cmp.Or(strings.Join(due, ", "), "none"))
 	}
 	for _, n := range first.Notes {

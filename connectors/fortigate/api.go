@@ -238,7 +238,8 @@ type Policy struct {
 	Destinations     []string `json:"destinations,omitempty"`
 	Sources6         []string `json:"sources6,omitempty"`
 	Destinations6    []string `json:"destinations6,omitempty"`
-	InternetServices []string `json:"internet_services,omitempty"`
+	InternetServices []string `json:"internet_services,omitempty"`        // as the destination
+	SourceServices   []string `json:"source_internet_services,omitempty"` // in place of sources
 	Services         []string `json:"services,omitempty"`
 	Users            []string `json:"users,omitempty"`
 	Schedule         string   `json:"schedule,omitempty"`
@@ -249,46 +250,48 @@ type Policy struct {
 	SSLInspection    string   `json:"ssl_inspection,omitempty"`  // the profile that says whether it looks into encrypted traffic
 	InspectionMode   string   `json:"inspection_mode,omitempty"` // flow or proxy
 	Negated          bool     `json:"negated,omitempty"`
-	Comment          string   `json:"comment,omitempty"`
+	OtherLimits      []string `json:"other_limits,omitempty"` // what else has to be true for the policy to apply
+	Expires          string   `json:"expires,omitempty"`      // the policy ends then
+
+	// Internet services for IPv6, which stand in other_limits, take the place of its addresses.
+	from6, to6   []string
+	negatedLists []string // the fields behind negated
+	Comment      string   `json:"comment,omitempty"`
 }
 
 type rawPolicy struct {
-	PolicyID            int       `json:"policyid"`
-	Name                string    `json:"name"`
-	Status              string    `json:"status"`
-	Action              string    `json:"action"`
-	SrcIntf             []nameRef `json:"srcintf"`
-	DstIntf             []nameRef `json:"dstintf"`
-	SrcAddr             []nameRef `json:"srcaddr"`
-	DstAddr             []nameRef `json:"dstaddr"`
-	SrcAddr6            []nameRef `json:"srcaddr6"`
-	DstAddr6            []nameRef `json:"dstaddr6"`
-	InternetService     string    `json:"internet-service"`
-	InternetServiceName []nameRef `json:"internet-service-name"`
-	Service             []nameRef `json:"service"`
-	Groups              []nameRef `json:"groups"`
-	Users               []nameRef `json:"users"`
-	Schedule            string    `json:"schedule"`
-	NAT                 string    `json:"nat"`
-	LogTraffic          string    `json:"logtraffic"`
-	UTMStatus           string    `json:"utm-status"`
-	ProfileType         string    `json:"profile-type"`
-	ProfileGroup        string    `json:"profile-group"`
-	AVProfile           string    `json:"av-profile"`
-	WebfilterProfile    string    `json:"webfilter-profile"`
-	IPSSensor           string    `json:"ips-sensor"`
-	ApplicationList     string    `json:"application-list"`
-	SSLSSHProfile       string    `json:"ssl-ssh-profile"`
-	InspectionMode      string    `json:"inspection-mode"`
-	SrcAddrNegate       string    `json:"srcaddr-negate"`
-	DstAddrNegate       string    `json:"dstaddr-negate"`
-	ServiceNegate       string    `json:"service-negate"`
-	Comments            string    `json:"comments"`
+	PolicyID         int       `json:"policyid"`
+	Name             string    `json:"name"`
+	Status           string    `json:"status"`
+	Action           string    `json:"action"`
+	SrcIntf          []nameRef `json:"srcintf"`
+	DstIntf          []nameRef `json:"dstintf"`
+	SrcAddr          []nameRef `json:"srcaddr"`
+	DstAddr          []nameRef `json:"dstaddr"`
+	SrcAddr6         []nameRef `json:"srcaddr6"`
+	DstAddr6         []nameRef `json:"dstaddr6"`
+	Service          []nameRef `json:"service"`
+	Groups           []nameRef `json:"groups"`
+	Users            []nameRef `json:"users"`
+	FSSOGroups       []nameRef `json:"fsso-groups"` // groups of a directory such as Active Directory
+	Schedule         string    `json:"schedule"`
+	NAT              string    `json:"nat"`
+	LogTraffic       string    `json:"logtraffic"`
+	UTMStatus        string    `json:"utm-status"`
+	ProfileType      string    `json:"profile-type"`
+	ProfileGroup     string    `json:"profile-group"`
+	AVProfile        string    `json:"av-profile"`
+	WebfilterProfile string    `json:"webfilter-profile"`
+	IPSSensor        string    `json:"ips-sensor"`
+	ApplicationList  string    `json:"application-list"`
+	SSLSSHProfile    string    `json:"ssl-ssh-profile"`
+	InspectionMode   string    `json:"inspection-mode"`
+	Comments         string    `json:"comments"`
 }
 
 // Policies lists firewall policies in evaluation order.
 func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
-	var raw []rawPolicy
+	var raw []policyAnswer
 	if _, err := c.get(ctx, PathPolicies, &raw); err != nil {
 		return nil, err
 	}
@@ -301,7 +304,6 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			Sources6: names(r.SrcAddr6), Destinations6: names(r.DstAddr6),
 			Services: names(r.Service), Schedule: r.Schedule,
 			NAT: r.NAT == "enable", Logging: r.LogTraffic, Comment: r.Comments,
-			Negated:       r.SrcAddrNegate == "enable" || r.DstAddrNegate == "enable" || r.ServiceNegate == "enable",
 			SSLInspection: r.SSLSSHProfile, InspectionMode: r.InspectionMode,
 		}
 		group := r.ProfileType == "group"
@@ -314,13 +316,8 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 		if p.Logging == "" {
 			p.Logging = "utm"
 		}
-		if r.InternetService == "enable" {
-			p.InternetServices = names(r.InternetServiceName)
-			if len(p.InternetServices) == 0 {
-				p.InternetServices = []string{"(internet service)"}
-			}
-		}
-		p.Users = append(names(r.Users), names(r.Groups)...)
+		p.Users = append(append(names(r.Users), names(r.Groups)...), names(r.FSSOGroups)...)
+		r.limits(&p)
 		if r.UTMStatus == "enable" {
 			if group {
 				p.ProfileGroup = r.ProfileGroup

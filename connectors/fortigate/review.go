@@ -68,6 +68,15 @@ func (r *Report) gap(reason string, all ...*checks.Check) {
 	}
 }
 
+// alsoGap adds a reason to the one a check already has.
+func (r *Report) alsoGap(reason string, c *checks.Check) {
+	if i := slices.IndexFunc(r.NotChecked, func(g Gap) bool { return g.ID == c.ID }); i >= 0 {
+		r.NotChecked[i].Reason += " " + reason
+		return
+	}
+	r.gap(reason, c)
+}
+
 // ReviewPage is a part of a report. Findings holds only this page, everything
 // else, such as the counts, is about the whole report.
 type ReviewPage struct {
@@ -167,7 +176,8 @@ func Review(in ReviewInput) *Report {
 		hits[h.ID] = h
 	}
 
-	uncounted := 0 // policies whose use can't be judged
+	uncounted := 0                          // policies whose use can't be judged
+	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
 
 	add := func(c *checks.Check, f checks.Finding, policy int, ifc string) {
 		r.Findings = append(r.Findings, Finding{Finding: f, Rule: ruleNames[c.ID], PolicyID: policy, Interface: ifc, Recommendation: c.Fix})
@@ -185,27 +195,39 @@ func Review(in ReviewInput) *Report {
 		r.PoliciesEnabled++
 		accept := p.Action == "accept"
 
-		if accept && !p.Negated && len(p.Users) == 0 && len(p.InternetServices) == 0 &&
-			hasAny(p.Sources, p.Sources6) && hasAny(p.Destinations, p.Destinations6) && slices.Contains(p.Services, "ALL") {
+		// found reports the policy when it is open for sure, and names it when a further condition
+		// limits what is open.
+		found := func(open answer, c *checks.Check, f checks.Finding) {
+			if open != yes || p.limited() {
+				limited[c] = append(limited[c], label)
+				return
+			}
+			add(c, f, p.ID, "")
+		}
+		if open := p.open(true); accept && open != no {
 			c, title := allowsEverything, "Policy "+label+" allows everything"
 			if isWAN(p.To) && !isWAN(p.From) {
 				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
 			}
-			add(c, c.Found(object, title,
-				fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))), p.ID, "")
+			found(open, c, c.Found(object, title,
+				fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))))
 		}
 
-		if accept && isWAN(p.From) && !p.Negated && len(p.Users) == 0 && hasAny(p.Sources, p.Sources6) {
+		if open := p.open(false); accept && isWAN(p.From) && open != no {
 			var risky []string
 			for _, s := range p.Services {
 				if riskyInbound[s] {
 					risky = append(risky, s)
 				}
 			}
-			if len(risky) > 0 {
-				add(opensService, opensService.Found(object,
+			others := p.ports(false).negated || p.ports(true).negated // it opens every service but its own
+			if others {
+				open = cantTell
+			}
+			if len(risky) > 0 || others {
+				found(open, opensService, opensService.Found(object,
 					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(p.From, ","), strings.Join(append(p.Destinations, p.Destinations6...), ","), strings.Join(p.Services, ","))), p.ID, "")
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(p.From, ","), strings.Join(append(p.Destinations, p.Destinations6...), ","), strings.Join(p.Services, ","))))
 			}
 		}
 
@@ -222,19 +244,30 @@ func Review(in ReviewInput) *Report {
 		}
 
 		shadowed := false
+		var hiding []string // earlier policies that may hide this one
 		for _, earlier := range in.Policies[:i] {
-			if covers(earlier, p) {
-				sev := neverApplies.Severity
-				detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", policyLabel(earlier))
-				if earlier.Action != p.Action {
-					sev = High
-					detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", earlier.Action, p.Action)
-				}
-				f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
-				f.Severity = sev
-				add(neverApplies, f, p.ID, "")
-				shadowed = true
-				break
+			switch hides(earlier, p) {
+			case no:
+				continue
+			case cantTell:
+				hiding = append(hiding, policyLabel(earlier))
+				continue
+			}
+			sev := neverApplies.Severity
+			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", policyLabel(earlier))
+			if earlier.Action != p.Action {
+				sev = High
+				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", earlier.Action, p.Action)
+			}
+			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
+			f.Severity = sev
+			add(neverApplies, f, p.ID, "")
+			shadowed = true
+			break
+		}
+		for _, l := range hiding {
+			if !shadowed && !slices.Contains(limited[neverApplies], l) {
+				limited[neverApplies] = append(limited[neverApplies], l)
 			}
 		}
 		// A shadowed policy has no hits because of the shadow; say that once.
@@ -341,6 +374,14 @@ func Review(in ReviewInput) *Report {
 			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. "+step)
 	}
+	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
+		if l := limited[c]; l != nil {
+			r.alsoGap("Not judged: "+every(l)+". It would be a finding, but it applies only under a further condition: see users, negated and other_limits in the list of policies.", c)
+		}
+	}
+	if l := limited[neverApplies]; l != nil {
+		r.alsoGap("Not judged: whether "+every(l)+" hides later ones. The names don't tell, or it applies only under a further condition or until a date: see users, negated, internet services, other_limits and expires in the list of policies.", neverApplies)
+	}
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
 	}
@@ -354,62 +395,17 @@ func policyLabel(p Policy) string {
 	return fmt.Sprintf("%d", p.ID)
 }
 
-// hasAny reports whether the address lists of a policy are "all" in every
-// address family it uses.
-func hasAny(v4, v6 []string) bool {
-	if len(v4) == 0 && len(v6) == 0 {
-		return false
+// every names all of the policies, and only by their numbers when there are many.
+func every(labels []string) string {
+	if len(labels) <= 5 {
+		return "policy " + strings.Join(labels, ", policy ")
 	}
-	return (len(v4) == 0 || slices.Contains(v4, "all")) && (len(v6) == 0 || slices.Contains(v6, "all"))
-}
-
-// covers reports whether policy a matches every packet policy b matches,
-// judged by object names only. It errs on the side of "no".
-func covers(a, b Policy) bool {
-	if !a.Enabled || a.Negated || b.Negated || len(a.Users) > 0 || len(a.InternetServices) > 0 {
-		return false
+	var numbers []string
+	for _, l := range labels {
+		n, _, _ := strings.Cut(l, " ")
+		numbers = append(numbers, n)
 	}
-	if a.Schedule != "" && a.Schedule != "always" && a.Schedule != b.Schedule {
-		return false
-	}
-	if !setCovers(a.From, b.From, "any") || !setCovers(a.To, b.To, "any") {
-		return false
-	}
-	if !setCovers(a.Services, b.Services, "ALL") {
-		return false
-	}
-	if !famCovers(a.Sources, b.Sources) || !famCovers(a.Sources6, b.Sources6) {
-		return false
-	}
-	if len(b.InternetServices) > 0 {
-		return slices.Contains(a.Destinations, "all") && len(b.Destinations6) == 0
-	}
-	return famCovers(a.Destinations, b.Destinations) && famCovers(a.Destinations6, b.Destinations6)
-}
-
-func famCovers(a, b []string) bool {
-	if len(b) == 0 {
-		return true
-	}
-	return setCovers(a, b, "all")
-}
-
-func setCovers(a, b []string, wildcard string) bool {
-	if len(b) == 0 {
-		return len(a) == 0 || slices.Contains(a, wildcard)
-	}
-	if slices.Contains(a, wildcard) {
-		return true
-	}
-	if slices.Contains(b, wildcard) {
-		return false
-	}
-	for _, x := range b {
-		if !slices.Contains(a, x) {
-			return false
-		}
-	}
-	return true
+	return "policies " + strings.Join(numbers, ", ")
 }
 
 // Markdown renders the report for people, for the command-line review.
