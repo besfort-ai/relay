@@ -8,9 +8,9 @@
 | `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order |
 | `fortigate_get_policy_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `fortigate_list_addresses` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
-| `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports a service opens |
+| `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `fortigate_list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `fortigate_review_policies` | all of the above | The firewall review (below) |
+| `fortigate_review_policies` | the status, interfaces, policies and hits above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
 
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.
@@ -28,6 +28,10 @@ counters may be missing, all or some: then the report says for how many rules th
 checked, and doesn't call them unused. A FortiGate that sends no policies or no
 interfaces at all, or has no interface with the role WAN, still gets a report. A note
 in it says what was not checked and what to do.
+
+A policy can name a zone in place of an interface. The review looks into the zones of the
+firewall and of SD-WAN: a zone with an interface to the internet counts as the internet.
+If the relay can't read the zones, a note says so.
 
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.

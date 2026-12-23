@@ -1,6 +1,10 @@
 [
-  {"name": "ALL", "protocol": "IP", "category": "General", "comment": ""},
-  {"name": "DNS", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "53", "udp-portrange": "53", "category": "Network Services", "comment": ""},
+  {"name": "ALL", "protocol": "IP", "protocol-number": 0, "icmptype": "", "icmpcode": "", "category": "General", "comment": ""},
+  {"name": "GRE", "protocol": "IP", "protocol-number": 47, "icmptype": "", "icmpcode": "", "category": "Tunneling", "comment": ""},
+  {"name": "ALL_ICMP", "protocol": "ICMP", "protocol-number": 1, "icmptype": "", "icmpcode": "", "category": "General", "comment": ""},
+  {"name": "PING", "protocol": "ICMP", "protocol-number": 1, "icmptype": 8, "icmpcode": "", "category": "Network Services", "comment": ""},
+  {"name": "Echo reply", "protocol": "ICMP", "protocol-number": 1, "icmptype": 0, "icmpcode": 0, "category": "Network Services", "comment": ""},
+  {"name": "DNS", "protocol": "TCP/UDP/SCTP", "protocol-number": 6, "tcp-portrange": "53", "udp-portrange": "53", "category": "Network Services", "comment": ""},
   {"name": "HTTP", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "80", "category": "Web Access", "comment": ""},
   {"name": "HTTPS", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "443", "category": "Web Access", "comment": ""},
   {"name": "RDP", "protocol": "TCP/UDP/SCTP", "tcp-portrange": "3389", "category": "Remote Access", "comment": ""},

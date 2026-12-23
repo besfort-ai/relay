@@ -77,6 +77,7 @@ type ReviewInput struct {
 	Policies   []Policy
 	Hits       []PolicyHits // nil when the counters could not be read
 	Interfaces []Interface
+	Zones      map[string][]string // the interfaces in each zone, nil when they could not be read
 	Now        time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
@@ -118,6 +119,16 @@ func Review(in ReviewInput) *Report {
 		if ifc.Role == "wan" {
 			wan[ifc.Name] = true
 		}
+	}
+	noRole := len(wan) == 1 // only the SD-WAN zone is known
+	var outside []string    // zones with an interface to the internet
+	for zone, members := range in.Zones {
+		if !wan[zone] && slices.ContainsFunc(members, func(name string) bool { return wan[name] }) {
+			outside = append(outside, zone)
+		}
+	}
+	for _, zone := range outside {
+		wan[zone] = true
 	}
 	isWAN := func(intfs []string) bool {
 		for _, n := range intfs {
@@ -262,6 +273,14 @@ func Review(in ReviewInput) *Report {
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}
+	if len(outside) > 0 {
+		slices.Sort(outside)
+		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(outside, ", ")+".")
+	}
+	if in.Zones == nil {
+		r.Notes = append(r.Notes, "The zones could not be read. If a policy names a zone with an interface to the internet, findings about it can be missing, "+
+			"and an outbound policy that allows everything can be rated too high. Check that the API profile may read Network, and run the review again.")
+	}
 	switch {
 	case in.Hits == nil:
 		r.Notes = append(r.Notes, "Hit counters could not be read completely, so unused policies were not checked.")
@@ -272,8 +291,7 @@ func Review(in ReviewInput) *Report {
 	if len(in.Policies) == 0 {
 		r.Notes = append(r.Notes, "The FortiGate sent no policies at all, so there was nothing to review. If it has some, check what the API profile may read.")
 	}
-	// len(wan) is 1 when only the SD-WAN zone is known, see above.
-	if len(wan) == 1 {
+	if noRole {
 		why, step := "No interface has the role WAN", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
 		if len(in.Interfaces) == 0 {
 			why, step = "The FortiGate sent no interfaces at all", "Check what the API profile may read and run the review again."

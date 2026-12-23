@@ -1,0 +1,3 @@
+[
+  {"name": "Inside", "intrazone": "deny", "description": "", "interface": [{"interface-name": "port2"}]}
+]

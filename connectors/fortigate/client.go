@@ -234,7 +234,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it holds no results", c.name, path, ErrIncomplete)
 		}
 		wrong := json.Unmarshal(env.Results, results)
-		n := 0
+		n := 1 // one object
 		list := reflect.ValueOf(results).Elem()
 		if list.Kind() == reflect.Slice {
 			n = list.Len()

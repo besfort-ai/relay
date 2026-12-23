@@ -200,7 +200,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return page(d.Name(), all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_services", "FortiGate service objects",
-			"Custom services and service groups with their ports, to resolve the names used in policies. Predefined services such as HTTPS are included when the FortiGate lists them as custom.",
+			"Custom services and service groups with their ports, to resolve the names used in policies. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom.",
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -255,6 +255,10 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	zones, err := d.Zones(ctx)
+	if err != nil {
+		zones = nil // the review says so
+	}
 	// Hit counters are helpful, not required: a profile without monitor access still gets a review.
 	hits, herr := d.PolicyHits(ctx)
 	if herr != nil {
@@ -262,6 +266,6 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	return Review(ReviewInput{
 		Device: d.Name(), Status: status, Policies: policies, Hits: hits,
-		Interfaces: interfaces, Now: c.now(),
+		Interfaces: interfaces, Zones: zones, Now: c.now(),
 	}), nil
 }
