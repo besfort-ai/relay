@@ -1,0 +1,54 @@
+# Keeps a Besfort relay connected to its server. See docs/connect.md.
+[Unit]
+Description=Besfort relay
+Documentation=https://github.com/besfort-ai/relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/besfort --config /etc/besfort/relay/config.json run
+User=besfort
+Group=besfort
+# The audit file. Its folder is the only place the relay can write to.
+StateDirectory=besfort
+StateDirectoryMode=0700
+UMask=0077
+
+# The relay's own key. Add one line like it for every device, or put them in a drop-in.
+LoadCredentialEncrypted=besfort-relay
+
+# After a normal stop the audit file is complete, so give running calls a moment.
+TimeoutStopSec=20
+Restart=always
+RestartSec=10
+# 4: somebody has to connect the relay first, starting again does not help.
+RestartPreventExitStatus=4
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

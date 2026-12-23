@@ -67,10 +67,12 @@ const (
 	Canceled = "canceled"
 )
 
-// Log appends events to one file.
+// Log appends events to one file. Several relay programs can write to the same file: each one
+// locks it for a line, and first reads the lines the others wrote.
 type Log struct {
 	mu   sync.Mutex
 	f    *os.File
+	size int64 // what this program has read or written of the file
 	seq  int64
 	prev string
 	now  func() time.Time
@@ -82,19 +84,36 @@ func Open(path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	n, last, err := VerifyFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("audit: %s: %w (move the file aside to start a new chain)", path, err)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	l := &Log{f: f, seq: n, prev: Genesis, now: func() time.Time { return time.Now().UTC() }}
-	if last != "" {
-		l.prev = last
+	l := &Log{f: f, prev: Genesis, now: func() time.Time { return time.Now().UTC() }}
+	if err := lock(f); err != nil {
+		return nil, errors.Join(fmt.Errorf("audit: %w", err), f.Close())
+	}
+	defer unlock(f)
+	if err := l.catchUp(); err != nil {
+		return nil, errors.Join(fmt.Errorf("audit: %s: %w (move the file aside to start a new chain)", path, err), f.Close())
 	}
 	return l, nil
+}
+
+// catchUp reads and checks the lines that are new in the file. The caller holds the lock.
+func (l *Log) catchUp() error {
+	info, err := l.f.Stat()
+	if err != nil || info.Size() == l.size {
+		return err
+	}
+	if info.Size() < l.size {
+		return errors.New("lines are missing at the end")
+	}
+	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev)
+	if err != nil {
+		return err
+	}
+	l.size, l.seq, l.prev = info.Size(), seq, prev
+	return nil
 }
 
 // Append fills in seq, time and hashes, then writes and syncs the event.
@@ -103,6 +122,13 @@ func (l *Log) Append(e Event) (Event, error) {
 	defer l.mu.Unlock()
 	if l.f == nil {
 		return e, errors.New("audit: log is closed")
+	}
+	if err := lock(l.f); err != nil {
+		return e, fmt.Errorf("audit: %w", err)
+	}
+	defer unlock(l.f)
+	if err := l.catchUp(); err != nil {
+		return e, fmt.Errorf("audit: %w", err)
 	}
 	e.Seq = l.seq + 1
 	if e.Time.IsZero() {
@@ -119,13 +145,16 @@ func (l *Log) Append(e Event) (Event, error) {
 	if err != nil {
 		return e, fmt.Errorf("audit: %w", err)
 	}
-	if _, err := l.f.Write(append(line, '\n')); err != nil {
+	line = append(line, '\n')
+	_, err = l.f.Write(line)
+	if err == nil {
+		err = l.f.Sync()
+	}
+	if err != nil {
+		_ = l.f.Truncate(l.size) // no half line, or the next one would break the chain
 		return e, fmt.Errorf("audit: %w", err)
 	}
-	if err := l.f.Sync(); err != nil {
-		return e, fmt.Errorf("audit: %w", err)
-	}
-	l.seq, l.prev = e.Seq, e.Hash
+	l.size, l.seq, l.prev = l.size+int64(len(line)), e.Seq, e.Hash
 	return e, nil
 }
 
@@ -185,11 +214,18 @@ func VerifyFile(path string) (int64, string, error) {
 
 // Verify checks a stream of audit lines.
 func Verify(r io.Reader) (int64, string, error) {
+	n, last, err := verify(r, 0, Genesis)
+	if err == nil && n == 0 {
+		last = ""
+	}
+	return n, last, err
+}
+
+// verify checks lines that follow event number n, which has the hash prev.
+func verify(r io.Reader, n int64, prev string) (int64, string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	prev := Genesis
-	var n int64
-	line := 0
+	line := n
 	for sc.Scan() {
 		line++
 		text := strings.TrimSpace(sc.Text())
@@ -215,11 +251,5 @@ func Verify(r io.Reader) (int64, string, error) {
 		}
 		n, prev = e.Seq, e.Hash
 	}
-	if err := sc.Err(); err != nil {
-		return n, prev, err
-	}
-	if n == 0 {
-		return 0, "", nil
-	}
-	return n, prev, nil
+	return n, prev, sc.Err()
 }

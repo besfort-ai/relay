@@ -70,3 +70,15 @@ func (s dpapiStore) Set(_ context.Context, key, value string) error {
 	blob := append([]byte(nil), unsafe.Slice(out.Data, out.Size)...)
 	return os.WriteFile(filepath.Join(s.dir, key+".dpapi"), blob, 0o600)
 }
+
+func (s dpapiStore) Has(_ context.Context, key string) (bool, error) {
+	return exists(filepath.Join(s.dir, key+".dpapi"))
+}
+
+func (s dpapiStore) Delete(_ context.Context, key string) error {
+	err := os.Remove(filepath.Join(s.dir, key+".dpapi"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}

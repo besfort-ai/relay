@@ -31,6 +31,9 @@ import (
 func TestMain(m *testing.M) {
 	// Lets the stdio test start this test binary as the relay itself.
 	if os.Getenv("BESFORT_RELAY_RUN_MAIN") == "1" {
+		if keys := os.Getenv("BESFORT_TEST_KEYS"); keys != "" {
+			useFolder(keys)
+		}
 		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

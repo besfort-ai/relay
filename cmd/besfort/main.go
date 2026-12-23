@@ -1,9 +1,9 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Command besfort runs the Besfort relay. In this version it is a local
-// MCP server (stdio) with read-only FortiGate tools, plus a command-line
-// firewall review.
+// Command besfort runs the Besfort relay: read-only FortiGate tools for AI clients,
+// as a local MCP server (stdio) or over a connection to a Besfort server, plus a
+// command-line firewall review.
 package main
 
 import (
@@ -52,11 +52,17 @@ Commands:
   review [--device N] [--json]
                        run the read-only firewall review and print it
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
+  connect [--name NAME] [--ca-file FILE] https://SERVER CODE
+                       connect this relay to a Besfort server, with a one-time code from there
+  run                  keep the relay connected until you stop it
+  status               show whether the relay is connected
+  disconnect           delete the relay's key and forget the server
   audit verify [FILE]  check the hash chain of the audit file
   version              print the version
 
 Exit codes: 0 worked, 1 failed, 2 no such command, 3 there is no complete review,
-because a part of the device's answer or of the output is missing.
+because a part of the device's answer or of the output is missing, 4 the relay cannot
+run until somebody connects it.
 
 The config file defaults to %s.
 `
@@ -112,6 +118,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdReview(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "mcp":
 		err = cmdMCP(ctx, *cfgPath, stderr)
+	case "connect":
+		err = cmdConnect(ctx, *cfgPath, rest[1:], stdout, stderr)
+	case "run":
+		err = cmdRun(ctx, *cfgPath, stderr)
+	case "status":
+		err = cmdStatus(*cfgPath, stdout)
+	case "disconnect":
+		err = cmdDisconnect(ctx, *cfgPath, stdout)
 	case "audit":
 		err = cmdAudit(*cfgPath, rest[1:], stdout)
 	case "help", "-h", "--help":
@@ -125,6 +139,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		if errors.As(err, new(incompleteError)) {
 			return 3
+		}
+		if errors.As(err, new(errStay)) {
+			return 4
 		}
 		return 1
 	}
@@ -188,7 +205,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	store, ok := secrets.NewResolver().Store(backend)
+	store, ok := openStores().Store(backend)
 	if !ok {
 		return fmt.Errorf("unknown backend %q", backend)
 	}
@@ -233,7 +250,7 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigat
 	if err != nil {
 		return nil, nil, err
 	}
-	res := secrets.NewResolver()
+	res := openStores()
 	var clients []*fortigate.Client
 	for _, d := range cfg.FortiGate {
 		tok, err := res.Resolve(ctx, d.Credential)
