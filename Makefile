@@ -2,7 +2,7 @@
 # check: everything full.yml runs, locally. Needs golangci-lint and govulncheck
 # on PATH (brew install golangci-lint; go install golang.org/x/vuln/cmd/govulncheck@v1.11.0).
 
-.PHONY: fast check docs
+.PHONY: fast check docs release
 
 fast:
 	go build ./...
@@ -30,3 +30,7 @@ check:
 # docs: writes docs/checks.md from the checks in the code.
 docs:
 	BESFORT_WRITE_DOCS=1 go test -count=1 -run TestChecksPage ./cmd/besfort
+
+# release: builds the files of a release into dist/, for example make release VERSION=v0.1.0
+release:
+	scripts/release.sh "$(VERSION)"
