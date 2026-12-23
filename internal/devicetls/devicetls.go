@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -65,7 +64,7 @@ func Config(pin, caFile string) (*tls.Config, error) {
 type pinError struct{ got string }
 
 func (e *pinError) Error() string {
-	return fmt.Sprintf("certificate does not match the pinned SHA-256 (got %s)", e.got)
+	return fmt.Sprintf("certificate does not match the pinned SHA-256 (got %s), so the relay did not sign in; somebody else can be at this address: compare it with the certificate on the device itself before you change pin_sha256", e.got)
 }
 
 // ParsePin normalises a SHA-256 pin written as hex, with or without colons.
@@ -117,13 +116,21 @@ func FetchPin(ctx context.Context, rawURL string) (string, *x509.Certificate, er
 
 // errBrokenAnswer stands for errors in which Go quotes what the device sent.
 var (
-	errBrokenAnswer      = errors.New("the device did not send a valid HTTPS answer")
+	errBrokenAnswer      = errors.New("the device did not send a valid answer; check that the address and the port are right")
 	errBrokenCertificate = errors.New("the device's certificate is broken and can't be read; install a new one on the device")
 )
 
-// Error keeps errors about the network, which tell the admin what to
-// fix. Any other error can quote pieces of the device's answer or certificate,
-// so a fixed text takes its place. known names errors of the connector itself, which it returns as they are.
+// helped is an error with a text that tells the admin what to do.
+type helped struct {
+	text string
+	error
+}
+
+func (e helped) Error() string { return e.text }
+func (e helped) Unwrap() error { return e.error }
+
+// Error tells the admin what to fix when a device can't be reached. An error that can quote
+// pieces of the device's answer or certificate gets a fixed text instead. known names errors of the connector itself, which it returns as they are.
 func Error(err error, known ...error) error {
 	// Do not echo the URL with a query that might one day hold secrets.
 	var ue *url.Error
@@ -138,11 +145,23 @@ func Error(err error, known ...error) error {
 	if errors.As(err, &certificate) {
 		return certificateError(certificate)
 	}
-	if errors.As(err, &network) {
-		return network
-	}
 	if errors.As(err, &lookup) {
-		return lookup
+		if lookup.IsNotFound {
+			return helped{fmt.Sprintf("the name %s is not known in the relay's network; check the address, or use the IP address", lookup.Name), lookup}
+		}
+		return helped{fmt.Sprintf("the name server of the relay's computer could not say where %s is; check that name server, or use the IP address", lookup.Name), lookup}
+	}
+	if errors.As(err, &network) {
+		if network.Op == "dial" && network.Addr == nil {
+			return helped{fmt.Sprintf("the address in the settings can't be used (%v); check the address and the port", network.Err), network}
+		}
+		if network.Op == "remote error" { // Go's name for an alert of the other side, with a fixed text
+			return helped{fmt.Sprintf("the device refused the encrypted connection (%v); check the TLS settings of the device: the relay needs TLS 1.2 or newer and has no client certificate", network.Err), network}
+		}
+		if network.Op == "dial" {
+			return helped{fmt.Sprintf("the relay can't reach %s (%v); check that the device is on, that the address and the port are right, and that no firewall is in between", network.Addr, network.Err), network}
+		}
+		return helped{fmt.Sprintf("the connection to the device broke off (%v); try again, and check the device if it happens again", network.Err), network}
 	}
 	// Go can put a piece of the answer into its timeout error, so this one is ours.
 	if errors.As(err, &slow) && slow.Timeout() {
@@ -151,10 +170,16 @@ func Error(err error, known ...error) error {
 	if errors.As(err, &pin) {
 		return pin
 	}
-	for _, k := range slices.Concat(known, []error{io.EOF, io.ErrUnexpectedEOF, context.Canceled, http.ErrSchemeMismatch}) {
+	for _, k := range append(known, context.Canceled) {
 		if errors.Is(err, k) {
 			return k
 		}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errBrokeOff
+	}
+	if errors.Is(err, http.ErrSchemeMismatch) {
+		return errNoHTTPS
 	}
 	// Go has no type for this one, and its text can quote the certificate.
 	if strings.HasPrefix(err.Error(), "tls: failed to parse certificate") {
@@ -163,10 +188,17 @@ func Error(err error, known ...error) error {
 	return errBrokenAnswer
 }
 
+var (
+	errBrokeOff = errors.New("the device ended the connection before its answer was complete; try again, and check the device if it happens again")
+	errNoHTTPS  = errors.New("there is no HTTPS at this address; check the port")
+)
+
 // timeoutError is a net.Error for a device that is too slow.
 type timeoutError struct{}
 
-func (timeoutError) Error() string   { return "the device did not answer in time" }
+func (timeoutError) Error() string {
+	return "the device did not answer in time; try again, and check the device if it happens again"
+}
 func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
 
