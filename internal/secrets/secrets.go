@@ -9,7 +9,7 @@
 //	env:BESFORT_FGT_TOKEN       environment variable (tests and quick trials)
 //	keychain:fortigate-fw1      macOS Keychain, service "besfort"
 //	systemd:fortigate-fw1       systemd credential (LoadCredentialEncrypted=)
-//	dpapi:fortigate-fw1         Windows DPAPI file, machine scope
+//	dpapi:fortigate-fw1         file encrypted by Windows (DPAPI)
 package secrets
 
 import (
@@ -62,7 +62,7 @@ func NewResolver() *Resolver {
 		"env":      envStore{},
 		"keychain": keychainStore{},
 		"systemd":  systemdStore{},
-		"dpapi":    dpapiStore{dir: DefaultDPAPIDir()},
+		"dpapi":    dpapiStore{},
 	}}
 }
 
