@@ -2,6 +2,8 @@
 
 Connects AI assistants to the devices on your network. Credentials never leave it.
 
+![An AI assistant asks what to fix on a FortiGate and gets an answer. When it should change something, the relay refuses. Both calls are in the audit file, and a command checks it.](docs/how-it-works.svg)
+
 - Works with Claude Desktop, Claude Code and other MCP clients, local models too
 - Read-only: it cannot change your devices
 - Reviews your FortiGate rules with [10 checks](docs/checks.md), and says for each finding why it matters and what to do
