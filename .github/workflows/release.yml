@@ -81,16 +81,26 @@ jobs:
           - { os: windows-latest, file: windows-amd64.zip }
           - { os: windows-11-arm, file: windows-arm64.zip }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
     steps:
+      # Only for the made-up FortiGate and the scripts that try the start. The relay comes from the files below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          path: files
           # By number, not by name: exactly what the build job uploaded, even if another job replaced it.
           artifact-ids: ${{ needs.build.outputs.files }}
       - name: Checksum, unpack, start
+        working-directory: files
         env:
           FILE: ${{ matrix.file }}
         run: |
@@ -109,6 +119,17 @@ jobs:
           [[ "$said" == "besfort $NUMBER ("* ]]
           ./besfort --config "$PWD/try.json" init
           test -s try.json
+      - name: Install, set up, store the key, check, review, remove
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          file="files/besfort-$NUMBER-$FILE"
+          mock="$RUNNER_TEMP/mock-fortios$(go env GOEXE)"
+          go build -o "$mock" ./cmd/mock-fortios
+          case "$file" in
+            *.zip) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/try-start.ps1 "$file" "$mock" ;;
+            *) scripts/try-start.sh "$file" "$mock" ;;
+          esac
 
   draft:
     name: draft release
