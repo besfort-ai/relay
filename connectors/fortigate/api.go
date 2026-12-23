@@ -291,12 +291,13 @@ type rawPolicy struct {
 
 // Policies lists firewall policies in evaluation order.
 func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
-	var raw []policyAnswer
+	var raw []entry[rawPolicy]
 	if _, err := c.get(ctx, PathPolicies, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Policy, 0, len(raw))
-	for _, r := range raw {
+	for _, e := range raw {
+		r := e.raw
 		p := Policy{
 			ID: r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
 			From: names(r.SrcIntf), To: names(r.DstIntf),
@@ -317,7 +318,7 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			p.Logging = "utm"
 		}
 		p.Users = append(append(names(r.Users), names(r.Groups)...), names(r.FSSOGroups)...)
-		r.limits(&p)
+		limits(e.all, &p)
 		if r.UTMStatus == "enable" {
 			if group {
 				p.ProfileGroup = r.ProfileGroup

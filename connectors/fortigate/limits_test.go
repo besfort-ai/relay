@@ -42,6 +42,8 @@ func TestLimitedPolicy(t *testing.T) {
 		{"IPv6 to an internet service only", noSource + `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}],"internet-service6":"enable"`, ``, "FGT-001 2", "", `"other_limits":["internet-service6"]`},
 		{"addresses to that don't count", `"internet-service":"enable"`, ``, "FGT-001 2", "", ""},
 		{"a device of the fabric", `"from":"branch"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["from: branch"]`},
+		{"from IPv4 to IPv6, as in Fortinet's guide", `"nat46":"enable","dstaddr":[{"name":"vip46"}],"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 2", "FGT-001", `"other_limits":["nat46"]`},
+		{"from IPv6 to IPv4", `"nat64":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["nat64"]`},
 		{"IPv4 from everywhere, IPv6 from one network", `"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", ""},
 		{"IPv6 from everywhere with a tag", noSource + `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}],"ztna-ems-tag6":[{"name":"clean"}]`, ``, "FGT-001 2", "FGT-001", ""},
 		{"RDP over IPv6 from the internet", noSource + `"internet-service-src":"enable","srcaddr6":[{"name":"all"}],"srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2, FGT-003 1", "", ""},
@@ -146,4 +148,78 @@ func TestReasonsNotToJudge(t *testing.T) {
 	if r := got["FGT-002"]; !strings.Contains(r, "could not be read") || !strings.Contains(r, "Not judged: policy 1.") {
 		t.Errorf("one of the two reasons is missing: %s", r)
 	}
+}
+
+// Nobody knows what a new field does. The policy may apply to less, so it is no finding. The
+// field's value is not shown, because it could be a secret.
+func TestUnknownPolicyField(t *testing.T) {
+	for _, c := range []struct {
+		field   string
+		value   any
+		limited bool
+	}{
+		{"new-match", "Sesame", true}, {"internet-service6-new", "Sesame", true}, {"internet-service6-src-new", "enable", true}, {"internet-service-new", "enable", true}, {"new-match", []map[string]string{{"name": "Sesame"}}, true}, {"new-match", "enable", true}, {"new-match", 7, true},
+		{"new-match", map[string]string{"x": "Sesame"}, true}, {"new-match", true, true}, {"new-match", "disable", false}, {"new-match", "", false},
+		{"new-match", 0, false}, {"new-match", []any{}, false}, {"new-match", nil, false}, {"new-match", false, false}, {"new-match", map[string]string{}, false},
+		{"webfilter-profile", "strict", false}, {"tcp-mss-sender", 1400, false},
+	} {
+		conn, m := lab(t, time.Now())
+		list := []map[string]string{{"name": "all"}}
+		p := map[string]any{"policyid": 1, "status": "enable", "action": "accept", "srcintf": []map[string]string{{"name": "port2"}}, "dstintf": []map[string]string{{"name": "port3"}},
+			"srcaddr": list, "dstaddr": list, "service": []map[string]string{{"name": "ALL"}}, "schedule": "always", "logtraffic": "all", c.field: c.value}
+		if err := m.SetResults(fortigate.PathPolicies, []any{p}); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-001" })
+		named := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-001" })
+		b := answer(t, conn, "fortigate_list_policies")
+		if found == c.limited || named != c.limited || strings.Contains(b, `"other_limits":["`+c.field+`"]`) != c.limited || strings.Contains(b, "Sesame") {
+			t.Errorf("%s %v: found %t, not checked %v, %s", c.field, c.value, found, rep.NotChecked, b)
+		}
+	}
+}
+
+// These fields limit nothing: those that a FortiGate 7.4.14 always sends with a value, and those
+// that people often set. The policy with all of them is judged as if they weren't there.
+func TestFieldsThatLimitNothing(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	const open = `"policyid":1,"q_origin_key":1,"name":"Open","status":"enable","action":"accept","srcintf":[{"name":"port2"}],"dstintf":[{"name":"port3"}],"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"schedule":"always","logtraffic":"all"`
+	//nolint:misspell // one name has the British spelling, and it is FortiOS's own
+	const always = `"uuid":"00000000-0000-51f1-0000-000000000001","uuid-idx":15849,"ztna-tags-match-logic":"or","reputation-direction":"destination","reputation-direction6":"destination",
+		"firewall-session-dirty":"check-all","policy-behaviour-type":"standard","ip-version-type":"ipv4","anti-replay":"enable","geoip-match":"physical-location","inspection-mode":"flow",
+		"profile-type":"single","profile-protocol-options":"default","ssl-ssh-profile":"no-inspection","auto-asic-offload":"enable","wanopt-detection":"active","wanopt-passive-opt":"default",
+		"nat":"enable","port-preserve":"enable","vlan-cos-fwd":255,"vlan-cos-rev":255,"outbound":"enable","natip":"0.0.0.0 0.0.0.0","match-vip":"enable","comments":"x"`
+	const often = `"utm-status":"enable","av-profile":"x","webfilter-profile":"x","ips-sensor":"x","application-list":"x","dnsfilter-profile":"x","file-filter-profile":"x","dlp-profile":"x",
+		"emailfilter-profile":"x","waf-profile":"x","voip-profile":"x","traffic-shaper":"x","traffic-shaper-reverse":"x","per-ip-shaper":"x","ippool":"enable","poolname":[{"name":"x"}],
+		"fixedport":"enable","session-ttl":"300","tcp-mss-sender":1400,"tcp-mss-receiver":1400,"label":"x","global-label":"x","logtraffic-start":"enable","capture-packet":"enable",
+		"schedule-timeout":"enable","block-notification":"enable","diffserv-forward":"enable","diffservcode-forward":"001010","custom-log-fields":[{"field-id":"x"}],"replacemsg-override-group":"x"`
+	if err := m.SetResults(fortigate.PathPolicies, json.RawMessage("[{"+open+","+always+","+often+"}]")); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	r, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := answer(t, conn, "fortigate_list_policies"); !slices.ContainsFunc(r.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-001" }) || strings.Contains(b, "other_limits") {
+		t.Errorf("a field that limits nothing counts as a limit: %s", b)
+	}
+}
+
+func answer(t *testing.T, conn *fortigate.Connector, tool string) string {
+	t.Helper()
+	out, err := toolByName(t, conn, tool).Call(t.Context(), nil)
+	if err != nil {
+		t.Fatal(tool, err)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

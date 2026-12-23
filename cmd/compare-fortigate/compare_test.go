@@ -538,3 +538,22 @@ func TestFiles(t *testing.T) {
 		t.Errorf("an error: %d\n%s", n, out)
 	}
 }
+
+// A policy field that nobody knows counts as a limit, and so does translation between IPv4 and
+// IPv6. A relay that keeps quiet about one of them is wrong.
+func TestUnknownPolicyField(t *testing.T) {
+	m, d, ask := lab(t)
+	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "new-match": "x", "newer-match": []object{{"name": "y"}}, "newest": "enable",
+		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "zero": 0}}))
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("unknown fields: %d\n%s", n, out)
+	}
+	for _, field := range []string{"new-match", "nat46", "nat64"} {
+		quiet := changed(ask, "fortigate_list_policies", func(pages []string) ([]string, string) {
+			return []string{strings.Replace(pages[0], `"`+field+`",`, "", 1)}, ""
+		})
+		if n, out := check(t, d, quiet, ""); n != 1 {
+			t.Errorf("%s, which the relay doesn't name: %d\n%s", field, n, out)
+		}
+	}
+}
