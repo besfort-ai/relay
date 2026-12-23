@@ -293,7 +293,7 @@ func Review(in ReviewInput) *Report {
 			}
 		}
 		whom, to, from := !p.missing(whomFields), outside(p.To), outside(p.From)
-		if open := p.open(true); whom && accept && open != no {
+		if open := p.open(); whom && accept && open != no {
 			c, title := allowsEverything, "Policy "+label+" allows everything"
 			if to == yes && from == no {
 				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
@@ -306,28 +306,30 @@ func Review(in ReviewInput) *Report {
 			}
 		}
 
-		if open := p.open(false); whom && accept && from == yes && open != no {
-			var risky, unknown []string
+		if whom && accept && from == yes {
+			var risky, names, unknown, unknownNames []string
 			for _, s := range p.Services {
 				o := services.of(s)
 				if len(o.risky) > 0 {
-					risky = append(risky, described(s, o.risky))
+					risky, names = append(risky, described(s, o.risky)), append(names, s)
 				}
 				if !o.sure {
-					unknown = append(unknown, checks.Name(s))
+					unknown, unknownNames = append(unknown, checks.Name(s)), append(unknownNames, s)
 				}
 			}
-			others := p.ports(false).negated || p.ports(true).negated // it opens every service but its own
-			if others {
-				open = cantTell
-			}
-			if len(unknown) > 0 && !others {
-				unresolved = append(unresolved, label+" with "+strings.Join(unknown, ", "))
-			}
-			if len(risky) > 0 || others {
+			open, where, partly := p.letsIn(names)
+			if open != no {
 				found(open, opensService, opensService.Found(object,
 					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(slices.Concat(p.Destinations, p.Destinations6)), ","), strings.Join(checks.Names(p.Services), ","), when)))
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), places(where), strings.Join(checks.Names(p.Services), ","), when)))
+			}
+			if open == yes && partly && !p.limited() { // a finding for IPv4, and nobody knows about IPv6, or the other way round
+				limited[opensService] = append(limited[opensService], label)
+			}
+			// When letsIn can't say which services these are, the policy already counts as unclear.
+			unclearAnyway, _, _ := p.letsIn(nil)
+			if open, _, _ := p.letsIn(unknownNames); open != no && unclearAnyway == no {
+				unresolved = append(unresolved, label+" with "+strings.Join(unknown, ", "))
 			}
 		}
 
@@ -586,7 +588,7 @@ func Review(in ReviewInput) *Report {
 	}
 	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 		if l := limited[c]; l != nil {
-			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated and other_limits in the list of policies.", c)
+			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated, internet services and other_limits in the list of policies.", c)
 		}
 	}
 	if len(mayHide) > 0 {

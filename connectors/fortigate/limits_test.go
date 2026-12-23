@@ -47,13 +47,14 @@ func TestLimitedPolicy(t *testing.T) {
 		{"from IPv6 to IPv4", `"nat64":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["nat64"]`},
 		{"IPv4 from everywhere, IPv6 from one network", `"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", ""},
 		{"IPv6 from everywhere with a tag", noSource + `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}],"ztna-ems-tag6":[{"name":"clean"}]`, ``, "FGT-001 2", "FGT-001", ""},
-		{"RDP over IPv6 from the internet", noSource + `"internet-service-src":"enable","srcaddr6":[{"name":"all"}],"srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2, FGT-003 1", "", ""},
+		{"RDP over IPv6 from the internet", noSource + `"internet-service-src":"enable","srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"server"}],"srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2, FGT-003 1", "", ""},
 		{"an end", `"policy-expiry":"enable","policy-expiry-date":"2027-01-31 00:00:00"`, ``, "FGT-001 1, FGT-001 2", "FGT-006", `"expires":"2027-01-31 00:00:00"`},
 		{"blocks, but not for virtual IPs", `"action":"deny","match-vip":"disable"`, ``, "FGT-001 2", "FGT-006", `"other_limits":["match-vip: disable"]`},
 		{"blocks", `"action":"deny","match-vip":"enable"`, ``, "FGT-001 2, FGT-006 2", "", ""},
 		{"not from these addresses", `"srcaddr":[{"name":"LAN"}],"srcaddr-negate":"enable"`, `"srcaddr":[{"name":"DMZ"}]`, "", "FGT-001, FGT-006", `"negated":true`},
 		{"IPv4 from everywhere, not from these IPv6 addresses", `"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}],"srcaddr6-negate":"enable"`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", `"negated":true`},
 		{"no service at all", `"service":[{"name":"ALL"},{"name":"DNS"}],"service-negate":"enable"`, ``, "FGT-001 2", "", `"negated":true`},
+		{"no service at all, from the internet", `"srcintf":[{"name":"port1"}],"service":[{"name":"ALL"}],"service-negate":"enable"`, ``, "FGT-001 2", "", ""},
 		{"the same internet service twice", noSource + `"internet-service-src":"enable","internet-service-src-name":[{"name":"Tor"}]`, noSource + `"internet-service-src":"enable","internet-service-src-name":[{"name":"Tor"}]`, "", "FGT-006", ""},
 		{"negated addresses behind everything", ``, `"srcaddr":[{"name":"LAN"}],"srcaddr-negate":"enable"`, "FGT-001 1, FGT-006 2", "", ""},
 		{"a minimum reputation", `"reputation-minimum":3,"reputation-direction":"source"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["reputation-minimum: 3, source"]`},
@@ -63,6 +64,9 @@ func TestLimitedPolicy(t *testing.T) {
 		{"an internet service behind one network", `"srcaddr":[{"name":"LAN"}]`, noSource + `"internet-service-src":"enable"`, "", "", ""},
 		{"addresses that don't count", `"internet-service-src":"enable","internet-service-src-name":[{"name":"Tor"}]`, ``, "FGT-001 2", "", ""},
 		{"the same, from the internet", `"internet-service-src":"enable","srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2", "", ""},
+		{"RDP from everywhere over IPv6, but only IPv4 leads somewhere", `"srcaddr":[{"name":"LAN"}],"srcaddr6":[{"name":"all"}],"srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2", "", ""},
+		{"from everywhere to an internet service", `"srcintf":[{"name":"port1"}],"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"service":[]`, ``, "FGT-001 2", "FGT-003", ""},
+		{"to an internet service, behind the web", `"service":[{"name":"HTTPS"}]`, `"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"service":[]`, "", "FGT-006", ""},
 		{"every service but one, from the internet", `"srcintf":[{"name":"port1"}],"service":[{"name":"DNS"}],"service-negate":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-003", `"negated":true`},
 		{"from everywhere but one network, from the internet", `"srcintf":[{"name":"port1"}],"srcaddr":[{"name":"LAN"}],"srcaddr-negate":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-003", ""},
 		{"RDP from everywhere but one country", `"srcintf":[{"name":"port1"}],"srcaddr":[{"name":"XY"}],"srcaddr-negate":"enable","service":[{"name":"RDP"}]`, ``, "FGT-001 2", "FGT-003", ""},
@@ -223,4 +227,92 @@ func answer(t *testing.T, conn *fortigate.Connector, tool string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// A policy for every service but one that nobody knows is one question, not two. An unknown
+// service that leads nowhere is none.
+func TestUnknownServiceOfAnUnclearPolicy(t *testing.T) {
+	for name, c := range map[string]struct {
+		more   string
+		named  bool // with its service
+		judged bool
+	}{"unknown": {`"dstaddr":[{"name":"server"}]`, true, false}, "all but the unknown one": {`"dstaddr":[{"name":"server"}],"service-negate":"enable"`, false, false}, "leads nowhere": {`"dstaddr":[]`, false, true}} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathPolicies, json.RawMessage(`[{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"srcaddr":[{"name":"all"}],"service":[{"name":"Gone"}],"schedule":"always",`+c.more+`}]`)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		r, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reasons := ""
+		for _, g := range r.NotChecked {
+			if g.ID == "FGT-003" {
+				reasons += g.Reason
+			}
+		}
+		if strings.Contains(reasons, "with Gone") != c.named || (reasons == "") != c.judged {
+			t.Errorf("%s: %q", name, reasons)
+		}
+	}
+}
+
+// The finding about an open service names only where everybody gets for sure. What may be open too
+// counts as not judged.
+func TestWhereAPolicyLeads(t *testing.T) {
+	const (
+		over6 = `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"srv6"}]`
+		mail  = `"srcaddr":[{"name":"all"}],"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],`
+		but   = `"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"LAN"}],"dstaddr-negate":"enable"`
+	)
+	for name, x := range map[string]struct {
+		fields, want string
+		notJudged    bool
+	}{
+		"IPv4 only":                   {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"},{"name":"web5"}]`, "web4,web5", false},
+		"both the same":               {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}]`, "all", false},
+		"both, not the same":          {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"}],` + over6, "web4 and srv6", false},
+		"IPv4 for the office":         {`"srcaddr":[{"name":"LAN"}],"dstaddr":[{"name":"web4"}],` + over6, "srv6", false},
+		"IPv4 to an internet service": {mail + over6, "srv6", true},
+		"the same, for some users":    {mail + over6 + `,"groups":[{"name":"IT"}]`, "", true},
+		"IPv4 for everybody but one":  {`"srcaddr":[{"name":"LAN"}],"srcaddr-negate":"enable","dstaddr":[{"name":"web4"}],` + over6, "srv6", true},
+		"to everything but one":       {but, "everything but LAN", false},
+		"the same, and one in IPv6":   {but + "," + over6, "srv6 and everything but LAN", false},
+		"open in IPv4, maybe in IPv6": {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"}],"srcaddr6":[{"name":"LAN6"}],"srcaddr6-negate":"enable","dstaddr6":[{"name":"srv6"}]`, "web4", true},
+	} {
+		for _, gone := range []bool{false, true} { // with a service that nobody knows
+			services, on := `{"name":"RDP"}`, "RDP"
+			if gone {
+				services, on = services+`,{"name":"Gone"}`, "RDP,Gone"
+			}
+			conn, m := lab(t, time.Now())
+			policy := `{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[` + services + `],"schedule":"always","logtraffic":"all",` + x.fields + `}`
+			if err := m.SetResults(fortigate.PathPolicies, []json.RawMessage{json.RawMessage(policy)}); err != nil {
+				t.Fatal(err)
+			}
+			d, _ := conn.Device("")
+			rep, err := conn.Review(t.Context(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail, reasons := "", ""
+			for _, f := range rep.Findings {
+				if f.ID == "FGT-003" {
+					detail += f.Detail
+				}
+			}
+			for _, g := range rep.NotChecked {
+				if g.ID == "FGT-003" {
+					reasons += g.Reason
+				}
+			}
+			if x.want == "" && detail != "" || x.want != "" && !strings.Contains(detail, "is allowed to "+x.want+" on "+on+".") {
+				t.Errorf("%s, %t: want %q in %q", name, gone, x.want, detail)
+			}
+			if n := strings.Count(reasons, "Not judged: policy 1. "); n > 1 || (n == 1) != x.notJudged || gone && reasons == "" || !gone && !x.notJudged && reasons != "" {
+				t.Errorf("%s, %t: not judged for %q", name, gone, reasons)
+			}
+		}
+	}
 }

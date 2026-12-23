@@ -6,6 +6,8 @@ package fortigate
 import (
 	"slices"
 	"strings"
+
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 // answer is what the names in two policies tell about them.
@@ -115,18 +117,57 @@ func (p Policy) ports(six bool) side {
 	return p.services()
 }
 
-// open says whether the policy lets everybody in, and with whole set, to everywhere on every
-// port. IPv4 and IPv6 have lists of their own, and one of them is enough.
-func (p Policy) open(whole bool) answer {
+// open says whether the policy lets everybody in, to everywhere and on every port. IPv4 and IPv6
+// have lists of their own, and one of them is enough.
+func (p Policy) open() answer {
 	result := no
 	for _, six := range []bool{false, true} {
-		one := p.src(six).open("all")
-		if whole {
-			one = min(one, p.dst(six).open("all"), p.ports(six).open("ALL"))
-		}
-		result = max(result, one)
+		result = max(result, min(p.src(six).open("all"), p.dst(six).open("all"), p.ports(six).open("ALL")))
 	}
 	return result
+}
+
+// letsIn says whether the policy opens one of these services to everybody, and where that leads. A
+// list that leads nowhere opens nothing, whoever may use it. When IPv4 is open for sure and IPv6
+// only maybe, only the destinations of IPv4 are named, and the other way round. unclear says that
+// there is such a maybe.
+func (p Policy) letsIn(services []string) (result answer, where []side, unclear bool) {
+	for _, six := range []bool{false, true} {
+		to, ports := p.dst(six), p.ports(six)
+		one := p.src(six).open("all")
+		switch {
+		case to.nothing("all"), ports.nothing("ALL"):
+			one = no
+		case ports.internet, ports.negated: // nobody knows here which services these are
+			one = min(one, cantTell)
+		case !slices.ContainsFunc(ports.names, func(s string) bool { return slices.Contains(services, s) }):
+			one = no
+		}
+		unclear = unclear || one == cantTell
+		if one > result {
+			result, where = one, nil
+		}
+		if one != no && one == result {
+			where = append(where, to)
+		}
+	}
+	return result, where, unclear
+}
+
+// places describes destinations for a sentence. What is left out comes last, so that nobody reads a
+// destination after it as left out too.
+func places(all []side) string {
+	var out, but []string
+	for _, s := range all {
+		list, text := &out, strings.Join(checks.Names(s.names), ",")
+		if s.negated {
+			list, text = &but, "everything but "+text
+		}
+		if !slices.Contains(*list, text) { // often IPv4 and IPv6 have the same
+			*list = append(*list, text)
+		}
+	}
+	return strings.Join(append(out, but...), " and ")
 }
 
 // negates reports whether a list of the policy is negated. Without the names of the lists, any
@@ -168,7 +209,11 @@ func hides(a, b Policy) answer {
 		}
 		result = min(result, a.src(six).covers(from, "all"), reach)
 		if !mine.internet {
-			result = min(result, a.services().covers(b.ports(six), "ALL"))
+			ports := a.services().covers(b.ports(six), "ALL")
+			if to.internet && !to.negated && !a.services().nothing("ALL") {
+				ports = max(ports, cantTell) // the internet service may have no other ports than these
+			}
+			result = min(result, ports)
 		}
 	}
 	if !applies {
