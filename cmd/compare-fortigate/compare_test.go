@@ -120,6 +120,23 @@ func TestSame(t *testing.T) {
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("a profile group: %d\n%s", n, out)
 	}
+	// Everything that limits a policy, set at once and then not at all.
+	limited := json.RawMessage(`{"policyid":1,"action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"fsso-groups":[{"name":"CN=IT"}],
+		"internet-service":"enable","internet-service-custom":[{"name":"own"}],"internet-service-src":"enable","internet-service-src-fortiguard":[{"name":"Tor"}],
+		"internet-service6":"enable","internet-service6-src":"enable","internet-service6-src-group":[{"name":"six"}],"internet-service6-negate":"enable",
+		"match-vip-only":"enable","reputation-minimum":3,"reputation-minimum6":"4","sgt-check":"enable","sgt":[{"id":5},{"id":6}],"tos":"0x10","tos-negate":"enable","from":"a","to":"b","ztna-destination":[{"name":"wiki"}],"ztna-ems-tag-negate":"enable","ztna-tags-match-logic":"or","src-vendor-mac":[{"id":7},{"id":8}],"tos-mask":"0xf0","vlan-filter":"1-5",
+		"ztna-device-ownership":"enable","ztna-ems-tag":[{"name":"a"},{"name":"b"}],"ztna-ems-tag-secondary":[{"name":"c"}],"ztna-ems-tag6":[{"name":"d"}],"ztna-geo-tag":[{"name":"e"}],
+		"policy-expiry":"enable","policy-expiry-date":"2027-01-31 00:00:00"}`)
+	for _, policies := range []any{
+		[]any{limited, object{"policyid": 2, "action": "deny", "match-vip": "disable"}},
+		[]any{object{"policyid": 1, "tos-mask": "0x00", "reputation-minimum": 0, "match-vip": "disable", "action": "accept", "ztna-ems-tag": []any{}, "vlan-filter": ""}},
+		[]any{object{"policyid": 1, "action": "accept", "srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "ALL"}}, "ztna-geo-tag": []object{{"name": "CH"}}}},
+	} {
+		must("", m.SetResults(fortigate.PathPolicies, policies))
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("limits: %d\n%s", n, out)
+		}
+	}
 }
 
 // Each value in an answer that is wrong or missing is noticed, and so is another order.

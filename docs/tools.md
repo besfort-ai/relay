@@ -5,7 +5,7 @@
 | `fortigate_list_devices` | relay config | Which FortiGates can I ask about? |
 | `fortigate_get_system_status` | `monitor/system/status` | Model, hostname, firmware |
 | `fortigate_list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
-| `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order, and whether a rule looks into encrypted traffic |
+| `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `fortigate_get_policy_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `fortigate_list_addresses` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
 | `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
@@ -36,6 +36,10 @@ completely, and why. The same is true when no interface has the role WAN.
 A policy can name a zone in place of an interface. The review looks into the zones of the
 firewall and of SD-WAN: a zone with an interface to the internet counts as the internet.
 If the relay can't read one of the two, it goes on with the other, and a note says so.
+
+A policy can apply under a further condition, such as a group of users, a tag or an end date. If it would be a finding
+without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.
+A policy with an end date can still be a finding, because until then it is open.
 
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.

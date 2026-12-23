@@ -1,0 +1,183 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate
+
+import (
+	"slices"
+	"strings"
+)
+
+// answer is what the names in two policies tell about them.
+type answer int
+
+const (
+	no answer = iota
+	cantTell
+	yes
+)
+
+// side is one list of a policy: its sources or destinations in IPv4 or IPv6, or its services.
+type side struct {
+	names    []string
+	internet bool // the names are internet services, which take the place of addresses
+	negated  bool // the policy is for everything but the names
+}
+
+// nothing reports whether the list lets nothing through: it is empty, or everything is negated.
+func (s side) nothing(word string) bool {
+	return len(s.names) == 0 || s.negated && !s.internet && slices.Contains(s.names, word)
+}
+
+// everything reports whether nothing is left out. word is what FortiOS calls that.
+func (s side) everything(word string) bool {
+	return !s.internet && !s.negated && slices.Contains(s.names, word)
+}
+
+// open says whether the list lets everything through. A negated one lets through all but its
+// names, and nobody knows here how much that is.
+func (s side) open(word string) answer {
+	switch {
+	case s.everything(word):
+		return yes
+	case s.negated && !s.nothing(word):
+		return cantTell
+	}
+	return no
+}
+
+// covers says whether a has everything that b has.
+func (a side) covers(b side, word string) answer {
+	shared := slices.ContainsFunc(b.names, func(n string) bool { return slices.Contains(a.names, n) })
+	allIn := func(small, big []string) bool {
+		return !slices.ContainsFunc(small, func(n string) bool { return !slices.Contains(big, n) })
+	}
+	switch {
+	case a.everything(word):
+		return yes
+	case len(a.names) == 0 || len(b.names) == 0:
+		if len(a.names) == len(b.names) {
+			return yes
+		}
+		return no
+	case b.everything(word), a.nothing(word):
+		return no
+	case a.internet && b.internet && (slices.Contains(a.names, someService) || slices.Contains(b.names, someService)):
+		return cantTell
+	case a.negated && b.negated:
+		if a.internet == b.internet && !a.internet && allIn(a.names, b.names) {
+			return yes
+		}
+		return cantTell
+	case a.negated:
+		if a.internet == b.internet && shared {
+			return no
+		}
+		return cantTell
+	case b.negated || a.internet != b.internet || !allIn(b.names, a.names):
+		return no
+	case a.internet: // a predefined and an own one can have the same name
+		return cantTell
+	}
+	return yes
+}
+
+// src and dst are the two sides of the policy in IPv4, or in IPv6 with six.
+func (p Policy) src(six bool) side {
+	if six {
+		return p.side("srcaddr6", p.Sources6, "internet-service6-src", p.from6)
+	}
+	return p.side("srcaddr", p.Sources, "internet-service-src", p.SourceServices)
+}
+
+func (p Policy) dst(six bool) side {
+	if six {
+		return p.side("dstaddr6", p.Destinations6, "internet-service6", p.to6)
+	}
+	return p.side("dstaddr", p.Destinations, "internet-service", p.InternetServices)
+}
+
+func (p Policy) side(field string, addresses []string, internet string, services []string) side {
+	if len(services) > 0 {
+		return side{services, true, p.negates(internet)}
+	}
+	return side{addresses, false, p.negates(field)}
+}
+
+func (p Policy) services() side { return side{p.Services, false, p.negates("service")} }
+
+// ports is the side of the services. An internet service as the destination has ports of its own,
+// which nobody knows here. The services of the policy don't count then.
+func (p Policy) ports(six bool) side {
+	if to := p.dst(six); to.internet {
+		return side{[]string{someService}, true, to.negated}
+	}
+	return p.services()
+}
+
+// open says whether the policy lets everybody in, and with whole set, to everywhere on every
+// port. IPv4 and IPv6 have lists of their own, and one of them is enough.
+func (p Policy) open(whole bool) answer {
+	result := no
+	for _, six := range []bool{false, true} {
+		one := p.src(six).open("all")
+		if whole {
+			one = min(one, p.dst(six).open("all"), p.ports(six).open("ALL"))
+		}
+		result = max(result, one)
+	}
+	return result
+}
+
+// negates reports whether a list of the policy is negated. Without the names of the lists, any
+// of them can be.
+func (p Policy) negates(field string) bool {
+	return p.Negated && (p.negatedLists == nil || slices.Contains(p.negatedLists, field))
+}
+
+// limited reports whether the policy applies to less than its interfaces, addresses, internet
+// services, services and schedule say.
+func (p Policy) limited() bool {
+	return len(p.Users) > 0 || slices.ContainsFunc(p.OtherLimits, func(l string) bool { return !strings.HasPrefix(l, "internet-service6") })
+}
+
+// covers reports whether policy a matches every packet policy b matches, for sure.
+func covers(a, b Policy) bool { return hides(a, b) == yes }
+
+// hides says whether policy a matches every packet policy b matches, judged by the names of the
+// objects only. IPv4 and IPv6 have lists of their own, so each of the two has to be covered.
+func hides(a, b Policy) answer {
+	if !a.Enabled || a.Schedule != "" && a.Schedule != "always" && a.Schedule != b.Schedule ||
+		!setCovers(a.From, b.From, "any") || !setCovers(a.To, b.To, "any") {
+		return no
+	}
+	result, applies := yes, false
+	for _, six := range []bool{false, true} {
+		from, to := b.src(six), b.dst(six)
+		if from.nothing("all") || to.nothing("all") || !to.internet && len(b.Services) > 0 && b.services().nothing("ALL") {
+			continue // b lets nothing of this kind through
+		}
+		applies = true
+		mine := a.dst(six)
+		reach := mine.covers(to, "all")
+		if mine.internet && mine.negated && !to.internet && !b.services().everything("ALL") {
+			reach = max(reach, cantTell) // what a leaves out has ports of its own, maybe others than b's
+		}
+		result = min(result, a.src(six).covers(from, "all"), reach)
+		if !mine.internet {
+			result = min(result, a.services().covers(b.ports(six), "ALL"))
+		}
+	}
+	if !applies {
+		return no
+	}
+	if a.limited() || a.Expires != "" {
+		return min(result, cantTell)
+	}
+	return result
+}
+
+// setCovers reports whether every name of b is in a, or a has the wildcard.
+func setCovers(a, b []string, wildcard string) bool {
+	return side{names: a}.covers(side{names: b}, wildcard) == yes
+}

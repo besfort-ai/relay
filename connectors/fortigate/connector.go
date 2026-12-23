@@ -154,7 +154,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return page(d.Name(), all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_policies", "FortiGate firewall policies",
-			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it.",
+			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires.",
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {

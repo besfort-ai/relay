@@ -1,0 +1,176 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
+
+// What the names say about two lists. "Can't tell" is no way out where the answer is clear.
+func TestSideCovers(t *testing.T) {
+	list := func(names ...string) side { return side{names: names} }
+	not := func(names ...string) side { return side{names: names, negated: true} }
+	service := func(names ...string) side { return side{names: names, internet: true} }
+	for i, x := range []struct {
+		a, b side
+		want answer
+	}{
+		{list("all"), not("LAN"), yes},
+		{list("all"), service("Tor"), yes},
+		{list("LAN", "DMZ"), list("LAN"), yes},
+		{list("LAN"), list("LAN", "DMZ"), no},
+		{list("LAN"), list("all"), no},
+		{list("LAN"), not("LAN"), no},
+		{list("LAN"), service("LAN"), no},
+		{list(), list("LAN"), no},
+		{list(), list(), yes},
+		{not("LAN"), list("all"), no},
+		{not("all"), list("LAN"), no},
+		{not("LAN"), list("LAN", "DMZ"), no},
+		{not("LAN"), list("DMZ"), cantTell}, // the two may share addresses
+		{not("LAN"), not("LAN", "DMZ"), yes},
+		{not("LAN", "DMZ"), not("LAN"), cantTell}, // DMZ may be a part of LAN
+		{not("LAN"), service("LAN"), cantTell},    // the same name, but two different things
+		{service("Tor"), list("all"), no},
+		{service("Tor"), service("Mail"), no},
+		{service("Tor"), service("Tor"), cantTell}, // one may be FortiGuard's and one your own
+		{service("Tor"), service(someService), cantTell},
+		{service(someService), service("Tor"), cantTell},
+		{side{[]string{"Tor"}, true, true}, side{[]string{"Tor"}, true, true}, cantTell},
+	} {
+		if got := x.a.covers(x.b, "all"); got != x.want {
+			t.Errorf("%d: %+v covers %+v: %d, want %d", i, x.a, x.b, got, x.want)
+		}
+	}
+}
+
+// A packet in a small world, where no two names mean the same addresses or ports.
+type packet struct {
+	six              bool
+	from, to         string // LAN, DMZ, Tor, Mail or some other address
+	port             string // HTTPS, DNS or some other service
+	user, tag        string
+	fromPort, toPort string // the interfaces
+}
+
+// lets says whether a policy is for the packet, the way FortiOS decides it.
+func lets(p Policy, x packet) bool {
+	has := func(names []string, word, name string, negated bool) bool {
+		return (slices.Contains(names, word) || slices.Contains(names, name)) != negated
+	}
+	in := func(addresses, services []string, field, internet, name, port string) bool {
+		if len(services) > 0 { // an internet service is an address together with a port
+			return (slices.Contains(services, name) && port != "DNS") != p.negates(internet)
+		}
+		return len(addresses) > 0 && has(addresses, "all", name, p.negates(field))
+	}
+	if !has(p.From, "any", x.fromPort, false) || !has(p.To, "any", x.toPort, false) ||
+		len(p.Users) > 0 && !slices.Contains(p.Users, x.user) || len(p.OtherLimits) > 0 && p.OtherLimits[0] != "ztna-ems-tag: "+x.tag {
+		return false
+	}
+	services, to := p.InternetServices, in(p.Destinations, p.InternetServices, "dstaddr", "internet-service", x.to, x.port)
+	from := in(p.Sources, p.SourceServices, "srcaddr", "internet-service-src", x.from, "")
+	if x.six {
+		services, to = p.to6, in(p.Destinations6, p.to6, "dstaddr6", "internet-service6", x.to, x.port)
+		from = in(p.Sources6, p.from6, "srcaddr6", "internet-service6-src", x.from, "")
+	}
+	return from && to && (len(services) > 0 || has(p.Services, "ALL", x.port, p.negates("service")))
+}
+
+// "Hidden" is only said when it is so for every packet. And a policy that is hidden in this world
+// is never passed over in silence: the answer is yes, or can't tell.
+func TestHidesAgainstEveryPacket(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2)) // the same pairs every time
+	pick := func(all ...string) []string {
+		return slices.DeleteFunc(all, func(string) bool { return r.IntN(3) > 0 })
+	}
+	addresses := func() []string {
+		if r.IntN(2) == 0 {
+			return []string{"all"}
+		}
+		return pick("LAN", "DMZ")
+	}
+	policy := func() Policy {
+		p := Policy{Enabled: true, From: []string{"any"}, To: []string{"any"}, Sources: addresses(), Destinations: addresses(), Sources6: addresses(), Destinations6: addresses(), Services: []string{"ALL"}}
+		if r.IntN(3) == 0 {
+			p.Services = []string{[]string{"HTTPS", "DNS"}[r.IntN(2)]}
+		}
+		if r.IntN(4) == 0 {
+			p.From = []string{"port1"}
+		}
+		for _, list := range []*[]string{&p.SourceServices, &p.InternetServices, &p.from6, &p.to6} {
+			if r.IntN(5) == 0 {
+				*list = pick("Tor", "Mail")
+			}
+		}
+		p.negatedLists = []string{}
+		for _, f := range []string{"srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
+			if r.IntN(8) == 0 {
+				p.Negated, p.negatedLists = true, append(p.negatedLists, f)
+			}
+		}
+		if r.IntN(8) == 0 {
+			p.Users = []string{"IT"}
+		}
+		if r.IntN(8) == 0 {
+			p.OtherLimits = []string{"ztna-ems-tag: managed"}
+		}
+		return p
+	}
+	var world []packet
+	for _, six := range []bool{false, true} {
+		for _, from := range []string{"LAN", "DMZ", "Tor", "Mail", "other"} {
+			for _, to := range []string{"LAN", "DMZ", "Tor", "Mail", "other"} {
+				for _, port := range []string{"HTTPS", "DNS", "other"} {
+					for i := range 8 {
+						world = append(world, packet{six, from, to, port, []string{"", "IT"}[i&1], []string{"", "managed"}[i>>1&1], []string{"port1", "port2"}[i>>2], "port3"})
+					}
+				}
+			}
+		}
+	}
+	// "Open to everybody" is judged the same way: what lets strangers in is never passed over.
+	for range 20000 {
+		p := policy()
+		p.Users, p.OtherLimits = nil, nil
+		strangers, all := false, false
+		for _, six := range []bool{false, true} {
+			strangers = strangers || lets(p, packet{six: six, from: "other", to: "other", port: "other", fromPort: "port1"})
+			family := true
+			for _, x := range world {
+				family = family && (x.six != six || x.fromPort != "port1" || lets(p, x))
+			}
+			all = all || family
+		}
+		if got := p.open(true); got == no && strangers || got == yes && !all || got != no && !strangers {
+			t.Fatalf("open to strangers is %t, to all %t, but the answer is %d\n%+v", strangers, all, got, p)
+		}
+	}
+	seen := map[answer]int{}
+	for range 40000 {
+		a, b := policy(), policy()
+		hidden, applies := true, false
+		for _, x := range world {
+			if lets(b, x) {
+				applies, hidden = true, hidden && lets(a, x)
+			}
+		}
+		got := hides(a, b)
+		if !applies { // nothing could hide a policy that matches nothing at all
+			if got != no {
+				t.Fatalf("b matches nothing, but the answer is %d\n%+v\n%+v", got, a, b)
+			}
+			continue
+		}
+		seen[got]++
+		if got == yes && !hidden || got == no && hidden {
+			t.Fatalf("hidden is %t, but the answer is %d\n%+v\n%+v", hidden, got, a, b)
+		}
+	}
+	if seen[no] < 1000 || seen[cantTell] < 100 || seen[yes] < 500 {
+		t.Errorf("too few of one kind: %v", seen)
+	}
+}
