@@ -44,10 +44,28 @@ type Report struct {
 	HitCountersRead  bool           `json:"hit_counters_read"` // for every policy that needs one
 	Counts           map[string]int `json:"counts"`
 	CountsByRule     map[string]int `json:"counts_by_rule"`
-	Findings         []Finding      `json:"findings"`
+	// NotChecked are the checks that could not be done, or not completely.
+	NotChecked []Gap     `json:"not_checked"`
+	Findings   []Finding `json:"findings"`
 	// Checks says once for every kind of finding why it matters and how to fix it.
 	Checks []*checks.Check `json:"checks"`
 	Notes  []string        `json:"notes"`
+}
+
+// Gap says what a check could not look at, and why.
+type Gap struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
+func (r *Report) gap(reason string, all ...*checks.Check) {
+	for _, c := range all {
+		if slices.ContainsFunc(r.NotChecked, func(g Gap) bool { return g.ID == c.ID }) {
+			continue // one reason is enough
+		}
+		r.NotChecked = append(r.NotChecked, Gap{ID: c.ID, Title: c.Title, Reason: reason})
+	}
 }
 
 // ReviewPage is a part of a report. Findings holds only this page, everything
@@ -77,8 +95,12 @@ type ReviewInput struct {
 	Policies   []Policy
 	Hits       []PolicyHits // nil when the counters could not be read
 	Interfaces []Interface
-	Zones      map[string][]string // the interfaces in each zone, nil when they could not be read
-	Now        time.Time
+	// InterfacesUnread is true when the key may not read them.
+	InterfacesUnread bool
+	Zones            map[string][]string // the interfaces in each zone
+	// ZonesUnread and SDWANUnread are true when the zones, or those of SD-WAN, could not be read.
+	ZonesUnread, SDWANUnread bool
+	Now                      time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
 }
@@ -107,6 +129,7 @@ func Review(in ReviewInput) *Report {
 		HitCountersRead:  in.Hits != nil,
 		Counts:           map[string]int{},
 		CountsByRule:     map[string]int{},
+		NotChecked:       []Gap{},
 		Findings:         []Finding{},
 	}
 	if in.Status != nil {
@@ -277,15 +300,29 @@ func Review(in ReviewInput) *Report {
 		slices.Sort(outside)
 		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(outside, ", ")+".")
 	}
-	if in.Zones == nil {
-		r.Notes = append(r.Notes, "The zones could not be read. If a policy names a zone with an interface to the internet, findings about it can be missing, "+
+	if len(in.Policies) == 0 {
+		r.gap("The FortiGate sent no policies at all.", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
+	}
+	if in.ZonesUnread || in.SDWANUnread {
+		which := "zones"
+		if !in.ZonesUnread {
+			which = "SD-WAN zones"
+		} else if !in.SDWANUnread {
+			which = "zones outside SD-WAN"
+		}
+		if !noRole { // then these checks are not done at all, which is said below
+			r.gap("The "+which+" could not be read. Policies that name one are not covered.", allowsAllOutbound, opensService, notInspected)
+		}
+		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. Check that the API profile may read Network, and run the review again.")
 	}
 	switch {
 	case in.Hits == nil:
+		r.gap("The hit counters could not be read.", neverUsed, longUnused)
 		r.Notes = append(r.Notes, "Hit counters could not be read completely, so unused policies were not checked.")
 	case uncounted > 0:
 		r.HitCountersRead = false
+		r.gap(fmt.Sprintf("The FortiGate sent no hit counter for %d policies.", uncounted), neverUsed, longUnused)
 		r.Notes = append(r.Notes, fmt.Sprintf("The FortiGate sent no hit counter for %d policies, so these were not checked for use.", uncounted))
 	}
 	if len(in.Policies) == 0 {
@@ -293,9 +330,13 @@ func Review(in ReviewInput) *Report {
 	}
 	if noRole {
 		why, step := "No interface has the role WAN", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
-		if len(in.Interfaces) == 0 {
+		switch {
+		case in.InterfacesUnread:
+			why, step = "The API admin's profile may not read the interfaces", "Give it read access to Network under System > Admin Profiles and run the review again."
+		case len(in.Interfaces) == 0:
 			why, step = "The FortiGate sent no interfaces at all", "Check what the API profile may read and run the review again."
 		}
+		r.gap(why+".", allowsAllOutbound, opensService, notInspected, adminFromInternet)
 		r.Notes = append(r.Notes, why+", so the review doesn't know which ones face the internet. It did not check admin access from the internet. "+
 			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. "+step)
@@ -381,7 +422,11 @@ func (r *Report) Markdown() string {
 	fmt.Fprintf(&b, "Generated %s. %d policies, %d enabled.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed, r.PoliciesEnabled)
 	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
 	if len(r.Findings) == 0 {
-		b.WriteString("No findings.\n\n")
+		b.WriteString("No findings.")
+		if len(r.NotChecked) > 0 {
+			b.WriteString(" But some checks could not be done, see below.")
+		}
+		b.WriteString("\n\n")
 	}
 	reasons := map[string]string{}
 	for _, c := range r.Checks {
@@ -390,6 +435,13 @@ func (r *Report) Markdown() string {
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
 			strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail, reasons[f.ID], f.Recommendation)
+	}
+	if len(r.NotChecked) > 0 {
+		b.WriteString("## Not checked, or not completely\n\n")
+		for _, g := range r.NotChecked {
+			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, g.Reason)
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {

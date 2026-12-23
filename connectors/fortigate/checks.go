@@ -30,7 +30,7 @@ var (
 		Fix:    "Set Log allowed traffic to Security events or All sessions.",
 		Docs:   docsPolicy}
 	notInspected = &checks.Check{ID: "FGT-005", Title: "Internet traffic is not inspected", Severity: checks.Low,
-		Reason: "Without a security profile the firewall looks at addresses and ports only, so it lets known malware and attacks through.",
+		Reason: "Without a security profile the firewall looks at addresses and ports only, so it lets known malware and attacks through. And with a profile it sees what is inside encrypted traffic, such as HTTPS, only when the policy also has an SSL inspection profile that decrypts it, such as deep-inspection.",
 		Fix:    "Apply at least IPS and web filtering if the license includes them.",
 		Docs:   docsProfiles}
 	neverApplies = &checks.Check{ID: "FGT-006", Title: "A policy is hidden by an earlier one", Severity: checks.Medium,
