@@ -31,6 +31,8 @@ const (
 var fixtureFiles = map[string]string{
 	"/api/v2/monitor/system/status":        "system_status.json",
 	"/api/v2/cmdb/system/interface":        "system_interface.json",
+	"/api/v2/cmdb/system/zone":             "system_zone.json",
+	"/api/v2/cmdb/system/sdwan":            "system_sdwan.json",
 	"/api/v2/cmdb/firewall/policy":         "firewall_policy.json",
 	"/api/v2/cmdb/firewall/address":        "firewall_address.json",
 	"/api/v2/cmdb/firewall/addrgrp":        "firewall_addrgrp.json",
@@ -191,7 +193,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"build":       Build,
 	}
 	if kind == "cmdb" {
-		var list []json.RawMessage
+		list := make([]json.RawMessage, 1) // stays like this for a single object
 		raw, _ := results.(json.RawMessage)
 		_ = json.Unmarshal(raw, &list)
 		env["http_status"] = 200

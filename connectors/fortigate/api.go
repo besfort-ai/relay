@@ -21,6 +21,8 @@ import (
 const (
 	PathSystemStatus  = "/api/v2/monitor/system/status"
 	PathInterfaces    = "/api/v2/cmdb/system/interface"
+	PathZones         = "/api/v2/cmdb/system/zone"
+	PathSDWAN         = "/api/v2/cmdb/system/sdwan"
 	PathPolicies      = "/api/v2/cmdb/firewall/policy"
 	PathPolicyHits    = "/api/v2/monitor/firewall/policy"
 	PathAddresses     = "/api/v2/cmdb/firewall/address"
@@ -32,7 +34,7 @@ const (
 
 // AllPaths lists every path the connector reads, for docs and the mock API.
 var AllPaths = []string{
-	PathSystemStatus, PathInterfaces, PathPolicies, PathPolicyHits,
+	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathPolicies, PathPolicyHits,
 	PathAddresses, PathAddrGroups, PathServices, PathServiceGroups, PathVPNIPsec,
 }
 
@@ -164,6 +166,39 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(r.AllowAccess),
 			VDOM: r.VDOM, Description: r.Description,
 		})
+	}
+	return out, nil
+}
+
+// Zones reads which interfaces are in which zone. A policy can name a zone in place of an
+// interface. The zones of SD-WAN are in a place of their own.
+func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
+	var zones []struct {
+		Name       string `json:"name"`
+		Interfaces []struct {
+			Name string `json:"interface-name"`
+		} `json:"interface"`
+	}
+	if _, err := c.get(ctx, PathZones, &zones); err != nil {
+		return nil, err
+	}
+	var sdwan struct {
+		Members []struct {
+			Interface string `json:"interface"`
+			Zone      string `json:"zone"`
+		} `json:"members"`
+	}
+	if _, err := c.get(ctx, PathSDWAN, &sdwan); err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, z := range zones {
+		for _, i := range z.Interfaces {
+			out[z.Name] = append(out[z.Name], i.Name)
+		}
+	}
+	for _, m := range sdwan.Members {
+		out[m.Zone] = append(out[m.Zone], m.Interface)
 	}
 	return out, nil
 }
@@ -393,6 +428,9 @@ type Service struct {
 	Name     string   `json:"name"`
 	Kind     string   `json:"kind"`
 	Protocol string   `json:"protocol,omitempty"`
+	Number   *int64   `json:"protocol_number,omitempty"` // for protocol IP: 0 is every protocol
+	ICMPType *int64   `json:"icmp_type,omitempty"`       // nil is every type, 0 is a type of its own
+	ICMPCode *int64   `json:"icmp_code,omitempty"`
 	TCP      string   `json:"tcp,omitempty"`
 	UDP      string   `json:"udp,omitempty"`
 	SCTP     string   `json:"sctp,omitempty"`
@@ -404,13 +442,16 @@ type Service struct {
 // Services lists custom services and service groups.
 func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	var raw []struct {
-		Name     string `json:"name"`
-		Protocol string `json:"protocol"`
-		TCP      string `json:"tcp-portrange"`
-		UDP      string `json:"udp-portrange"`
-		SCTP     string `json:"sctp-portrange"`
-		Category string `json:"category"`
-		Comment  string `json:"comment"`
+		Name     string   `json:"name"`
+		Protocol string   `json:"protocol"`
+		Number   maybeInt `json:"protocol-number"`
+		ICMPType maybeInt `json:"icmptype"`
+		ICMPCode maybeInt `json:"icmpcode"`
+		TCP      string   `json:"tcp-portrange"`
+		UDP      string   `json:"udp-portrange"`
+		SCTP     string   `json:"sctp-portrange"`
+		Category string   `json:"category"`
+		Comment  string   `json:"comment"`
 	}
 	if _, err := c.get(ctx, PathServices, &raw); err != nil {
 		return nil, err
@@ -425,7 +466,15 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	}
 	out := make([]Service, 0, len(raw)+len(groups))
 	for _, r := range raw {
-		out = append(out, Service{Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment})
+		s := Service{Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
+		// The FortiGate sends these fields for other services too, where they mean nothing.
+		switch r.Protocol {
+		case "IP":
+			s.Number = r.Number.n
+		case "ICMP", "ICMP6":
+			s.ICMPType, s.ICMPCode = r.ICMPType.n, r.ICMPCode.n
+		}
+		out = append(out, s)
 	}
 	for _, g := range groups {
 		out = append(out, Service{Name: g.Name, Kind: "group", Members: names(g.Member), Comment: g.Comment})

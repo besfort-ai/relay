@@ -103,8 +103,21 @@ func TestReadsLab(t *testing.T) {
 		t.Error("address group missing")
 	}
 	svcs, err := c.Services(ctx)
-	if err != nil || len(svcs) != 8 {
+	if err != nil || len(svcs) != 12 {
 		t.Fatalf("services = %v, %v", svcs, err)
+	}
+	// 0 is a value here: every protocol, and the ICMP type of an answer to a ping.
+	for i, want := range []string{
+		`{"name":"ALL","kind":"service","protocol":"IP","protocol_number":0,"category":"General"}`,
+		`{"name":"GRE","kind":"service","protocol":"IP","protocol_number":47,"category":"Tunneling"}`,
+		`{"name":"ALL_ICMP","kind":"service","protocol":"ICMP","category":"General"}`,
+		`{"name":"PING","kind":"service","protocol":"ICMP","icmp_type":8,"category":"Network Services"}`,
+		`{"name":"Echo reply","kind":"service","protocol":"ICMP","icmp_type":0,"icmp_code":0,"category":"Network Services"}`,
+		`{"name":"DNS","kind":"service","protocol":"TCP/UDP/SCTP","tcp":"53","udp":"53","category":"Network Services"}`,
+	} {
+		if got, _ := json.Marshal(svcs[i]); string(got) != want {
+			t.Errorf("service %s, want %s", got, want)
+		}
 	}
 	tun, err := c.VPNTunnels(ctx)
 	if err != nil {
@@ -820,6 +833,49 @@ func TestReviewWithoutInternetInterfaces(t *testing.T) {
 		}
 		if c.want == nil && strings.Contains(notes, "which ones face the internet") {
 			t.Errorf("%s: a note for nothing: %q", name, rep.Notes)
+		}
+	}
+}
+
+// A policy can name a zone in place of the interface to the internet, also one of SD-WAN.
+func TestReviewLooksIntoZones(t *testing.T) {
+	policy := func(from, to string) []map[string]any {
+		one := func(name string) []map[string]string { return []map[string]string{{"name": name}} }
+		return []map[string]any{{"policyid": 1, "name": "x", "status": "enable", "action": "accept", "srcintf": one(from), "dstintf": one(to), "srcaddr": one("all"),
+			"dstaddr": one("RDP-Server"), "service": one("RDP"), "schedule": "always", "logtraffic": "all", "utm-status": "disable"}}
+	}
+	zones := []map[string]any{{"name": "Outside", "interface": []map[string]string{{"interface-name": "port3"}, {"interface-name": "port1"}}},
+		{"name": "Inside", "interface": []map[string]string{{"interface-name": "port2"}}}}
+	sdwan := map[string]any{"status": "enable", "members": []map[string]string{{"interface": "port1", "zone": "Uplinks"}, {"interface": "to_branch", "zone": "Branches"}}}
+	for _, c := range []struct {
+		from, to, hidden, want, note string
+	}{
+		{"Outside", "Inside", "", "FGT-003", "count too: Outside, Uplinks."},
+		{"Uplinks", "Inside", "", "FGT-003", "count too: Outside, Uplinks."},
+		{"Inside", "Outside", "", "FGT-005", "count too: Outside, Uplinks."},
+		{"Branches", "Inside", "", "", "count too: Outside, Uplinks."},
+		{"Outside", "Inside", fortigate.PathZones, "", "zones could not be read"},
+		{"port1", "Inside", fortigate.PathSDWAN, "FGT-003", "zones could not be read"},
+	} {
+		conn, m := lab(t, time.Now())
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, policy(c.from, c.to)), m.SetResults(fortigate.PathPolicyHits, []any{}),
+			m.SetResults(fortigate.PathZones, zones), m.SetResults(fortigate.PathSDWAN, sdwan)); err != nil {
+			t.Fatal(err)
+		}
+		m.Hidden[c.hidden] = true
+		d, _ := conn.Device("")
+		rep, err := conn.Review(context.Background(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := ""
+		for _, f := range rep.Findings {
+			if f.PolicyID == 1 {
+				found += f.ID
+			}
+		}
+		if notes := strings.Join(rep.Notes, " "); found != c.want || !strings.Contains(notes, c.note) {
+			t.Errorf("from %s to %s without %q: found %q, want %q, notes %q", c.from, c.to, c.hidden, found, c.want, notes)
 		}
 	}
 }
