@@ -26,8 +26,8 @@ There is no contributor licence agreement.
 - Tests run against the mock FortiOS API (`mock/fortios`), never a real device.
 - Before you push: `make check` (race tests, fuzz, cross-build, lint,
   govulncheck and `scripts/third-party-notices.sh --check`). Pull requests
-  only run `make fast`; the full suite is `full.yml`, started by hand and on
-  release tags.
+  only run `make fast`; the full suite is `full.yml`, started by hand and for
+  every release.
 
 ## New connectors
 
