@@ -1,0 +1,694 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/guard"
+)
+
+const listDevices, review = "fortigate_list_devices", "fortigate_review_policies"
+
+// object is an entry of the relay's answer.
+type object = map[string]any
+
+// entry is one entry of the FortiGate. It notes which of its fields the answer is about.
+type entry struct {
+	raw  object
+	used map[string]bool
+}
+
+func (e entry) get(name string) any { e.used[name] = true; return e.raw[name] }
+
+func (e entry) text(name string) string {
+	switch x := e.get(name).(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	}
+	return ""
+}
+
+func (e entry) on(name string) bool { return e.text(name) == "enable" }
+
+// names are the names of the objects in a list.
+func (e entry) names(field string) []any {
+	var out []any
+	list, _ := e.get(field).([]any)
+	for _, x := range list {
+		if o, ok := x.(object); ok && o["name"] != "" {
+			out = append(out, o["name"])
+		}
+	}
+	return out
+}
+
+// number is nil when the FortiGate sent none.
+func (e entry) number(name string) any {
+	if n, err := strconv.ParseInt(e.text(name), 10, 64); err == nil {
+		return n
+	}
+	return nil
+}
+
+func (e entry) count(name string) int64 { n, _ := e.number(name).(int64); return n }
+
+func (e entry) prefix(name string) string {
+	ip, mask, ok := strings.Cut(e.text(name), " ")
+	m := net.ParseIP(mask).To4()
+	if !ok || m == nil {
+		return e.text(name)
+	}
+	ones, bits := net.IPMask(m).Size()
+	if bits == 0 { // no usual mask
+		return e.text(name)
+	}
+	if ip == "0.0.0.0" && ones == 0 {
+		return ""
+	}
+	return ip + "/" + strconv.Itoa(ones)
+}
+
+func (e entry) time(name string) any {
+	if n := e.count(name); n > 0 {
+		return time.Unix(n, 0).UTC().Format(time.RFC3339)
+	}
+	return nil
+}
+
+// source says what a tool has to answer for each entry at one address of the FortiGate.
+type source struct {
+	path string
+	want func(entry) object
+}
+
+// lists are the tools that answer with a list. They are written from what docs/tools.md
+// promises and what FortiOS sends, without the code of the connector.
+var lists = []struct {
+	tool    string
+	sources []source
+	key     string // the entries are sorted by it, or in the order of the FortiGate
+}{
+	{"fortigate_list_interfaces", []source{{"cmdb/system/interface", func(e entry) object {
+		var access []any
+		for _, a := range strings.Fields(e.text("allowaccess")) {
+			access = append(access, a)
+		}
+		return object{"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
+			"address": e.prefix("ip"), "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
+	}}}, ""},
+	{"fortigate_list_policies", []source{{"cmdb/firewall/policy", policy}}, ""},
+	{"fortigate_get_policy_hits", []source{{"monitor/firewall/policy", func(e entry) object {
+		return object{"id": e.count("policyid"), "hit_count": e.number("hit_count"), "bytes": e.count("bytes"), "active_sessions": e.count("active_sessions"),
+			"first_used": e.time("first_used"), "last_used": e.time("last_used")}
+	}}}, "id"},
+	{"fortigate_list_addresses", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", group}}, ""},
+	{"fortigate_list_services", []source{{"cmdb/firewall.service/custom", service}, {"cmdb/firewall.service/group", group}}, ""},
+	{"fortigate_list_vpn_tunnels", []source{{"monitor/vpn/ipsec", tunnel}}, ""},
+}
+
+func policy(e entry) object {
+	p := object{"id": e.count("policyid"), "name": e.text("name"), "enabled": e.text("status") != "disable", "action": cmp.Or(e.text("action"), "deny"),
+		"from": e.names("srcintf"), "to": e.names("dstintf"), "sources": e.names("srcaddr"), "destinations": e.names("dstaddr"),
+		"sources6": e.names("srcaddr6"), "destinations6": e.names("dstaddr6"), "services": e.names("service"), "users": append(e.names("users"), e.names("groups")...),
+		"ssl_inspection": e.text("ssl-ssh-profile"), "inspection_mode": e.text("inspection-mode"), "schedule": e.text("schedule"), "nat": e.on("nat"), "logging": cmp.Or(e.text("logtraffic"), "utm"), "comment": e.text("comments")}
+	group := e.text("profile-type") == "group"
+	if group { // the group's profiles count, not the policy's own
+		p["ssl_inspection"] = nil
+	}
+	if e.on("srcaddr-negate") || e.on("dstaddr-negate") || e.on("service-negate") {
+		p["negated"] = true
+	}
+	if e.on("internet-service") {
+		p["internet_services"] = orElse(e.names("internet-service-name"), "(internet service)")
+	}
+	if e.on("utm-status") {
+		if group {
+			p["profile_group"] = e.text("profile-group")
+		}
+		var profiles []any
+		for _, f := range []string{"av-profile", "webfilter-profile", "ips-sensor", "application-list"} {
+			if s := e.text(f); s != "" && !group {
+				profiles = append(profiles, s)
+			}
+		}
+		p["security_profiles"] = orElse(profiles, "(enabled)")
+	}
+	return p
+}
+
+func orElse(list []any, text string) []any {
+	if len(list) == 0 {
+		return []any{text}
+	}
+	return list
+}
+
+func address(e entry) object {
+	a := object{"name": e.text("name"), "kind": e.text("type"), "interface": e.text("associated-interface"), "comment": e.text("comment")}
+	switch e.text("type") {
+	case "", "ipmask":
+		a["kind"], a["value"] = "subnet", e.prefix("subnet")
+	case "iprange":
+		a["kind"], a["value"] = "range", e.text("start-ip")+"-"+e.text("end-ip")
+	case "geography":
+		a["kind"], a["value"] = "country", e.text("country")
+	case "fqdn", "wildcard":
+		a["value"] = e.text(e.text("type"))
+	}
+	return a
+}
+
+func group(e entry) object {
+	return object{"name": e.text("name"), "kind": "group", "members": e.names("member"), "comment": e.text("comment")}
+}
+
+func service(e entry) object {
+	s := object{"name": e.text("name"), "kind": "service", "protocol": e.text("protocol"), "tcp": e.text("tcp-portrange"), "udp": e.text("udp-portrange"),
+		"sctp": e.text("sctp-portrange"), "category": e.text("category"), "comment": e.text("comment")}
+	number, kind, code := e.number("protocol-number"), e.number("icmptype"), e.number("icmpcode")
+	switch s["protocol"] { // the FortiGate sends these fields for others too, where they mean nothing
+	case "IP":
+		s["protocol_number"] = number
+	case "ICMP", "ICMP6":
+		s["icmp_type"], s["icmp_code"] = kind, code
+	}
+	return s
+}
+
+func tunnel(e entry) object {
+	var selectors []any
+	up, state := 0, "down"
+	list, _ := e.get("proxyid").([]any)
+	for _, x := range list {
+		o, _ := x.(object)
+		s := entry{o, map[string]bool{}}
+		selectors = append(selectors, object{"name": s.text("p2name"), "status": s.text("status")})
+		if s.text("status") == "up" {
+			up++
+		}
+	}
+	if up > 0 {
+		state = "partly up"
+		if up == len(list) {
+			state = "up"
+		}
+	}
+	return object{"name": e.text("name"), "remote_gateway": e.text("rgwy"), "status": state, "up_selectors": up, "selectors": selectors,
+		"bytes_in": e.count("incoming_bytes"), "bytes_out": e.count("outgoing_bytes")}
+}
+
+// counters go on while the comparison runs. A value between the one before and the one after
+// is right.
+var counters = map[string]bool{"hit_count": true, "bytes": true, "first_used": true, "last_used": true, "bytes_in": true, "bytes_out": true}
+
+// live values go up and down: sessions, and the state of a tunnel. When anything in the list
+// changed, nobody can tell what was right in between.
+func live(field string, entry object) bool {
+	_, tunnel := entry["up_selectors"]
+	return field == "active_sessions" || tunnel && (field == "status" || field == "up_selectors" || field == "selectors")
+}
+
+type report struct {
+	out       io.Writer
+	fields    int      // that were compared
+	different []string // the places
+	onPurpose int      // changed by the check of the relay that removes secrets
+	moved     bool     // the list changed while the relay was asked, or minutes went by
+	refused   int      // tools whose addresses the key may not read
+}
+
+func (r *report) differ(format string, args ...any) {
+	text := fmt.Sprintf(format, args...)
+	place, _, _ := strings.Cut(text, ": ")
+	r.different = append(r.different, place)
+	fmt.Fprintln(r.out, "  DIFFERENT", text)
+}
+
+func quote(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// plain is how a value looks after the way through JSON. Empty lists and texts are left out
+// of the relay's answers, so they count as nothing.
+func plain(v any) any {
+	var out any
+	dec := json.NewDecoder(strings.NewReader(quote(v)))
+	dec.UseNumber()
+	_ = dec.Decode(&out)
+	if s, ok := out.(string); ok && s == "" {
+		return nil
+	}
+	if l, ok := out.([]any); ok && len(l) == 0 {
+		return nil
+	}
+	return out
+}
+
+// object compares one entry. after is what the FortiGate said the second time.
+func (r *report) object(where string, got, before, after object) {
+	all := object{}
+	maps.Copy(all, got)
+	maps.Copy(all, before)
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		r.fields++
+		g, w, l := plain(got[k]), plain(before[k]), plain(after[k])
+		clean := cleaned(w)
+		switch {
+		case !reflect.DeepEqual(clean, w): // then only the cleaned value is right
+			if !reflect.DeepEqual(g, clean) {
+				r.differ("%s, %s: the relay did not remove what it has to remove", where, k)
+				continue
+			}
+			r.onPurpose++
+			fmt.Fprintf(r.out, "  removed on purpose: %s, %s\n", where, k)
+		case reflect.DeepEqual(g, w), reflect.DeepEqual(g, cleaned(l)), counters[k] && between(g, w, l):
+		case live(k, before) && g != nil && r.moved:
+			fmt.Fprintf(r.out, "  can't tell: %s, %s: the relay says %s, the FortiGate %s before and %s after\n", where, k, quote(g), quote(w), quote(l))
+		default:
+			r.differ("%s, %s: the relay says %s, the FortiGate %s", where, k, quote(g), quote(w))
+		}
+	}
+}
+
+// cleaned is what the relay's own check makes of a value.
+func cleaned(v any) any {
+	res, err := guard.Check(v, 1<<30)
+	if err != nil {
+		return nil
+	}
+	return plain(json.RawMessage(res.JSON))
+}
+
+// between reports whether v can be right when the counter was a before and b after.
+func between(v, a, b any) bool {
+	number := func(x any) (n int64) {
+		switch t := x.(type) {
+		case json.Number:
+			n, _ = t.Int64()
+		case string:
+			at, _ := time.Parse(time.RFC3339, t)
+			n = at.Unix()
+		}
+		return n
+	}
+	switch { // no counter is not the same as zero
+	case v == nil:
+		return a == nil || b == nil
+	case b == nil:
+		return false
+	case a == nil:
+		return number(v) <= number(b)
+	case number(b) < number(a): // it started again
+		return number(v) >= number(a) || number(v) <= number(b)
+	}
+	return number(v) >= number(a) && number(v) <= number(b)
+}
+
+// everything reads each address once.
+func everything(ctx context.Context, d *device) (map[string]*reading, error) {
+	all := map[string]*reading{}
+	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan"} // the review reads the zones too
+	for _, l := range lists {
+		for _, s := range l.sources {
+			paths = append(paths, s.path)
+		}
+	}
+	for _, p := range paths {
+		r, err := d.read(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if r.status == http.StatusUnauthorized { // each further try brings the FortiGate closer to blocking this address
+			return nil, errors.New("the FortiGate refused the key with HTTP 401, so nothing was compared")
+		}
+		all[p] = r
+	}
+	return all, nil
+}
+
+var errChanged = errors.New("the FortiGate's list got longer or shorter while it was read, so it can't be compared; try again")
+
+// again compares up to three times. The FortiGate goes on working while it is read, so only what
+// differs every time counts. once is for answers that are there already.
+func again(out io.Writer, once bool, look func(io.Writer) ([]string, error)) (int, error) {
+	var always []string
+	for i, looks := 0, 0; ; i++ {
+		var text strings.Builder
+		places, err := look(&text)
+		if errors.Is(err, errChanged) && !once && i < 5 {
+			continue
+		}
+		if looks++; looks > 1 {
+			places = slices.DeleteFunc(places, func(p string) bool { return !slices.Contains(always, p) })
+		}
+		if always = places; err == nil && len(always) > 0 && !once && looks < 3 {
+			continue
+		}
+		fmt.Fprint(out, text.String())
+		if looks > 1 {
+			fmt.Fprintf(out, "%d looks, because values move. Only what was different every time counts: %s\n", looks, cmp.Or(strings.Join(always, "; "), "nothing"))
+		}
+		return len(always), err
+	}
+}
+
+// compare returns the places that are different.
+func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings string) ([]string, error) {
+	before, err := everything(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	type answer struct {
+		pages  []string
+		failed string
+	}
+	answers := map[string]answer{}
+	tools := []string{listDevices, "fortigate_get_system_status", review}
+	for _, l := range lists {
+		tools = append(tools, l.tool)
+	}
+	for _, t := range tools {
+		var a answer
+		if a.pages, a.failed, err = ask(ctx, t); err != nil {
+			return nil, err
+		}
+		if a.failed == "" && (len(a.pages) == 0 || slices.Contains(a.pages, "")) {
+			return nil, fmt.Errorf("the answer of %s is empty", t)
+		}
+		for _, p := range a.pages {
+			if o, _ := plain(json.RawMessage(p)).(object); o["truncated"] == true {
+				return nil, fmt.Errorf("the answer of %s is larger than max_result_kb in the relay's config file allows, so it can't be compared", t)
+			}
+		}
+		answers[t] = a
+	}
+	after, err := everything(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	r := &report{out: out}
+
+	// refused is about a tool whose address the key may not read. The tool has to say so.
+	refused := func(tool string, paths ...string) bool {
+		a := answers[tool]
+		for _, p := range paths {
+			if before[p].limited {
+				if !strings.Contains(a.failed, "may not read") {
+					r.differ("%s: the FortiGate sent wrong values, because the key may not read them, the relay says %q", tool, a.failed)
+				}
+				fmt.Fprintf(out, "%s: the key may not read it\n", tool)
+				r.refused++
+				return true
+			}
+			if s := before[p].status; s != 200 {
+				if !strings.Contains(a.failed, "HTTP "+strconv.Itoa(s)) {
+					r.differ("%s: the FortiGate refuses with HTTP %d, the relay says %q", tool, s, a.failed)
+				}
+				fmt.Fprintf(out, "%s: refused by the FortiGate with HTTP %d\n", tool, s)
+				r.refused++
+				return true
+			}
+		}
+		if a.failed != "" {
+			r.differ("%s: the FortiGate answers, the relay says %q", tool, a.failed)
+		}
+		return a.failed != ""
+	}
+	one := func(tool string) object {
+		var o object
+		if p := answers[tool].pages; len(p) > 0 {
+			o, _ = plain(json.RawMessage(p[0])).(object)
+		}
+		return o
+	}
+
+	if !refused(listDevices) {
+		list, _ := plain(json.RawMessage(answers[listDevices].pages[0])).([]any)
+		if len(list) != len(d.all) {
+			r.differ("%s: the relay has %d entries, the config file %d", listDevices, len(list), len(d.all))
+		}
+		all := slices.SortedFunc(slices.Values(d.all), func(a, b config.FortiGate) int { return cmp.Compare(a.Name, b.Name) }) // the relay lists them by name
+		for i, f := range all[:min(len(list), len(all))] {
+			u, err := url.Parse(f.URL)
+			if err != nil {
+				return nil, err
+			}
+			got, _ := list[i].(object)
+			want := object{"name": f.Name, "host": u.Host, "vdom": f.VDOM}
+			r.object(fmt.Sprintf("%s, entry %d", listDevices, i+1), got, want, want)
+		}
+		fmt.Fprintf(out, "%s: %d entries compared\n", listDevices, len(d.all))
+	}
+	const status = "monitor/system/status"
+	if t := "fortigate_get_system_status"; !refused(t, status) {
+		w, e := entry{before[status].whole, map[string]bool{}}, entry{before[status].entries[0], map[string]bool{}}
+		want := object{"device": d.Name, "hostname": e.text("hostname"), "model": cmp.Or(strings.TrimSpace(e.text("model_name")+" "+e.text("model_number")), e.text("model")),
+			"firmware": w.text("version"), "build": w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}
+		r.object(t, one(t), want, want)
+		fmt.Fprintf(out, "%s: compared\n", t)
+	}
+	for _, l := range lists {
+		var paths []string
+		for _, s := range l.sources {
+			paths = append(paths, s.path)
+		}
+		if refused(l.tool, paths...) {
+			continue
+		}
+		var want, second []object
+		left := map[string]bool{}
+		for _, s := range l.sources {
+			for _, x := range before[s.path].entries {
+				e := entry{x, map[string]bool{}}
+				want = append(want, s.want(e))
+				for k, v := range x {
+					if !e.used[k] && !unset(v) {
+						left[k] = true
+					}
+				}
+			}
+			for _, x := range after[s.path].entries {
+				second = append(second, s.want(entry{x, map[string]bool{}}))
+			}
+		}
+		if l.key != "" {
+			by := func(a, b object) int { return cmp.Compare(a[l.key].(int64), b[l.key].(int64)) }
+			slices.SortStableFunc(want, by)
+			slices.SortStableFunc(second, by)
+		}
+		got := r.items(l.tool, d.Name, "items", len(want), answers[l.tool].pages)
+		if len(second) != len(want) {
+			return nil, fmt.Errorf("%s: %w", l.tool, errChanged)
+		}
+		if len(got) != len(want) {
+			r.differ("%s: the relay has %d entries, the FortiGate %d", l.tool, len(got), len(want))
+			continue
+		}
+		r.moved = d.late || quote(want) != quote(second)
+		for i := range want {
+			r.object(fmt.Sprintf("%s, entry %d", l.tool, i+1), got[i], want[i], second[i])
+		}
+		fmt.Fprintf(out, "%s: %d entries compared\n", l.tool, len(want))
+		if len(left) > 0 {
+			fmt.Fprintf(out, "  set on the FortiGate, but not in the answer: %s\n", strings.Join(slices.Sorted(maps.Keys(left)), ", "))
+		}
+	}
+	needed := []string{status, "cmdb/firewall/policy"}
+	if i := before["cmdb/system/interface"]; i.status != 200 && i.status != 403 {
+		needed = append(needed, "cmdb/system/interface") // without a right the review goes on, after another error it doesn't
+	}
+	if !refused(review, needed...) {
+		r.review(d.Name, before, answers[review].pages, findings)
+	} else if findings != "" {
+		r.differ("%s: there is no review, so the expected findings were not checked", review)
+	}
+	fmt.Fprintf(out, "%d fields compared, %d different, %d removed on purpose, %d of %d tools refused by the FortiGate\n", r.fields, len(r.different), r.onPurpose, r.refused, len(tools))
+	if r.refused == len(tools)-1 { // only the list of devices needs no answer of the FortiGate
+		return r.different, errors.New("the FortiGate refused everything, so nothing about it was compared")
+	}
+	return r.different, nil
+}
+
+// unset reports whether a field has no value of its own.
+func unset(v any) bool {
+	switch x := plain(v).(type) {
+	case nil:
+		return true
+	case string:
+		return x == "disable"
+	case json.Number:
+		return x == "0"
+	}
+	return false
+}
+
+// items puts the pages of an answer together and checks what they say about themselves.
+func (r *report) items(tool, name, field string, total int, pages []string) (all []object) {
+	list := make([]object, len(pages))
+	for i, p := range pages {
+		list[i], _ = plain(json.RawMessage(p)).(object)
+	}
+	offset := func(o object) int64 { return entry{o, map[string]bool{}}.count("offset") }
+	slices.SortFunc(list, func(a, b object) int { return cmp.Compare(offset(a), offset(b)) })
+	for _, p := range list {
+		start := len(all)
+		items, _ := p[field].([]any)
+		for _, x := range items {
+			o, _ := x.(object)
+			all = append(all, o)
+		}
+		own := object{"device": p["device"], "total": p["total"], "offset": p["offset"], "more": p["more"]}
+		want := object{"device": name, "total": total, "offset": start, "more": len(all) < total}
+		r.object(tool, own, want, want)
+	}
+	return all
+}
+
+// review checks what the review says about the device and about itself. What it has to find
+// is known only to the person who made the rules.
+func (r *report) review(name string, before map[string]*reading, pages []string, expected string) {
+	var first struct {
+		Total  int
+		Checks []struct{ ID string }
+		Notes  []string
+		Gaps   []struct{ ID, Reason string } `json:"not_checked"`
+	}
+	if err := json.Unmarshal([]byte(pages[0]), &first); err != nil {
+		r.differ("%s: %v", review, err)
+		return
+	}
+	found := r.items(review, name, "findings", first.Total, pages)
+	policies := before["cmdb/firewall/policy"].entries
+	counted := map[string]bool{}
+	for _, h := range before["monitor/firewall/policy"].entries {
+		e := entry{h, map[string]bool{}}
+		counted[e.text("policyid")] = e.number("hit_count") != nil
+	}
+	hidden := map[string]bool{} // the use of a policy that never applies is not checked
+	for _, f := range found {
+		if f["id"] == "FGT-006" {
+			hidden[fmt.Sprint(f["policy_id"])] = true
+		}
+	}
+	enabled, labels, allCounted := 0, map[string]string{}, before["monitor/firewall/policy"].read()
+	for _, p := range policies {
+		e := entry{p, map[string]bool{}}
+		id := e.text("policyid")
+		labels[id] = "policy " + id
+		if n := e.text("name"); n != "" {
+			labels[id] += " (" + n + ")"
+		}
+		if e.text("status") != "disable" {
+			enabled++
+			allCounted = allCounted && (counted[id] || hidden[id])
+		}
+	}
+	counts, byRule, byID := object{"high": 0, "medium": 0, "low": 0, "info": 0}, object{}, map[string]int{}
+	var list []string // each finding with what it is about
+	add := func(m object, k any) { s, _ := k.(string); n, _ := m[s].(int); m[s] = n + 1 }
+	for i, f := range found {
+		if ranks := []any{"high", "medium", "low", "info"}; i > 0 && slices.Index(ranks, f["severity"]) < slices.Index(ranks, found[i-1]["severity"]) {
+			r.differ("%s: finding %d is worse than the one before, but the worst come first", review, i+1)
+		}
+		add(counts, f["severity"])
+		add(byRule, f["rule"])
+		id, _ := f["id"].(string)
+		byID[id]++
+		where, want := fmt.Sprintf("%s, finding %d", review, i+1), ""
+		short := fmt.Sprintf("policy %v", f["policy_id"])
+		if ifc, ok := f["interface"].(string); ok {
+			short = "interface " + ifc
+			if i := before["cmdb/system/interface"]; i.limited || !slices.ContainsFunc(i.entries, func(o object) bool { return o["name"] == ifc }) {
+				r.differ("%s: the FortiGate has no interface %s", where, ifc)
+			}
+			want = short
+		} else {
+			want = cmp.Or(labels[fmt.Sprint(f["policy_id"])], "a policy or an interface of the FortiGate")
+		}
+		list = append(list, fmt.Sprintf("%v %v %s", f["id"], f["severity"], short))
+		if f["object"] != plain(cleaned(want)) {
+			r.differ("%s: it is about %v, but should be about %s", where, f["object"], want)
+		}
+	}
+	var explained []string
+	for _, c := range first.Checks {
+		explained = append(explained, c.ID)
+	}
+	got, _ := plain(json.RawMessage(pages[0])).(object)
+	whole, system := before["monitor/system/status"].whole, before["monitor/system/status"].entries[0]
+	keys := []string{"hostname", "firmware", "policies_reviewed", "policies_enabled", "hit_counters_read", "counts", "counts_by_rule"}
+	want := object{"hostname": system["hostname"], "firmware": whole["version"], "policies_reviewed": len(policies), "policies_enabled": enabled,
+		"hit_counters_read": allCounted, "counts": counts, "counts_by_rule": byRule, "checks": slices.Sorted(maps.Keys(byID))}
+	own := object{"checks": slices.Sorted(slices.Values(explained))}
+	for _, k := range keys {
+		own[k] = got[k]
+	}
+	r.object(review, own, want, want)
+
+	slices.Sort(list)
+	fmt.Fprintf(r.out, "%s: %d policies, findings: %s\n", review, len(policies), cmp.Or(strings.Join(list, ", "), "none"))
+	if expected == "" {
+		fmt.Fprintln(r.out, "  nothing says what has to be found, so whether these are the right ones is not checked")
+	} else {
+		due := slices.Sorted(slices.Values(strings.Split(expected, ", ")))
+		if expected == "none" {
+			due = nil
+		}
+		if !slices.Equal(list, due) {
+			r.differ("%s: expected were the findings %s", review, expected)
+		}
+	}
+	var open []string
+	for _, g := range first.Gaps {
+		open = append(open, g.ID)
+		fmt.Fprintf(r.out, "  not checked: %s, %s\n", g.ID, g.Reason)
+	}
+	if due := leftOut(before, allCounted); !slices.Equal(slices.Sorted(slices.Values(open)), due) {
+		r.differ("%s: it has to name as not checked: %s", review, cmp.Or(strings.Join(due, ", "), "none"))
+	}
+	for _, n := range first.Notes {
+		fmt.Fprintf(r.out, "  note: %s\n", n)
+	}
+}
+
+// leftOut are the checks that the review can't do, or not completely, with what the FortiGate sent.
+func leftOut(before map[string]*reading, allCounted bool) []string {
+	out := map[string]bool{}
+	add := func(ids ...string) {
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	if len(before["cmdb/firewall/policy"].entries) == 0 {
+		add("FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-006", "FGT-007", "FGT-008", "FGT-009")
+	}
+	i := before["cmdb/system/interface"]
+	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" }) {
+		add("FGT-002", "FGT-003", "FGT-005", "FGT-010")
+	}
+	sdwan := before["cmdb/system/sdwan"]
+	if !before["cmdb/system/zone"].read() || !sdwan.read() || len(sdwan.entries) == 1 && reflect.DeepEqual(sdwan.entries[0]["zone"], []any{}) {
+		add("FGT-002", "FGT-003", "FGT-005")
+	}
+	if !allCounted {
+		add("FGT-007", "FGT-008")
+	}
+	return slices.Sorted(maps.Keys(out))
+}

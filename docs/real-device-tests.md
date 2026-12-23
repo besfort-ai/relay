@@ -17,3 +17,17 @@ FortiGate. `audit verify` reported the file as intact.
 
 On 23 Dec, all 9 tools gave the values that the FortiGate has, with three policies on it.
 Nothing on it changed.
+
+## Compare your own FortiGate
+
+`compare-fortigate` reads your FortiGate itself, asks the relay the same, and says for every
+field where the two differ. It uses the relay's config file and only reads.
+
+```sh
+go build ./cmd/besfort
+go build ./cmd/compare-fortigate
+./compare-fortigate -relay ./besfort -config config.json
+```
+
+It ends with exit code 1 when something differs, and 2 when it could not compare. What it prints comes from your FortiGate,
+so look at it before you put it into an issue.
