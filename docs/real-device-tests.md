@@ -1,12 +1,48 @@
 # Real-device tests
 
-The test suite runs against a mock FortiOS API. This run checks the relay
+The test suite runs against a mock FortiOS API. These runs check the relay
 against a real device as well.
 
-| Date | Model | FortiOS | Client | Result |
-|---|---|---|---|---|
-| 21 Dec 2026 | FortiGate-VM | 7.4.14 | Claude Desktop on macOS | Pass |
-| 23 Dec 2026 | FortiGate-VM | 7.4.14 | Claude Code through a Besfort server | Pass |
+| Date | Model | FortiOS | Relay (commit) | Client | Result |
+|---|---|---|---|---|---|
+| 23 Dec 2026, second run | FortiGate-VM | 7.4.14 | f7c4efb | Claude Code 2.1.354 on Linux, through a Besfort server | Pass |
+| 23 Dec 2026, first run | FortiGate-VM | 7.4.14 | 72a2143 | Claude Code 2.1.354 on Linux, through a Besfort server | 988 fields, none different. Error texts to fix |
+| 21 Dec 2026 | FortiGate-VM | 7.4.14 | not noted | Claude Desktop on macOS | Pass |
+
+The device has a trial license: at most three policies, three interfaces and three routes.
+
+## 23 Dec 2026, second run
+
+An earlier state of `compare-fortigate`, see below, read the FortiGate itself and compared it with the relay's answers, field by field.
+
+- **All 9 tools:** 994 fields, none different.
+- **The review, with five different sets of policies:** here the relay ran alone, without a server. What
+  the review had to find was written down before, and it found exactly that, each time.
+  - Every check except FGT-008 was seen to report. That one needs a policy that had traffic once, and then none for 90 days.
+  - Policies that a check must not report were not reported. For FGT-007 there was none, because no
+    traffic runs through this device.
+- **When something is wrong:** a refused token, a token without the right for Network, a
+  certificate that is not the pinned one, a connection that breaks off or never answers, and a FortiGate that is switched off.
+  Each time the client got no values that were wrong or cut, and a text that says what to check.
+- **The relay changed nothing:** the client was asked to switch a policy off and found no tool for it. The
+  device was the same before and after. The five sets were put on the device by a separate script with
+  a token of its own. At the end everything was as before.
+
+Fixed on that day, between the two runs:
+
+- When a connection broke off, or the FortiGate had blocked the relay's address after a few refused
+  tokens, the text gave no advice. Now both texts say what to do. The second run saw the one for the
+  broken connection, but not the one for the blocked address.
+- The relay used a refused token again for every question and for its own check of the devices, until the
+  FortiGate blocked its address. Now it tries a refused token at most once more by itself, after 5 minutes.
+- Without the right for Network, a FortiGate 7.4.14 doesn't refuse: it sends wrong values and marks them. The
+  relay did not look at that mark. Now it refuses the values, names the missing right, and the
+  review lists the checks it could not do.
+
+Not tried on a real device: the text for a blocked address, a tunnel that is up, large rule sets, more than one VDOM, a policy with a
+profile group, a policy limited to a directory group, a tag or an internet service, policies with traffic, and other versions than 7.4.14.
+
+## 21 Dec 2026
 
 What was tested on 21 Dec: a read-only API admin and three test policies. All 9 tools
 worked. The review found the 5 expected findings: an any-any accept rule (high),
@@ -14,9 +50,6 @@ logging off (medium), a shadowed policy (medium) and two policies with no hits
 (low). The FortiGate refused write attempts with HTTP 403. A call to an unknown
 write tool name was rejected at the MCP protocol level and never reached the
 FortiGate. `audit verify` reported the file as intact.
-
-On 23 Dec, all 9 tools gave the values that the FortiGate has, with three policies on it.
-Nothing on it changed.
 
 ## Compare your own FortiGate
 
