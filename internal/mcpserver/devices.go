@@ -25,14 +25,35 @@ const (
 
 // devices remembers what the last check found.
 type devices struct {
+	listers []sdk.DeviceLister // stays as it is after the start
 	mu      sync.Mutex
-	listers []sdk.DeviceLister
 	last    map[string]link.Device // by connector and name
 }
 
 // address checks the address of a device as one, so that "vault-secrets:8443" isn't read as a secret.
 func address(s string) string {
 	return strings.TrimPrefix(guard.Cut("//"+s, 122), "//")
+}
+
+// listDevices is the tool that names the devices of all connectors. It asks none of them.
+func (ts *Tools) listDevices() *sdk.Tool {
+	type device struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+		URL  string `json:"url,omitempty"`
+		VDOM string `json:"vdom,omitempty"`
+	}
+	return sdk.MustTool("list_devices", "List devices",
+		"Lists all devices this relay can read, of every kind, each with its type. Use the name as the device argument of the other tools.",
+		sdk.Read, func(context.Context, struct{}) (any, error) {
+			all := []device{}
+			for _, c := range ts.devices.listers {
+				for _, d := range c.Devices() {
+					all = append(all, device{Name: d.Name, Type: d.Type, URL: d.URL, VDOM: d.VDOM})
+				}
+			}
+			return all, nil
+		})
 }
 
 // Devices checks the devices of all connectors. It fits [link.Relay.Devices].

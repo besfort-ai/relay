@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // marker is planted in the device's answers. It must not come out again.
@@ -94,6 +96,14 @@ func (s *suite) checkSecrets() {
 	for _, t := range l.conn.Tools() {
 		about, _ := json.Marshal([]any{t.Name, t.Title, t.Description, t.InputSchema})
 		look(t.Name, "", string(about), "", false)
+	}
+	if d, ok := l.conn.(sdk.DeviceLister); ok {
+		for _, device := range d.Devices() { // an AI client and the server get to see it
+			look("list_devices", "", fmt.Sprintf("%+v", device), "", false)
+		}
+		l.log.take()
+		res := l.call(&call{tool: "list_devices", args: `{}`})
+		look("list_devices", "", res.text, l.log.take(), res.failed)
 	}
 	for _, c := range s.calls {
 		plant := func(address, what string, spoil answerFunc) {

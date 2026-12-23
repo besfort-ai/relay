@@ -116,8 +116,7 @@ func TestVersionNoteStandsOnTop(t *testing.T) {
 	cs := connect(t, mcpserver.Options{Audit: &memAudit{}}, conn)
 	for _, tool := range conn.Tools() {
 		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
-		asked := tool.Name != "list_devices" // it asks no device
-		if err != nil || strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) != asked {
+		if err != nil || !strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) {
 			t.Errorf("%s: %v, %v", tool.Name, res, err)
 		}
 	}

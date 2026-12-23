@@ -137,14 +137,6 @@ func notedPage[T any](d *Client, all []T, offset, limit int) (*Page[T], error) {
 	return p, nil
 }
 
-// DeviceInfo is one entry of list_devices.
-type DeviceInfo struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-	URL  string `json:"url"`
-	VDOM string `json:"vdom,omitempty"`
-}
-
 // readNotes stands in the text of the tools, because an answer is read by an AI.
 const readNotes = "If version_note is there, tell the user: this FortiOS version is not a tested one. not_sent names fields that the FortiGate left out: what depends on them is unknown, not empty, off or 0."
 
@@ -154,16 +146,6 @@ const forFortiGates = "Works for FortiGate firewalls. "
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
-		sdk.MustTool("list_devices", "List devices",
-			"Lists all devices this relay can read, of every kind, each with its type. Use the name as the device argument of the other tools.",
-			sdk.Read, func(ctx context.Context, _ struct{}) (any, error) {
-				out := make([]DeviceInfo, 0, len(c.order))
-				for _, n := range c.order {
-					d := c.devices[n]
-					out = append(out, DeviceInfo{Name: n, Type: deviceType, URL: d.base.String(), VDOM: d.vdom})
-				}
-				return out, nil
-			}),
 		sdk.MustTool("get_device_status", "Device status",
 			forFortiGates+"Model, hostname, firmware version and serial number of a device. "+readNotes,
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {

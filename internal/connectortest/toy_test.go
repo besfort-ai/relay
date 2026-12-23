@@ -174,6 +174,18 @@ func (c *toy) Tools() []*sdk.Tool {
 	return []*sdk.Tool{status, rules}
 }
 
+// Devices implements [sdk.DeviceLister].
+func (c *toy) Devices() []sdk.Device {
+	d := sdk.Device{Name: c.device.Name, Type: "Toy", Address: strings.TrimPrefix(c.device.URL, "https://"), URL: c.device.URL}
+	switch c.bad {
+	case "has the credential in the address of a device":
+		d.Address += "/" + c.device.Credential
+	case "has the credential in the list of devices":
+		d.VDOM = c.device.Credential
+	}
+	return []sdk.Device{d}
+}
+
 func (c *toy) asks(ctx context.Context) {
 	if c.bad != "does not say which device it asks" {
 		sdk.Asks(ctx, c.device.Name)

@@ -33,7 +33,7 @@ func TestNameLikeASecret(t *testing.T) {
 		}
 	}
 	const url = "https://vault-secrets:8443"
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "vault-secrets", URL: url, Token: "tok"})
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "vault-secrets", URL: url, VDOM: "guests", Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,19 +41,9 @@ func TestNameLikeASecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range conn.Tools() {
-		if tool.Name == "list_devices" {
-			list, err := tool.Call(t.Context(), []byte("{}"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if out, err := guard.Check(list, 1<<20); err != nil || !strings.Contains(string(out.JSON), url) {
-				t.Errorf("the list of devices: %s %v", out.JSON, err)
-			}
-			return
-		}
+	if d := conn.Devices(); len(d) != 1 || d[0].URL != url || d[0].VDOM != "guests" {
+		t.Errorf("devices: %+v", d)
 	}
-	t.Error("no list of devices")
 }
 
 func TestDevicesThatAnswerAndNot(t *testing.T) {
