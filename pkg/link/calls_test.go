@@ -239,7 +239,10 @@ func TestTheServerKeepsTheLimits(t *testing.T) {
 	_, err := call(c, short, "echo", "")
 	wantErr(t, err, ErrBusy)
 
-	// A relay that reads nothing: callers who leave cannot pile up their messages.
+	// A relay that reads nothing: callers who leave cannot pile up their messages. This server keeps the
+	// full line until the last of them, also on a slow computer.
+	s = newSite(t, func(s *Server) { s.times.write = time.Minute })
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
 	go s.connect(t, id, key).keepAlive(t.Context())
 	c = s.next(t)
 	go func() {

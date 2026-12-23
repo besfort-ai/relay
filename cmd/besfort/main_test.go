@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -273,8 +274,24 @@ func TestUsage(t *testing.T) {
 	if _, _, code := runCLI(t, "frobnicate"); code != 2 {
 		t.Error("unknown command should be a usage error")
 	}
-	if out, _, code := runCLI(t, "version"); code != 0 || !strings.HasPrefix(out, "besfort ") {
-		t.Error("version")
+	for _, arg := range []string{"version", "--version"} {
+		if out, _, code := runCLI(t, arg); code != 0 || !strings.HasPrefix(out, "besfort "+version+" (go") {
+			t.Errorf("%s: %q, exit code %d", arg, out, code)
+		}
+	}
+}
+
+func TestBuiltFrom(t *testing.T) {
+	commit := debug.BuildSetting{Key: "vcs.revision", Value: "23e2e3a3059d046e94663c0d19d9ade6f848a2cd"}
+	for want, info := range map[string]debug.BuildInfo{
+		"commit 23e2e3a3059d":              {Settings: []debug.BuildSetting{commit, {Key: "vcs.modified", Value: "false"}}, Main: debug.Module{Version: "v0.0.1"}},
+		"commit 23e2e3a3059d with changes": {Settings: []debug.BuildSetting{commit, {Key: "vcs.modified", Value: "true"}}},
+		"v0.1.0":                           {Main: debug.Module{Version: "v0.1.0"}},
+		"unknown":                          {Main: debug.Module{Version: "(devel)"}},
+	} {
+		if got := builtFrom(&info, true); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }
 

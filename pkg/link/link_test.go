@@ -84,7 +84,7 @@ type site struct {
 	gone    chan *Conn
 }
 
-func newSite(t *testing.T, address ...string) *site {
+func newSite(t *testing.T, change ...func(*Server)) *site {
 	t.Helper()
 	s := &site{dir: &directory{codes: map[string]bool{"code": true}, keys: map[string]ed25519.PublicKey{}}, conns: make(chan *Conn, 100), gone: make(chan *Conn, 100)}
 	var h http.Handler
@@ -96,8 +96,11 @@ func newSite(t *testing.T, address ...string) *site {
 	}))
 	t.Cleanup(ts.Close)
 	s.url = ts.URL
-	srv := &Server{Address: append(address, ts.URL)[0], Directory: s.dir, times: fast,
+	srv := &Server{Address: ts.URL, Directory: s.dir, times: fast,
 		Connected: func(ctx context.Context, c *Conn) { s.conns <- c; <-ctx.Done(); s.gone <- c }}
+	for _, c := range change {
+		c(srv)
+	}
 	var err error
 	if h, err = srv.Handler(); err != nil {
 		t.Fatal(err)
@@ -337,7 +340,7 @@ func TestARefusedRelayStopsAndSaysWhy(t *testing.T) {
 	c.Close()
 	wantErr(t, soon(t, stopped), ErrUnknownRelay)
 
-	elsewhere := newSite(t, "https://other.example")
+	elsewhere := newSite(t, func(s *Server) { s.Address = "https://other.example" })
 	stopped = elsewhere.relay(t)
 	wantErr(t, soon(t, stopped), ErrSignature)
 

@@ -37,13 +37,11 @@ import (
 	"github.com/besfort-ai/relay/internal/secrets"
 )
 
-// version is set at build time with -ldflags "-X main.version=v0.1.0".
-var version = "dev"
-
 const usage = `besfort: read-only bridge between AI clients and your network devices.
 
 Usage:
   besfort [--config FILE] <command> [arguments]
+  besfort --version
 
 Commands:
   init                 write an example config file
@@ -91,11 +89,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
 	global.SetOutput(stderr)
 	cfgPath := global.String("config", config.DefaultPath(), "config file")
+	showVersion := global.Bool("version", false, "print the version")
 	global.Usage = func() { fmt.Fprintf(stderr, usage, config.DefaultPath()) }
 	if err := global.Parse(args); err != nil {
 		return 2
 	}
 	rest := global.Args()
+	if *showVersion {
+		rest = []string{"version"}
+	}
 	if len(rest) == 0 {
 		global.Usage()
 		return 2
