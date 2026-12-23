@@ -1,0 +1,125 @@
+{
+  "device": "lab",
+  "hostname": "FGT-LAB",
+  "firmware": "v7.4.8",
+  "generated_at": "2026-12-19T12:00:00Z",
+  "policies_reviewed": 9,
+  "policies_enabled": 8,
+  "hit_counters_read": true,
+  "counts": {
+    "high": 3,
+    "info": 1,
+    "low": 3,
+    "medium": 4
+  },
+  "counts_by_rule": {
+    "admin_access_on_wan": 1,
+    "any_any_accept": 2,
+    "disabled_policy": 1,
+    "internet_exposed_service": 1,
+    "logging_off": 1,
+    "no_security_profiles": 1,
+    "shadowed_policy": 2,
+    "stale_policy": 1,
+    "unused_policy": 1
+  },
+  "findings": [
+    {
+      "rule": "internet_exposed_service",
+      "severity": "high",
+      "policy_id": 3,
+      "title": "Policy 3 (RDP from internet) opens RDP to the whole internet",
+      "detail": "Traffic from port1 with source all is allowed to RDP-Server on RDP.",
+      "recommendation": "Put these services behind the VPN, or restrict the source to known addresses."
+    },
+    {
+      "rule": "shadowed_policy",
+      "severity": "high",
+      "policy_id": 6,
+      "title": "Policy 6 (Block Tor) is hidden by an earlier policy",
+      "detail": "Policy 1 (LAN to Internet) comes first and matches all traffic this policy would match, so this one never applies. The earlier policy has the opposite action (accept instead of deny).",
+      "recommendation": "Move it above the earlier policy, narrow the earlier one, or delete it."
+    },
+    {
+      "rule": "any_any_accept",
+      "severity": "high",
+      "policy_id": 9,
+      "title": "Policy 9 (LAN to DMZ) allows everything",
+      "detail": "Source all, destination all, service ALL, from port2 to port3.",
+      "recommendation": "Limit it to the sources, destinations and services that are really needed."
+    },
+    {
+      "rule": "any_any_accept",
+      "severity": "medium",
+      "policy_id": 1,
+      "title": "Outbound policy 1 (LAN to Internet) allows every service to the internet",
+      "detail": "Source all, destination all, service ALL, from port2 to port1.",
+      "recommendation": "Allow only the services people need (web, DNS, mail, VPN clients) and keep security profiles on."
+    },
+    {
+      "rule": "logging_off",
+      "severity": "medium",
+      "policy_id": 2,
+      "title": "Policy 2 (Guest Internet) does not log traffic",
+      "detail": "Allowed traffic leaves no log entry, so it cannot be investigated later.",
+      "recommendation": "Set Log allowed traffic to Security events or All sessions."
+    },
+    {
+      "rule": "shadowed_policy",
+      "severity": "medium",
+      "policy_id": 5,
+      "title": "Policy 5 (LAN web) is hidden by an earlier policy",
+      "detail": "Policy 1 (LAN to Internet) comes first and matches all traffic this policy would match, so this one never applies.",
+      "recommendation": "Move it above the earlier policy, narrow the earlier one, or delete it."
+    },
+    {
+      "rule": "admin_access_on_wan",
+      "severity": "medium",
+      "interface": "port1",
+      "title": "Admin access on internet interface port1: https, ssh",
+      "detail": "The firewall's own management can be reached from the internet on this interface.",
+      "recommendation": "Remove these from Administrative access on the WAN interface; manage it from the LAN or over VPN, and set trusted hosts for every admin."
+    },
+    {
+      "rule": "no_security_profiles",
+      "severity": "low",
+      "policy_id": 2,
+      "title": "Internet traffic in policy 2 (Guest Internet) is not inspected",
+      "detail": "No antivirus, web filter, IPS or application control profile is applied.",
+      "recommendation": "Apply at least IPS and web filtering if the license includes them."
+    },
+    {
+      "rule": "unused_policy",
+      "severity": "low",
+      "policy_id": 4,
+      "title": "Policy 4 (Old file share) has no hits",
+      "detail": "No traffic matched it since the counters were last reset (reboot or manual reset).",
+      "recommendation": "Check whether it is still needed; disable it for a while before deleting."
+    },
+    {
+      "rule": "stale_policy",
+      "severity": "low",
+      "policy_id": 7,
+      "title": "Policy 7 (Branch VPN in) was last used 2 Jun 2026",
+      "detail": "No traffic matched it for 200 days.",
+      "recommendation": "Check whether it is still needed."
+    },
+    {
+      "rule": "disabled_policy",
+      "severity": "info",
+      "policy_id": 8,
+      "title": "Disabled policy 8 (Temp test)",
+      "detail": "The policy is switched off and matches no traffic.",
+      "recommendation": "Delete it if nobody needs it, or note in its comment why it is kept."
+    }
+  ],
+  "notes": [
+    "Read-only review: nothing on the FortiGate was changed.",
+    "Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
+    "Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
+    "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while."
+  ],
+  "total": 11,
+  "offset": 0,
+  "more": false
+}
