@@ -129,9 +129,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.Requests[r.Method]++
 	s.mu.Unlock()
 
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		writeStatus(w, http.StatusMethodNotAllowed)
+	if r.Method != http.MethodGet { // what a FortiGate answers when the key may only read
+		writeStatus(w, http.StatusForbidden)
 		return
 	}
 	auth := r.Header.Get("Authorization")
@@ -147,7 +146,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	vdom := r.URL.Query().Get("vdom")
 	if vdom != "" && vdom != "root" {
-		writeStatus(w, http.StatusNotFound)
+		writeStatus(w, http.StatusFailedDependency)
 		return
 	}
 	if vdom == "" {
@@ -166,15 +165,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		results = raw
 	}
 	s.mu.Unlock()
-	if results == nil {
-		writeStatus(w, http.StatusNotFound)
-		return
-	}
-
 	kind := "cmdb"
 	if strings.HasPrefix(r.URL.Path, "/api/v2/monitor/") {
 		kind = "monitor"
 	}
+	if results == nil {
+		if kind == "cmdb" {
+			writeStatus(w, http.StatusBadRequest)
+		} else {
+			writeStatus(w, http.StatusNotFound)
+		}
+		return
+	}
+
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v2/"+kind+"/"), "/")
 	env := map[string]any{
 		"http_method": "GET",
@@ -183,13 +186,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"path":        parts[0],
 		"name":        strings.Join(parts[1:], "/"),
 		"status":      "success",
-		"http_status": 200,
 		"serial":      Serial,
 		"version":     Version,
 		"build":       Build,
 	}
 	if kind == "cmdb" {
+		var list []json.RawMessage
+		raw, _ := results.(json.RawMessage)
+		_ = json.Unmarshal(raw, &list)
+		env["http_status"] = 200
+		env["action"] = ""
 		env["revision"] = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+		env["size"] = len(list)
+		env["matched_count"] = len(list)
+		env["next_idx"] = max(len(list)-1, 0)
+		// The policies are as many as the license allows, and all of them are in the answer.
+		env["limit_reached"] = r.URL.Path == "/api/v2/cmdb/firewall/policy"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(env)
