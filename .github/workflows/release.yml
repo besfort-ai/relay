@@ -182,4 +182,10 @@ jobs:
           gh api "$RUN" --jq '.artifacts[].id' | while read -r id; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
           done
-          [ "$(gh api "$RUN" --jq '.artifacts | length')" = 0 ]
+          # GitHub's list can still show a deleted file for a moment.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ "$(gh api "$RUN" --jq '.artifacts | length')" != 0 ] || exit 0
+            sleep 3
+          done
+          echo "The files of this trial are still there." >&2
+          exit 1
