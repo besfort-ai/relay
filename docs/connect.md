@@ -9,7 +9,8 @@ their name, address, firmware version and whether they answer. Their credentials
 ## 1. Connect
 
 Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
-`besfort check` must work; on Linux you run it in step 2.
+`besfort check` must work; on Linux you run it in step 2. On Windows, do everything on this page
+in a terminal opened with "Run as administrator", also storing the device tokens.
 On the server, add a relay. It shows a command with a code that works once:
 
 ```sh
@@ -27,7 +28,7 @@ and for the service.
 | System | Where the relay's key is kept | Run `connect` as |
 |---|---|---|
 | Linux | systemd credential, encrypted (`/etc/credstore.encrypted`) | root |
-| Windows | file encrypted for this computer (DPAPI) | Administrator |
+| Windows | encrypted file (DPAPI) that only Administrators and the service can open | Administrator |
 | macOS | your keychain | yourself |
 
 ## 2. Keep it running
@@ -86,6 +87,8 @@ If the relay ever ends, Windows starts it again within five minutes. While it ru
 ## 3. Look, move, disconnect
 
 - `besfort status` says whether the relay is connected and since when.
+- On Windows the relay may say that other people could read its key. An older version stored it that
+  way. Then disconnect it, remove it on the server too, and connect it again.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
 

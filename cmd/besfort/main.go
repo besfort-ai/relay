@@ -228,7 +228,13 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	return setter.Set(ctx, key, value)
+	if err := setter.Set(ctx, key, value); err != nil {
+		return err
+	}
+	if s, ok := store.(interface{ ReadableBy() string }); ok {
+		fmt.Fprintf(stderr, "Stored for %s.\n", s.ReadableBy())
+	}
+	return nil
 }
 
 func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {

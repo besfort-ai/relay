@@ -7,9 +7,6 @@ package secrets
 
 import "context"
 
-// DefaultDPAPIDir is empty outside Windows.
-func DefaultDPAPIDir() string { return "" }
-
-type dpapiStore struct{ dir string }
+type dpapiStore struct{}
 
 func (dpapiStore) Get(context.Context, string) (string, error) { return "", ErrUnsupported }
