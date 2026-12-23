@@ -62,6 +62,13 @@ besfort secret set dpapi:fortigate-fw1      # Windows, see below
 besfort secret set systemd:fortigate-fw1    # Linux with systemd 251 or newer, as root
 ```
 
+To try the relay on Linux in a terminal, without root, give it the token for this session only. `besfort init`
+writes `env:FGT_KEY` into the config for that:
+
+```sh
+read -rs FGT_KEY && export FGT_KEY
+```
+
 On Windows there are two places, and the terminal decides which one you use:
 
 | The relay is started by | Store the token in |

@@ -171,20 +171,32 @@ func cmdInit(path string, stdout io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	cred := "env:BESFORT_FW1_TOKEN" //nolint:gosec // a reference to where the token lives, not a token
-	switch runtime.GOOS {
-	case "darwin":
-		cred = "keychain:fortigate-fw1"
-	case "windows":
-		cred = "dpapi:fortigate-fw1" //nolint:gosec // a reference, not a token
-	case "linux":
-		cred = "systemd:fortigate-fw1"
-	}
+	cred, steps := keyFor(runtime.GOOS, os.Geteuid() == 0)
 	if err := os.WriteFile(path, fmt.Appendf(nil, exampleConfig, cred), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Wrote %s. Next:\n  1. besfort fingerprint https://<your FortiGate>\n  2. edit the file: url and pin_sha256\n  3. besfort secret set %s\n  4. besfort check\n", path, cred)
+	fmt.Fprintf(stdout, "Wrote %s. Next:\n  1. besfort fingerprint https://<your FortiGate>\n  2. edit the file: url and pin_sha256\n%s", path, steps)
 	return nil
+}
+
+// keyFor returns where the example config looks for the API key, and the steps that put it there
+// and use it. Each has to work for the person who runs init.
+func keyFor(system string, root bool) (cred, steps string) {
+	const connect = "https://github.com/besfort-ai/relay/blob/main/docs/connect.md"
+	const store = "  3. besfort secret set %s\n"
+	switch {
+	case system == "darwin":
+		cred = "keychain:fortigate-fw1"
+	case system == "windows":
+		cred = "dpapi:fortigate-fw1" //nolint:gosec // a reference to where the key lives, not a key
+	case system == "linux" && root:
+		cred = "systemd:fortigate-fw1"
+		return cred, fmt.Sprintf(store, cred) + "  4. set up the service: " + connect + "\nOnly the service can read a key that is stored this way. \"besfort check\" in a terminal cannot.\n"
+	default:
+		return "env:FGT_KEY", "  3. read -rs FGT_KEY && export FGT_KEY\n     and paste the API key. It is not shown, and it is gone when you close this terminal\n" +
+			"  4. besfort check\nTo keep the relay running with a stored key, run \"besfort init\" as root: " + connect + "\n"
+	}
+	return cred, fmt.Sprintf(store, cred) + "  4. besfort check\n"
 }
 
 func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error {

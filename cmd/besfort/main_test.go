@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -264,6 +265,30 @@ func TestInit(t *testing.T) {
 	}
 	if _, _, code := runCLI(t, "--config", cfg, "init"); code == 0 {
 		t.Error("init overwrote an existing config")
+	}
+}
+
+// Only root can store a key on Linux, and then only the service can read it.
+func TestInitSaysWhatWorksForThisPerson(t *testing.T) {
+	for _, c := range []struct {
+		system         string
+		root           bool
+		cred, has, not string
+	}{
+		{"linux", false, "env:FGT_KEY", "export FGT_KEY", "secret set"},
+		{"linux", true, "systemd:fortigate-fw1", "secret set systemd:fortigate-fw1", "4. besfort check"},
+		{"darwin", false, "keychain:fortigate-fw1", "secret set keychain:fortigate-fw1", "FGT_KEY"},
+		{"windows", false, "dpapi:fortigate-fw1", "secret set dpapi:fortigate-fw1", "FGT_KEY"},
+	} {
+		if cred, steps := keyFor(c.system, c.root); cred != c.cred || !strings.Contains(steps, c.has) || strings.Contains(steps, c.not) {
+			t.Errorf("%s, root %t: %s\n%s", c.system, c.root, cred, steps)
+		}
+	}
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	out, _, _ := runCLI(t, "--config", cfg, "init")
+	cred, steps := keyFor(runtime.GOOS, os.Geteuid() == 0)
+	if written, err := os.ReadFile(cfg); err != nil || !strings.Contains(string(written), `"credential": "`+cred+`"`) || !strings.HasSuffix(out, steps) {
+		t.Errorf("the config and the steps don't fit: %v %s %s", err, written, out)
 	}
 }
 
