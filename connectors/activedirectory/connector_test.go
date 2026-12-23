@@ -1,0 +1,34 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package activedirectory_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/besfort-ai/relay/connectors/activedirectory"
+	"github.com/besfort-ai/relay/internal/connectortest"
+	"github.com/besfort-ai/relay/mock/directory"
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+func TestConnector(t *testing.T) {
+	connectortest.Run(t, connectortest.Harness{
+		Simulate: func(credential string) (connectortest.Simulation, error) {
+			return connectortest.Simulation{Handler: directory.New(credential, directory.Now, 16), Serve: directory.Serve}, nil
+		},
+		Connect: func(d connectortest.Device) (sdk.Connector, error) {
+			c, err := activedirectory.NewClient(activedirectory.DeviceConfig{
+				Name: d.Name, URL: strings.Replace(d.URL, "https://", "ldaps://", 1), User: directory.User,
+				Password: d.Credential, PinSHA256: d.PinSHA256, Timeout: d.Timeout,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return activedirectory.New(c)
+		},
+		ReadPaths: []string{"/bind", "/search"},
+		Query:     []string{"base", "scope", "filter", "attribute", "size", "cookie"},
+	})
+}
