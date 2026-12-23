@@ -172,9 +172,12 @@ type Device struct {
 	URL     string // the whole address, as the relay's settings have it
 	VDOM    string // for a FortiGate, its virtual firewall that the relay reads
 	// Check asks the device for the version of its software, with the credentials the
-	// relay has. An error means that the device does not answer. The relay limits the time
+	// relay has. An error means that the device does not answer. Its text says why, and goes to a
+	// Besfort server too, so it must hold nothing secret. The relay limits the time
 	// and runs checks of many devices at the same time, so it has to stop when ctx ends.
 	Check func(ctx context.Context) (version string, err error)
+	// Note says what a person should know about that version, or nothing. It may be nil.
+	Note func(version string) string
 }
 
 // DeviceLister is a [Connector] that can say which devices it has. The tool list_devices and a

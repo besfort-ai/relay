@@ -7,7 +7,7 @@ The relay opens one outgoing HTTPS connection to your Besfort server and keeps i
 You open no port. The relay's key is made on this computer and never leaves it.
 
 The server's page can show your devices: once a minute the relay checks them and tells the server
-their name, address, firmware version and whether they answer. Their credentials stay with the relay.
+their name, address, firmware version, whether they answer, and if not, why. Their credentials stay with the relay.
 
 ## 1. Connect
 

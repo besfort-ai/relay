@@ -79,7 +79,8 @@ line. They are no proof: who controls the server can name anyone. The relay chec
 texts like the name of a local AI client (`TestNamesFromAServerAreChecked`).
 
 While it is connected, the relay checks its devices about once a minute and tells the server their name,
-type, address and software version, and since when each one answers or not. It sends no credentials
+type, address and software version, since when each one answers or not, why it doesn't, and whether its version is a tested one. The reason is the text that an
+AI client gets for the same error. It sends no credentials
 and nothing else about a device. The checks are no calls, so they have no audit line. The texts pass the output guard
 (`TestDevicesAndSinceWhen`, `TestABrokenListOfDevicesEndsTheConnection`).
 

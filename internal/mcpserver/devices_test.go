@@ -29,7 +29,24 @@ type checked struct {
 func (c *checked) Devices() []sdk.Device { return c.devices }
 
 func (c *checked) set(name string, check func(context.Context) (string, error)) {
-	c.devices = append(c.devices, sdk.Device{Name: name, Type: "FortiGate", Address: "ENC c2VjcmV0c2VjcmV0c2VjcmV0", Check: check})
+	c.devices = append(c.devices, sdk.Device{Name: name, Type: "FortiGate", Address: "ENC c2VjcmV0c2VjcmV0c2VjcmV0", Check: check, Note: note})
+}
+
+// note is what the connector of the tests says about a version.
+func note(version string) string {
+	switch version {
+	case "":
+		return "it names no version"
+	case "v8.0.2":
+		return "v8.0.2 is untested"
+	case "long":
+		return strings.Repeat("ö", 2000)
+	case "secret":
+		return "note ENC c2VjcmV0c2VjcmV0c2VjcmV0"
+	case "crash":
+		panic("hunter2")
+	}
+	return ""
 }
 
 func answers(version string, err error) func(context.Context) (string, error) {
@@ -69,23 +86,34 @@ func TestDevicesAndSinceWhen(t *testing.T) {
 			reachable bool
 			since     time.Duration
 			version   string
+			problem   string
+			note      string
 		}{
-			{"fw", answers("v8.0.1", nil), true, 0, "v8.0.1"},
-			{"fw", answers("v8.0.2", nil), true, 0, "v8.0.2"},
-			{"fw", away, false, 2 * time.Minute, "v8.0.2"}, // the last version stays
-			{"fw", crashes, false, 2 * time.Minute, "v8.0.2"},
-			{"fw", answers("ENC c2VjcmV0c2VjcmV0c2VjcmV0", nil), true, 4 * time.Minute, "[removed by relay: secret]"},
-			{"other", answers("v8\u202e", nil), true, 5 * time.Minute, "v8"},
+			{"fw", away, false, 0, "", "no answer", ""}, // it never named a version
+			{"fw", answers("v8.0.1", nil), true, 1 * time.Minute, "v8.0.1", "", ""},
+			{"fw", answers("v8.0.2", nil), true, 1 * time.Minute, "v8.0.2", "", "v8.0.2 is untested"},
+			{"fw", away, false, 3 * time.Minute, "v8.0.2", "no answer", "v8.0.2 is untested"}, // the last version stays, and so does its note
+			{"fw", crashes, false, 3 * time.Minute, "v8.0.2", "the check crashed", "v8.0.2 is untested"},
+			{"fw", answers("", errors.New("wrong ENC c2VjcmV0c2VjcmV0c2VjcmV0")), false, 3 * time.Minute, "v8.0.2", "removed by relay: secret", "v8.0.2 is untested"},
+			{"fw", answers("", errors.New(strings.Repeat("ä", 2000))), false, 3 * time.Minute, "v8.0.2", "ää…", "v8.0.2 is untested"},
+			{"fw", answers("", nil), true, 7 * time.Minute, "v8.0.2", "", "it names no version"}, // nobody knows whether it is still the last one
+			{"fw", answers("ENC c2VjcmV0c2VjcmV0c2VjcmV0", nil), true, 7 * time.Minute, "[removed by relay: secret]", "", ""},
+			{"fw", answers("long", nil), true, 7 * time.Minute, "long", "", "öö…"},
+			{"fw", answers("secret", nil), true, 7 * time.Minute, "secret", "", "removed by relay: secret"},
+			{"fw", answers("crash", nil), true, 7 * time.Minute, "crash", "", ""},
+			{"other", answers("v8\u202e", nil), true, 12 * time.Minute, "v8", "", ""},
 		} {
 			c.devices = nil
 			c.set(step.name, step.check)
 			got := tools.Devices(t.Context())
-			if len(got) != 1 || got[0].Name != step.name || got[0].Reachable != step.reachable || got[0].Version != step.version || !got[0].Since.Equal(start.Add(step.since)) || strings.Contains(got[0].Address, "c2Vj") {
+			if len(got) != 1 || got[0].Name != step.name || got[0].Reachable != step.reachable || got[0].Version != step.version || !got[0].Since.Equal(start.Add(step.since)) || strings.Contains(got[0].Address+got[0].Problem+got[0].Note, "c2Vj") ||
+				!strings.Contains(got[0].Problem, step.problem) || step.problem == "" && got[0].Problem != "" || len([]rune(got[0].Problem)) > link.MaxDeviceText ||
+				!strings.Contains(got[0].Note, step.note) || step.note == "" && got[0].Note != "" || len([]rune(got[0].Note)) > link.MaxDeviceText {
 				t.Errorf("step %d: %+v", i, got)
 			}
 			time.Sleep(time.Minute)
 		}
-		if l := log.String(); !strings.Contains(l, "device=list/fw") || !strings.Contains(l, "string at mcpserver/devices_test.go:") || strings.Contains(l, "hunter2") {
+		if l := log.String(); !strings.Contains(l, "device=list/fw") || strings.Count(l, "string at mcpserver/devices_test.go:") != 2 || strings.Contains(l, "hunter2") {
 			t.Errorf("log: %s", l)
 		}
 	})
@@ -142,7 +170,8 @@ func TestTheServerKnowsTheDevices(t *testing.T) {
 	c := linked(t, mcpserver.Options{Audit: &memAudit{}}, labConnector(t))
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if list, at := c.Devices(); !at.IsZero() {
-			if len(list) != 1 || list[0].Name != "lab" || list[0].Type != "FortiGate" || !list[0].Reachable || !strings.HasPrefix(list[0].Version, "v") || !strings.HasPrefix(list[0].Address, "127.0.0.1:") {
+			if len(list) != 1 || list[0].Name != "lab" || list[0].Type != "FortiGate" || !list[0].Reachable || !strings.HasPrefix(list[0].Version, "v") || !strings.HasPrefix(list[0].Address, "127.0.0.1:") ||
+				list[0].Problem != "" || !strings.Contains(list[0].Note, "tested on 7.4.14") { // the simulated FortiGate has another version
 				t.Errorf("%+v", list)
 			}
 			return

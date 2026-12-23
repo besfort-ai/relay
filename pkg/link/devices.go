@@ -12,6 +12,9 @@ import (
 // MaxDevices is how many devices a relay can tell the server about.
 const MaxDevices = 500
 
+// MaxDeviceText is how many characters Problem and Note of a [Device] can have.
+const MaxDeviceText = 500
+
 // Device is what a relay tells the server about one device. It holds no credentials and
 // nothing from the device's settings.
 type Device struct {
@@ -23,6 +26,12 @@ type Device struct {
 	// as the relay saw it.
 	Reachable bool      `json:"reachable"`
 	Since     time.Time `json:"since"`
+	// Problem says why the relay could not read it, for a person who can fix it. It is empty
+	// when Reachable is true, and from a relay that doesn't send it.
+	Problem string `json:"problem,omitempty"`
+	// Note is something to know about the device although it answers, such as a version of its
+	// software that is not a tested one.
+	Note string `json:"note,omitempty"`
 }
 
 type deviceList []Device
@@ -34,7 +43,8 @@ func (l *deviceList) UnmarshalJSON(data []byte) (err error) {
 
 func (l deviceList) ok() bool {
 	for _, d := range l {
-		if !named(d.Name) || !named(d.Type) || utf8.RuneCountInString(d.Address) > maxName || utf8.RuneCountInString(d.Version) > maxName || d.Since.IsZero() {
+		if !named(d.Name) || !named(d.Type) || utf8.RuneCountInString(d.Address) > maxName || utf8.RuneCountInString(d.Version) > maxName || d.Since.IsZero() ||
+			utf8.RuneCountInString(d.Problem) > MaxDeviceText || utf8.RuneCountInString(d.Note) > MaxDeviceText {
 			return false
 		}
 	}
