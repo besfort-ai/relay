@@ -35,6 +35,7 @@ jobs:
         run: |
           go test -run=NONE -fuzz=FuzzCheck -fuzztime=20s ./internal/guard
           go test -run=NONE -fuzz=FuzzIPMaskToPrefix -fuzztime=10s ./connectors/fortigate
+          go test -run=NONE -fuzz=FuzzParse -fuzztime=20s ./pkg/link
       - name: Cross-build
         run: |
           GOOS=windows GOARCH=amd64 go build ./...
