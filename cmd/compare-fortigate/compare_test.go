@@ -464,7 +464,7 @@ func TestEmptyAnswer(t *testing.T) {
 		}
 	}
 	more := changed(ask, listDevices, func(pages []string) ([]string, string) {
-		return []string{strings.TrimSuffix(pages[0], "]") + `,{"name":"ghost","host":"192.0.2.9"}]`}, ""
+		return []string{strings.TrimSuffix(pages[0], "]") + `,{"name":"ghost","url":"https://192.0.2.9"}]`}, ""
 	})
 	if n, out := check(t, d, more, ""); n != 1 {
 		t.Errorf("a device too many: %d\n%s", n, out)

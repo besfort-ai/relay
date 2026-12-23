@@ -23,28 +23,17 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/besfort-ai/relay/pkg/secret"
 )
 
 // DefaultMaxBytes is the largest result the relay hands to an AI client.
 const DefaultMaxBytes = 256 << 10
 
 const (
-	removedSecret      = "[removed by relay: secret]" //nolint:gosec // a placeholder, not a credential
+	removedSecret      = secret.RemovedByRelay
 	removedInstruction = "[removed by relay: text looked like instructions to an AI]"
 )
-
-// Keys whose values are secrets on FortiOS and similar devices.
-var secretKey = regexp.MustCompile(`(?i)(^|[-_])(pass(wd|word|phrase)?|secret|psk(secret)?|private[-_]?key|priv[-_]?key|token|api[-_]?key|community|auth[-_]?key|shared[-_]?key|key[-_]?material)($|[-_])`)
-
-// Values that are secrets whatever their key. A secret can also stand inside a
-// longer text, such as a finding that names a policy; there it has to be a bit
-// longer to count, so that ordinary words stay.
-var secretValue = []*regexp.Regexp{
-	regexp.MustCompile(`^\s*ENC[\s:="']+[A-Za-z0-9+/=]{8,}|(^|[^A-Za-z0-9])ENC[\s:="']+[A-Za-z0-9+/=]{16,}`),            // FortiOS encrypted secret
-	regexp.MustCompile(`-----BEGIN\s[A-Z\s]*PRIVATE\s+KEY-----`),                                                        // PEM private key
-	regexp.MustCompile(`(?i)^\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}\s*$|(^|[^A-Za-z0-9])bearer\s+[A-Za-z0-9._~+/=-]{20,}`), // bearer token
-	regexp.MustCompile(`(^|[^A-Za-z0-9])(gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}`),                                      // GitHub token
-}
 
 // Text that tries to talk to the model rather than describe the device.
 var injection = []*regexp.Regexp{
@@ -133,7 +122,7 @@ func walk(v any, path string, res *Result) any {
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
-			if slices.ContainsFunc(forms(k, Visible(k)), secretKey.MatchString) && !isEmpty(t[k]) {
+			if slices.ContainsFunc(forms(k, Visible(k)), secret.Field) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
@@ -221,10 +210,8 @@ func start(s string, n int) string {
 // check looks at clean, the text that goes out. raw is what it was made from.
 func check(raw, clean string) (text, reason string) {
 	for _, form := range forms(raw, clean) {
-		for _, re := range secretValue {
-			if re.MatchString(form) {
-				return removedSecret, "secret"
-			}
+		if secret.In(form) {
+			return removedSecret, "secret"
 		}
 		if LooksLikeInstruction(form) {
 			return removedInstruction, "instruction"

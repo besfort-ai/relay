@@ -31,7 +31,7 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | Token leaks to the model or logs | Token only in OS store; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
-| Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, key, token, SNMP community) from results. It removes `ENC` values, PEM private keys, bearer tokens and GitHub tokens from any text in results and errors, also from the names of fields. It removes invisible characters first, checks exactly what goes out, and nothing changes it afterwards | `TestStripsSecrets`, `TestText`, `TestOutputStaysTheSame`, `TestChecksFieldNames`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
+| Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, key, token, SNMP community), however the name is written, from results. From any text in results and errors it removes `ENC` values, PEM private keys, bearer tokens, signed tokens (JWT), keys of AWS, GitHub, GitLab, Slack and `sk-` keys, addresses with a password in them, and what stands behind a name, such as `password=...`, also from the names of fields. It removes invisible characters first, checks exactly what goes out, and nothing changes it afterwards | `TestStripsSecrets`, `TestSharedSecrets`, `TestText`, `TestOutputStaysTheSame`, `TestChecksFieldNames`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
 | Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did | `TestRemovesInstructions`, `TestChecksFieldNames`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall` |
 | Man in the middle between relay and FortiGate | Certificate pinned by SHA-256 or own CA; no skip-verify option; no proxy; no redirects | `TestPinMismatch`, `TestNoPinNoCA` |
 | Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, 32 MB read cap, result cap 256 KB, error messages cut at 2,000 bytes | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestError` |
@@ -85,10 +85,25 @@ can read and change what goes through, if the relay trusts that authority.
   of the entire file. Copy the file to another machine if you need that proof.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.
-- The guard knows a secret by its field name or its form. Inside a comment, an
-  error or any other free text, a password, PSK or SNMP community looks like any
-  other word and is passed on. The same goes for an `ENC` value under 16
-  characters or a bearer token under 20 characters inside a longer text.
+- The guard knows a secret by its field name, by its form, or by a name in front of it, such as
+  `password=...`, `psk: ...` or `set passwd ...`. Inside a text these look like ordinary words and
+  are passed on:
+  - a password in a sentence, as in "the password is hunter2" or `set password correct horse`, and
+    one behind a word such as "on" or "none", as in `password: on hunter2`
+  - an ordinary word behind a name that is also used for other things: `community: corpnet`,
+    `token: corpnet`, `API key: corpnet`, `private key: corpnet`. It goes when it has 6 characters
+    or more and one of them is a digit, when a machine seems to have made it, or behind a `=`
+  - the same behind a name that doesn't end like that of a field, as in `password-manager: corpnet`,
+    and behind the name of a policy, a rule, an interface, a zone or a device, as in
+    `Policy vpn-psk: corpnet`
+  - a number behind the name of a computer in an address, which is a port, as in
+    `https://password:12345/`, and what follows the name of a file, as in `/etc/ipsec.secrets: x`
+  - a bearer token under 20 characters that looks like a word with a number, as in
+    `bearer abc123def456`
+  - a password in an address that begins like a port, as in `https://user:1234/x@host`, or behind a
+    user name with a comma or an apostrophe
+  - what follows a name that reads like that of a computer, as in `secrets.example.com: hunter2`
+  - an `ENC` value under 16 characters inside a longer text
 - The one-time code is an argument of `besfort connect`, so other users of the same computer can
   see it while the command runs. It works once and only for a few minutes.
 - Shadow detection compares object names, not IP ranges.

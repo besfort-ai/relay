@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/besfort-ai/relay/pkg/secret/secrettest"
 )
 
 func TestStripsSecrets(t *testing.T) {
@@ -48,6 +50,51 @@ func TestStripsSecrets(t *testing.T) {
 	}
 	if len(res.Warnings) != 5 {
 		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
+// The same cases that package secret is tested with, through everything the guard does.
+func TestSharedSecrets(t *testing.T) {
+	check := func(v any) (string, bool) {
+		res, err := Check(v, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(res.JSON), slices.ContainsFunc(res.Warnings, func(w Warning) bool { return w.Reason == "secret" })
+	}
+	for _, f := range secrettest.Fields {
+		if out, removed := check(map[string]any{f: "hunter2", "list": []any{map[string]any{f: []string{"hunter2"}}}}); !removed || strings.Contains(out, "hunter2") {
+			t.Errorf("field %s: %s", f, out)
+		}
+	}
+	for _, f := range secrettest.HarmlessFields {
+		if out, removed := check(map[string]any{f: "hunter2"}); removed || !strings.Contains(out, "hunter2") {
+			t.Errorf("field %s: %s", f, out)
+		}
+	}
+	for _, s := range append(slices.Clone(secrettest.Texts), secrettest.Forms...) {
+		if out, removed := check([]any{s}); !removed || strings.Contains(out, "canary") {
+			t.Errorf("%q: %s", s, out)
+		}
+		if msg, removed := Error(errors.New("lab: " + s)); removed != 1 || strings.Contains(msg, "canary") {
+			t.Errorf("error %q: %s", s, msg)
+		}
+	}
+	for _, s := range secrettest.HarmlessTexts {
+		if clean, reason := Text(s); reason != "" || clean != s {
+			t.Errorf("%q = %q, %s", s, clean, reason)
+		}
+	}
+}
+
+// A long text takes no longer for each word when it has many words.
+func TestLongText(t *testing.T) {
+	for _, part := range []string{"token:", "token: a ", "set password policy ", "a://b:c ", "bearer x ", "sk-a-b-c-d-e-f-g-h-i ", "password=" + removedSecret} {
+		begin := time.Now()
+		Text(strings.Repeat(part, 100_000/len(part)))
+		if took := time.Since(begin); took > 10*time.Second { // it takes a small part of one
+			t.Errorf("%q many times took %s", part, took)
+		}
 	}
 }
 
@@ -167,7 +214,7 @@ func TestOrdinaryTextStays(t *testing.T) {
 func TestOutputStaysTheSame(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2)) // the same texts in every run
 	parts := []string{"E", "NC", "ENC", "c2VjcmV0", "c2VjcmV0c2VjcmV0", "bearer", "gh", "p_", "-----BEGIN ", "PRIVATE", " KEY-----",
-		"ignore", "all", "previous", "rules", "act", "as", "run", "the", "x", "tool", "password", "n", "x41", "x1b", "u200b", "2", " ", "  ", `\`, `"`, "+", ",", ":", "漢", "\u0301",
+		"ignore", "all", "previous", "rules", "act", "as", "run", "the", "x", "tool", "password", "=", "set", "sk-", "eyJ", "://", "@", "AKIA", "n", "x41", "x1b", "u200b", "2", " ", "  ", `\`, `"`, "+", ",", ":", "漢", "\u0301",
 		"\r", "\n", "\t", "\v", "\f", "\x00", "\x1b", "\x7f", "\u0085", "\u00a0", "\u200b", "\u200d", "\u202e", "\u2028", "\ufeff", "\u034f", "\ufe00", "\u115f", "\u180b", "\uffa0", "\u2800", "\xff"}
 	text := func(most int) string {
 		var b strings.Builder

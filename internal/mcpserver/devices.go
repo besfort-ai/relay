@@ -6,6 +6,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,11 @@ type devices struct {
 	last    map[string]link.Device // by connector and name
 }
 
+// address checks the address of a device as one, so that "vault-secrets:8443" isn't read as a secret.
+func address(s string) string {
+	return strings.TrimPrefix(guard.Cut("//"+s, 122), "//")
+}
+
 // Devices checks the devices of all connectors. It fits [link.Relay.Devices].
 func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	ds := &ts.devices
@@ -39,7 +45,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	for _, c := range ds.listers {
 		for _, d := range c.Devices() {
 			keys = append(keys, c.Name()+"/"+d.Name)
-			all = append(all, link.Device{Name: guard.Cut(d.Name, 120), Type: guard.Cut(d.Type, 120), Address: guard.Cut(d.Address, 120)})
+			all = append(all, link.Device{Name: guard.Cut(d.Name, 120), Type: guard.Cut(d.Type, 120), Address: address(d.Address)})
 			checks = append(checks, d.Check)
 		}
 	}
