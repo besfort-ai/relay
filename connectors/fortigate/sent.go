@@ -6,6 +6,7 @@ package fortigate
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 // entry is one entry of an answer. all has every field the FortiGate sent, also those that
@@ -22,4 +23,37 @@ func (e *entry[T]) UnmarshalJSON(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	return dec.Decode(&e.all)
+}
+
+// without is notSent for lists of names. An entry without its name counts too, because nobody
+// knows then what the list holds.
+func (e *entry[T]) without(fields ...string) (out []string) {
+	for _, f := range fields {
+		list, _ := e.all[f].([]any)
+		if e.all[f] == nil || slices.ContainsFunc(list, func(x any) bool {
+			o, ok := x.(map[string]any)
+			return ok && (o["name"] == nil || o["name"] == "")
+		}) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// known is nil for a value that the FortiGate left out, so that no answer shows a made-up one.
+func known[V any](v V, field string, notSent []string) *V {
+	if slices.Contains(notSent, field) {
+		return nil
+	}
+	return &v
+}
+
+// notSent returns those of the fields that the FortiGate left out.
+func (e *entry[T]) notSent(fields ...string) (out []string) {
+	for _, f := range fields {
+		if e.all[f] == nil { // null is no value either
+			out = append(out, f)
+		}
+	}
+	return out
 }

@@ -49,6 +49,7 @@ func TestCheckOutputIsChecked(t *testing.T) {
 	}
 	ts := httptest.NewTLSServer(m)
 	defer ts.Close()
+	m.Version = "v7.4.14" // another one adds a line
 	cfg := writeConfig(t, ts, "lab")
 	cases := map[string]string{
 		plantedSecret: "removed by relay: secret",
@@ -190,4 +191,21 @@ func certServer(t *testing.T, name string) string {
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	return ts.URL
+}
+
+// An untested version is named, and a tested one needs no word.
+func TestCheckNamesUntestedVersion(t *testing.T) {
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(m)
+	defer ts.Close()
+	cfg := writeConfig(t, ts, "lab")
+	for version, want := range map[string]string{"v8.0.1": ", firmware v8.0.1 build 2795\n    FortiOS 8.0.1 is untested", "v7.4.14": ", firmware v7.4.14 build 2795\n", "": ", firmware unknown\n    The FortiGate does not name"} {
+		m.Version = version
+		if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, want) || strings.Contains(out, "tested on") == strings.HasSuffix(want, "2795\n") {
+			t.Errorf("%s: %d %q %s", version, code, out, errOut)
+		}
+	}
 }

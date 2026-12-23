@@ -54,6 +54,9 @@ type Server struct {
 	// NoNetwork answers like FortiOS 7.4.14 when the key's profile may not read Network: with
 	// status 200, a mark on each interface and wrong values, and an SD-WAN without its lists.
 	NoNetwork bool
+	// Version is what the answers say. LeaveOut names fields that are missing in every entry of a path.
+	Version  string
+	LeaveOut map[string][]string
 
 	mu      sync.Mutex
 	results map[string]json.RawMessage
@@ -75,7 +78,7 @@ const (
 
 // New returns a mock with the lab fixtures.
 func New(token string) (*Server, error) {
-	s := &Server{Token: token, results: map[string]json.RawMessage{}, Requests: map[string]int{}, Hidden: map[string]bool{}}
+	s := &Server{Token: token, Version: Version, results: map[string]json.RawMessage{}, Requests: map[string]int{}, Hidden: map[string]bool{}}
 	for path, file := range fixtureFiles {
 		b, err := fixtures.ReadFile("fixtures/7.4/" + file)
 		if err != nil {
@@ -177,9 +180,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	var results any
 	if r.URL.Path == PathPolicyHits && s.hits != nil {
-		results = s.hits(s.now())
+		if b, err := json.Marshal(s.hits(s.now())); err == nil {
+			results = complete(r.URL.Path, b, s.LeaveOut[r.URL.Path])
+		}
 	} else if raw, ok := s.results[r.URL.Path]; ok {
-		results = raw
+		results = complete(r.URL.Path, raw, s.LeaveOut[r.URL.Path])
 	}
 	s.mu.Unlock()
 	if raw, ok := results.(json.RawMessage); ok && s.NoNetwork {
@@ -207,8 +212,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"name":        strings.Join(parts[1:], "/"),
 		"status":      "success",
 		"serial":      Serial,
-		"version":     Version,
+		"version":     s.Version,
 		"build":       Build,
+	}
+	if s.Version == "" {
+		delete(env, "build")
 	}
 	if kind == "cmdb" {
 		list := make([]json.RawMessage, 1) // stays like this for a single object

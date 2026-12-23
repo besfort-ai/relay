@@ -539,6 +539,43 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+// The comparison knows what the relay has to say about a missing field, an empty one and an
+// untested version.
+func TestOtherVersion(t *testing.T) {
+	m, d, ask := lab(t)
+	m.Version = "v7.6.3"
+	for _, leaveOut := range []map[string][]string{
+		{fortigate.PathPolicies: {"status"}}, {fortigate.PathPolicies: {"action", "logtraffic", "srcaddr"}}, {fortigate.PathPolicyHits: {"last_used"}},
+		{fortigate.PathInterfaces: {"role", "allowaccess"}}, {fortigate.PathVPNIPsec: {"proxyid"}}, {fortigate.PathAddresses: {"type"}, fortigate.PathAddrGroups: {"member"}},
+		{fortigate.PathAddresses: {"subnet", "fqdn"}, fortigate.PathServices: {"protocol-number", "icmptype", "udp-portrange"}}, {fortigate.PathServices: {"protocol"}},
+		{fortigate.PathPolicies: {"policyid", "nat", "service"}, fortigate.PathPolicyHits: {"bytes", "active_sessions"}}, {fortigate.PathPolicies: {"match-vip", "tos-mask", "policy-expiry", "ips-sensor"}},
+		{fortigate.PathInterfaces: {"name"}, fortigate.PathVPNIPsec: {"incoming_bytes", "outgoing_bytes"}},
+	} {
+		m.LeaveOut = leaveOut
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("without %v: %d\n%s", leaveOut, n, out)
+		}
+	}
+	m.LeaveOut = nil
+	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "", "logtraffic": ""}})) // sent, but empty: FortiOS means deny and utm
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("empty fields: %d\n%s", n, out)
+	}
+	quiet := changed(ask, "fortigate_get_system_status", func(pages []string) ([]string, string) {
+		return []string{strings.Replace(pages[0], "is untested", "is fine", 1)}, ""
+	})
+	if n, out := check(t, d, quiet, ""); n != 1 {
+		t.Errorf("a wrong note: %d\n%s", n, out)
+	}
+	quiet = changed(ask, "fortigate_list_services", func(pages []string) ([]string, string) {
+		pages[0] = strings.Replace(pages[0], "is untested", "is fine", 1)
+		return pages, ""
+	})
+	if n, out := check(t, d, quiet, ""); n != 1 {
+		t.Errorf("a wrong note on a page: %d\n%s", n, out)
+	}
+}
+
 // A policy field that nobody knows counts as a limit, and so does translation between IPv4 and
 // IPv6. A relay that keeps quiet about one of them is wrong.
 func TestUnknownPolicyField(t *testing.T) {

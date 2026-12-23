@@ -101,6 +101,19 @@ func text(r *mcp.CallToolResult) string {
 	return b.String()
 }
 
+// What a person has to know about the version stands before everything else in what the AI gets.
+func TestVersionNoteStandsOnTop(t *testing.T) {
+	conn := labConnector(t)
+	cs := connect(t, mcpserver.Options{Audit: &memAudit{}}, conn)
+	for _, tool := range conn.Tools() {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
+		asked := tool.Name != "fortigate_list_devices" // it asks no device
+		if err != nil || strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) != asked {
+			t.Errorf("%s: %v, %v", tool.Name, res, err)
+		}
+	}
+}
+
 func TestListAndCall(t *testing.T) {
 	log := &memAudit{}
 	cs := connect(t, mcpserver.Options{Version: "test", Audit: log}, labConnector(t))

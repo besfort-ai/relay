@@ -6,7 +6,7 @@ package fortigate
 import (
 	"context"
 	"fmt"
-	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -85,11 +85,12 @@ type PolicyArgs struct {
 
 // Page is a slice of a longer list.
 type Page[T any] struct {
-	Device string `json:"device"`
-	Total  int    `json:"total"`
-	Offset int    `json:"offset"`
-	Items  []T    `json:"items"`
-	More   bool   `json:"more"`
+	VersionNote string `json:"version_note,omitempty"`
+	Device      string `json:"device"`
+	Total       int    `json:"total"`
+	Offset      int    `json:"offset"`
+	Items       []T    `json:"items"`
+	More        bool   `json:"more"`
 }
 
 func page[T any](device string, all []T, offset, limit int) (*Page[T], error) {
@@ -111,12 +112,27 @@ func page[T any](device string, all []T, offset, limit int) (*Page[T], error) {
 	return p, nil
 }
 
+// notedPage is a page of what the device just sent, with the note about its version.
+func notedPage[T any](d *Client, all []T, offset, limit int) (*Page[T], error) {
+	p, err := page(d.name, all, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p.VersionNote = VersionNote(d.version)
+	return p, nil
+}
+
 // DeviceInfo is one entry of list_devices.
 type DeviceInfo struct {
 	Name string `json:"name"`
 	Host string `json:"host"`
 	VDOM string `json:"vdom,omitempty"`
 }
+
+// readNotes stands in the text of the tools, because an answer is read by an AI.
+const readNotes = "If version_note is there, tell the user: this FortiOS version is not a tested one. not_sent names fields that the FortiGate left out: what depends on them is unknown, not empty, off or 0."
 
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
@@ -132,7 +148,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return out, nil
 			}),
 		sdk.MustTool("fortigate_get_system_status", "FortiGate system status",
-			"Model, hostname, firmware version and serial number of a FortiGate.",
+			"Model, hostname, firmware version and serial number of a FortiGate. "+readNotes,
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -141,7 +157,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return d.SystemStatus(ctx)
 			}),
 		sdk.MustTool("fortigate_list_interfaces", "FortiGate interfaces",
-			"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them.",
+			"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -151,10 +167,10 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_policies", "FortiGate firewall policies",
-			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires.",
+			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -167,15 +183,18 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if a.PolicyID != 0 {
 					for _, p := range all {
 						if p.ID == a.PolicyID {
-							return page(d.Name(), []Policy{p}, 0, 1)
+							return notedPage(d, []Policy{p}, 0, 1)
 						}
+					}
+					if slices.ContainsFunc(all, func(p Policy) bool { return p.missing([]string{"policyid"}) }) {
+						return nil, fmt.Errorf("%s left out the numbers of policies, so policy %d can't be found; list all of them instead", d.Name(), a.PolicyID)
 					}
 					return nil, fmt.Errorf("policy %d not found on %s", a.PolicyID, d.Name())
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_get_policy_hits", "FortiGate policy hit counters",
-			"Hit count, bytes and first and last use of each firewall policy since the counters were last reset. Shows unused policies.",
+			"Hit count, bytes and first and last use of each firewall policy since the counters were last reset. Shows unused policies. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -185,10 +204,10 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_addresses", "FortiGate address objects",
-			"Address objects and address groups, to resolve the names used in policies.",
+			"Address objects and address groups, to resolve the names used in policies. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -198,10 +217,10 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_services", "FortiGate service objects",
-			"Custom services and service groups with their ports, to resolve the names used in policies. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom.",
+			"Custom services and service groups with their ports, to resolve the names used in policies. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -211,10 +230,10 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_vpn_tunnels", "FortiGate IPsec VPN tunnels",
-			"IPsec VPN tunnels with remote gateway, state (up, partly up, down) and traffic. Answers \"which tunnels are down?\"",
+			"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -224,10 +243,10 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return page(d.Name(), all, a.Offset, a.Limit)
+				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_review_policies", "Review FortiGate firewall policies",
-			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed.",
+			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -262,7 +281,9 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if zones == nil {
 		zones = map[string][]string{}
 	}
-	maps.Copy(zones, sdwan)
+	for zone, members := range sdwan {
+		zones[zone] = append(zones[zone], members...)
+	}
 	// Hit counters are helpful, not required: a profile without monitor access still gets a review.
 	hits, herr := d.PolicyHits(ctx)
 	if herr != nil {

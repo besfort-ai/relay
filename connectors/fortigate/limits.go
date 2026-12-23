@@ -19,6 +19,20 @@ var otherLimits = []string{
 	"to", "tos-mask", "vlan-filter", "ztna-destination", "ztna-device-ownership", "ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag",
 }
 
+// LimitFields are the fields that a FortiGate with this version sends with every policy, and that
+// can make the policy apply to less. When one is missing, nobody knows how open the policy is.
+// Before 7.4 some of them may not exist, so none is expected there.
+func LimitFields(version string) []string {
+	if m := versionText.FindStringSubmatch(version); m != nil && older(m[1], madeFor) {
+		return nil
+	}
+	// A tested FortiGate leaves these out when they are not set, or doesn't know them yet.
+	sometimes := []string{"from", "to", "ztna-destination", "ztna-ems-tag6"}
+	fields := slices.DeleteFunc(slices.Clone(otherLimits), func(f string) bool { return slices.Contains(sometimes, f) })
+	return append(fields, "srcaddr6-negate", "dstaddr6-negate", "internet-service-negate", "internet-service-src-negate",
+		"internet-service6-negate", "internet-service6-src-negate", "policy-expiry")
+}
+
 // someService stands for internet services that the FortiGate doesn't name.
 const someService = "(internet service)"
 
