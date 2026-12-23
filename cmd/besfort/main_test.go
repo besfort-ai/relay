@@ -121,7 +121,7 @@ func TestFailedReviewIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown := failReview(log, audit.Event{Tool: "fortigate_review_policies"}, time.Now(), errors.New("bad name "+secret))
+	shown := failReview(log, audit.Event{Tool: "review_firewall"}, time.Now(), errors.New("bad name "+secret))
 	e := onlyEvent(t, path)
 	if e.Outcome != audit.Failed || e.Removed != 1 || !strings.Contains(e.Error, "removed by relay") || strings.Contains(e.Error+shown.Error(), secret) {
 		t.Errorf("shown %q, audit event %+v", shown, e)
@@ -338,7 +338,7 @@ func TestStdioMCP(t *testing.T) {
 	if init.ServerInfo.Name != "besfort" || !strings.Contains(init.Instructions, "read-only") {
 		t.Errorf("initialize = %+v", init.ServerInfo)
 	}
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_list_vpn_tunnels"})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_vpn_tunnels"})
 	if err != nil || res.IsError {
 		t.Fatalf("call: %v", err)
 	}
@@ -396,7 +396,7 @@ func TestReviewSaysWhatItLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fortigate_review_policies"})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "review_firewall"})
 	if err != nil || res.IsError || len(res.Content) != 2 {
 		t.Fatalf("no notice: %v, %+v", err, res)
 	}

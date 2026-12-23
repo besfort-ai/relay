@@ -51,7 +51,7 @@ func TestUntestedVersionIsNamed(t *testing.T) {
 	for version, noted := range map[string]bool{"v7.6.3": true, "": true, "v7.4.14": false} {
 		m.Version = version
 		for _, tool := range conn.Tools() {
-			if tool.Name == "fortigate_list_devices" { // it asks no device
+			if tool.Name == "list_devices" { // it asks no device
 				continue
 			}
 			b := answer(t, conn, tool.Name)
@@ -60,6 +60,9 @@ func TestUntestedVersionIsNamed(t *testing.T) {
 			}
 			if !strings.Contains(tool.Description, "version_note") {
 				t.Errorf("%s does not tell the AI about version_note", tool.Name)
+			}
+			if first, _, _ := strings.Cut(tool.Description, ". "); !strings.Contains(first, "FortiGate firewalls") {
+				t.Errorf("the first sentence of %s doesn't say for which devices it works", tool.Name)
 			}
 		}
 		rep, err := conn.Review(t.Context(), d)
@@ -295,20 +298,20 @@ func TestMissingField(t *testing.T) {
 	// The answers of the tools name the field too, and don't make up a value.
 	conn, m := lab(t, time.Now())
 	for _, c := range []struct{ tool, path, field, never string }{
-		{"fortigate_list_policies", fortigate.PathPolicies, "action", `"action":"deny"`},
-		{"fortigate_list_policies", fortigate.PathPolicies, "logtraffic", `"logging":"utm"`},
-		{"fortigate_list_interfaces", fortigate.PathInterfaces, "allowaccess", "admin_access"},
-		{"fortigate_list_interfaces", fortigate.PathInterfaces, "type", `"type":`}, {"fortigate_list_interfaces", fortigate.PathInterfaces, "status", `"status":`},
-		{"fortigate_list_interfaces", fortigate.PathInterfaces, "mode", `"mode":`}, {"fortigate_list_interfaces", fortigate.PathInterfaces, "ip", `"address":`},
-		{"fortigate_get_policy_hits", fortigate.PathPolicyHits, "hit_count", `"hit_count":0`},
-		{"fortigate_list_addresses", fortigate.PathAddresses, "type", `"kind":"subnet"`},
-		{"fortigate_list_addresses", fortigate.PathAddrGroups, "member", `"members"`},
-		{"fortigate_list_services", fortigate.PathServices, "protocol", `"protocol":`},
-		{"fortigate_list_vpn_tunnels", fortigate.PathVPNIPsec, "proxyid", `"up_selectors"`},
-		{"fortigate_list_vpn_tunnels", fortigate.PathVPNIPsec, "rgwy", `"remote_gateway"`},
-		{"fortigate_get_policy_hits", fortigate.PathPolicyHits, "first_used", `"first_used":`},
-		{"fortigate_list_services", fortigate.PathServices, "icmpcode", `"icmp_code"`},
-		{"fortigate_list_addresses", fortigate.PathAddresses, "start-ip", `"value":"-`},
+		{"list_firewall_rules", fortigate.PathPolicies, "action", `"action":"deny"`},
+		{"list_firewall_rules", fortigate.PathPolicies, "logtraffic", `"logging":"utm"`},
+		{"list_interfaces", fortigate.PathInterfaces, "allowaccess", "admin_access"},
+		{"list_interfaces", fortigate.PathInterfaces, "type", `"type":`}, {"list_interfaces", fortigate.PathInterfaces, "status", `"status":`},
+		{"list_interfaces", fortigate.PathInterfaces, "mode", `"mode":`}, {"list_interfaces", fortigate.PathInterfaces, "ip", `"address":`},
+		{"get_firewall_rule_hits", fortigate.PathPolicyHits, "hit_count", `"hit_count":0`},
+		{"list_address_objects", fortigate.PathAddresses, "type", `"kind":"subnet"`},
+		{"list_address_objects", fortigate.PathAddrGroups, "member", `"members"`},
+		{"list_service_objects", fortigate.PathServices, "protocol", `"protocol":`},
+		{"list_vpn_tunnels", fortigate.PathVPNIPsec, "proxyid", `"up_selectors"`},
+		{"list_vpn_tunnels", fortigate.PathVPNIPsec, "rgwy", `"remote_gateway"`},
+		{"get_firewall_rule_hits", fortigate.PathPolicyHits, "first_used", `"first_used":`},
+		{"list_service_objects", fortigate.PathServices, "icmpcode", `"icmp_code"`},
+		{"list_address_objects", fortigate.PathAddresses, "start-ip", `"value":"-`},
 	} {
 		m.LeaveOut = map[string][]string{c.path: {c.field}}
 		b := answer(t, conn, c.tool)
@@ -317,7 +320,7 @@ func TestMissingField(t *testing.T) {
 		}
 	}
 	m.LeaveOut = map[string][]string{fortigate.PathPolicies: {"policyid"}}
-	if _, err := toolByName(t, conn, "fortigate_list_policies").Call(t.Context(), json.RawMessage(`{"policy_id":3}`)); err == nil || !strings.Contains(err.Error(), "left out the numbers") {
+	if _, err := toolByName(t, conn, "list_firewall_rules").Call(t.Context(), json.RawMessage(`{"rule_id":3}`)); err == nil || !strings.Contains(err.Error(), "left out the numbers") {
 		t.Errorf("a policy that can't be found without numbers: %v", err)
 	}
 	m.LeaveOut = nil
@@ -327,11 +330,11 @@ func TestMissingField(t *testing.T) {
 		result     any
 		want       string
 	}{
-		{"fortigate_get_system_status", fortigate.PathSystemStatus, map[string]any{}, `"not_sent":["hostname","model","version","build"]`},
-		{"fortigate_list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": list(map[string]string{"status": "up"}, map[string]any{"status": nil})}), `"status":"unknown"`},
-		{"fortigate_list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": list(map[string]string{"status": "up"})}), `"outgoing_bytes","p2name"]`},
-		{"fortigate_list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": []any{}}), `"not_sent":["rgwy","incoming_bytes","outgoing_bytes"]`},
-		{"fortigate_list_policies", fortigate.PathPolicies, list(map[string]any{"policyid": 1, "srcaddr": list(map[string]string{"name": "all"}, map[string]string{})}), `"not_sent":["srcaddr"`},
+		{"get_device_status", fortigate.PathSystemStatus, map[string]any{}, `"not_sent":["hostname","model","version","build"]`},
+		{"list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": list(map[string]string{"status": "up"}, map[string]any{"status": nil})}), `"status":"unknown"`},
+		{"list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": list(map[string]string{"status": "up"})}), `"outgoing_bytes","p2name"]`},
+		{"list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": []any{}}), `"not_sent":["rgwy","incoming_bytes","outgoing_bytes"]`},
+		{"list_firewall_rules", fortigate.PathPolicies, list(map[string]any{"policyid": 1, "srcaddr": list(map[string]string{"name": "all"}, map[string]string{})}), `"not_sent":["srcaddr"`},
 	} {
 		if err := m.SetResults(c.path, c.result); err != nil {
 			t.Fatal(err)

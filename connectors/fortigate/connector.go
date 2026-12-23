@@ -5,6 +5,7 @@ package fortigate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
+
+// deviceType is what the devices of this connector are.
+const deviceType = "FortiGate"
 
 // Connector holds the configured FortiGates and offers their tools.
 type Connector struct {
@@ -45,9 +49,9 @@ func (c *Connector) Device(name string) (*Client, error) {
 			return c.devices[c.order[0]], nil
 		}
 		if len(c.order) == 0 {
-			return nil, fmt.Errorf("no FortiGate is configured")
+			return nil, errors.New("no device is configured")
 		}
-		return nil, fmt.Errorf("several FortiGates are configured; pass device, one of: %s", strings.Join(c.order, ", "))
+		return nil, fmt.Errorf("several devices are configured; pass device, one of: %s", strings.Join(c.order, ", "))
 	}
 	d, ok := c.devices[name]
 	if !ok {
@@ -58,29 +62,29 @@ func (c *Connector) Device(name string) (*Client, error) {
 
 // DeviceArg is the argument every tool takes.
 type DeviceArg struct {
-	Device string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
 }
 
 // PageArgs adds paging to list tools, so large configs fit a model's context.
 type PageArgs struct {
-	Device string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
 }
 
 // ReviewArgs adds paging to the review.
 type ReviewArgs struct {
-	Device string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many findings. Default 0."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many findings. Default 100, at most 200."`
 }
 
-// PolicyArgs filters list_policies.
+// PolicyArgs filters list_firewall_rules.
 type PolicyArgs struct {
-	Device   string `json:"device,omitempty" jsonschema:"Name of the FortiGate as configured in the relay. Leave out when only one is configured."`
-	PolicyID int    `json:"policy_id,omitempty" jsonschema:"Return only the policy with this ID."`
-	Offset   int    `json:"offset,omitempty" jsonschema:"Skip this many policies. Default 0."`
-	Limit    int    `json:"limit,omitempty" jsonschema:"Return at most this many policies. Default 100, at most 500."`
+	Device   string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	PolicyID int    `json:"rule_id,omitempty" jsonschema:"Return only the rule (policy) with this ID."`
+	Offset   int    `json:"offset,omitempty" jsonschema:"Skip this many rules. Default 0."`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Return at most this many rules. Default 100, at most 500."`
 }
 
 // Page is a slice of a longer list.
@@ -127,6 +131,7 @@ func notedPage[T any](d *Client, all []T, offset, limit int) (*Page[T], error) {
 // DeviceInfo is one entry of list_devices.
 type DeviceInfo struct {
 	Name string `json:"name"`
+	Type string `json:"type"`
 	URL  string `json:"url"`
 	VDOM string `json:"vdom,omitempty"`
 }
@@ -134,21 +139,24 @@ type DeviceInfo struct {
 // readNotes stands in the text of the tools, because an answer is read by an AI.
 const readNotes = "If version_note is there, tell the user: this FortiOS version is not a tested one. not_sent names fields that the FortiGate left out: what depends on them is unknown, not empty, off or 0."
 
+// forFortiGates starts the text of a tool: which kinds of devices it works for.
+const forFortiGates = "Works for FortiGate firewalls. "
+
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
-		sdk.MustTool("fortigate_list_devices", "List FortiGates",
-			"Lists the FortiGates this relay can read. Use the name as the device argument of the other FortiGate tools.",
+		sdk.MustTool("list_devices", "List devices",
+			"Lists all devices this relay can read, of every kind, each with its type. Use the name as the device argument of the other tools.",
 			sdk.Read, func(ctx context.Context, _ struct{}) (any, error) {
 				out := make([]DeviceInfo, 0, len(c.order))
 				for _, n := range c.order {
 					d := c.devices[n]
-					out = append(out, DeviceInfo{Name: n, URL: d.base.String(), VDOM: d.vdom})
+					out = append(out, DeviceInfo{Name: n, Type: deviceType, URL: d.base.String(), VDOM: d.vdom})
 				}
 				return out, nil
 			}),
-		sdk.MustTool("fortigate_get_system_status", "FortiGate system status",
-			"Model, hostname, firmware version and serial number of a FortiGate. "+readNotes,
+		sdk.MustTool("get_device_status", "Device status",
+			forFortiGates+"Model, hostname, firmware version and serial number of a device. "+readNotes,
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -156,8 +164,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return d.SystemStatus(ctx)
 			}),
-		sdk.MustTool("fortigate_list_interfaces", "FortiGate interfaces",
-			"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them. "+readNotes,
+		sdk.MustTool("list_interfaces", "List interfaces",
+			forFortiGates+"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -169,8 +177,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_list_policies", "FortiGate firewall policies",
-			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,
+		sdk.MustTool("list_firewall_rules", "List firewall rules",
+			forFortiGates+"Firewall rules (policies) in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -193,8 +201,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_get_policy_hits", "FortiGate policy hit counters",
-			"Hit count, bytes and first and last use of each firewall policy since the counters were last reset. Shows unused policies. "+readNotes,
+		sdk.MustTool("get_firewall_rule_hits", "Hit counters of firewall rules",
+			forFortiGates+"Hit count, bytes and first and last use of each firewall rule (policy) since the counters were last reset. Shows unused rules. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -206,8 +214,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_list_addresses", "FortiGate address objects",
-			"Address objects and address groups, to resolve the names used in policies. "+readNotes,
+		sdk.MustTool("list_address_objects", "List address objects",
+			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -219,8 +227,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_list_services", "FortiGate service objects",
-			"Custom services and service groups with their ports, to resolve the names used in policies. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
+		sdk.MustTool("list_service_objects", "List service objects",
+			forFortiGates+"Custom services and service groups with their ports, to resolve the names used in firewall rules. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -232,8 +240,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_list_vpn_tunnels", "FortiGate IPsec VPN tunnels",
-			"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
+		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",
+			forFortiGates+"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -245,8 +253,8 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
-		sdk.MustTool("fortigate_review_policies", "Review FortiGate firewall policies",
-			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
+		sdk.MustTool("review_firewall", "Review a firewall",
+			forFortiGates+"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {

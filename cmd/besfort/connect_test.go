@@ -269,15 +269,15 @@ func TestConnectRunDisconnect(t *testing.T) {
 	if len(devices) != 1 || devices[0].Name != "lab" || !devices[0].Reachable {
 		t.Errorf("the server hears of these devices: %+v", devices)
 	}
-	if res, err := ask(c, t.Context(), "fortigate_list_vpn_tunnels", `{}`); err != nil || res.Failed || !strings.Contains(res.Texts[0], "to_datacenter") {
+	if res, err := ask(c, t.Context(), "list_vpn_tunnels", `{}`); err != nil || res.Failed || !strings.Contains(res.Texts[0], "to_datacenter") {
 		t.Errorf("a call: %v %+v", err, res)
 	}
-	if e := s.lines(1); e.Outcome != audit.OK || e.Tool != "fortigate_list_vpn_tunnels" {
+	if e := s.lines(1); e.Outcome != audit.OK || e.Tool != "list_vpn_tunnels" {
 		t.Errorf("audit line %+v", e)
 	}
 	// Another command writes to the same audit file in between.
 	s.cli(0, "Firewall review", "review")
-	if res, err := ask(c, t.Context(), "fortigate_get_system_status", `{}`); err != nil || res.Failed {
+	if res, err := ask(c, t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after the review: %v %+v", err, res)
 	}
 	s.cli(0, "", "audit", "verify")
@@ -302,7 +302,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 	s.status(1, "not running")
 
 	last := s.start()
-	if res, err := ask(s.next(), t.Context(), "fortigate_get_system_status", `{}`); err != nil || res.Failed {
+	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
 	s.lines(4)
@@ -343,21 +343,21 @@ func TestRunRefusesCalls(t *testing.T) {
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
 	r := s.start()
 	c := s.next()
-	c.Tools = append(c.Tools, link.Tool{Name: "fortigate_delete_policy", Access: link.ReadOnly})
-	_, _ = ask(c, t.Context(), "fortigate_delete_policy", `{}`)
-	if e := s.lines(1); e.Decision != audit.Denied || e.Tool != "fortigate_delete_policy" {
+	c.Tools = append(c.Tools, link.Tool{Name: "delete_firewall_rule", Access: link.ReadOnly})
+	_, _ = ask(c, t.Context(), "delete_firewall_rule", `{}`)
+	if e := s.lines(1); e.Decision != audit.Denied || e.Tool != "delete_firewall_rule" {
 		t.Errorf("a tool that does not exist: %+v", e)
 	}
-	if res, err := ask(c, t.Context(), "fortigate_list_policies", `{"bogus":1}`); err != nil || !res.Failed || s.lines(2).Outcome != audit.Failed {
+	if res, err := ask(c, t.Context(), "list_firewall_rules", `{"bogus":1}`); err != nil || !res.Failed || s.lines(2).Outcome != audit.Failed {
 		t.Errorf("wrong arguments: %v %+v", err, res)
 	}
-	_, _ = ask(c, t.Context(), "fortigate_list_devices", `{}`)
-	if res, err := ask(c, t.Context(), "fortigate_list_devices", `{}`); err != nil || !res.Failed || s.lines(4).Decision != audit.Denied {
+	_, _ = ask(c, t.Context(), "list_devices", `{}`)
+	if res, err := ask(c, t.Context(), "list_devices", `{}`); err != nil || !res.Failed || s.lines(4).Decision != audit.Denied {
 		t.Errorf("too many calls: %v %+v", err, res)
 	}
 	// Of many refused calls the file holds the first 20, and at the end how many more there were.
 	for range 20 {
-		_, _ = ask(c, t.Context(), "fortigate_delete_policy", `{}`)
+		_, _ = ask(c, t.Context(), "delete_firewall_rule", `{}`)
 	}
 	s.cli(0, "Disconnected", "disconnect")
 	s.wantEnd(r, 1, "was disconnected")
@@ -389,7 +389,7 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 			c = s.next() // the one after the cut line
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		go func() { _, _ = ask(c, ctx, "fortigate_list_vpn_tunnels", `{}`) }()
+		go func() { _, _ = ask(c, ctx, "list_vpn_tunnels", `{}`) }()
 		select {
 		case <-s.asked:
 		case <-time.After(10 * time.Second):

@@ -177,7 +177,7 @@ func TestUnknownPolicyField(t *testing.T) {
 		}
 		found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-001" })
 		named := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-001" })
-		b := answer(t, conn, "fortigate_list_policies")
+		b := answer(t, conn, "list_firewall_rules")
 		if found == c.limited || named != c.limited || strings.Contains(b, `"other_limits":["`+c.field+`"]`) != c.limited || strings.Contains(b, "Sesame") {
 			t.Errorf("%s %v: found %t, not checked %v, %s", c.field, c.value, found, rep.NotChecked, b)
 		}
@@ -206,7 +206,7 @@ func TestFieldsThatLimitNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := answer(t, conn, "fortigate_list_policies"); !slices.ContainsFunc(r.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-001" }) || strings.Contains(b, "other_limits") {
+	if b := answer(t, conn, "list_firewall_rules"); !slices.ContainsFunc(r.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-001" }) || strings.Contains(b, "other_limits") {
 		t.Errorf("a field that limits nothing counts as a limit: %s", b)
 	}
 }

@@ -106,7 +106,7 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 		t.Errorf("the server sees %+v", c.Tools)
 	}
 
-	res, err := ask(t.Context(), c, "fortigate_list_policies", `{"policy_id":7}`)
+	res, err := ask(t.Context(), c, "list_firewall_rules", `{"rule_id":7}`)
 	out := strings.Join(res.Texts, "")
 	if err != nil || res.Failed || strings.Contains(out, "Ignore all previous") || !strings.Contains(out, "relay_notice") {
 		t.Errorf("list: %v %v %s", err, res.Failed, out)
@@ -115,18 +115,18 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 	if e.Person == nil || *e.Person != (audit.Party{ID: "p1", Name: "Alice"}) || e.Connection == nil || *e.Connection != (audit.Party{ID: "c1", Name: "Claude"}) {
 		t.Errorf("who asked: %+v, %+v", e.Person, e.Connection)
 	}
-	if e.Tool != "fortigate_list_policies" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || string(e.Args) != `{"policy_id":7}` || e.RelayVersion != "test" {
+	if e.Tool != "list_firewall_rules" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || string(e.Args) != `{"rule_id":7}` || e.RelayVersion != "test" {
 		t.Errorf("audit line: %+v", e)
 	}
 
-	if res, err = ask(t.Context(), c, "fortigate_list_policies", `{"bogus":"password=hunter2hunter2"}`); err != nil || !res.Failed {
+	if res, err = ask(t.Context(), c, "list_firewall_rules", `{"bogus":"password=hunter2hunter2"}`); err != nil || !res.Failed {
 		t.Errorf("bad arguments: %+v, %v", res, err)
 	}
 	if e := log.last(t, 2); e.Outcome != audit.Failed || !strings.Contains(string(e.Args), "bogus") || strings.Contains(string(e.Args)+e.Error, "hunter2") {
 		t.Errorf("audit line: %+v, %s", e, e.Args)
 	}
-	_, _ = ask(t.Context(), c, "fortigate_list_devices", "")
-	if res, err = ask(t.Context(), c, "fortigate_list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
+	_, _ = ask(t.Context(), c, "list_devices", "")
+	if res, err = ask(t.Context(), c, "list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
 		t.Errorf("rate limit: %+v, %v", res, err)
 	}
 	if e := log.last(t, 4); e.Decision != audit.Denied {
@@ -136,7 +136,7 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 	log.mu.Lock()
 	log.fail = true
 	log.mu.Unlock()
-	if res, err = ask(t.Context(), c, "fortigate_list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "audit log") {
+	if res, err = ask(t.Context(), c, "list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "audit log") {
 		t.Errorf("without an audit line: %+v, %v", res, err)
 	}
 }

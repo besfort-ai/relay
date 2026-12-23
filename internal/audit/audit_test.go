@@ -21,7 +21,7 @@ func TestChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := l.Append(Event{Tool: "fortigate_list_policies", Access: "read", Args: json.RawMessage(`{"limit": 5, "device":"fw1"}`), Decision: Allowed, Outcome: OK}); err != nil {
+		if _, err := l.Append(Event{Tool: "list_firewall_rules", Access: "read", Args: json.RawMessage(`{"limit": 5, "device":"fw1"}`), Decision: Allowed, Outcome: OK}); err != nil {
 			t.Fatal(err)
 		}
 	}
