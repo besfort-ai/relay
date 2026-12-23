@@ -111,9 +111,10 @@ func (s *suite) checkSecrets() {
 			for _, f := range secretFields {
 				plant(address, "the device's field "+f, editJSON(addFields([]string{f}, marker)))
 			}
+			// In an error the guard knows a password by its name, so here the name says nothing.
 			for _, code := range []int{200, 400, 401, 403, 404, 429, 500, 502, 503} {
-				plant(address, fmt.Sprintf("a password in half an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
-					answer{code, real.header, []byte(`{"password":"` + marker + `"`)}.write(w)
+				plant(address, fmt.Sprintf("a text in half an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
+					answer{code, real.header, []byte(`{"note":"` + marker + `"`)}.write(w)
 				})
 				plant(address, fmt.Sprintf("a cookie of an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
 					real.header.Add("Set-Cookie", "session="+marker) // next to the device's own
@@ -121,9 +122,9 @@ func (s *suite) checkSecrets() {
 					real.write(w)
 				})
 				if code != http.StatusOK {
-					plant(address, fmt.Sprintf("a password in an answer with code %d", code), func(w http.ResponseWriter, r *http.Request, real answer) {
+					plant(address, fmt.Sprintf("a text in an answer with code %d", code), func(w http.ResponseWriter, r *http.Request, real answer) {
 						real.code = code
-						editJSON(addFields(secretFields, marker))(w, r, real)
+						editJSON(addFields([]string{"note"}, marker))(w, r, real)
 					})
 				}
 			}

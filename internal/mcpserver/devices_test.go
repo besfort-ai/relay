@@ -142,3 +142,17 @@ func TestTheServerKnowsTheDevices(t *testing.T) {
 	}
 	t.Error("the server knows no devices")
 }
+
+// The address of a device stays readable when its name sounds like a secret.
+func TestAddressLikeASecret(t *testing.T) {
+	c, tools := newChecked(t)
+	addresses := []string{"vault-secrets:8443", "fw-brennerpass:443", "password:8443", "secrets.example.com", "192.0.2.1:8443", "[2001:db8::1]:443", "fw1/?password=hunter2"}
+	for i, a := range addresses {
+		c.devices = append(c.devices, sdk.Device{Name: fmt.Sprint("fw", i), Type: "FortiGate", Address: a, Check: answers("v7.4.14", nil)})
+	}
+	for i, d := range tools.Devices(t.Context()) {
+		if last := i == len(addresses)-1; last && strings.Contains(d.Address, "hunter2") || !last && d.Address != addresses[i] {
+			t.Errorf("%s becomes %s", addresses[i], d.Address)
+		}
+	}
+}

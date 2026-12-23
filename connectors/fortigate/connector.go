@@ -127,7 +127,7 @@ func notedPage[T any](d *Client, all []T, offset, limit int) (*Page[T], error) {
 // DeviceInfo is one entry of list_devices.
 type DeviceInfo struct {
 	Name string `json:"name"`
-	Host string `json:"host"`
+	URL  string `json:"url"`
 	VDOM string `json:"vdom,omitempty"`
 }
 
@@ -143,7 +143,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				out := make([]DeviceInfo, 0, len(c.order))
 				for _, n := range c.order {
 					d := c.devices[n]
-					out = append(out, DeviceInfo{Name: n, Host: d.base.Host, VDOM: d.vdom})
+					out = append(out, DeviceInfo{Name: n, URL: d.base.String(), VDOM: d.vdom})
 				}
 				return out, nil
 			}),

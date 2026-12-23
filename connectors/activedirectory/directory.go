@@ -20,7 +20,7 @@ type Domain struct {
 	Controller  string   `json:"answered_by"`
 	Level       string   `json:"functional_level"`
 	MinLength   int64    `json:"pwd_min_length"`
-	History     int64    `json:"pwd_history"`
+	History     int64    `json:"pwd_history_length"`
 	Complex     bool     `json:"pwd_must_be_complex"`
 	Reversible  bool     `json:"pwd_stored_reversibly"`
 	MaxAgeDays  float64  `json:"pwd_max_age_days"`     // 0: never expires
