@@ -226,8 +226,10 @@ type envelope struct {
 	Version    string          `json:"version"`
 	Build      int             `json:"build"`
 	VDOM       string          `json:"vdom"`
-	// LimitReached is true when the FortiGate left out the rest of a list. Not
-	// every answer has it. Anything but a clear no counts as yes.
+	// Size is how many entries the FortiGate has. Not every answer has it.
+	Size maybeInt `json:"size"`
+	// LimitReached is true when the FortiGate has as many entries as its model or
+	// license allows. That alone says nothing about this list, see complete.
 	LimitReached any `json:"limit_reached"`
 }
 
@@ -245,8 +247,10 @@ func (e *APIError) Error() string {
 		hint = ": token refused; check the API admin, its token and trusted hosts"
 	case http.StatusForbidden:
 		hint = ": permission denied; the API admin's profile needs read access to this area"
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusBadRequest:
 		hint = ": not found on this FortiOS version or VDOM"
+	case http.StatusFailedDependency:
+		hint = ": the FortiGate does not know this VDOM; check vdom in the settings"
 	}
 	return fmt.Sprintf("fortigate %s: GET %s returned HTTP %d%s", e.Device, e.Path, e.Status, hint)
 }
@@ -391,16 +395,39 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 		}
 		return nil, &APIError{Device: c.name, Path: path, Status: st}
 	}
-	if env.LimitReached != nil && env.LimitReached != false {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w: the FortiGate says that it reached its limit and left out the rest", c.name, path, ErrIncomplete)
-	}
 	if results != nil {
 		if len(env.Results) == 0 || string(env.Results) == "null" {
 			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it holds no results", c.name, path, ErrIncomplete)
 		}
-		if err := json.Unmarshal(env.Results, results); err != nil {
-			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, jsonError(err))
+		wrong := json.Unmarshal(env.Results, results)
+		n := 0
+		list := reflect.ValueOf(results).Elem()
+		if list.Kind() == reflect.Slice {
+			n = list.Len()
+		}
+		if wrong == nil || list.Kind() != reflect.Slice {
+			if err := env.complete(path, n); err != nil {
+				return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, err)
+			}
+		}
+		if wrong != nil {
+			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w", c.name, path, jsonError(wrong))
 		}
 	}
 	return &env, nil
+}
+
+// complete checks that the n entries that came are all the FortiGate has.
+func (e *envelope) complete(path string, n int) error {
+	full := e.LimitReached != nil && e.LimitReached != false // anything but a clear no is a yes
+	switch size := e.Size.n; {
+	case size == nil && full:
+		return errors.New("the FortiGate says that it reached its limit, but not how many entries it has")
+	case size == nil || *size <= int64(n):
+		return nil
+	case path == PathInterfaces && !full:
+		return nil // interfaces belong to the whole device, so the number can hold those of other VDOMs
+	default:
+		return fmt.Errorf("the FortiGate has %d entries and sent %d", *size, n)
+	}
 }

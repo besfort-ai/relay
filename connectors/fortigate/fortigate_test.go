@@ -723,19 +723,56 @@ func TestHitCountersOfTheTool(t *testing.T) {
 	}
 }
 
-// Only a clear no says that a list is whole. Many answers do not say anything.
+// A FortiGate marks a full table with limit_reached, also when it sends all of it. A
+// list is whole when it has as many entries as the FortiGate says it has. Many answers
+// say nothing about it.
 func TestLimitReached(t *testing.T) {
-	for value, whole := range map[string]bool{`false`: true, `null`: true, `true`: false, `"true"`: false, `1`: false} {
+	for _, c := range []struct {
+		path, says string
+		whole      bool
+	}{
+		{fortigate.PathPolicies, `"limit_reached":false`, true},
+		{fortigate.PathPolicies, `"limit_reached":null`, true},
+		{fortigate.PathPolicies, `"limit_reached":true`, false},
+		{fortigate.PathPolicies, `"limit_reached":"true"`, false},
+		{fortigate.PathPolicies, `"limit_reached":1`, false},
+		{fortigate.PathPolicies, `"limit_reached":true,"size":1`, true},
+		{fortigate.PathPolicies, `"limit_reached":true,"size":2`, false},
+		{fortigate.PathPolicies, `"limit_reached":false,"size":2`, false},
+		{fortigate.PathInterfaces, `"limit_reached":true,"size":2`, false},
+		{fortigate.PathInterfaces, `"limit_reached":false,"size":2`, true}, // may count other VDOMs
+	} {
 		m, err := fortios.New(token)
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := deviceWith(t, m, fortigate.PathPolicies, func(w http.ResponseWriter) {
-			_, _ = io.WriteString(w, `{"status":"success","limit_reached":`+value+`,"results":[{"policyid":1}]}`)
+		d := deviceWith(t, m, c.path, func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, `{"status":"success",`+c.says+`,"results":[{"policyid":1}]}`)
 		})
-		if _, err := c.Policies(context.Background()); (err == nil) != whole || (err != nil && !errors.Is(err, fortigate.ErrIncomplete)) {
-			t.Errorf("limit_reached %s: err = %v", value, err)
+		if c.path == fortigate.PathPolicies {
+			_, err = d.Policies(context.Background())
+		} else {
+			_, err = d.Interfaces(context.Background())
 		}
+		if (err == nil) != c.whole || (err != nil && !errors.Is(err, fortigate.ErrIncomplete)) {
+			t.Errorf("%s with %s: err = %v", c.path, c.says, err)
+		}
+	}
+}
+
+// The error says what to check when the FortiGate doesn't know a VDOM or an address.
+func TestUnknownVDOMOrPath(t *testing.T) {
+	m, ts, pin := newLab(t)
+	other, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, VDOM: "branch", Token: token, PinSHA256: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Policies(context.Background()); err == nil || !strings.Contains(err.Error(), "check vdom in the settings") {
+		t.Errorf("unknown VDOM: %v", err)
+	}
+	old := deviceWith(t, m, fortigate.PathPolicies, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) })
+	if _, err := old.Policies(context.Background()); err == nil || !strings.Contains(err.Error(), "not found on this FortiOS version") {
+		t.Errorf("unknown path: %v", err)
 	}
 }
 
