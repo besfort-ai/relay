@@ -448,6 +448,13 @@ func TestTheRelayKeepsTheLimits(t *testing.T) {
 	for n := range uint64(MaxCalls) {
 		ask(10+n, "slow", `{}`, time.Minute)
 	}
+	// The place of the call before is free a moment after its answer. Until all these calls run,
+	// the next one could take that place.
+	for end := time.Now().Add(5 * time.Second); x.now.Load() < MaxCalls; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d calls run", x.now.Load())
+		}
+	}
 	ask(50, "echo", `{}`, time.Minute)
 	if m := server.want(t, kindError); m.ID != 50 || m.Reason != reasonOf(ErrBusy) {
 		t.Errorf("one call too many: %+v", m)
