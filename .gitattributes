@@ -1,0 +1,2 @@
+# The same text on every system: tests compare some files with what the code writes.
+* text=auto eol=lf

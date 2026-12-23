@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,9 @@ func TestErrorOutputHasNoControls(t *testing.T) {
 }
 
 func TestOutputHasNoControls(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file names with control characters")
+	}
 	file := filepath.Join(t.TempDir(), "audit"+strings.ReplaceAll(controls, "/", ""))
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
