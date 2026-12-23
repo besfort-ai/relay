@@ -216,7 +216,16 @@ func policy(e entry) object {
 			limits = append(limits, text)
 		}
 	}
-	limit("from", false, some(e.text("from"))...)
+	fabric, _ := e.get("fabric-policy").(object)
+	var ends []any
+	for _, f := range slices.Sorted(maps.Keys(fabric)) {
+		if v, _ := fabric[f].(string); v != "" && (f == "from" || f == "to") {
+			ends = append(ends, f+" "+v)
+		} else if !nothing(fabric[f]) {
+			ends = append(ends, f)
+		}
+	}
+	limit("fabric-policy", false, ends...)
 	limit("internet-service6", e.on("internet-service6"), services("internet-service6")...)
 	limit("internet-service6-src", e.on("internet-service6-src"), services("internet-service6-src")...)
 	if e.text("match-vip") == "disable" && p["action"] == "deny" {
@@ -248,7 +257,6 @@ func policy(e entry) object {
 		limit("sgt-check", true, tags...)
 	}
 	limit("src-vendor-mac", false, ids("src-vendor-mac")...)
-	limit("to", false, some(e.text("to"))...)
 	if m, tos := e.text("tos-mask"), e.text("tos"); m != "" && m != "0x00" {
 		limit("tos-mask", true, not(e.on("tos-negate"), []any{tos, "mask " + m})...)
 	}
@@ -269,7 +277,7 @@ func policy(e entry) object {
 		limit("ztna-tags-match-logic", false, logic...)
 	}
 	for _, f := range slices.Sorted(maps.Keys(e.raw)) { // nobody knows what these do, so they count as limits
-		if v := e.raw[f]; !fortigate.KnownPolicyField(f) && !unset(v) && strings.Trim(strings.TrimPrefix(fmt.Sprint(v), "0x"), "0") != "" {
+		if v := e.raw[f]; !fortigate.KnownPolicyField(f) && !nothing(v) {
 			e.used[f] = true
 			limit(f, true)
 		}
@@ -345,7 +353,7 @@ func group(e entry) object {
 
 func service(e entry) object {
 	s := object{"name": e.text("name"), "kind": "service", "protocol": e.text("protocol"), "tcp": e.text("tcp-portrange"), "udp": e.text("udp-portrange"),
-		"sctp": e.text("sctp-portrange"), "category": e.text("category"), "comment": e.text("comment")}
+		"sctp": e.text("sctp-portrange"), "udp_lite": e.text("udplite-portrange"), "category": e.text("category"), "comment": e.text("comment")}
 	number, kind, code := e.number("protocol-number"), e.number("icmptype"), e.number("icmpcode")
 	left := e.missing("name", "protocol")
 	switch p, _ := s["protocol"].(string); {
@@ -358,6 +366,9 @@ func service(e entry) object {
 		}
 	case strings.HasPrefix(p, "TCP"):
 		left = append(left, e.missing("tcp-portrange", "udp-portrange", "sctp-portrange")...)
+		if strings.Contains(p, "UDP-Lite") {
+			left = append(left, e.missing("udplite-portrange")...)
+		}
 	}
 	s["not_sent"] = left
 	switch s["protocol"] { // the FortiGate sends these fields for others too, where they mean nothing
@@ -764,6 +775,20 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 func noSDWAN(before map[string]*reading) bool {
 	e := before["cmdb/system/sdwan"].entries
 	return len(e) == 1 && reflect.DeepEqual(e[0]["zone"], []any{})
+}
+
+// nothing is unset with the values that FortiOS sends for "not set" too: empty text, 0x00, and
+// a part with only such values.
+func nothing(v any) bool {
+	if part, ok := v.(object); ok {
+		for _, one := range part {
+			if !nothing(one) {
+				return false
+			}
+		}
+		return true
+	}
+	return unset(v) || strings.Trim(strings.TrimPrefix(fmt.Sprint(v), "0x"), "0") == ""
 }
 
 // unset reports whether a field has no value of its own.

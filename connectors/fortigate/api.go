@@ -609,6 +609,7 @@ type Service struct {
 	TCP      string   `json:"tcp,omitempty"`
 	UDP      string   `json:"udp,omitempty"`
 	SCTP     string   `json:"sctp,omitempty"`
+	UDPLite  string   `json:"udp_lite,omitempty"` // since FortiOS 7.6
 	Members  []string `json:"members,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Comment  string   `json:"comment,omitempty"`
@@ -626,6 +627,7 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		TCP      string   `json:"tcp-portrange"`
 		UDP      string   `json:"udp-portrange"`
 		SCTP     string   `json:"sctp-portrange"`
+		UDPLite  string   `json:"udplite-portrange"`
 		Category string   `json:"category"`
 		Comment  string   `json:"comment"`
 	}]
@@ -643,7 +645,7 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	out := make([]Service, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
-		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
+		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, UDPLite: r.UDPLite, Category: r.Category, Comment: r.Comment}
 		// The FortiGate sends these fields for other services too, where they mean nothing.
 		switch r.Protocol {
 		case "IP":
@@ -658,6 +660,9 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		default:
 			if strings.HasPrefix(r.Protocol, "TCP") {
 				s.NotSent = append(s.NotSent, e.notSent("tcp-portrange", "udp-portrange", "sctp-portrange")...)
+				if strings.Contains(r.Protocol, "UDP-Lite") {
+					s.NotSent = append(s.NotSent, e.notSent("udplite-portrange")...)
+				}
 			}
 		}
 		out = append(out, s)

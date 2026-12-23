@@ -47,7 +47,7 @@ var backupParts = map[string]backupPart{
 	"firewall address6":         {path: PathAddresses6, key: "name", optional: true, fields: map[string]string{"type": "ipprefix", "ip6": "::/0", "start-ip": "::", "end-ip": "::", "wildcard": ""}},
 	"firewall addrgrp":          {path: PathAddrGroups, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
 	"firewall addrgrp6":         {path: PathAddrGroups6, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
-	"firewall service custom":   {path: PathServices, key: "name", fields: map[string]string{"protocol": "TCP/UDP/SCTP", "protocol-number": "0", "icmptype": "", "icmpcode": "", "tcp-portrange": "", "udp-portrange": "", "sctp-portrange": ""}},
+	"firewall service custom":   {path: PathServices, key: "name", fields: map[string]string{"protocol": "TCP/UDP/SCTP", "protocol-number": "0", "icmptype": "", "icmpcode": "", "tcp-portrange": "", "udp-portrange": "", "udplite-portrange": "", "sctp-portrange": ""}},
 	"firewall service group":    {path: PathServiceGroups, key: "name", lists: []string{"member"}},
 	"firewall schedule onetime": {path: PathSchedules, key: "name", fields: map[string]string{"end-utc": "0"}},
 	"firewall schedule group":   {path: PathScheduleGroups, key: "name", lists: []string{"member"}},
@@ -442,7 +442,7 @@ const sdwanZone = "virtual-wan-link"
 // backupValues are further fields that the relay reads. They have no default that says something.
 var backupValues = map[string][]string{
 	"sdwan members":           {"interface", "zone"},
-	"firewall service custom": {"category", "comment", "udplite-portrange"},
+	"firewall service custom": {"category", "comment"},
 	"firewall service group":  {"comment"},
 	"firewall policy": {"policy-expiry-date", "policy-expiry-date-utc", "tos", "tos-negate",
 		"reputation-direction", "reputation-direction6", "ztna-ems-tag-negate", "ztna-ems-tag6-negate"},

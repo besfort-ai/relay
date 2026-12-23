@@ -6,7 +6,11 @@ package fortios
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 // defaults are the fields a FortiGate 7.4.14 sends with every entry, set or not, as far as the
@@ -24,17 +28,64 @@ var defaults = map[string]string{
 	"/api/v2/cmdb/system/interface":        `{"vdom":"root","alias":"","type":"vlan","role":"undefined","status":"up","mode":"static","ip":"0.0.0.0 0.0.0.0","allowaccess":"","description":""}`,
 }
 
+// newer are the fields that newer versions add to every entry, from the tables and change histories
+// of Fortinet's command reference for 7.6.8 and 8.0.0. until is the first version without them again.
+// Only what the relay's answers can depend on is here, and nothing that only some models have, such
+// as policy-offload in 7.6.4. Nobody has compared this with a real FortiGate of these versions.
+var newer = []struct{ since, until, path, fields string }{
+	{"v7.6.1", "", "/api/v2/cmdb/firewall/policy", `{"ztna-ems-tag-negate":"disable"}`},
+	{"v7.6.4", "", "/api/v2/cmdb/firewall/policy", `{"internet-service-fortiguard":[],"internet-service-src-fortiguard":[],"internet-service6-fortiguard":[],"internet-service6-src-fortiguard":[]}`},
+	{"v8.0.0", "", "/api/v2/cmdb/firewall/policy", `{"ztna-ems-tag6":[],"ztna-destination":[],"custom-tags":[],"fabric-policy":{"from":"","to":""},"fabric-object":"disable"}`},
+	{"v8.0.0", "", "/api/v2/cmdb/system/zone", `{"fabric-object":"disable"}`},
+	{"v8.0.0", "v8.0.1", "/api/v2/cmdb/firewall/policy", `{"fabric-object-source":"root","llm-profile":""}`},
+	{"v8.0.1", "", "/api/v2/cmdb/firewall/policy", `{"ztna-ems-tag6-negate":"disable"}`},
+}
+
+// CheckVersion returns an error for anything but three numbers, such as v7.6.8. Only then is it
+// clear which fields the version has.
+func CheckVersion(v string) error {
+	if _, ok := numbers(v); !ok {
+		return fmt.Errorf("the version %q is not one such as 7.6.8", v)
+	}
+	return nil
+}
+
+func numbers(v string) (n [3]int, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	for i, p := range parts {
+		x, err := strconv.ParseUint(p, 10, 8)
+		if len(parts) != len(n) || err != nil {
+			return n, false
+		}
+		n[i] = int(x)
+	}
+	return n, true
+}
+
+// reaches reports whether v is the version first or a newer one.
+func reaches(v, first string) bool {
+	is, ok := numbers(v)
+	want, _ := numbers(first)
+	return ok && slices.Compare(is[:], want[:]) >= 0
+}
+
 // complete adds what is missing in the entries, and then leaves out the fields of leaveOut.
 // Anything that is no list of objects stays as it is.
-func complete(path string, raw json.RawMessage, leaveOut []string) json.RawMessage {
+func complete(path string, version string, raw json.RawMessage, leaveOut []string) json.RawMessage {
 	base := map[string]any{}
 	if d := defaults[path]; d != "" {
 		_ = json.Unmarshal([]byte(d), &base)
 	}
+	for _, s := range newer {
+		if s.path == path && reaches(version, s.since) && (s.until == "" || !reaches(version, s.until)) {
+			_ = json.Unmarshal([]byte(s.fields), &base)
+		}
+	}
+	lite := path == "/api/v2/cmdb/firewall.service/custom" && reaches(version, "v7.6.0")
 	var entries []map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if len(base)+len(leaveOut) == 0 || dec.Decode(&entries) != nil || entries == nil {
+	if len(base)+len(leaveOut) == 0 && !lite || dec.Decode(&entries) != nil || entries == nil {
 		return raw
 	}
 	for i, e := range entries {
@@ -43,6 +94,12 @@ func complete(path string, raw json.RawMessage, leaveOut []string) json.RawMessa
 		}
 		entries[i] = maps.Clone(base)
 		maps.Copy(entries[i], e)
+		if lite && entries[i]["protocol"] == "TCP/UDP/SCTP" { // UDP-Lite has ports of its own since 7.6
+			entries[i]["protocol"] = "TCP/UDP/UDP-Lite/SCTP"
+			if entries[i]["udplite-portrange"] == nil {
+				entries[i]["udplite-portrange"] = ""
+			}
+		}
 		for _, f := range leaveOut {
 			delete(entries[i], f)
 		}

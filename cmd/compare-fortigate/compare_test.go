@@ -125,7 +125,7 @@ func TestSame(t *testing.T) {
 	limited := json.RawMessage(`{"policyid":1,"action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"fsso-groups":[{"name":"CN=IT"}],
 		"internet-service":"enable","internet-service-custom":[{"name":"own"}],"internet-service-src":"enable","internet-service-src-fortiguard":[{"name":"Tor"}],
 		"internet-service6":"enable","internet-service6-src":"enable","internet-service6-src-group":[{"name":"six"}],"internet-service6-negate":"enable",
-		"match-vip-only":"enable","reputation-minimum":3,"reputation-minimum6":"4","sgt-check":"enable","sgt":[{"id":5},{"id":6}],"tos":"0x10","tos-negate":"enable","from":"a","to":"b","ztna-destination":[{"name":"wiki"}],"ztna-ems-tag-negate":"enable","ztna-tags-match-logic":"or","src-vendor-mac":[{"id":7},{"id":8}],"tos-mask":"0xf0","vlan-filter":"1-5",
+		"match-vip-only":"enable","reputation-minimum":3,"reputation-minimum6":"4","sgt-check":"enable","sgt":[{"id":5},{"id":6}],"tos":"0x10","tos-negate":"enable","fabric-policy":{"from":"a","to":"b","more":"enable"},"ztna-destination":[{"name":"wiki"}],"ztna-ems-tag-negate":"enable","ztna-tags-match-logic":"or","src-vendor-mac":[{"id":7},{"id":8}],"tos-mask":"0xf0","vlan-filter":"1-5",
 		"ztna-device-ownership":"enable","ztna-ems-tag":[{"name":"a"},{"name":"b"}],"ztna-ems-tag-secondary":[{"name":"c"}],"ztna-ems-tag6":[{"name":"d"}],"ztna-geo-tag":[{"name":"e"}],
 		"policy-expiry":"enable","policy-expiry-date":"2027-01-31 00:00:00"}`)
 	for _, policies := range []any{
@@ -627,6 +627,17 @@ func TestOtherVersion(t *testing.T) {
 		}
 	}
 	m.LeaveOut = nil
+	for _, version := range []string{"v7.6.8", "v8.0.3"} {
+		m.Version = version
+		m.LeaveOut = map[string][]string{fortigate.PathServices: {"udplite-portrange"}}
+		if n, out := check(t, d, ask, labFindings); n != 0 {
+			t.Errorf("%s without the ports of UDP-Lite: %d\n%s", version, n, out)
+		}
+		m.LeaveOut = nil
+		if n, out := check(t, d, ask, labFindings); n != 0 {
+			t.Errorf("%s: %d\n%s", version, n, out)
+		}
+	}
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "", "logtraffic": ""}})) // sent, but empty: FortiOS means deny and utm
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("empty fields: %d\n%s", n, out)
@@ -651,7 +662,7 @@ func TestOtherVersion(t *testing.T) {
 func TestUnknownPolicyField(t *testing.T) {
 	m, d, ask := lab(t)
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "new-match": "x", "newer-match": []object{{"name": "y"}}, "newest": "enable",
-		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "zero": 0}}))
+		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "part": object{"x": "", "y": "disable"}, "zero": 0, "fabric-policy": object{"from": "", "to": ""}}}))
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("unknown fields: %d\n%s", n, out)
 	}

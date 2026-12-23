@@ -17,8 +17,8 @@ import (
 // services and users say. Those that translate between IPv4 and IPv6 are here too: Fortinet's guide
 // has "all" in the lists they don't use. From Fortinet's command reference for FortiOS 7.4, 7.6 and 8.0.
 var otherLimits = []string{
-	"from", "internet-service6", "internet-service6-src", "match-vip", "match-vip-only", "nat46", "nat64", "reputation-minimum", "reputation-minimum6", "sgt-check", "src-vendor-mac",
-	"to", "tos-mask", "vlan-filter", "ztna-destination", "ztna-device-ownership", "ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag",
+	"fabric-policy", "internet-service6", "internet-service6-src", "match-vip", "match-vip-only", "nat46", "nat64", "reputation-minimum", "reputation-minimum6", "sgt-check", "src-vendor-mac",
+	"tos-mask", "vlan-filter", "ztna-destination", "ztna-device-ownership", "ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag",
 }
 
 // LimitFields are the fields that a FortiGate with this version sends with every policy, and that
@@ -29,7 +29,7 @@ func LimitFields(version string) []string {
 		return nil
 	}
 	// A tested FortiGate leaves these out when they are not set, or doesn't know them yet.
-	sometimes := []string{"from", "to", "ztna-destination", "ztna-ems-tag6"}
+	sometimes := []string{"fabric-policy", "ztna-destination", "ztna-ems-tag6"}
 	fields := slices.DeleteFunc(slices.Clone(otherLimits), func(f string) bool { return slices.Contains(sometimes, f) })
 	return append(fields, "srcaddr6-negate", "dstaddr6-negate", "internet-service-negate", "internet-service-src-negate",
 		"internet-service6-negate", "internet-service6-src-negate", "policy-expiry")
@@ -50,19 +50,19 @@ func KnownPolicyField(name string) bool {
 //nolint:misspell // one name has the British spelling, and it is FortiOS's own
 var knownFields = strings.Fields(`
 action anti-replay app-monitor application-list auth-cert auth-path auth-redirect-addr auto-asic-offload av-profile block-notification
-captive-portal-exempt capture-packet casb-profile cifs-profile comments custom-log-fields custom-tags decrypted-traffic-mirror delay-tcp-npu-session
+captive-portal-exempt capture-packet casb-profile cgn-resource-quota cgn-session-quota cifs-profile comments custom-log-fields custom-tags decrypted-traffic-mirror delay-tcp-npu-session
 diameter-filter-profile diffserv-copy diffserv-forward diffserv-reverse diffservcode-forward diffservcode-rev disclaimer dlp-profile dnsfilter-profile
-dsri dstaddr dstaddr-negate dstaddr6 dstaddr6-negate dstintf dynamic-shaping email-collect emailfilter-profile fabric-force-sync fabric-object fec
+dsri dstaddr dstaddr-negate dstaddr6 dstaddr6-negate dstintf dynamic-shaping email-collect emailfilter-profile fabric-force-sync fabric-object fabric-object-source fec
 file-filter-profile firewall-session-dirty fixedport fsso-agent-for-ntlm fsso-groups geoip-anycast geoip-match global-label groups
 http-policy-redirect icap-profile identity-based-route inbound inspection-mode internet-service internet-service-custom internet-service-custom-group
 internet-service-fortiguard internet-service-group internet-service-name internet-service-negate internet-service-src internet-service-src-custom
 internet-service-src-custom-group internet-service-src-fortiguard internet-service-src-group internet-service-src-name internet-service-src-negate
 internet-service6-custom internet-service6-custom-group internet-service6-fortiguard internet-service6-group internet-service6-name
 internet-service6-negate internet-service6-src-custom internet-service6-src-custom-group internet-service6-src-fortiguard internet-service6-src-group
-internet-service6-src-name internet-service6-src-negate ip-version-type ippool ips-sensor ips-voip-filter label log-http-transaction logtraffic
+internet-service6-src-name internet-service6-src-negate ip-version-type ippool ips-sensor ips-voip-filter label llm-profile log-http-transaction logtraffic
 logtraffic-start name nat natinbound natip natoutbound network-service-dynamic network-service-src-dynamic np-acceleration ntlm
 ntlm-enabled-browsers ntlm-guest outbound passive-wan-health-measurement pcp-inbound pcp-outbound pcp-poolname per-ip-shaper permit-any-host
-permit-stun-host policy-behaviour-type policy-expiry policy-expiry-date policy-expiry-date-utc policyid poolname poolname6 port-preserve port-random
+permit-stun-host policy-behaviour-type policy-expiry policy-expiry-date policy-expiry-date-utc policy-offload policyid poolname poolname6 port-preserve port-random
 profile-group profile-protocol-options profile-type q_origin_key radius-ip-auth-bypass radius-mac-auth-bypass redirect-url replacemsg-override-group
 reputation-direction reputation-direction6 rtp-addr rtp-nat schedule schedule-timeout sctp-filter-profile send-deny-packet service service-negate
 session-ttl sgt skip-vrf-match srcaddr srcaddr-negate srcaddr6 srcaddr6-negate srcintf ssh-filter-profile ssh-policy-redirect ssl-ssh-profile status
@@ -97,6 +97,15 @@ func limits(all map[string]any, out *Policy) {
 		}
 		v, negate := values(all[field]), field+"-negate"
 		switch {
+		case field == "fabric-policy": // a part of its own, always sent and mostly with nothing in it
+			part, _ := all[field].(map[string]any)
+			for _, name := range slices.Sorted(maps.Keys(part)) {
+				if (name == "from" || name == "to") && len(values(part[name])) > 0 {
+					v = append(v, name+" "+strings.Join(values(part[name]), ", "))
+				} else if filled(part[name]) {
+					v = append(v, name)
+				}
+			}
 		case field == "sgt-check" && on(field):
 			v = values(all["sgt"])
 		case field == "tos-mask" && len(v) > 0: // the mask says which bits of tos count
@@ -189,7 +198,12 @@ func filled(v any) bool {
 	case []any:
 		return len(x) > 0
 	case map[string]any:
-		return len(x) > 0
+		for _, one := range x {
+			if filled(one) {
+				return true
+			}
+		}
+		return false
 	}
 	return v == "enable" || len(values(v)) > 0
 }

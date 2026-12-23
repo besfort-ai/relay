@@ -390,6 +390,47 @@ unset match-vip`
 	}
 }
 
+// A service of FortiOS 7.6 and later can have UDP-Lite in its protocol, and no ports for it. In a
+// backup that means that there are none, and not that the file left something out.
+func TestBackupWithoutUDPLitePorts(t *testing.T) {
+	for _, ports := range []string{"", "unset udplite-portrange\n", "set udplite-portrange 99\n"} {
+		rep, err := reviewBackup(t, strings.Replace(backupHead, "7.4.14", "7.6.8", 1)+`config system interface
+edit "wan1"
+set role wan
+next
+edit "lan"
+next
+end
+config firewall service custom
+edit "own"
+set protocol TCP/UDP/UDP-Lite/SCTP
+`+ports+`set tcp-portrange 9999
+next
+end
+config firewall policy
+edit 1
+set srcintf "wan1"
+set dstintf "lan"
+set action accept
+set srcaddr "all"
+set dstaddr "all"
+set schedule "always"
+set service "own"
+set logtraffic all
+next
+end
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range rep.NotChecked {
+			if g.ID == "FGT-003" {
+				t.Errorf("%q: %s", ports, g.Reason)
+			}
+		}
+	}
+}
+
 // ended is a context that is over. It counts how often somebody asks.
 type ended struct {
 	context.Context

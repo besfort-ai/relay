@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -30,7 +31,11 @@ import (
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8443", "address to listen on (keep it on localhost)")
+	version := flag.String("version", strings.TrimPrefix(fortios.Version, "v"), "version of FortiOS that the answers name, such as 7.6.8 or 8.0.3; from 7.6.0 on they also have new fields from Fortinet's command reference")
 	flag.Parse()
+	if err := fortios.CheckVersion(*version); err != nil {
+		log.Fatal(err)
+	}
 	token := os.Getenv("MOCK_FORTIOS_TOKEN")
 	if token == "" {
 		b := make([]byte, 15)
@@ -43,12 +48,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	srv.Version = "v" + strings.TrimPrefix(*version, "v")
 	cert, err := selfSigned()
 	if err != nil {
 		log.Fatal(err)
 	}
 	sum := sha256.Sum256(cert.Certificate[0])
-	fmt.Printf("Mock FortiOS %s on https://%s\n  token:      %s\n  pin_sha256: %s\n", fortios.Version, *addr, token, devicetls.FormatPin(sum[:]))
+	fmt.Printf("Mock FortiOS %s on https://%s\n  token:      %s\n  pin_sha256: %s\n", srv.Version, *addr, token, devicetls.FormatPin(sum[:]))
 	hs := &http.Server{
 		Addr:              *addr,
 		Handler:           srv,
