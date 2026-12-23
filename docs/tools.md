@@ -10,7 +10,7 @@
 | `fortigate_list_addresses` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
 | `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `fortigate_list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `fortigate_review_policies` | the status, interfaces, policies and hits above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
+| `fortigate_review_policies` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
 
 If the FortiGate's version of FortiOS is not a tested one, `version_note` says so in each of these
 answers except the first. If the FortiGate leaves out a field that the relay counts on, `not_sent`
@@ -38,7 +38,7 @@ checked, and doesn't call them unused. A FortiGate that sends no policies or no
 interfaces at all, or has no interface with the role WAN, still gets a report. A note
 in it says what was not checked and what to do.
 
-If the relay's key may not read the interfaces, the zones or the hit counters, the review
+If the relay's key may not read the interfaces, the zones, the services or the hit counters, the review
 runs without them. `not_checked` then names each check that could not be done, or not
 completely, and why. The same is true when no interface has the role WAN.
 
