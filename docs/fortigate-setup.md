@@ -49,9 +49,22 @@ FortiOS shows the token once. Store it on the relay machine right away:
 
 ```sh
 besfort secret set keychain:fortigate-fw1   # macOS
-besfort secret set dpapi:fortigate-fw1      # Windows, as Administrator
+besfort secret set dpapi:fortigate-fw1      # Windows, see below
 besfort secret set systemd:fortigate-fw1    # Linux with systemd 251 or newer, as root
 ```
+
+On Windows there are two places, and the terminal decides which one you use:
+
+| The relay is started by | Store the token in |
+|---|---|
+| Claude Desktop, Claude Code or another program of yours | a normal terminal. Only you can read it |
+| the [service](connect.md) | a terminal opened with "Run as administrator". Only Administrators and the service can read it |
+
+If you use both, store it in both. The reference in the config stays the same.
+Older versions stored tokens so that other people on the same computer could read them. Yours was
+older if `besfort secret set` said nothing after you entered the token. Now it says "Stored for ..."
+and for whom. In that case make a new token on the device, store it and delete the old one there. If
+an old copy is still on the computer, the relay says where, and that an Administrator has to delete it.
 
 On Linux the credential is only readable for a service with `LoadCredentialEncrypted=fortigate-fw1`
 in its unit ([example](../service/besfort.service)).

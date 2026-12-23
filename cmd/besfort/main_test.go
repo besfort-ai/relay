@@ -26,6 +26,7 @@ import (
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/internal/secrets"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -323,3 +324,25 @@ func TestStdioMCP(t *testing.T) {
 type fullDisk struct{}
 
 func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// toldStore is a store that knows who can read it, as on Windows.
+type toldStore struct{ folderStore }
+
+func (toldStore) ReadableBy() string { return "nobody but you" }
+
+func TestSecretSetSaysWhoCanReadIt(t *testing.T) {
+	old := openStores
+	t.Cleanup(func() { openStores = old })
+	store := toldStore{folderStore(t.TempDir())}
+	openStores = func() *secrets.Resolver { return secrets.NewResolver().With("dpapi", store) }
+	var out, errOut bytes.Buffer
+	if code := run([]string{"secret", "set", "dpapi:fw1"}, strings.NewReader("made-up-token\n"), &out, &errOut); code != 0 {
+		t.Fatalf("%d %s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "Stored for nobody but you.") || strings.Contains(out.String()+errOut.String(), "made-up-token") {
+		t.Errorf("%q %q", out.String(), errOut.String())
+	}
+	if v, err := store.Get(t.Context(), "fw1"); err != nil || v != "made-up-token" {
+		t.Errorf("stored: %q, %v", v, err)
+	}
+}
