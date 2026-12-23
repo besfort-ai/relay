@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,6 +188,129 @@ func TestBadToken(t *testing.T) {
 	}
 }
 
+// A FortiGate blocks the relay's address after a few wrong keys, each time for longer. The relay must
+// not cause that by asking again by itself, and when it is blocked, the person learns why.
+func TestRefusedKeyIsNotAskedAgain(t *testing.T) {
+	m, ts, pin := newLab(t)
+	now := time.Now()
+	clock := func() time.Time { return now }
+	m.Now = clock
+	client := func(key string) *fortigate.Client {
+		c := newClient(t, ts.URL, pin, key)
+		fortigate.SetClientNowForTest(c, clock)
+		return c
+	}
+	asks := func(name string, c *fortigate.Client, want string, requests int) {
+		t.Helper()
+		before := m.Requests["GET"]
+		_, err := c.Policies(context.Background())
+		if _, again := c.SystemStatus(context.Background()); (err == nil) != (want == "") || (again == nil) != (want == "") {
+			t.Errorf("%s: %v, then %v", name, err, again)
+		}
+		if want != "" && !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("%s: err = %v, want %q", name, err, want)
+		}
+		if n := m.Requests["GET"] - before; n != requests {
+			t.Errorf("%s: %d requests, want %d", name, n, requests)
+		}
+	}
+	const blocked = "HTTP 429: the FortiGate blocks the relay's address for a while; it does that after a key was refused a few times, longer each time, and also after too many requests; wait a few minutes, then run \"besfort check\" to see whether the key is right"
+	wrong, right := client("wrong"), client(token)
+	asks("a wrong key", wrong, "HTTP 401: token refused", 1)
+	now = now.Add(5*time.Minute - time.Second)
+	asks("a little later", wrong, "HTTP 401: token refused", 0)
+	now = now.Add(time.Second)
+	asks("the second try", wrong, "HTTP 401: token refused", 1)
+	now = now.Add(24 * time.Hour)
+	asks("a day later", wrong, "HTTP 401: token refused", 0)
+	asks("a wrong key after a restart", client("wrong"), "HTTP 401: token refused", 1)
+	asks("the right key now", right, blocked, 1)
+	now = now.Add(time.Minute - time.Second)
+	asks("the right key a little later", right, blocked, 0)
+	now = now.Add(time.Second)
+	asks("the right key after the block", right, "", 2)
+
+	// Without a right key in between, the second block takes two minutes.
+	for range 2 {
+		now = now.Add(time.Minute)
+		for range 3 {
+			asks("a wrong key again", client("wrong"), "HTTP 401: token refused", 1)
+		}
+	}
+	now = now.Add(2*time.Minute - time.Second)
+	asks("the right key in the second block", client(token), blocked, 1)
+	now = now.Add(time.Second)
+	asks("the right key after the second block", client(token), "", 2)
+
+	// A FortiGate that is just starting refuses the right key once. Later that is forgotten.
+	c := client(token)
+	for range 2 {
+		m.Token = "not ready"
+		asks("while it starts", c, "HTTP 401: token refused", 1)
+		m.Token = token
+		now = now.Add(5 * time.Minute)
+		asks("when it has started", c, "", 2)
+	}
+
+	// An answer 403 comes after the key was taken, so the other questions go on.
+	m.Token = "not ready"
+	asks("while it starts", c, "HTTP 401: token refused", 1)
+	m.Token = token
+	m.Hidden[fortigate.PathSystemStatus] = true
+	now = now.Add(5 * time.Minute)
+	if _, err := c.SystemStatus(t.Context()); !strings.Contains(fmt.Sprint(err), "HTTP 403") {
+		t.Errorf("without the right: %v", err)
+	}
+	if _, err := c.Policies(t.Context()); err != nil {
+		t.Errorf("with the right: %v", err)
+	}
+}
+
+// Two questions at once get an answer 401. Together they are the first try, so there is a second.
+// When one of them says that the address is blocked, the key stays the reason, and there is none.
+// FortiOS can also say this inside an answer 200.
+func TestTwoQuestionsWithARefusedKey(t *testing.T) {
+	for status, want := range map[int]struct {
+		later string
+		asked int32
+	}{http.StatusUnauthorized: {"<nil>", 3}, http.StatusTooManyRequests: {"HTTP 401", 2}} {
+		var asked atomic.Int32
+		both, first := make(chan struct{}), make(chan struct{})
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			switch asked.Add(1) {
+			case 1:
+				<-both
+				_, _ = io.WriteString(w, `{"status":"error","http_status":401}`)
+			case 2:
+				close(both)
+				<-first
+				_, _ = fmt.Fprintf(w, `{"status":"error","http_status":%d}`, status)
+			default:
+				_, _ = io.WriteString(w, `{"status":"success","results":{}}`)
+			}
+		}))
+		sum := sha256.Sum256(ts.Certificate().Raw)
+		c := newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token)
+		answers := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := c.SystemStatus(t.Context()); answers <- err }()
+		}
+		for i, code := range []int{http.StatusUnauthorized, status} {
+			if err := <-answers; !strings.Contains(fmt.Sprint(err), fmt.Sprintf("HTTP %d", code)) {
+				t.Errorf("answer %d: %v, want %d", i+1, err, code)
+			}
+			if i == 0 {
+				close(first)
+			}
+		}
+		fortigate.SetClientNowForTest(c, func() time.Time { return time.Now().Add(24 * time.Hour) })
+		if _, err := c.SystemStatus(t.Context()); !strings.Contains(fmt.Sprint(err), want.later) || asked.Load() != want.asked {
+			t.Errorf("%d, a day later: %v after %d requests, want %q after %d", status, err, asked.Load(), want.later, want.asked)
+		}
+		ts.Close()
+	}
+}
+
 // Text of the device must not get past the relay's output check: not in
 // pieces, and not quoted in an error.
 func TestOddDeviceText(t *testing.T) {
@@ -236,7 +360,7 @@ func TestBrokenHTTP(t *testing.T) {
 		}))
 		sum := sha256.Sum256(ts.Certificate().Raw)
 		_, err := newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token).SystemStatus(context.Background())
-		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "did not send a valid HTTPS answer") {
+		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "did not send a valid answer") {
 			t.Errorf("answer %q: err = %v", answer, err)
 		}
 		ts.Close()
@@ -374,7 +498,7 @@ func TestUnexpectedJSON(t *testing.T) {
 		`{"results":[{"policyid":{"hunter2":1}}]}`:                `policyid": expected a whole number`,
 		`{"results":[{"srcintf":"hunter2"}]}`:                     `srcintf": expected a list`,
 		`{"results":["hunter2"]}`:                                 "expected an object",
-		`{"results":{"hunter2":1}}`:                               "unexpected results: expected a list",
+		`{"results":{"hunter2":1}}`:                               "unexpected results: expected a list; please open an issue and name the FortiOS version",
 		`{"results":[{"name":` + strings.Repeat("9", 1e6) + `}]}`: `name": expected text`,
 		`{"results":hunter2}`:                                     "not valid JSON",
 		`{"results":"\uZZZZ"}`:                                    "not valid JSON",
@@ -394,34 +518,53 @@ func TestUnexpectedJSON(t *testing.T) {
 	}
 }
 
-// Errors about the network keep the details that tell the admin what to fix.
-func TestNetworkErrorKeepsDetails(t *testing.T) {
+// Whatever goes wrong, the person learns what to look at.
+func TestErrorsSayWhatToDo(t *testing.T) {
 	_, ts, pin := newLab(t)
-	c := newClient(t, ts.URL, pin, token)
+	fails := func(name string, c *fortigate.Client, want ...string) {
+		t.Helper()
+		_, err := c.SystemStatus(context.Background())
+		for _, w := range want {
+			if err == nil || !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: err = %v, want %q", name, err, w)
+			}
+		}
+	}
+	fails("another certificate", newClient(t, ts.URL, strings.Repeat("ab", 32), token), "certificate does not match the pinned SHA-256", "so the relay did not sign in; somebody else can be at this address: compare it with the certificate on the device itself before you change pin_sha256")
 	ts.Close()
-	if _, err := c.SystemStatus(context.Background()); err == nil || !strings.Contains(err.Error(), "dial tcp") {
-		t.Errorf("err = %v, want the network error", err)
+	fails("off", newClient(t, ts.URL, pin, token), "can't reach "+ts.Listener.Addr().String(), "check that the device is on, that the address and the port are right, and that no firewall is in between")
+	plain := httptest.NewServer(http.NotFoundHandler())
+	defer plain.Close()
+	fails("no HTTPS", newClient(t, strings.Replace(plain.URL, "http:", "https:", 1), pin, token), "there is no HTTPS at this address; check the port")
+	fails("no such port", newClient(t, "https://127.0.0.1:70000", pin, token), "address in the settings can't be used", "check the address and the port")
+	strict := httptest.NewUnstartedServer(http.NotFoundHandler())
+	strict.Config.ErrorLog = log.New(io.Discard, "", 0)
+	strict.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	strict.StartTLS()
+	defer strict.Close()
+	sum := sha256.Sum256(strict.Certificate().Raw)
+	fails("wants a certificate", newClient(t, strict.URL, devicetls.FormatPin(sum[:]), token), "the device refused the encrypted connection (tls: certificate required); check the TLS settings of the device: the relay needs TLS 1.2 or newer and has no client certificate")
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
 	}
 	for want, h := range map[string]http.HandlerFunc{
-		"EOF": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-		"unexpected EOF": func(w http.ResponseWriter, _ *http.Request) {
+		"the device ended the connection before its answer was complete; try again, and check the device if it happens again": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"the answer is not complete: the device ended the connection": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "9")
 			_, _ = w.Write([]byte("{"))
 		},
+		"answer is not FortiOS JSON: not valid JSON; check that the address and the port are those of the FortiGate's admin page": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) },
+		"HTTP 302: the answer leads to another page; check that the address and the port are those of the FortiGate's admin page": status(http.StatusFound),
+		"HTTP 401: token refused; check on the FortiGate that the API admin is enabled, that this is its newest token, and that its trusted hosts hold the address of the relay, then restart the relay; by itself it tries a refused key at most once more, after 5 minutes, because the FortiGate would block its address": status(http.StatusUnauthorized),
+		"HTTP 403: permission denied; the API admin's profile needs read access to this area, see the table in docs/fortigate-setup.md":                                                                                                                                                                                      status(http.StatusForbidden),
+		"HTTP 503: the FortiGate has a problem of its own; try again in a minute, and check the FortiGate if it happens again":                                                                                                                                                                                               status(http.StatusServiceUnavailable),
 	} {
-		broken := httptest.NewUnstartedServer(h)
-		broken.Config.ErrorLog = log.New(io.Discard, "", 0)
-		broken.StartTLS()
-		sum := sha256.Sum256(broken.Certificate().Raw)
-		if _, err := newClient(t, broken.URL, devicetls.FormatPin(sum[:]), token).SystemStatus(context.Background()); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
-			t.Errorf("err = %v, want %q", err, want)
-		}
-		broken.Close()
-	}
-	plain := httptest.NewServer(http.NotFoundHandler())
-	defer plain.Close()
-	if _, err := newClient(t, strings.Replace(plain.URL, "http:", "https:", 1), pin, token).SystemStatus(context.Background()); !errors.Is(err, http.ErrSchemeMismatch) {
-		t.Errorf("err = %v, want %v", err, http.ErrSchemeMismatch)
+		wrong := httptest.NewUnstartedServer(h)
+		wrong.Config.ErrorLog = log.New(io.Discard, "", 0)
+		wrong.StartTLS()
+		sum := sha256.Sum256(wrong.Certificate().Raw)
+		fails(want, newClient(t, wrong.URL, devicetls.FormatPin(sum[:]), token), want)
+		wrong.Close()
 	}
 }
 
@@ -670,6 +813,9 @@ func TestIncompleteAnswer(t *testing.T) {
 			}
 			if rep != nil || !errors.Is(err, fortigate.ErrIncomplete) {
 				t.Errorf("%s, %s: err = %v, want %v", name, path, err, fortigate.ErrIncomplete)
+			}
+			if name == "ends in the middle" && !strings.HasSuffix(err.Error(), "it ends in the middle; try again") {
+				t.Errorf("%s: err = %v", name, err)
 			}
 			if name == "too large" && !strings.Contains(err.Error(), "larger than 32 MB") {
 				t.Errorf("%s: err = %v", name, err)
