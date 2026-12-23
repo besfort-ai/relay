@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"runtime"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/secrets"
 )
 
 // Config is the relay's config file.
@@ -57,11 +59,7 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // DefaultPath is where the relay looks for its config when none is given.
 func DefaultPath() string {
 	if runtime.GOOS == "windows" {
-		base := os.Getenv("ProgramData")
-		if base == "" {
-			base = `C:\ProgramData`
-		}
-		return filepath.Join(base, "Besfort", "relay", "config.json")
+		return windowsPath()
 	}
 	if runtime.GOOS == "linux" && os.Getuid() == 0 {
 		return "/etc/besfort/relay/config.json"
@@ -76,7 +74,7 @@ func DefaultPath() string {
 // Load reads and checks a config file. Unknown fields are an error, so a
 // mistyped option or a pasted token is caught.
 func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
+	b, err := secrets.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}

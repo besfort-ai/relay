@@ -169,7 +169,7 @@ func cmdInit(path string, stdout io.Writer) error {
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists; edit it instead", path)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := secrets.MakeFolder(filepath.Dir(path)); err != nil {
 		return err
 	}
 	cred, steps := keyFor(runtime.GOOS, os.Geteuid() == 0)
