@@ -6,10 +6,14 @@ against a real device as well.
 | Date | Model | FortiOS | Client | Result |
 |---|---|---|---|---|
 | 21 Dec 2026 | FortiGate-VM | 7.4.14 | Claude Desktop on macOS | Pass |
+| 23 Dec 2026 | FortiGate-VM | 7.4.14 | Claude Code through a Besfort server | Pass |
 
-What was tested: a read-only API admin and three test policies. All 9 tools
+What was tested on 21 Dec: a read-only API admin and three test policies. All 9 tools
 worked. The review found the 5 expected findings: an any-any accept rule (high),
 logging off (medium), a shadowed policy (medium) and two policies with no hits
 (low). The FortiGate refused write attempts with HTTP 403. A call to an unknown
 write tool name was rejected at the MCP protocol level and never reached the
 FortiGate. `audit verify` reported the file as intact.
+
+On 23 Dec, all 9 tools gave the values that the FortiGate has, with three policies on it.
+Nothing on it changed.
