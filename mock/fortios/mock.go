@@ -51,6 +51,9 @@ type Server struct {
 	Now func() time.Time
 	// Hidden paths answer 403, to test a read-only profile without monitor access.
 	Hidden map[string]bool
+	// NoNetwork answers like FortiOS 7.4.14 when the key's profile may not read Network: with
+	// status 200, a mark on each interface and wrong values, and an SD-WAN without its lists.
+	NoNetwork bool
 
 	mu      sync.Mutex
 	results map[string]json.RawMessage
@@ -167,6 +170,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		results = raw
 	}
 	s.mu.Unlock()
+	if raw, ok := results.(json.RawMessage); ok && s.NoNetwork {
+		results = withoutNetwork(r.URL.Path, raw)
+	}
 	kind := "cmdb"
 	if strings.HasPrefix(r.URL.Path, "/api/v2/monitor/") {
 		kind = "monitor"
@@ -207,6 +213,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(env)
+}
+
+func withoutNetwork(path string, raw json.RawMessage) json.RawMessage {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	switch path {
+	case "/api/v2/cmdb/system/interface":
+		for _, x := range v.([]any) {
+			i := x.(map[string]any)
+			i["allowaccess"], i["mode"], i["type"], i["vdom"], i["alias"] = "", "static", "vlan", "", ""
+			i["q_limited_permission"] = true
+		}
+	case "/api/v2/cmdb/system/sdwan":
+		o := v.(map[string]any)
+		o["zone"], o["members"] = []any{}, []any{}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return b
 }
 
 func writeStatus(w http.ResponseWriter, code int) {

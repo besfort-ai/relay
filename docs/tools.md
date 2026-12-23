@@ -5,7 +5,7 @@
 | `fortigate_list_devices` | relay config | Which FortiGates can I ask about? |
 | `fortigate_get_system_status` | `monitor/system/status` | Model, hostname, firmware |
 | `fortigate_list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
-| `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order |
+| `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order, and whether a rule looks into encrypted traffic |
 | `fortigate_get_policy_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `fortigate_list_addresses` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
 | `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
@@ -29,9 +29,13 @@ checked, and doesn't call them unused. A FortiGate that sends no policies or no
 interfaces at all, or has no interface with the role WAN, still gets a report. A note
 in it says what was not checked and what to do.
 
+If the relay's key may not read the interfaces, the zones or the hit counters, the review
+runs without them. `not_checked` then names each check that could not be done, or not
+completely, and why. The same is true when no interface has the role WAN.
+
 A policy can name a zone in place of an interface. The review looks into the zones of the
 firewall and of SD-WAN: a zone with an interface to the internet counts as the internet.
-If the relay can't read the zones, a note says so.
+If the relay can't read one of the two, it goes on with the other, and a note says so.
 
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.

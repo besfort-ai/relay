@@ -229,6 +229,9 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 		}
 		return nil, &APIError{Device: c.name, Path: path, Status: st}
 	}
+	if limited(body) {
+		return nil, &RightError{Device: c.name, Path: path}
+	}
 	if results != nil {
 		if len(env.Results) == 0 || string(env.Results) == "null" {
 			return nil, fmt.Errorf("fortigate %s: GET %s: %w: it holds no results", c.name, path, ErrIncomplete)

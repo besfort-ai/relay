@@ -6,6 +6,7 @@ package fortigate
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -153,7 +154,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return page(d.Name(), all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_list_policies", "FortiGate firewall policies",
-			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles.",
+			"Firewall policies in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it.",
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -226,7 +227,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return page(d.Name(), all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("fortigate_review_policies", "Review FortiGate firewall policies",
-			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. Explain the findings to the user and suggest fixes, but do not claim anything was changed.",
+			"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. Explain the findings to the user and suggest fixes, but do not claim anything was changed.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				d, err := c.Device(a.Device)
 				if err != nil {
@@ -252,13 +253,16 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 		return nil, err
 	}
 	interfaces, err := d.Interfaces(ctx)
-	if err != nil {
+	unread := noRight(err) // the review goes on without them, and says what it could not check
+	if err != nil && !unread {
 		return nil, err
 	}
-	zones, err := d.Zones(ctx)
-	if err != nil {
-		zones = nil // the review says so
+	zones, zerr := d.Zones(ctx)
+	sdwan, serr := d.SDWANZones(ctx)
+	if zones == nil {
+		zones = map[string][]string{}
 	}
+	maps.Copy(zones, sdwan)
 	// Hit counters are helpful, not required: a profile without monitor access still gets a review.
 	hits, herr := d.PolicyHits(ctx)
 	if herr != nil {
@@ -266,6 +270,6 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	return Review(ReviewInput{
 		Device: d.Name(), Status: status, Policies: policies, Hits: hits,
-		Interfaces: interfaces, Zones: zones, Now: c.now(),
+		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr != nil, SDWANUnread: serr != nil, Now: c.now(),
 	}), nil
 }

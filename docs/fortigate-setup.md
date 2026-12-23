@@ -89,8 +89,11 @@ besfort check
 ```
 
 `HTTP 401` means the token or trusted hosts are wrong. `HTTP 403` means the
-profile lacks read access to that area. If only the hit counters fail, the review
-still runs and says it skipped unused-rule checks. Hit counters reset when the
+profile lacks read access to that area. Without the right for Network the FortiGate
+answers, but with wrong values, for example no admin access on any interface. The relay
+passes none of them on and names the missing right. The review still runs without the
+interfaces or the hit counters, and lists the checks it could not do. `besfort check` reads
+only the status of the FortiGate, so it doesn't notice such a gap. Hit counters reset when the
 FortiGate restarts, so "no hits" findings right after a boot mean little. The
 review says so.
 

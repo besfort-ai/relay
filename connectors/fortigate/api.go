@@ -171,7 +171,7 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 }
 
 // Zones reads which interfaces are in which zone. A policy can name a zone in place of an
-// interface. The zones of SD-WAN are in a place of their own.
+// interface.
 func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
 	var zones []struct {
 		Name       string `json:"name"`
@@ -182,7 +182,21 @@ func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
 	if _, err := c.get(ctx, PathZones, &zones); err != nil {
 		return nil, err
 	}
+	out := map[string][]string{}
+	for _, z := range zones {
+		for _, i := range z.Interfaces {
+			out[z.Name] = append(out[z.Name], i.Name)
+		}
+	}
+	return out, nil
+}
+
+// SDWANZones reads the same for the zones of SD-WAN, which have a place of their own.
+func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 	var sdwan struct {
+		// A key without the right for the network gets empty lists here, without a mark. The
+		// FortiGate always has at least its own zone virtual-wan-link.
+		Zones   *[]any `json:"zone"`
 		Members []struct {
 			Interface string `json:"interface"`
 			Zone      string `json:"zone"`
@@ -191,12 +205,10 @@ func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
 	if _, err := c.get(ctx, PathSDWAN, &sdwan); err != nil {
 		return nil, err
 	}
-	out := map[string][]string{}
-	for _, z := range zones {
-		for _, i := range z.Interfaces {
-			out[z.Name] = append(out[z.Name], i.Name)
-		}
+	if sdwan.Zones != nil && len(*sdwan.Zones) == 0 {
+		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read", c.name, PathSDWAN)
 	}
+	out := map[string][]string{}
 	for _, m := range sdwan.Members {
 		out[m.Zone] = append(out[m.Zone], m.Interface)
 	}
@@ -233,6 +245,9 @@ type Policy struct {
 	NAT              bool     `json:"nat"`
 	Logging          string   `json:"logging"`
 	SecurityProfiles []string `json:"security_profiles,omitempty"`
+	ProfileGroup     string   `json:"profile_group,omitempty"`   // it then holds all profiles, the one for encrypted traffic too
+	SSLInspection    string   `json:"ssl_inspection,omitempty"`  // the profile that says whether it looks into encrypted traffic
+	InspectionMode   string   `json:"inspection_mode,omitempty"` // flow or proxy
 	Negated          bool     `json:"negated,omitempty"`
 	Comment          string   `json:"comment,omitempty"`
 }
@@ -257,11 +272,14 @@ type rawPolicy struct {
 	NAT                 string    `json:"nat"`
 	LogTraffic          string    `json:"logtraffic"`
 	UTMStatus           string    `json:"utm-status"`
+	ProfileType         string    `json:"profile-type"`
+	ProfileGroup        string    `json:"profile-group"`
 	AVProfile           string    `json:"av-profile"`
 	WebfilterProfile    string    `json:"webfilter-profile"`
 	IPSSensor           string    `json:"ips-sensor"`
 	ApplicationList     string    `json:"application-list"`
 	SSLSSHProfile       string    `json:"ssl-ssh-profile"`
+	InspectionMode      string    `json:"inspection-mode"`
 	SrcAddrNegate       string    `json:"srcaddr-negate"`
 	DstAddrNegate       string    `json:"dstaddr-negate"`
 	ServiceNegate       string    `json:"service-negate"`
@@ -283,7 +301,12 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			Sources6: names(r.SrcAddr6), Destinations6: names(r.DstAddr6),
 			Services: names(r.Service), Schedule: r.Schedule,
 			NAT: r.NAT == "enable", Logging: r.LogTraffic, Comment: r.Comments,
-			Negated: r.SrcAddrNegate == "enable" || r.DstAddrNegate == "enable" || r.ServiceNegate == "enable",
+			Negated:       r.SrcAddrNegate == "enable" || r.DstAddrNegate == "enable" || r.ServiceNegate == "enable",
+			SSLInspection: r.SSLSSHProfile, InspectionMode: r.InspectionMode,
+		}
+		group := r.ProfileType == "group"
+		if group { // the policy's own profiles don't count then
+			p.SSLInspection = ""
 		}
 		if p.Action == "" {
 			p.Action = "deny"
@@ -299,8 +322,11 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 		}
 		p.Users = append(names(r.Users), names(r.Groups)...)
 		if r.UTMStatus == "enable" {
+			if group {
+				p.ProfileGroup = r.ProfileGroup
+			}
 			for _, prof := range []string{r.AVProfile, r.WebfilterProfile, r.IPSSensor, r.ApplicationList} {
-				if prof != "" {
+				if prof != "" && !group {
 					p.SecurityProfiles = append(p.SecurityProfiles, prof)
 				}
 			}

@@ -5,6 +5,7 @@ package fortigate_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -82,6 +83,10 @@ func TestReadsLab(t *testing.T) {
 	pols, err := c.Policies(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Antivirus alone does not mean that the FortiGate looks into HTTPS. The answer says which it is.
+	if a, b := pols[0], pols[1]; a.SSLInspection != "certificate-inspection" || a.InspectionMode != "proxy" || b.SSLInspection != "no-inspection" || b.InspectionMode != "flow" {
+		t.Errorf("inspection: %+v, %+v", a, b)
 	}
 	if len(pols) != 9 || pols[0].ID != 1 || !pols[0].NAT || pols[7].Enabled {
 		t.Errorf("policies = %+v", pols)
@@ -711,6 +716,9 @@ func TestMissingHitCounters(t *testing.T) {
 			t.Fatal(err)
 		}
 		notes := strings.Join(rep.Notes, " ")
+		if listed := strings.Contains(fmt.Sprint(rep.NotChecked), cmp.Or(c.missing, "hit counter")); listed == rep.HitCountersRead {
+			t.Errorf("%s: not checked: %v", name, rep.NotChecked)
+		}
 		if n := rep.CountsByRule["unused_policy"]; n != c.unused || rep.HitCountersRead != (c.missing == "") || !strings.Contains(notes, c.missing) || strings.Contains(notes, "sent no hit counter") == rep.HitCountersRead {
 			t.Errorf("%s: %d unused, counters read: %v, notes: %s", name, n, rep.HitCountersRead, notes)
 		}
@@ -791,7 +799,20 @@ func TestUnknownVDOMOrPath(t *testing.T) {
 	}
 }
 
-// A review without any policy says so.
+// With a profile group the policy's own profile for encrypted traffic doesn't count.
+func TestProfileGroup(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	if err := m.SetResults(fortigate.PathPolicies, json.RawMessage(`[{"policyid":1,"utm-status":"enable","profile-type":"group","profile-group":"office","ssl-ssh-profile":"no-inspection","av-profile":"old"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	if pols, err := d.Policies(t.Context()); err != nil || pols[0].ProfileGroup != "office" || pols[0].SSLInspection != "" || !slices.Equal(pols[0].SecurityProfiles, []string{"(enabled)"}) {
+		t.Errorf("%+v, %v", pols, err)
+	}
+}
+
+// A review without any policy says so. When the interfaces and counters are missing too, each
+// check is still listed once.
 func TestReviewWithoutPolicies(t *testing.T) {
 	conn, m := lab(t, time.Now())
 	if err := m.SetResults(fortigate.PathPolicies, []string{}); err != nil {
@@ -800,7 +821,18 @@ func TestReviewWithoutPolicies(t *testing.T) {
 	d, _ := conn.Device("")
 	rep, err := conn.Review(context.Background(), d)
 	if err != nil || !strings.Contains(strings.Join(rep.Notes, " "), "sent no policies at all") {
-		t.Errorf("report = %+v, %v", rep, err)
+		t.Fatalf("report = %+v, %v", rep, err)
+	}
+	if n := len(rep.NotChecked); n != len(fortigate.Checks.Checks)-1 { // the interfaces were checked
+		t.Errorf("%d not checked: %v", n, rep.NotChecked)
+	}
+	m.Hidden[fortigate.PathPolicyHits], m.Hidden[fortigate.PathInterfaces] = true, true
+	rep, err = conn.Review(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.NotChecked) != len(fortigate.Checks.Checks) || !strings.Contains(rep.Markdown(), "No findings. But some checks could not be done") {
+		t.Errorf("nothing was read, not checked: %v\n%s", rep.NotChecked, rep.Markdown())
 	}
 }
 
@@ -826,6 +858,9 @@ func TestReviewWithoutInternetInterfaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		notes := strings.Join(rep.Notes, " ")
+		if (len(rep.NotChecked) == 4) != (c.want != nil) || c.want != nil && !strings.Contains(notes, strings.TrimSuffix(rep.NotChecked[0].Reason, ".")+", so") {
+			t.Errorf("%s: not checked: %v", name, rep.NotChecked)
+		}
 		for _, want := range c.want {
 			if !strings.Contains(notes, want) {
 				t.Errorf("%s: no note says %q: %q", name, want, rep.Notes)
@@ -854,13 +889,21 @@ func TestReviewLooksIntoZones(t *testing.T) {
 		{"Uplinks", "Inside", "", "FGT-003", "count too: Outside, Uplinks."},
 		{"Inside", "Outside", "", "FGT-005", "count too: Outside, Uplinks."},
 		{"Branches", "Inside", "", "", "count too: Outside, Uplinks."},
-		{"Outside", "Inside", fortigate.PathZones, "", "zones could not be read"},
+		{"Outside", "Inside", fortigate.PathZones, "", "The zones outside SD-WAN could not be read"},
+		{"Uplinks", "Inside", fortigate.PathZones, "FGT-003", "The zones outside SD-WAN could not be read"},
+		{"Outside", "Inside", fortigate.PathSDWAN, "FGT-003", "The SD-WAN zones could not be read"},
+		{"Outside", "Inside", "empty", "FGT-003", "The SD-WAN zones could not be read"},
 		{"port1", "Inside", fortigate.PathSDWAN, "FGT-003", "zones could not be read"},
 	} {
 		conn, m := lab(t, time.Now())
 		if err := errors.Join(m.SetResults(fortigate.PathPolicies, policy(c.from, c.to)), m.SetResults(fortigate.PathPolicyHits, []any{}),
 			m.SetResults(fortigate.PathZones, zones), m.SetResults(fortigate.PathSDWAN, sdwan)); err != nil {
 			t.Fatal(err)
+		}
+		if c.hidden == "empty" { // what a key without the right gets
+			if err := m.SetResults(fortigate.PathSDWAN, map[string]any{"zone": []any{}, "members": []any{}}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		m.Hidden[c.hidden] = true
 		d, _ := conn.Device("")
@@ -876,6 +919,63 @@ func TestReviewLooksIntoZones(t *testing.T) {
 		}
 		if notes := strings.Join(rep.Notes, " "); found != c.want || !strings.Contains(notes, c.note) {
 			t.Errorf("from %s to %s without %q: found %q, want %q, notes %q", c.from, c.to, c.hidden, found, c.want, notes)
+		}
+	}
+}
+
+// A key that may not read Network gets wrong values with status 200. None of them is passed on,
+// and the review names what it could not check.
+func TestMissingRight(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	d, _ := conn.Device("")
+	gaps := func() (ids, text string) {
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range rep.Findings {
+			if f.Interface != "" && m.NoNetwork {
+				t.Errorf("a finding about an interface: %+v", f)
+			}
+		}
+		for _, g := range rep.NotChecked {
+			ids += g.ID[4:] + " "
+		}
+		return ids, rep.Markdown()
+	}
+	m.NoNetwork = true
+	if _, err := d.Interfaces(t.Context()); err == nil || !strings.Contains(err.Error(), "may not read Network") {
+		t.Errorf("interfaces: %v", err)
+	}
+	if _, err := d.SDWANZones(t.Context()); err == nil {
+		t.Error("an SD-WAN without any zone counts as read")
+	}
+	if ids, text := gaps(); ids != "002 003 005 010 " || !strings.Contains(text, "(FGT-010): The API admin's profile may not read the interfaces.") {
+		t.Errorf("not checked: %s\n%s", ids, text)
+	}
+	m.NoNetwork, m.Hidden[fortigate.PathZones] = false, true
+	if ids, text := gaps(); ids != "002 003 005 " || !strings.Contains(text, "(FGT-002): The zones outside SD-WAN could not be read.") {
+		t.Errorf("without zones, not checked: %s", ids)
+	}
+	m.Hidden[fortigate.PathInterfaces], m.Hidden[fortigate.PathPolicyHits] = true, true
+	if ids, _ := gaps(); ids != "007 008 002 003 005 010 " {
+		t.Errorf("refused with 403, not checked: %s", ids)
+	}
+
+	// The mark counts in every answer, wherever it stands.
+	for path, right := range map[string]string{fortigate.PathPolicies: "Firewall", fortigate.PathVPNIPsec: "VPN", fortigate.PathSystemStatus: "System", fortigate.PathZones: "Network"} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(path, []any{map[string]any{"name": "x", "part": map[string]any{"q_limited_permission": true}}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range conn.Tools() {
+			_, err := tool.Call(t.Context(), nil)
+			if err != nil && !strings.Contains(err.Error(), "may not read "+right+".") {
+				t.Errorf("%s with %s: %v", tool.Name, path, err)
+			}
+			if err == nil && (tool.Name == "fortigate_list_policies" && right == "Firewall" || tool.Name == "fortigate_list_vpn_tunnels" && right == "VPN" || tool.Name == "fortigate_get_system_status" && right == "System") {
+				t.Errorf("%s passes on a limited answer of %s", tool.Name, path)
+			}
 		}
 	}
 }
