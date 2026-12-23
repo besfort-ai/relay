@@ -1,0 +1,163 @@
+# Builds a release on GitHub, from the commit alone.
+#
+# By hand (`gh workflow run release.yml`) it is a trial: the same tests, files and programs under
+# the number v0.0.0. Nothing is signed or published, and the files are deleted at the end.
+#
+# On a tag like v0.1.0 it also proves with GitHub's attestations where the files come from, and puts
+# them into a DRAFT release. A person reads the draft and publishes it.
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Only a pushed tag gives a number. A trial started on a tag stays v0.0.0 too.
+  NUMBER: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  tests:
+    name: full test run
+    uses: ./.github/workflows/full.yml
+
+  build:
+    name: build the files
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      files: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # No cache: only the commit and go.sum may decide what is in the files.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tools for the checks
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go env GOPATH | sed 's#$#/bin#' >> "$GITHUB_PATH"
+      - name: Build
+        run: scripts/release.sh "$NUMBER"
+      - name: List of the parts
+        run: |
+          list="besfort-$NUMBER-parts.cdx.json"
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 \
+            mod -json -licenses -std -noserial -notimestamp -output "dist/$list" .
+          cd dist
+          sha256sum "$list" >> SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  try:
+    name: try ${{ matrix.file }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, file: linux-amd64.tar.gz }
+          - { os: ubuntu-24.04-arm, file: linux-arm64.tar.gz }
+          - { os: macos-15-intel, file: macos-amd64.tar.gz }
+          - { os: macos-latest, file: macos-arm64.tar.gz }
+          - { os: windows-latest, file: windows-amd64.zip }
+          - { os: windows-11-arm, file: windows-arm64.zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # By number, not by name: exactly what the build job uploaded, even if another job replaced it.
+          artifact-ids: ${{ needs.build.outputs.files }}
+      - name: Checksum, unpack, start
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          file="besfort-$NUMBER-$FILE"
+          want=$(grep "  $file\$" SHA256SUMS | cut -d' ' -f1)
+          if command -v sha256sum >/dev/null; then got=$(sha256sum "$file"); else got=$(shasum -a 256 "$file"); fi
+          [ -n "$want" ] && [ "${got%% *}" = "$want" ]
+          case "$file" in
+            *.zip) powershell -NoProfile -Command "Expand-Archive -Path '$file' -DestinationPath ." ;;
+            *) tar -xzf "$file" ;;
+          esac
+          cd "besfort-$NUMBER-${FILE%%.*}"
+          ls -l
+          said=$(./besfort --version)
+          echo "$said"
+          [[ "$said" == "besfort $NUMBER ("* ]]
+          ./besfort --config "$PWD/try.json" init
+          test -s try.json
+
+  draft:
+    name: draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [tests, build, try]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the draft release
+      id-token: write # who built it, for the attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.files }}
+          path: dist
+      - name: Every file has a checksum, and the tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          diff <(cd dist && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | sort) <(sed 's/^[0-9a-f]*  //' dist/SHA256SUMS | sort)
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" ]
+      - name: Prove where the files come from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --verify-tag --draft --title "Besfort relay $TAG" --notes "The text comes before this is published."
+
+  tidy:
+    name: delete the files of a trial
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: [build, try]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # delete the files of this run
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts
+        run: |
+          gh api "$RUN" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+          [ "$(gh api "$RUN" --jq '.artifacts | length')" = 0 ]

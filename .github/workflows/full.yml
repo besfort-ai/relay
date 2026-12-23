@@ -1,19 +1,18 @@
 # The full suite (race, fuzz, cross-build, lint, govulncheck, licences, Windows
 # and macOS) lives here: start it by hand from the Actions tab or with
-# `gh workflow run full.yml`. It also runs on every release tag (v*), so no
-# release skips the vulnerability and licence gate. Locally: `make check`.
+# `gh workflow run full.yml`. release.yml runs it too, so no release skips the
+# vulnerability and licence gate. Locally: `make check`.
 name: full
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: full-${{ github.ref }}
+  group: full-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

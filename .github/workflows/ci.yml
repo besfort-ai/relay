@@ -1,6 +1,6 @@
 # Pull request checks: build, vet and short tests. The full suite (race, fuzz,
 # cross-build, lint, govulncheck, licences, Windows and macOS) runs locally with
-# `make check` and in full.yml (by hand and on release tags).
+# `make check` and in full.yml (by hand and for every release).
 name: ci
 
 on:
