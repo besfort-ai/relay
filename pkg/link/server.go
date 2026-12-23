@@ -217,6 +217,8 @@ type Conn struct {
 	waiting map[uint64]chan message // for the answer, by call
 	calls   int                     // that run, or whose messages are not out yet
 	over    bool
+	devices []Device
+	told    time.Time // when the relay last sent them
 }
 
 // hello welcomes the relay and takes what it says about itself.
@@ -257,6 +259,10 @@ func (c *Conn) receive(ctx context.Context, silence time.Duration) {
 		m, err := c.wire.receive(ctx, silence)
 		if err != nil {
 			return
+		}
+		if m.Kind == kindDevices {
+			c.keepDevices(m.Devices)
+			continue
 		}
 		if m.Kind != kindResult && m.Kind != kindError {
 			continue

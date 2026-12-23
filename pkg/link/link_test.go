@@ -31,7 +31,7 @@ import (
 
 var fast = times{
 	first: time.Second, write: time.Second, ping: 50 * time.Millisecond, silence: 400 * time.Millisecond, place: 100 * time.Millisecond,
-	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, stable: time.Hour,
+	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, stable: time.Hour, devices: 30 * time.Millisecond,
 }
 
 // directory keeps relays and codes in memory.

@@ -1,0 +1,26 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate
+
+import (
+	"context"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Devices implements [sdk.DeviceLister]. The check reads the system status.
+func (c *Connector) Devices() []sdk.Device {
+	var out []sdk.Device
+	for _, name := range c.order {
+		d := c.devices[name]
+		out = append(out, sdk.Device{Name: name, Type: "FortiGate", Address: d.base.Host, Check: func(ctx context.Context) (string, error) {
+			st, err := d.SystemStatus(ctx)
+			if err != nil {
+				return "", err
+			}
+			return st.Firmware, nil
+		}})
+	}
+	return out
+}

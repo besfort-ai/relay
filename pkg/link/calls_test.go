@@ -596,3 +596,61 @@ func TestBrokenAnswersEndTheCalls(t *testing.T) {
 		t.Errorf("%d calls ran", x.runs.Load())
 	}
 }
+
+// The server knows the devices soon after the relay connected, and hears of changes.
+func TestDevices(t *testing.T) {
+	s := newSite(t)
+	since := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var checks atomic.Int64
+	s.relay(t, func(r *Relay) {
+		r.Devices = func(context.Context) []Device {
+			fw := Device{Name: "fw", Type: "FortiGate", Address: "10.0.0.1", Version: "v8.0.1", Reachable: checks.Add(1) < 5, Since: since}
+			switch checks.Load() { // the relay keeps lists to itself that would end the connection
+			case 2:
+				return slices.Repeat([]Device{fw}, MaxDevices+1)
+			case 3:
+				return []Device{{Name: "fw"}}
+			}
+			return []Device{fw}
+		}
+	})
+	c := s.next(t)
+	for _, reachable := range []bool{true, false} {
+		want := Device{"fw", "FortiGate", "10.0.0.1", "v8.0.1", reachable, since}
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			list, at := c.Devices()
+			if len(list) == 1 && list[0] == want && time.Since(at) < time.Minute {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the server knows %+v from %s, want %+v", list, at, want)
+			}
+		}
+	}
+	if len(s.gone) != 0 {
+		t.Error("the connection ended")
+	}
+}
+
+func TestABrokenListOfDevicesEndsTheConnection(t *testing.T) {
+	good := Device{Name: "fw", Type: "FortiGate", Since: time.Now()}
+	long, nameless, timeless := good, good, good
+	long.Address, nameless.Name, timeless.Since = strings.Repeat("x", maxName+1), "", time.Time{}
+	for name, list := range map[string][]Device{"long": {good, long}, "nameless": {nameless}, "timeless": {timeless}, "many": slices.Repeat([]Device{good}, MaxDevices+1)} {
+		s := newSite(t)
+		id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		s.dir.set(id, key.Public().(ed25519.PublicKey))
+		w := s.connect(t, id, key)
+		go w.keepAlive(t.Context()) // so that only the message can end the connection
+		c := s.next(t)
+		if err := w.send(t.Context(), message{Kind: kindDevices, Devices: list}); err != nil {
+			t.Fatal(err)
+		}
+		if soon(t, s.gone) != c {
+			t.Errorf("%s: another connection ended", name)
+		}
+		if got, _ := c.Devices(); got != nil {
+			t.Errorf("%s: the server kept %d devices", name, len(got))
+		}
+	}
+}
