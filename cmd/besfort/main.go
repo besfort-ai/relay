@@ -51,6 +51,9 @@ Commands:
   check                check the config and connect to every device
   review [--device N] [--json]
                        run the read-only firewall review and print it
+  review --backup FILE [--json]
+                       review a FortiGate from its backup file, without
+                       a connection to it and without settings
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
   connect [--name NAME] [--ca-file FILE] https://SERVER CODE
                        connect this relay to a Besfort server, with a one-time code from there
@@ -335,9 +338,21 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	fs := flag.NewFlagSet("review", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	device := fs.String("device", "", "device name (needed when several are configured)")
+	backup := fs.String("backup", "", "review this backup file of a FortiGate instead of a device")
 	asJSON := fs.Bool("json", false, "print JSON instead of Markdown")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	fromBackup := false
+	fs.Visit(func(f *flag.Flag) { fromBackup = fromBackup || f.Name == "backup" })
+	if fromBackup {
+		switch {
+		case *backup == "" || fs.NArg() > 0:
+			return errors.New("--backup takes the name of one file")
+		case *device != "":
+			return errors.New("--backup and --device don't go together")
+		}
+		return reviewBackup(ctx, *backup, *asJSON, stdout)
 	}
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -369,10 +384,51 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if _, err := log.Append(ev); err != nil {
 		return err
 	}
-	text := append(checked.JSON, '\n')
-	if !*asJSON {
+	return printReview(checked.JSON, *asJSON, stdout)
+}
+
+// reviewBackup asks no device, so it needs no settings and writes no audit line.
+func reviewBackup(ctx context.Context, path string, asJSON bool, stdout io.Writer) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() { // opening a pipe that nobody writes to would wait for ever
+		return incompleteError{fmt.Errorf("%w: it is no ordinary file. There is no report", fortigate.ErrBackup)}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	d, err := fortigate.ReadBackup("backup file", file)
+	if err != nil {
+		return incompleteError{fmt.Errorf("%w. There is no report", err)}
+	}
+	conn, err := fortigate.New(d)
+	if err != nil {
+		return err
+	}
+	rep, err := conn.Review(ctx, d)
+	if ctx.Err() != nil {
+		return incompleteError{errors.New("the review was stopped. There is no report")}
+	}
+	if err != nil {
+		msg, _ := guard.Error(err)
+		return incompleteError{errors.New(msg + ". There is no report")}
+	}
+	checked, err := guard.Check(rep, math.MaxInt)
+	if err != nil {
+		return err
+	}
+	return printReview(checked.JSON, asJSON, stdout)
+}
+
+func printReview(report []byte, asJSON bool, stdout io.Writer) error {
+	text := append(report, '\n')
+	if !asJSON {
 		var clean fortigate.Report
-		if err := json.Unmarshal(checked.JSON, &clean); err != nil {
+		if err := json.Unmarshal(report, &clean); err != nil {
 			return err
 		}
 		text = []byte(clean.Markdown())

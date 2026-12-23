@@ -5,6 +5,7 @@ package fortigate
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -103,6 +104,7 @@ func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
 
 // ReviewInput is everything the review looks at.
 type ReviewInput struct {
+	FromBackup bool // the input is from a backup file, not from the device
 	Device     string
 	Status     *SystemStatus
 	Policies   []Policy
@@ -126,6 +128,13 @@ type ReviewInput struct {
 
 // Review runs the read-only firewall review. It never talks to the device.
 func Review(in ReviewInput) *Report {
+	r, _ := review(context.Background(), in) // nothing stops this one
+	return r
+}
+
+// review stops when somebody ends the command or the AI client takes its question back. Each policy
+// is compared with all before it, so many of them take a while.
+func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	now := in.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -249,6 +258,9 @@ func Review(in ReviewInput) *Report {
 	}
 	var unresolved []string // policies from the internet with services nobody can look into
 	for i, p := range in.Policies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		label := in.policyLabel(i)
 		object := "policy " + label
 		if !can(switchedOff, "policy", label, p.NotSent) { // then nobody knows whether the rest applies
@@ -499,8 +511,12 @@ func Review(in ReviewInput) *Report {
 		r.CountsByRule[f.Rule]++
 	}
 	r.Checks = checks.Used(Checks.Checks, r.Findings, func(f Finding) string { return f.ID })
+	what := "Read-only review: nothing on the FortiGate was changed."
+	if in.FromBackup {
+		what = "Review of a backup file: it shows the settings when the backup was saved, and not how they are used. The FortiGate itself was not asked."
+	}
 	r.Notes = []string{
-		"Read-only review: nothing on the FortiGate was changed.",
+		what,
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}
@@ -508,8 +524,12 @@ func Review(in ReviewInput) *Report {
 		slices.Sort(zones)
 		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(checks.Names(zones), ", ")+".")
 	}
+	noPolicies := "The FortiGate sent no policies at all"
+	if in.FromBackup {
+		noPolicies = "The backup holds no policies"
+	}
 	if len(in.Policies) == 0 {
-		r.gap("The FortiGate sent no policies at all.", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
+		r.gap(noPolicies+".", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
 	}
 	if in.ZonesUnread != nil || in.SDWANUnread != nil {
 		which := "zones"
@@ -531,6 +551,8 @@ func Review(in ReviewInput) *Report {
 		r.alsoGap("Not judged: whether "+these("policy", endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
 	}
 	switch {
+	case in.FromBackup:
+		r.gap("A backup file has no hit counters.", neverUsed, longUnused)
 	case in.Hits == nil:
 		r.gap("The hit counters could not be read.", neverUsed, longUnused)
 		note := "Hit counters could not be read completely, so unused policies were not checked."
@@ -552,7 +574,11 @@ func Review(in ReviewInput) *Report {
 		r.Notes = append(r.Notes, why+", so these were not checked for use.")
 	}
 	if len(in.Policies) == 0 {
-		r.Notes = append(r.Notes, "The FortiGate sent no policies at all, so there was nothing to review. If it has some, check what the API profile may read.")
+		note := noPolicies + ", so there was nothing to review."
+		if !in.FromBackup {
+			note += " If it has some, check what the API profile may read."
+		}
+		r.Notes = append(r.Notes, note)
 	}
 	if noRole {
 		why, admin, step := "No interface has the role WAN", "It did not check admin access from the internet. ", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
@@ -633,7 +659,7 @@ func Review(in ReviewInput) *Report {
 	for i, n := range r.Notes {
 		r.Notes[i] = checks.Sentence(n)
 	}
-	return r
+	return r, nil
 }
 
 // ending says when a policy stops by itself: why it is over already, or when that will be, or that
@@ -734,8 +760,11 @@ func (in ReviewInput) policyLabel(i int) string {
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Firewall review: %s\n\n", r.Device)
-	if r.Hostname != "" || r.Firmware != "" {
+	switch {
+	case r.Hostname != "":
 		fmt.Fprintf(&b, "Device %s, firmware %s. ", r.Hostname, r.Firmware)
+	case r.Firmware != "": // a backup of one VDOM may have no host name
+		fmt.Fprintf(&b, "Firmware %s. ", r.Firmware)
 	}
 	fmt.Fprintf(&b, "Generated %s. %d policies", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed)
 	if r.PoliciesEnabled != nil {

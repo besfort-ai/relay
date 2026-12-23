@@ -57,6 +57,9 @@ type Client struct {
 	http  *http.Client
 	now   func() time.Time
 
+	backup map[string][]byte // the answers of a backup file, in place of a device
+	unread map[string]error  // what the backup file doesn't tell
+
 	mu      sync.Mutex
 	version string    // of FortiOS, from the last answer
 	refused *APIError // why the relay holds back: a refused key (401) or a blocked address (429)
@@ -256,6 +259,13 @@ func jsonError(err error) error {
 // get calls one API path and decodes the envelope. results receives the
 // "results" member when non-nil.
 func (c *Client) get(ctx context.Context, path string, results any) (*envelope, error) {
+	if c.backup != nil {
+		if err := c.unread[path]; err != nil {
+			return nil, err
+		}
+		body, status := c.fromBackup(path)
+		return c.decode(path, status, body, results)
+	}
 	if err := c.holdBack(); err != nil {
 		return nil, err
 	}
@@ -282,8 +292,13 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: resp.StatusCode})
+	return c.decode(path, resp.StatusCode, body, results)
+}
+
+// decode reads the answer to one question.
+func (c *Client) decode(path string, status int, body []byte, results any) (*envelope, error) {
+	if status != http.StatusOK {
+		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: status})
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
@@ -295,7 +310,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	if env.Status != "" && env.Status != "success" {
 		st := env.HTTPStatus
 		if st == 0 {
-			st = resp.StatusCode
+			st = status
 		}
 		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: st})
 	}
