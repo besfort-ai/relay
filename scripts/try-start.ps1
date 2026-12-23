@@ -7,7 +7,8 @@
 #
 # Run it as Administrator. Only the installation needs that. For everything else the script makes
 # a user without admin rights, and deletes that user at the end. It does not start if the relay is
-# already on this computer, and it removes only what it made.
+# already on this computer, and it removes only what it made. If you close the window half way, the
+# user besfort-try can stay. Delete it in the settings of Windows.
 param(
     [Parameter(Mandatory)][string]$Archive,
     [Parameter(Mandatory)][string]$Mock,
@@ -117,18 +118,21 @@ try {
     $password = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
     $login = New-Object Management.Automation.PSCredential ".\$name", $password
 
-    New-Item -ItemType Directory $Work | Out-Null
+    # Closed for others from the first moment: only Administrators and Windows itself.
+    $rights = New-Object Security.AccessControl.DirectorySecurity
+    $rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
+    [IO.Directory]::CreateDirectory($Work, $rights) | Out-Null
     New-LocalUser $name -Password $password -Description 'Tries the start of the relay' | Out-Null
     Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
-    icacls $Work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${name}:(OI)(CI)RX" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'the folder of this script could not be closed for others' }
+    icacls $Work /grant "${name}:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'the new user could not be let into the folder of this script' }
     [IO.File]::WriteAllText("$Work\key", $key)
     Copy-Item $PSCommandPath "$Work\try-start.ps1"
 
     Write-Output '== Unpack and install, as Administrator'
     Expand-Archive $Archive -DestinationPath $Work
     New-Item -ItemType Directory -Force $programs | Out-Null
-    Copy-Item "$Work\besfort-*\besfort.exe" $programs
+    Copy-Item "$Work\$([IO.Path]::GetFileNameWithoutExtension($Archive))\besfort.exe" $programs
     Step '--version'
 
     $env:MOCK_FORTIOS_TOKEN = $key
@@ -150,15 +154,25 @@ try {
     Write-Output '' '== Remove the program'
     Remove-Item $programs -Recurse -Force
     foreach ($path in $program, "$settings\relay") { if (Test-Path $path) { throw "$path is still there" } }
-    Write-Output 'Nothing is left.' '' 'Everything worked, and the key was in no output.'
 }
 finally {
     # None of this was there when the script began.
     if ($server -and -not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
     foreach ($path in $programs, $settings, $Work) { if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction Continue } }
+    $left = @($programs, $settings, $Work | Where-Object { Test-Path $_ })
     $user = Get-LocalUser $name -ErrorAction SilentlyContinue
     if ($user) {
-        Get-CimInstance Win32_UserProfile | Where-Object SID -EQ $user.SID.Value | Remove-CimInstance -ErrorAction Continue
+        # Windows needs a moment to close the folder of a user who has just signed out.
+        foreach ($i in 1..15) {
+            $home_ = Get-CimInstance Win32_UserProfile | Where-Object SID -EQ $user.SID.Value
+            if (-not $home_) { break }
+            $home_ | Remove-CimInstance -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+        }
+        if ($home_) { $left += $home_.LocalPath }
         Remove-LocalUser $name
     }
+    foreach ($path in $left) { Write-Warning "Still there, please delete it: $path" }
 }
+if ($left) { throw 'something is left' }
+Write-Output 'Nothing is left.' '' 'Everything worked, and the key was in no output.'

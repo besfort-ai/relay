@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tries the whole start with the files of a release and a made-up FortiGate on this computer:
-# unpack, install, set up, store the key, check, review, remove.
+# unpack, install, set up, give it the key, check, review, remove. On macOS the key goes into the
+# keychain, on Linux only into this session.
 # For macOS and Linux. For Windows there is scripts/try-start.ps1.
 #
 #   go build -o /tmp/mock-fortios ./cmd/mock-fortios
@@ -24,24 +25,34 @@ case $(uname -s) in
   *) stop "this script is for macOS and Linux" ;;
 esac
 folder=$(dirname "$config")
+there() { [ -e "$1" ] || [ -L "$1" ]; }
 stored() { [ "$(uname -s)" = Darwin ] && security find-generic-password -s besfort -a fortigate-fw1 >/dev/null 2>&1; }
 
-[ ! -e "$program" ] || stop "$program is already there"
-[ ! -e "$folder" ] || stop "$folder is already there"
+! there "$program" || stop "$program is already there"
+! command -v besfort >/dev/null || stop "the relay is already here: $(command -v besfort)"
+! there "$folder" || stop "$folder is already there"
 ! stored || stop "the keychain already has a key of the relay"
 
+above=$(dirname "$folder")
+there "$above" && above=
 work=$(mktemp -d)
 mock_id=
+# Everything it removes was not there when the script began.
 clean_up() {
   status=$?
+  set +e
   if [ -n "$mock_id" ]; then
     kill "$mock_id" 2>/dev/null || true
     wait "$mock_id" 2>/dev/null || true
   fi
-  # Everything below was not there when the script began.
-  [ ! -e "$program" ] || sudo rm -f "$program"
   rm -rf "$folder" "$work"
-  ! stored || security delete-generic-password -s besfort -a fortigate-fw1 >/dev/null 2>&1 || true
+  [ -z "$above" ] || rmdir "$above" 2>/dev/null
+  ! stored || security delete-generic-password -s besfort -a fortigate-fw1 >/dev/null 2>&1
+  ! there "$program" || sudo rm -f "$program"
+  for path in "$program" "$folder" "$work"; do
+    ! there "$path" || { echo "STILL THERE, please delete it: $path" >&2; status=1; }
+  done
+  ! stored || { echo "STILL THERE, please delete it: besfort in the keychain" >&2; status=1; }
   exit "$status"
 }
 trap clean_up EXIT
@@ -66,6 +77,8 @@ cd "$work"
 step "Unpack" tar -xzf "$archive"
 step "Make the folder for programs" sudo mkdir -p "$(dirname "$program")"
 step "Install" sudo install -m 755 besfort-*/besfort "$program"
+hash -r
+[ "$(command -v besfort)" = "$program" ] || stop "$(dirname "$program") is not in PATH"
 step "Start it by its name" besfort --version
 
 (umask 077 && MOCK_FORTIOS_TOKEN=$key exec "$mock" -listen "$address" > "$work/mock" 2>&1) &
@@ -121,8 +134,9 @@ echo
 echo "== Remove it"
 sudo rm "$program"
 rm -r "$folder"
+[ -z "$above" ] || rmdir "$above"
 [ "$(uname -s)" != Darwin ] || security delete-generic-password -s besfort -a fortigate-fw1 >/dev/null 2>&1
-if [ -e "$program" ] || [ -e "$folder" ] || stored; then stop "something is left"; fi
+if there "$program" || there "$folder" || stored; then stop "something is left"; fi
 echo "Nothing is left."
 echo
 echo "Everything worked, and the key was in no output."

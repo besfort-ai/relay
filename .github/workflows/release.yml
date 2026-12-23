@@ -1,7 +1,8 @@
 # Builds a release on GitHub, from the commit alone.
 #
 # By hand (`gh workflow run release.yml`) it is a trial: the same tests, files and programs under
-# the number v0.0.0. Nothing is signed or published, and the files are deleted at the end.
+# the number v0.0.0. Nothing is signed or published, and the files are deleted at the end. If one
+# system fails, they stay for a day, so that this system alone can run again (`gh run rerun --failed`).
 #
 # On a tag like v0.1.0 it also proves with GitHub's attestations where the files come from, and puts
 # them into a DRAFT release. A person reads the draft and publishes it.
@@ -119,7 +120,7 @@ jobs:
           [[ "$said" == "besfort $NUMBER ("* ]]
           ./besfort --config "$PWD/try.json" init
           test -s try.json
-      - name: Install, set up, store the key, check, review, remove
+      - name: Install, set up, give it the key, check, review, remove
         env:
           FILE: ${{ matrix.file }}
         run: |
@@ -167,7 +168,7 @@ jobs:
 
   tidy:
     name: delete the files of a trial
-    if: always() && github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     needs: [build, try]
     runs-on: ubuntu-latest
     timeout-minutes: 5
