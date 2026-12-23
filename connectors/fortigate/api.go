@@ -270,9 +270,10 @@ type Policy struct {
 	NAT              bool     `json:"nat"`
 	Logging          string   `json:"logging"`
 	SecurityProfiles []string `json:"security_profiles,omitempty"`
-	ProfileGroup     string   `json:"profile_group,omitempty"`   // it then holds all profiles, the one for encrypted traffic too
-	SSLInspection    string   `json:"ssl_inspection,omitempty"`  // the profile that says whether it looks into encrypted traffic
-	InspectionMode   string   `json:"inspection_mode,omitempty"` // flow or proxy
+	NoProfileChosen  bool     `json:"no_profile_chosen,omitempty"` // security profiles are switched on, but there is none
+	ProfileGroup     string   `json:"profile_group,omitempty"`     // it then holds all profiles, the one for encrypted traffic too
+	SSLInspection    string   `json:"ssl_inspection,omitempty"`    // the profile that says whether it looks into encrypted traffic
+	InspectionMode   string   `json:"inspection_mode,omitempty"`   // flow or proxy
 	Negated          bool     `json:"negated,omitempty"`
 	OtherLimits      []string `json:"other_limits,omitempty"` // what else has to be true for the policy to apply
 	Expires          string   `json:"expires,omitempty"`      // the policy ends then
@@ -305,34 +306,38 @@ var (
 		"av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-type", "profile-group"}
 )
 
+// profileFields name the security profiles a policy can have. The first four are the usual ones.
+var profileFields = []string{"av-profile", "webfilter-profile", "ips-sensor", "application-list",
+	"dnsfilter-profile", "emailfilter-profile", "file-filter-profile", "dlp-profile", "videofilter-profile", "waf-profile", "icap-profile", "voip-profile", "ips-voip-filter",
+	"ssh-filter-profile", "cifs-profile", "casb-profile", "sctp-filter-profile", "diameter-filter-profile", "virtual-patch-profile"}
+
+// inspected reports whether a security profile looks at the traffic of the policy.
+func (p Policy) inspected() bool { return len(p.SecurityProfiles) > 0 || p.ProfileGroup != "" }
+
 type rawPolicy struct {
-	PolicyID         int       `json:"policyid"`
-	Name             string    `json:"name"`
-	Status           string    `json:"status"`
-	Action           string    `json:"action"`
-	SrcIntf          []nameRef `json:"srcintf"`
-	DstIntf          []nameRef `json:"dstintf"`
-	SrcAddr          []nameRef `json:"srcaddr"`
-	DstAddr          []nameRef `json:"dstaddr"`
-	SrcAddr6         []nameRef `json:"srcaddr6"`
-	DstAddr6         []nameRef `json:"dstaddr6"`
-	Service          []nameRef `json:"service"`
-	Groups           []nameRef `json:"groups"`
-	Users            []nameRef `json:"users"`
-	FSSOGroups       []nameRef `json:"fsso-groups"` // groups of a directory such as Active Directory
-	Schedule         string    `json:"schedule"`
-	NAT              string    `json:"nat"`
-	LogTraffic       string    `json:"logtraffic"`
-	UTMStatus        string    `json:"utm-status"`
-	ProfileType      string    `json:"profile-type"`
-	ProfileGroup     string    `json:"profile-group"`
-	AVProfile        string    `json:"av-profile"`
-	WebfilterProfile string    `json:"webfilter-profile"`
-	IPSSensor        string    `json:"ips-sensor"`
-	ApplicationList  string    `json:"application-list"`
-	SSLSSHProfile    string    `json:"ssl-ssh-profile"`
-	InspectionMode   string    `json:"inspection-mode"`
-	Comments         string    `json:"comments"`
+	PolicyID       int       `json:"policyid"`
+	Name           string    `json:"name"`
+	Status         string    `json:"status"`
+	Action         string    `json:"action"`
+	SrcIntf        []nameRef `json:"srcintf"`
+	DstIntf        []nameRef `json:"dstintf"`
+	SrcAddr        []nameRef `json:"srcaddr"`
+	DstAddr        []nameRef `json:"dstaddr"`
+	SrcAddr6       []nameRef `json:"srcaddr6"`
+	DstAddr6       []nameRef `json:"dstaddr6"`
+	Service        []nameRef `json:"service"`
+	Groups         []nameRef `json:"groups"`
+	Users          []nameRef `json:"users"`
+	FSSOGroups     []nameRef `json:"fsso-groups"` // groups of a directory such as Active Directory
+	Schedule       string    `json:"schedule"`
+	NAT            string    `json:"nat"`
+	LogTraffic     string    `json:"logtraffic"`
+	UTMStatus      string    `json:"utm-status"`
+	ProfileType    string    `json:"profile-type"`
+	ProfileGroup   string    `json:"profile-group"`
+	SSLSSHProfile  string    `json:"ssl-ssh-profile"`
+	InspectionMode string    `json:"inspection-mode"`
+	Comments       string    `json:"comments"`
 }
 
 // Policies lists firewall policies in evaluation order.
@@ -374,15 +379,14 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 		if r.UTMStatus == "enable" {
 			if group {
 				p.ProfileGroup = r.ProfileGroup
-			}
-			for _, prof := range []string{r.AVProfile, r.WebfilterProfile, r.IPSSensor, r.ApplicationList} {
-				if prof != "" && !group {
-					p.SecurityProfiles = append(p.SecurityProfiles, prof)
+			} else {
+				for _, f := range profileFields {
+					if name, _ := e.all[f].(string); name != "" {
+						p.SecurityProfiles = append(p.SecurityProfiles, name)
+					}
 				}
 			}
-			if len(p.SecurityProfiles) == 0 {
-				p.SecurityProfiles = []string{"(enabled)"}
-			}
+			p.NoProfileChosen = !p.inspected()
 		}
 		out = append(out, p)
 	}

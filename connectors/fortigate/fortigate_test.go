@@ -627,7 +627,10 @@ func TestReviewLab(t *testing.T) {
 		{"any_any_accept", 1, fortigate.Medium},         // outbound allow all
 		{"any_any_accept", 9, fortigate.High},           // LAN to DMZ allow all
 		{"logging_off", 2, fortigate.Medium},            // guest without logs
+		{"logging_off", 4, fortigate.Medium},            // security events only, no profile
+		{"logging_off", 9, fortigate.Medium},            // the same
 		{"no_security_profiles", 2, fortigate.Low},      // guest not inspected
+		{"no_security_profiles", 5, fortigate.Low},      // HTTPS without SSL inspection
 		{"internet_exposed_service", 3, fortigate.High}, // RDP from internet
 		{"unused_policy", 4, fortigate.Low},             // never hit
 		{"shadowed_policy", 5, fortigate.Medium},        // hidden by 1
@@ -958,7 +961,7 @@ func TestProfileGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _ := conn.Device("")
-	if pols, err := d.Policies(t.Context()); err != nil || pols[0].ProfileGroup != "office" || pols[0].SSLInspection != "" || !slices.Equal(pols[0].SecurityProfiles, []string{"(enabled)"}) {
+	if pols, err := d.Policies(t.Context()); err != nil || pols[0].ProfileGroup != "office" || pols[0].SSLInspection != "" || len(pols[0].SecurityProfiles) != 0 || pols[0].NoProfileChosen {
 		t.Errorf("%+v, %v", pols, err)
 	}
 }

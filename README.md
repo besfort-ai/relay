@@ -22,7 +22,7 @@ ALL includes them. One weak password or missing update lets somebody in.
 What to do: Put these services behind the VPN, or restrict the source to known addresses.
 ```
 
-That's one of 11 findings on the simulated FortiGate in this repo. There are
+That's one of 14 findings on the simulated FortiGate in this repo. There are
 [10 checks](docs/checks.md), and an assistant can run the same review and explain it.
 
 ## It doesn't trust the firewall either

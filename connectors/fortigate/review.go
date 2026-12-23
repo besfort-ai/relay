@@ -241,6 +241,8 @@ func Review(in ReviewInput) *Report {
 	enabled := 0
 	r.PoliciesEnabled = &enabled
 	mayHide := map[int]bool{}
+	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
+	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
 	for i, p := range in.Policies {
 		label := in.policyLabel(i)
 		object := "policy " + label
@@ -309,16 +311,52 @@ func Review(in ReviewInput) *Report {
 			}
 		}
 
+		// Without a profile, "Security events" logs nothing.
+		none, unsent := "it has no security profile", p.missing(utmFields[:1]) || p.NoProfileChosen && p.missing(utmFields)
+		if p.NoProfileChosen {
+			none = "security profiles are switched on, but none is chosen"
+		}
 		if accept && p.Logging == "disable" {
 			add(noLogging, noLogging.Found(object,
 				"Policy "+label+" does not log traffic",
 				"Allowed traffic leaves no log entry, so it cannot be investigated later."), p.ID, "")
+		} else if accept && p.Logging == "utm" && p.ProfileGroup != "" {
+			groups[noLogging] = append(groups[noLogging], label+" with "+checks.Name(p.ProfileGroup))
+		} else if accept && p.Logging == "utm" && !p.inspected() {
+			if unsent {
+				lacks(noLogging, "security profiles of policy", label)
+			} else {
+				add(noLogging, noLogging.Found(object,
+					"Policy "+label+" does not log traffic",
+					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."), p.ID, "")
+			}
 		}
 
-		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no && len(p.SecurityProfiles) == 0 {
-			add(notInspected, notInspected.Found(object,
-				"Internet traffic in policy "+label+" is not inspected",
-				"No antivirus, web filter, IPS or application control profile is applied."), p.ID, "")
+		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no {
+			switch {
+			case !p.inspected() && unsent:
+				lacks(notInspected, "security profiles of policy", label)
+			case !p.inspected():
+				detail := "No antivirus, web filter, IPS or application control profile is applied"
+				if p.NoProfileChosen {
+					detail += ": " + none
+				}
+				add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."), p.ID, "")
+			case p.ProfileGroup != "":
+				groups[notInspected] = append(groups[notInspected], label+" with "+checks.Name(p.ProfileGroup))
+			case readable(p.ports(false)) && readable(p.ports(true)):
+				// Nothing to decrypt.
+			case slices.Contains(p.NotSent, "ssl-ssh-profile"):
+				lacks(notInspected, "ssl-ssh-profile of policy", label)
+			case p.SSLInspection == "" || p.SSLInspection == "no-inspection":
+				add(notInspected, notInspected.Found(object,
+					"Encrypted internet traffic in policy "+label+" is not inspected",
+					"It has security profiles, but no SSL inspection. So they see nothing of encrypted traffic, such as HTTPS."), p.ID, "")
+			case p.SSLInspection == "certificate-inspection":
+				serverOnly = append(serverOnly, label)
+			case p.SSLInspection != "deep-inspection": // the only one with this name that nobody can change
+				unread = append(unread, label+" with "+checks.Name(p.SSLInspection))
+			}
 		}
 
 		shadowed, clear := false, can(neverApplies, "policy", label, p.NotSent)
@@ -532,6 +570,18 @@ func Review(in ReviewInput) *Report {
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
 	}
+	if len(serverOnly) > 0 {
+		r.Notes = append(r.Notes, "In "+these("policy", serverOnly)+" the security profiles see which server encrypted traffic goes to, but not what is inside. That is what certificate-inspection does. To look inside takes deep-inspection, and the FortiGate's certificate on every computer behind it.")
+	}
+	if l := groups[noLogging]; l != nil {
+		r.alsoGap("Not judged: whether anything is logged in "+these("policy", l)+". Only security events are, and those come from the security profiles in the profile group. The relay does not read which ones are in there.", noLogging)
+	}
+	if l := groups[notInspected]; l != nil {
+		r.alsoGap("Not judged: whether internet traffic is inspected in "+these("policy", l)+". The relay does not read which security profiles are in the profile group, and which one for encrypted traffic.", notInspected)
+	}
+	if len(unread) > 0 {
+		r.alsoGap("Not judged: whether encrypted traffic is inspected in "+these("policy", unread)+". The relay does not read what is set in there.", notInspected)
+	}
 	for i, f := range r.Findings {
 		r.Findings[i].Object, r.Findings[i].Title, r.Findings[i].Detail = checks.Sentence(f.Object), checks.Sentence(f.Title), checks.Sentence(f.Detail)
 	}
@@ -546,6 +596,17 @@ func Review(in ReviewInput) *Report {
 
 // whomFields say who may go where with a policy.
 var whomFields = slices.Concat(policyLists, matchFields, LimitFields(""))
+
+// utmFields say whether a policy has a security profile.
+var utmFields = append([]string{"utm-status", "profile-type", "profile-group"}, profileFields[:4]...)
+
+// neverEncrypted are services of FortiOS whose traffic is always readable.
+var neverEncrypted = map[string]bool{"HTTP": true, "DNS": true, "PING": true, "ALL_ICMP": true, "TRACEROUTE": true, "NTP": true, "SYSLOG": true, "FTP": true, "TFTP": true, "TELNET": true, "DHCP": true}
+
+// readable reports whether only services that are never encrypted are in the list.
+func readable(s side) bool {
+	return len(s.names) > 0 && !s.negated && !slices.ContainsFunc(s.names, func(n string) bool { return !neverEncrypted[n] })
+}
 
 // neededFields are the fields without which a check would guess.
 var neededFields = map[*checks.Check][]string{
@@ -577,7 +638,8 @@ func these(what string, labels []string) string {
 	}
 	var numbers []string
 	for _, l := range labels {
-		numbers = append(numbers, cmp.Or(checks.NoNames(l), l)) // an interface has nothing but its name
+		n, _, _ := strings.Cut(checks.NoNames(l), " with")         // a label can say what the policy has: "1 (Out) with office"
+		numbers = append(numbers, cmp.Or(strings.TrimSpace(n), l)) // an interface has nothing but its name
 	}
 	return what + " " + strings.Join(numbers, ", ")
 }

@@ -62,7 +62,7 @@
       "policy_id": 2,
       "title": "Policy 2 (Guest Internet) does not log traffic",
       "detail": "Allowed traffic leaves no log entry, so it cannot be investigated later.",
-      "recommendation": "Set Log allowed traffic to Security events or All sessions."
+      "recommendation": "Set Log allowed traffic to All sessions. Security events is enough only when the policy has security profiles, and then logs only what they find."
     },
     {
       "rule": "shadowed_policy",
@@ -86,7 +86,7 @@
       "policy_id": 2,
       "title": "Internet traffic in policy 2 (Guest Internet) is not inspected",
       "detail": "No antivirus, web filter, IPS or application control profile is applied.",
-      "recommendation": "Apply at least IPS and web filtering if the license includes them."
+      "recommendation": "Apply at least IPS and web filtering if the license includes them, together with an SSL inspection profile."
     },
     {
       "rule": "unused_policy",

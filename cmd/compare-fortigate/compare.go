@@ -282,12 +282,16 @@ func policy(e entry) object {
 			p["profile_group"] = e.text("profile-group")
 		}
 		var profiles []any
-		for _, f := range []string{"av-profile", "webfilter-profile", "ips-sensor", "application-list"} {
+		for _, f := range []string{"av-profile", "webfilter-profile", "ips-sensor", "application-list", "dnsfilter-profile", "emailfilter-profile", "file-filter-profile", "dlp-profile", "videofilter-profile",
+			"waf-profile", "icap-profile", "voip-profile", "ips-voip-filter", "ssh-filter-profile", "cifs-profile", "casb-profile", "sctp-filter-profile", "diameter-filter-profile", "virtual-patch-profile"} {
 			if s := e.text(f); s != "" && !group {
 				profiles = append(profiles, s)
 			}
 		}
-		p["security_profiles"] = orElse(profiles, "(enabled)")
+		p["security_profiles"] = profiles
+		if len(profiles) == 0 && (!group || e.text("profile-group") == "") {
+			p["no_profile_chosen"] = true
+		}
 	}
 	return p
 }
