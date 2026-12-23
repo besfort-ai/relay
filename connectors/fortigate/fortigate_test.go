@@ -1108,6 +1108,61 @@ func TestReviewLooksIntoZones(t *testing.T) {
 	}
 }
 
+// The advice fits the reason: a right helps nobody whose address is blocked. The zones and those of
+// SD-WAN can fail for two reasons, and then the review names both.
+func TestReviewSaysWhyItCouldNotRead(t *testing.T) {
+	const right, blocked, own, network = "the API admin's profile needs read access", "blocks the relay's address", "has a problem of its own", "may read Network"
+	const zones, sdwan, hits = fortigate.PathZones, fortigate.PathSDWAN, fortigate.PathPolicyHits
+	type counts map[string]int
+	for name, c := range map[string]struct {
+		status map[string]int // 0 is an empty list, as a key without the right for Network gets it
+		want   counts
+	}{
+		// The relay asks a FortiGate that blocks it nothing more, so the counters are missing too.
+		"zones blocked":        {map[string]int{zones: 429}, counts{blocked: 2}},
+		"SD-WAN blocked":       {map[string]int{sdwan: 429}, counts{blocked: 2}},
+		"counters blocked":     {map[string]int{hits: 429}, counts{blocked: 1}},
+		"zones, no right":      {map[string]int{zones: 403}, counts{right: 1}},
+		"SD-WAN, no right":     {map[string]int{sdwan: 403}, counts{right: 1}},
+		"counters, no right":   {map[string]int{hits: 403}, counts{right: 1}},
+		"the same twice":       {map[string]int{zones: 403, sdwan: 403}, counts{right: 1}},
+		"SD-WAN empty":         {map[string]int{sdwan: 0}, counts{network: 1}},
+		"two reasons":          {map[string]int{zones: 500, sdwan: 0}, counts{own: 1, network: 1}},
+		"two reasons, refused": {map[string]int{zones: 403, sdwan: 429}, counts{right: 1, blocked: 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _ := newLab(t)
+			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch status, set := c.status[r.URL.Path]; {
+				case !set:
+					m.ServeHTTP(w, r)
+				case status == 0:
+					_, _ = w.Write([]byte(`{"status":"success","vdom":"root","results":{"zone":[],"members":[]}}`))
+				default:
+					w.WriteHeader(status)
+				}
+			}))
+			t.Cleanup(ts.Close)
+			sum := sha256.Sum256(ts.Certificate().Raw)
+			d := newClient(t, ts.URL, devicetls.FormatPin(sum[:]), token)
+			conn, err := fortigate.New(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := conn.Review(t.Context(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes := strings.Join(rep.Notes, " ")
+			for _, text := range []string{right, blocked, own, network} {
+				if n := strings.Count(notes, text); n != c.want[text] {
+					t.Errorf("%q is there %d times, want %d: %s", text, n, c.want[text], notes)
+				}
+			}
+		})
+	}
+}
+
 // A key that may not read Network gets wrong values with status 200. None of them is passed on,
 // and the review names what it could not check.
 func TestMissingRight(t *testing.T) {

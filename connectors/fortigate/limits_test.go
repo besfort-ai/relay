@@ -5,6 +5,7 @@ package fortigate_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,7 +121,7 @@ func TestReasonsNotToJudge(t *testing.T) {
 	limited, last := open, open
 	limited.ID, limited.OtherLimits, open.ID, last.ID, last.Action = 1, []string{"vlan-filter: 1-5"}, 2, 3, "deny"
 	reasons := func(policies ...fortigate.Policy) map[string]string {
-		r := fortigate.Review(fortigate.ReviewInput{Policies: policies, Interfaces: []fortigate.Interface{{Name: "port1", Role: "wan"}}, ZonesUnread: true})
+		r := fortigate.Review(fortigate.ReviewInput{Policies: policies, Interfaces: []fortigate.Interface{{Name: "port1", Role: "wan"}}, ZonesUnread: errors.New("no answer")})
 		out := map[string]string{}
 		for _, g := range r.NotChecked {
 			out[g.ID] = g.Reason
