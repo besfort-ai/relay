@@ -32,8 +32,9 @@ type object = map[string]any
 
 // entry is one entry of the FortiGate. It notes which of its fields the answer is about.
 type entry struct {
-	raw  object
-	used map[string]bool
+	raw     object
+	used    map[string]bool
+	version string // of the FortiGate
 }
 
 func (e entry) get(name string) any { e.used[name] = true; return e.raw[name] }
@@ -46,6 +47,35 @@ func (e entry) text(name string) string {
 		return x.String()
 	}
 	return ""
+}
+
+// or is the text of a field, or what FortiOS means when it is empty. A field that is missing means nothing.
+func (e entry) or(name, empty string) string {
+	if e.raw[name] == nil {
+		return ""
+	}
+	return cmp.Or(e.text(name), empty)
+}
+
+// missing are the fields that the FortiGate left out.
+func (e entry) missing(names ...string) (out []any) {
+	for _, n := range names {
+		if e.raw[n] == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// nameless is missing for lists of names: an entry without its name counts too.
+func (e entry) nameless(names ...string) (out []any) {
+	for _, n := range names {
+		list, _ := e.raw[n].([]any)
+		if e.raw[n] == nil || slices.ContainsFunc(list, func(x any) bool { o, ok := x.(object); return ok && (o["name"] == nil || o["name"] == "") }) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (e entry) on(name string) bool { return e.text(name) == "enable" }
@@ -68,6 +98,14 @@ func (e entry) number(name string) any {
 		return n
 	}
 	return nil
+}
+
+// known is nil when the FortiGate didn't send the field that the value comes from.
+func (e entry) known(field string, value any) any {
+	if e.raw[field] == nil {
+		return nil
+	}
+	return value
 }
 
 func (e entry) count(name string) int64 { n, _ := e.number(name).(int64); return n }
@@ -103,7 +141,7 @@ type source struct {
 
 // lists are the tools that answer with a list. They are written from what docs/tools.md
 // promises and what FortiOS sends, without the code of the connector. Only the
-// names of the known fields come from there.
+// note about the version and the names of the known fields come from there.
 var lists = []struct {
 	tool    string
 	sources []source
@@ -114,12 +152,17 @@ var lists = []struct {
 		for _, a := range strings.Fields(e.text("allowaccess")) {
 			access = append(access, a)
 		}
-		return object{"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
+		return object{"not_sent": e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess"),
+			"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
 			"address": e.prefix("ip"), "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
 	}}}, ""},
 	{"fortigate_list_policies", []source{{"cmdb/firewall/policy", policy}}, ""},
 	{"fortigate_get_policy_hits", []source{{"monitor/firewall/policy", func(e entry) object {
-		return object{"id": e.count("policyid"), "hit_count": e.number("hit_count"), "bytes": e.count("bytes"), "active_sessions": e.count("active_sessions"),
+		needed := []string{"policyid", "hit_count", "bytes", "active_sessions"}
+		if e.count("hit_count") > 0 {
+			needed = append(needed, "first_used", "last_used")
+		}
+		return object{"not_sent": e.missing(needed...), "id": e.number("policyid"), "hit_count": e.number("hit_count"), "bytes": e.number("bytes"), "active_sessions": e.number("active_sessions"),
 			"first_used": e.time("first_used"), "last_used": e.time("last_used")}
 	}}}, "id"},
 	{"fortigate_list_addresses", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", group}}, ""},
@@ -128,10 +171,19 @@ var lists = []struct {
 }
 
 func policy(e entry) object {
-	p := object{"id": e.count("policyid"), "name": e.text("name"), "enabled": e.text("status") != "disable", "action": cmp.Or(e.text("action"), "deny"),
+	left := slices.Concat(e.nameless("srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups"),
+		e.missing("policyid", "status", "action", "srcaddr-negate", "dstaddr-negate", "service-negate", "internet-service", "internet-service-src",
+			"schedule", "nat", "logtraffic", "utm-status", "ssl-ssh-profile", "inspection-mode",
+			"av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-type", "profile-group"),
+		e.missing(fortigate.LimitFields(e.version)...))
+	if e.text("action") == "accept" { // it means something only in a policy that blocks
+		left = slices.DeleteFunc(left, func(f any) bool { return f == "match-vip" })
+	}
+	p := object{"not_sent": left,
+		"id": e.number("policyid"), "name": e.text("name"), "enabled": e.known("status", e.text("status") != "disable"), "action": e.or("action", "deny"),
 		"from": e.names("srcintf"), "to": e.names("dstintf"), "sources": e.names("srcaddr"), "destinations": e.names("dstaddr"),
 		"sources6": e.names("srcaddr6"), "destinations6": e.names("dstaddr6"), "services": e.names("service"), "users": slices.Concat(e.names("users"), e.names("groups"), e.names("fsso-groups")),
-		"ssl_inspection": e.text("ssl-ssh-profile"), "inspection_mode": e.text("inspection-mode"), "schedule": e.text("schedule"), "nat": e.on("nat"), "logging": cmp.Or(e.text("logtraffic"), "utm"), "comment": e.text("comments")}
+		"ssl_inspection": e.text("ssl-ssh-profile"), "inspection_mode": e.text("inspection-mode"), "schedule": e.text("schedule"), "nat": e.known("nat", e.on("nat")), "logging": e.or("logtraffic", "utm"), "comment": e.text("comments")}
 	group := e.text("profile-type") == "group"
 	if group { // the group's profiles count, not the policy's own
 		p["ssl_inspection"] = nil
@@ -256,12 +308,21 @@ func orElse(list []any, text string) []any {
 }
 
 func address(e entry) object {
+	needed := map[string][]string{"": {"subnet"}, "ipmask": {"subnet"}, "iprange": {"start-ip", "end-ip"}, "geography": {"country"}, "fqdn": {"fqdn"}, "wildcard": {"wildcard"}}
 	a := object{"name": e.text("name"), "kind": e.text("type"), "interface": e.text("associated-interface"), "comment": e.text("comment")}
+	if e.raw["type"] == nil {
+		a["not_sent"] = e.missing("name", "type")
+		return a
+	}
+	a["not_sent"] = e.missing(append([]string{"name", "type"}, needed[e.text("type")]...)...)
 	switch e.text("type") {
 	case "", "ipmask":
 		a["kind"], a["value"] = "subnet", e.prefix("subnet")
 	case "iprange":
-		a["kind"], a["value"] = "range", e.text("start-ip")+"-"+e.text("end-ip")
+		a["kind"] = "range"
+		if e.missing("start-ip", "end-ip") == nil {
+			a["value"] = e.text("start-ip") + "-" + e.text("end-ip")
+		}
 	case "geography":
 		a["kind"], a["value"] = "country", e.text("country")
 	case "fqdn", "wildcard":
@@ -271,13 +332,26 @@ func address(e entry) object {
 }
 
 func group(e entry) object {
-	return object{"name": e.text("name"), "kind": "group", "members": e.names("member"), "comment": e.text("comment")}
+	return object{"not_sent": append(e.missing("name"), e.nameless("member")...), "name": e.text("name"), "kind": "group", "members": e.names("member"), "comment": e.text("comment")}
 }
 
 func service(e entry) object {
 	s := object{"name": e.text("name"), "kind": "service", "protocol": e.text("protocol"), "tcp": e.text("tcp-portrange"), "udp": e.text("udp-portrange"),
 		"sctp": e.text("sctp-portrange"), "category": e.text("category"), "comment": e.text("comment")}
 	number, kind, code := e.number("protocol-number"), e.number("icmptype"), e.number("icmpcode")
+	left := e.missing("name", "protocol")
+	switch p, _ := s["protocol"].(string); {
+	case p == "IP":
+		left = append(left, e.missing("protocol-number")...)
+	case strings.HasPrefix(p, "ICMP"):
+		left = append(left, e.missing("icmptype")...)
+		if kind != nil {
+			left = append(left, e.missing("icmpcode")...)
+		}
+	case strings.HasPrefix(p, "TCP"):
+		left = append(left, e.missing("tcp-portrange", "udp-portrange", "sctp-portrange")...)
+	}
+	s["not_sent"] = left
 	switch s["protocol"] { // the FortiGate sends these fields for others too, where they mean nothing
 	case "IP":
 		s["protocol_number"] = number
@@ -289,14 +363,19 @@ func service(e entry) object {
 
 func tunnel(e entry) object {
 	var selectors []any
-	up, state := 0, "down"
+	up, state, left := 0, "down", e.missing("name", "rgwy", "incoming_bytes", "outgoing_bytes", "proxyid")
 	list, _ := e.get("proxyid").([]any)
 	for _, x := range list {
 		o, _ := x.(object)
-		s := entry{o, map[string]bool{}}
+		s := entry{raw: o, used: map[string]bool{}}
 		selectors = append(selectors, object{"name": s.text("p2name"), "status": s.text("status")})
 		if s.text("status") == "up" {
 			up++
+		}
+		for _, f := range s.missing("p2name", "status") {
+			if !slices.Contains(left, f) {
+				left = append(left, f)
+			}
 		}
 	}
 	if up > 0 {
@@ -305,8 +384,12 @@ func tunnel(e entry) object {
 			state = "up"
 		}
 	}
-	return object{"name": e.text("name"), "remote_gateway": e.text("rgwy"), "status": state, "up_selectors": up, "selectors": selectors,
-		"bytes_in": e.count("incoming_bytes"), "bytes_out": e.count("outgoing_bytes")}
+	var count any = up
+	if slices.Contains(left, any("status")) || slices.Contains(left, any("proxyid")) {
+		state, count = "unknown", nil
+	}
+	return object{"not_sent": left, "name": e.text("name"), "remote_gateway": e.text("rgwy"), "status": state, "up_selectors": count, "selectors": selectors,
+		"bytes_in": e.number("incoming_bytes"), "bytes_out": e.number("outgoing_bytes")}
 }
 
 // counters go on while the comparison runs. A value between the one before and the one after
@@ -326,6 +409,8 @@ type report struct {
 	different []string // the places
 	onPurpose int      // changed by the check of the relay that removes secrets
 	moved     bool     // the list changed while the relay was asked, or minutes went by
+	missing   bool     // the FortiGate left out a field that the relay needs
+	version   string   // what the answers have to say about its version of FortiOS
 	refused   int      // tools whose addresses the key may not read
 }
 
@@ -550,12 +635,33 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		fmt.Fprintf(out, "%s: %d entries compared\n", listDevices, len(d.all))
 	}
 	const status = "monitor/system/status"
+	version, _ := before[status].whole["version"].(string)
+	r.version = fortigate.VersionNote(version)
 	if t := "fortigate_get_system_status"; !refused(t, status) {
-		w, e := entry{before[status].whole, map[string]bool{}}, entry{before[status].entries[0], map[string]bool{}}
+		w, e := entry{raw: before[status].whole, used: map[string]bool{}}, entry{raw: before[status].entries[0], used: map[string]bool{}}
 		want := object{"device": d.Name, "hostname": e.text("hostname"), "model": cmp.Or(strings.TrimSpace(e.text("model_name")+" "+e.text("model_number")), e.text("model")),
-			"firmware": w.text("version"), "build": w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}
+			"version_note": r.version, "firmware": w.text("version"), "build": w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}
+		for _, k := range [][2]string{{"hostname", "hostname"}, {"model", "model"}, {"serial", "serial"}, {"firmware", "version"}, {"build", "build"}} {
+			if want[k[0]] == "" || want[k[0]] == int64(0) {
+				left, _ := want["not_sent"].([]any)
+				want["not_sent"] = append(left, k[1])
+			}
+		}
 		r.object(t, one(t), want, want)
 		fmt.Fprintf(out, "%s: compared\n", t)
+	}
+	incomplete := func(entries any, names ...string) bool {
+		list, _ := entries.([]any)
+		return slices.ContainsFunc(list, func(x any) bool {
+			o, _ := x.(object)
+			return slices.ContainsFunc(names, func(n string) bool { return o[n] == nil || o[n] == "" })
+		})
+	}
+	for _, z := range before["cmdb/system/zone"].entries {
+		r.missing = r.missing || z["name"] == nil || z["interface"] == nil || incomplete(z["interface"], "interface-name")
+	}
+	for _, s := range before["cmdb/system/sdwan"].entries {
+		r.missing = r.missing || incomplete(s["members"], "interface", "zone")
 	}
 	for _, l := range lists {
 		var paths []string
@@ -569,8 +675,9 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		left := map[string]bool{}
 		for _, s := range l.sources {
 			for _, x := range before[s.path].entries {
-				e := entry{x, map[string]bool{}}
+				e := entry{x, map[string]bool{}, version}
 				want = append(want, s.want(e))
+				r.missing = r.missing || plain(want[len(want)-1]["not_sent"]) != nil
 				for k, v := range x {
 					if !e.used[k] && !unset(v) {
 						left[k] = true
@@ -578,11 +685,11 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 				}
 			}
 			for _, x := range after[s.path].entries {
-				second = append(second, s.want(entry{x, map[string]bool{}}))
+				second = append(second, s.want(entry{x, map[string]bool{}, version}))
 			}
 		}
 		if l.key != "" {
-			by := func(a, b object) int { return cmp.Compare(a[l.key].(int64), b[l.key].(int64)) }
+			by := func(a, b object) int { x, _ := a[l.key].(int64); y, _ := b[l.key].(int64); return cmp.Compare(x, y) }
 			slices.SortStableFunc(want, by)
 			slices.SortStableFunc(second, by)
 		}
@@ -642,7 +749,7 @@ func (r *report) items(tool, name, field string, total int, pages []string) (all
 	for i, p := range pages {
 		list[i], _ = plain(json.RawMessage(p)).(object)
 	}
-	offset := func(o object) int64 { return entry{o, map[string]bool{}}.count("offset") }
+	offset := func(o object) int64 { return entry{raw: o, used: map[string]bool{}}.count("offset") }
 	slices.SortFunc(list, func(a, b object) int { return cmp.Compare(offset(a), offset(b)) })
 	for _, p := range list {
 		start := len(all)
@@ -651,8 +758,8 @@ func (r *report) items(tool, name, field string, total int, pages []string) (all
 			o, _ := x.(object)
 			all = append(all, o)
 		}
-		own := object{"device": p["device"], "total": p["total"], "offset": p["offset"], "more": p["more"]}
-		want := object{"device": name, "total": total, "offset": start, "more": len(all) < total}
+		own := object{"device": p["device"], "total": p["total"], "offset": p["offset"], "more": p["more"], "version_note": p["version_note"]}
+		want := object{"device": name, "total": total, "offset": start, "more": len(all) < total, "version_note": r.version}
 		r.object(tool, own, want, want)
 	}
 	return all
@@ -675,7 +782,7 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 	policies := before["cmdb/firewall/policy"].entries
 	counted := map[string]bool{}
 	for _, h := range before["monitor/firewall/policy"].entries {
-		e := entry{h, map[string]bool{}}
+		e := entry{raw: h, used: map[string]bool{}}
 		counted[e.text("policyid")] = e.number("hit_count") != nil
 	}
 	hidden := map[string]bool{} // the use of a policy that never applies is not checked
@@ -684,18 +791,38 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 			hidden[fmt.Sprint(f["policy_id"])] = true
 		}
 	}
-	enabled, labels, allCounted := 0, map[string]string{}, before["monitor/firewall/policy"].read()
-	for _, p := range policies {
-		e := entry{p, map[string]bool{}}
-		id := e.text("policyid")
-		labels[id] = "policy " + id
+	unnamed := map[any]bool{} // policies without a number and interfaces without a name
+	for i, o := range before["cmdb/system/interface"].entries {
+		unnamed[fmt.Sprintf("interface at place %d of the list", i+1)] = o["name"] == nil
+	}
+	on, without, labels, allCounted := 0, map[string]bool{}, map[string]string{}, before["monitor/firewall/policy"].read()
+	for i, p := range policies {
+		e := entry{raw: p, used: map[string]bool{}}
+		for _, f := range []string{"status", "policyid"} {
+			without[f] = without[f] || p[f] == nil
+		}
+		id, label := e.text("policyid"), ""
+		if id == "" {
+			label = fmt.Sprintf("policy at place %d of the list", i+1)
+		} else {
+			label = "policy " + id
+		}
 		if n := e.text("name"); n != "" {
-			labels[id] += " (" + n + ")"
+			label += " (" + n + ")"
 		}
-		if e.text("status") != "disable" {
-			enabled++
-			allCounted = allCounted && (counted[id] || hidden[id])
+		if id == "" {
+			unnamed[label] = true
+		} else {
+			labels[id] = label
 		}
+		if e.or("status", "enable") != "disable" && e.raw["status"] != nil {
+			on++
+			allCounted = allCounted && (id == "" || counted[id] || hidden[id])
+		}
+	}
+	var enabled any // nothing says how many when one status is missing
+	if !without["status"] {
+		enabled = on
 	}
 	counts, byRule, byID := object{"high": 0, "medium": 0, "low": 0, "info": 0}, object{}, map[string]int{}
 	var list []string // each finding with what it is about
@@ -720,7 +847,7 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 			want = cmp.Or(labels[fmt.Sprint(f["policy_id"])], "a policy or an interface of the FortiGate")
 		}
 		list = append(list, fmt.Sprintf("%v %v %s", f["id"], f["severity"], short))
-		if f["object"] != plain(cleaned(want)) {
+		if f["object"] != plain(cleaned(want)) && (f["policy_id"] != nil || f["interface"] != nil || !unnamed[f["object"]]) {
 			r.differ("%s: it is about %v, but should be about %s", where, f["object"], want)
 		}
 	}
@@ -732,7 +859,7 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 	whole, system := before["monitor/system/status"].whole, before["monitor/system/status"].entries[0]
 	keys := []string{"hostname", "firmware", "policies_reviewed", "policies_enabled", "hit_counters_read", "counts", "counts_by_rule"}
 	want := object{"hostname": system["hostname"], "firmware": whole["version"], "policies_reviewed": len(policies), "policies_enabled": enabled,
-		"hit_counters_read": allCounted, "counts": counts, "counts_by_rule": byRule, "checks": slices.Sorted(maps.Keys(byID))}
+		"hit_counters_read": allCounted && !without["policyid"], "counts": counts, "counts_by_rule": byRule, "checks": slices.Sorted(maps.Keys(byID))}
 	own := object{"checks": slices.Sorted(slices.Values(explained))}
 	for _, k := range keys {
 		own[k] = got[k]
@@ -754,7 +881,7 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 	}
 	var open []string
 	for _, g := range first.Gaps {
-		if !strings.HasPrefix(g.Reason, "Not judged: ") {
+		if !strings.HasPrefix(g.Reason, "Not judged: ") && (!r.missing || !strings.HasPrefix(g.Reason, "The FortiGate left out")) {
 			open = append(open, g.ID)
 		}
 		fmt.Fprintf(r.out, "  not checked: %s, %s\n", g.ID, g.Reason)
@@ -780,7 +907,7 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 		add("FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-006", "FGT-007", "FGT-008", "FGT-009")
 	}
 	i := before["cmdb/system/interface"]
-	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" }) {
+	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" || o["role"] == nil }) {
 		add("FGT-002", "FGT-003", "FGT-005", "FGT-010")
 	}
 	sdwan := before["cmdb/system/sdwan"]

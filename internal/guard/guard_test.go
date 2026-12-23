@@ -384,6 +384,20 @@ func TestManyFieldNames(t *testing.T) {
 	}
 }
 
+// The note of a connector stands first, the other fields are sorted by name.
+func TestNoteStandsOnTop(t *testing.T) {
+	for want, in := range map[string]any{
+		`{"version_note":"old","a":1,"z":{"b":2,"version_note":3}}`: map[string]any{"z": map[string]any{"version_note": 3, "b": 2}, "version_note": "old", "a": 1},
+		`{"version_note":"old"}`:                                    map[string]any{"version_note": "old"},
+		`{"a":1}`:                                                   map[string]any{"a": 1},
+		`[{"a":1,"version_note":"x"}]`:                              []any{map[string]any{"version_note": "x", "a": 1}},
+	} {
+		if res, err := Check(in, 0); err != nil || string(res.JSON) != want {
+			t.Errorf("%s, %v, want %s", res.JSON, err, want)
+		}
+	}
+}
+
 func TestSizeCap(t *testing.T) {
 	big := map[string]any{"items": strings.Repeat("a", 4000)}
 	res, err := Check(big, 1024)

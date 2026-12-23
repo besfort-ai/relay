@@ -3,6 +3,8 @@
 The test suite runs against a mock FortiOS API. These runs check the relay
 against a real device as well.
 
+Made for FortiOS 7.4 and tested on 7.4.14. Other versions are untested.
+
 | Date | Model | FortiOS | Relay (commit) | Client | Result |
 |---|---|---|---|---|---|
 | 23 Dec 2026, second run | FortiGate-VM | 7.4.14 | f7c4efb | Claude Code 2.1.354 on Linux, through a Besfort server | Pass |

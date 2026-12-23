@@ -476,7 +476,7 @@ func TestNumbersAsText(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || len(hits) != 1 || hits[0].Bytes != want {
+		if n := hits[0].Bytes; err != nil || len(hits) != 1 || (n == nil) != (want == 0) || n != nil && *n != want { // no number is not 0
 			t.Errorf("%s = %+v, %v, want %d", value, hits, err, want)
 		}
 	}
@@ -648,7 +648,7 @@ func TestReviewLab(t *testing.T) {
 		}
 		t.Errorf("got %d findings, want %d", len(rep.Findings), len(want))
 	}
-	if rep.Counts["high"] != 3 || !rep.HitCountersRead || rep.PoliciesReviewed != 9 || rep.PoliciesEnabled != 8 {
+	if rep.Counts["high"] != 3 || !rep.HitCountersRead || rep.PoliciesReviewed != 9 || *rep.PoliciesEnabled != 8 {
 		t.Errorf("report summary = %+v", rep.Counts)
 	}
 	for i := 1; i < len(rep.Findings); i++ {
@@ -855,6 +855,7 @@ func TestMissingHitCounters(t *testing.T) {
 		"all there":               {fortios.GeneratePolicyHits(1500), 1500, ""},
 		"some missing":            {fortios.GeneratePolicyHits(1000), 1000, "no hit counter for 500 policies"},
 		"some without the number": {noNumber, 1000, "no hit counter for 500 policies"},
+		"two missing":             {fortios.GeneratePolicyHits(1498), 1498, "no hit counter for policies 1499 (rule-1499), 1500 (rule-1500)"},
 		"empty":                   {fortios.GeneratePolicyHits(0), 0, "no hit counter for 1500 policies"},
 	} {
 		conn, m := lab(t, time.Now())
@@ -890,7 +891,7 @@ func TestHitCountersOfTheTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`{"id":1,"hit_count":0,`, `{"id":2,"bytes"`, `{"id":3,"bytes"`, `{"id":4,"hit_count":5,`} {
+	for _, want := range []string{`{"id":1,"hit_count":0,`, `{"id":2,"not_sent":["hit_count",`, `{"id":3,"not_sent"`, `{"id":4,"hit_count":5,`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%s is missing in %s", want, b)
 		}
@@ -1032,7 +1033,7 @@ func TestReviewLooksIntoZones(t *testing.T) {
 	}
 	zones := []map[string]any{{"name": "Outside", "interface": []map[string]string{{"interface-name": "port3"}, {"interface-name": "port1"}}},
 		{"name": "Inside", "interface": []map[string]string{{"interface-name": "port2"}}}}
-	sdwan := map[string]any{"status": "enable", "members": []map[string]string{{"interface": "port1", "zone": "Uplinks"}, {"interface": "to_branch", "zone": "Branches"}}}
+	sdwan := map[string]any{"status": "enable", "zone": []map[string]string{{"name": "virtual-wan-link"}, {"name": "Uplinks"}, {"name": "Branches"}}, "members": []map[string]string{{"interface": "port1", "zone": "Uplinks"}, {"interface": "to_branch", "zone": "Branches"}}}
 	for _, c := range []struct {
 		from, to, hidden, want, note string
 	}{

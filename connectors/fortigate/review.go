@@ -5,8 +5,10 @@ package fortigate
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,13 +37,14 @@ type Finding struct {
 // Report is the result of review_policies. The relay computes it; the model
 // only explains it, so small and local models give the same answer.
 type Report struct {
+	VersionNote      string         `json:"version_note,omitempty"`
 	Device           string         `json:"device"`
 	Hostname         string         `json:"hostname,omitempty"`
 	Firmware         string         `json:"firmware,omitempty"`
 	GeneratedAt      time.Time      `json:"generated_at"`
 	PoliciesReviewed int            `json:"policies_reviewed"`
-	PoliciesEnabled  int            `json:"policies_enabled"`
-	HitCountersRead  bool           `json:"hit_counters_read"` // for every policy that needs one
+	PoliciesEnabled  *int           `json:"policies_enabled,omitempty"` // nil when the FortiGate left out the status of one
+	HitCountersRead  bool           `json:"hit_counters_read"`          // for every policy that needs one
 	Counts           map[string]int `json:"counts"`
 	CountsByRule     map[string]int `json:"counts_by_rule"`
 	// NotChecked are the checks that could not be done, or not completely.
@@ -144,55 +147,118 @@ func Review(in ReviewInput) *Report {
 	if in.Status != nil {
 		r.Hostname = in.Status.Hostname
 		r.Firmware = in.Status.Firmware
+		r.VersionNote = in.Status.VersionNote
 	}
 
-	wan := map[string]bool{"virtual-wan-link": true}
+	// Without its role an interface can be one to the internet. Without its name, every name that
+	// no other interface has can be this one.
+	wan, maybe, others, nameless := map[string]bool{"virtual-wan-link": true}, map[string]bool{}, map[string]bool{}, false
 	for _, ifc := range in.Interfaces {
-		if ifc.Role == "wan" {
+		noRole := slices.Contains(ifc.NotSent, "role")
+		switch {
+		case slices.Contains(ifc.NotSent, "name"):
+			nameless = nameless || noRole || ifc.Role == "wan"
+		case noRole:
+			maybe[ifc.Name] = true
+		case ifc.Role == "wan":
 			wan[ifc.Name] = true
+		default:
+			others[ifc.Name] = true
 		}
 	}
 	noRole := len(wan) == 1 // only the SD-WAN zone is known
-	var outside []string    // zones with an interface to the internet
-	for zone, members := range in.Zones {
-		if !wan[zone] && slices.ContainsFunc(members, func(name string) bool { return wan[name] }) {
-			outside = append(outside, zone)
-		}
-	}
-	for _, zone := range outside {
-		wan[zone] = true
-	}
-	isWAN := func(intfs []string) bool {
-		for _, n := range intfs {
-			if wan[n] || (n == "any" && len(wan) > 1) {
-				return true
+	unsure := len(maybe) > 0 || nameless
+	// outside says whether one of the interfaces or zones faces the internet.
+	outside := func(names []string) answer {
+		result := no
+		for _, n := range names {
+			switch {
+			case n == "": // the FortiGate left out which one it is
+				if len(wan) > 1 || unsure {
+					result = cantTell
+				}
+			case wan[n] || n == "any" && len(wan) > 1:
+				return yes
+			case maybe[n] || n == "any" && len(maybe) > 0 || nameless && !others[n]:
+				result = cantTell
 			}
 		}
-		return false
+		return result
+	}
+	var zones []string                                        // those with an interface to the internet
+	for _, zone := range slices.Sorted(maps.Keys(in.Zones)) { // one without a name comes first, because the others depend on it
+		switch leads := outside(in.Zones[zone]); {
+		case zone == "":
+			nameless = nameless || leads != no
+		case wan[zone]: // known already
+		case leads == cantTell:
+			maybe[zone] = true
+		case leads == no:
+			others[zone] = true
+		default:
+			zones = append(zones, zone)
+		}
+	}
+	for _, zone := range zones {
+		wan[zone] = true
 	}
 
-	hits := map[int]PolicyHits{}
+	hits, numberless := map[int]PolicyHits{}, 0
 	for _, h := range in.Hits {
-		hits[h.ID] = h
+		if slices.Contains(h.NotSent, "policyid") {
+			numberless++
+		} else {
+			hits[h.ID] = h
+		}
 	}
 
-	uncounted := 0                          // policies whose use can't be judged
+	var uncounted, unclear []string         // policies whose use can't be judged, and those that allow everything to nobody knows where
 	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
+
+	left := map[*checks.Check]map[string][]string{} // what the FortiGate left out, such as "status of policy", and where
+	lacks := func(c *checks.Check, what, where string) {
+		if left[c] == nil {
+			left[c] = map[string][]string{}
+		}
+		left[c][what] = append(left[c][what], where)
+	}
+	// can reports whether the entry has every field that the check needs.
+	can := func(c *checks.Check, kind, name string, notSent []string) bool {
+		for _, f := range notSent {
+			if slices.Contains(neededFields[c], f) {
+				lacks(c, f+" of "+kind, name)
+				return false
+			}
+		}
+		return true
+	}
 
 	add := func(c *checks.Check, f checks.Finding, policy int, ifc string) {
 		r.Findings = append(r.Findings, Finding{Finding: f, Rule: ruleNames[c.ID], PolicyID: policy, Interface: ifc, Recommendation: c.Fix})
 	}
 
+	enabled := 0
+	r.PoliciesEnabled = &enabled
+	mayHide := map[int]bool{}
 	for i, p := range in.Policies {
-		label := policyLabel(p)
+		label := in.policyLabel(i)
 		object := "policy " + label
+		if !can(switchedOff, "policy", label, p.NotSent) { // then nobody knows whether the rest applies
+			for _, c := range Checks.Checks {
+				if c != switchedOff && c != adminFromInternet {
+					lacks(c, "status of policy", label)
+				}
+			}
+			r.PoliciesEnabled = nil
+			continue
+		}
 		if !p.Enabled {
 			add(switchedOff, switchedOff.Found(object,
 				"Disabled policy "+label,
 				"The policy is switched off and matches no traffic."), p.ID, "")
 			continue
 		}
-		r.PoliciesEnabled++
+		enabled++
 		accept := p.Action == "accept"
 
 		// found reports the policy when it is open for sure, and names it when a further condition
@@ -204,16 +270,27 @@ func Review(in ReviewInput) *Report {
 			}
 			add(c, f, p.ID, "")
 		}
-		if open := p.open(true); accept && open != no {
+		// A policy that blocks can't be one of the next five findings, whatever is missing.
+		if accept || slices.Contains(p.NotSent, "action") {
+			for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, noLogging, notInspected} {
+				can(c, "policy", label, p.NotSent)
+			}
+		}
+		whom, to, from := !p.missing(whomFields), outside(p.To), outside(p.From)
+		if open := p.open(true); whom && accept && open != no {
 			c, title := allowsEverything, "Policy "+label+" allows everything"
-			if isWAN(p.To) && !isWAN(p.From) {
+			if to == yes && from == no {
 				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
 			}
-			found(open, c, c.Found(object, title,
-				fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))))
+			if open == yes && !p.limited() && to != no && from != yes && (to == cantTell || from == cantTell) {
+				unclear = append(unclear, label)
+			} else {
+				found(open, c, c.Found(object, title,
+					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))))
+			}
 		}
 
-		if open := p.open(false); accept && isWAN(p.From) && open != no {
+		if open := p.open(false); whom && accept && from == yes && open != no {
 			var risky []string
 			for _, s := range p.Services {
 				if riskyInbound[s] {
@@ -237,24 +314,30 @@ func Review(in ReviewInput) *Report {
 				"Allowed traffic leaves no log entry, so it cannot be investigated later."), p.ID, "")
 		}
 
-		if accept && isWAN(p.To) && !isWAN(p.From) && len(p.SecurityProfiles) == 0 {
+		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no && len(p.SecurityProfiles) == 0 {
 			add(notInspected, notInspected.Found(object,
 				"Internet traffic in policy "+label+" is not inspected",
 				"No antivirus, web filter, IPS or application control profile is applied."), p.ID, "")
 		}
 
-		shadowed := false
-		var hiding []string // earlier policies that may hide this one
-		for _, earlier := range in.Policies[:i] {
+		shadowed, clear := false, can(neverApplies, "policy", label, p.NotSent)
+		var hiding []int // the places of earlier policies that may hide this one
+		for k, earlier := range in.Policies[:i] {
+			if !clear {
+				break
+			}
+			if earlier.missing(neededFields[neverApplies]) {
+				continue // it was named itself
+			}
 			switch hides(earlier, p) {
 			case no:
 				continue
 			case cantTell:
-				hiding = append(hiding, policyLabel(earlier))
+				hiding = append(hiding, k)
 				continue
 			}
 			sev := neverApplies.Severity
-			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", policyLabel(earlier))
+			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", in.policyLabel(k))
 			if earlier.Action != p.Action {
 				sev = High
 				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", earlier.Action, p.Action)
@@ -265,21 +348,25 @@ func Review(in ReviewInput) *Report {
 			shadowed = true
 			break
 		}
-		for _, l := range hiding {
-			if !shadowed && !slices.Contains(limited[neverApplies], l) {
-				limited[neverApplies] = append(limited[neverApplies], l)
+		for _, k := range hiding {
+			if !shadowed {
+				mayHide[k] = true
 			}
 		}
 		// A shadowed policy has no hits because of the shadow; say that once.
 		if in.Hits != nil && !shadowed {
 			h := hits[p.ID]
 			switch {
+			case !can(neverUsed, "policy", label, p.NotSent): // without its number, no counter is its own
+				can(longUnused, "policy", label, p.NotSent)
+				r.HitCountersRead = false
 			case h.HitCount == nil:
-				uncounted++
+				uncounted = append(uncounted, label)
 			case *h.HitCount == 0:
 				add(neverUsed, neverUsed.Found(object,
 					"Policy "+label+" has no hits",
 					"No traffic matched it since the counters were last reset (reboot or manual reset)."), p.ID, "")
+			case !can(longUnused, "policy", label, h.NotSent):
 			case h.LastUsed != nil && now.Sub(*h.LastUsed) > stale:
 				add(longUnused, longUnused.Found(object,
 					"Policy "+label+" was last used "+h.LastUsed.Format("2 Jan 2006"),
@@ -289,8 +376,32 @@ func Review(in ReviewInput) *Report {
 
 	}
 
-	for _, ifc := range in.Interfaces {
-		if ifc.Role != "wan" {
+	for _, zone := range slices.Sorted(maps.Keys(in.Zones)) {
+		members := in.Zones[zone]
+		for _, c := range []*checks.Check{allowsAllOutbound, opensService, notInspected} {
+			if zone == "" && nameless {
+				lacks(c, "name of zone", "with "+strings.Join(members, ", "))
+			} else if slices.Contains(members, "") && maybe[zone] {
+				lacks(c, "name of a member of zone", zone)
+			}
+		}
+	}
+	for i, ifc := range in.Interfaces {
+		label, unsent := ifc.Name, ""
+		if slices.Contains(ifc.NotSent, "name") {
+			label, unsent = fmt.Sprintf("at place %d of the list", i+1), "name of interface"
+		}
+		noRole := slices.Contains(ifc.NotSent, "role")
+		if noRole {
+			unsent = "role of interface"
+			lacks(adminFromInternet, unsent, label)
+		}
+		if unsent != "" && (noRole || ifc.Role == "wan") { // it may be the one to the internet
+			for _, c := range []*checks.Check{allowsAllOutbound, opensService, notInspected} {
+				lacks(c, unsent, label)
+			}
+		}
+		if ifc.Role != "wan" || !can(adminFromInternet, "interface", label, ifc.NotSent) {
 			continue
 		}
 		var bad []string
@@ -305,8 +416,8 @@ func Review(in ReviewInput) *Report {
 			}
 		}
 		if len(bad) > 0 {
-			f := adminFromInternet.Found("interface "+ifc.Name,
-				"Admin access on internet interface "+ifc.Name+": "+strings.Join(bad, ", "),
+			f := adminFromInternet.Found("interface "+label,
+				"Admin access on internet interface "+label+": "+strings.Join(bad, ", "),
 				"The firewall's own management can be reached from the internet on this interface.")
 			f.Severity = sev
 			add(adminFromInternet, f, 0, ifc.Name)
@@ -329,9 +440,9 @@ func Review(in ReviewInput) *Report {
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}
-	if len(outside) > 0 {
-		slices.Sort(outside)
-		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(outside, ", ")+".")
+	if len(zones) > 0 {
+		slices.Sort(zones)
+		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(zones, ", ")+".")
 	}
 	if len(in.Policies) == 0 {
 		r.gap("The FortiGate sent no policies at all.", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
@@ -353,34 +464,69 @@ func Review(in ReviewInput) *Report {
 	case in.Hits == nil:
 		r.gap("The hit counters could not be read.", neverUsed, longUnused)
 		r.Notes = append(r.Notes, "Hit counters could not be read completely, so unused policies were not checked.")
-	case uncounted > 0:
+	case uncounted != nil:
 		r.HitCountersRead = false
-		r.gap(fmt.Sprintf("The FortiGate sent no hit counter for %d policies.", uncounted), neverUsed, longUnused)
-		r.Notes = append(r.Notes, fmt.Sprintf("The FortiGate sent no hit counter for %d policies, so these were not checked for use.", uncounted))
+		which := these("policy", uncounted)
+		if len(uncounted) > 5 {
+			which = fmt.Sprintf("%d policies", len(uncounted))
+		}
+		why := "The FortiGate sent no hit counter for " + which
+		if numberless > 0 {
+			why = fmt.Sprintf("The FortiGate sent hit counters without policyid: %d. So there is none for %s", numberless, which)
+		}
+		r.gap(why+".", neverUsed, longUnused)
+		r.Notes = append(r.Notes, why+", so these were not checked for use.")
 	}
 	if len(in.Policies) == 0 {
 		r.Notes = append(r.Notes, "The FortiGate sent no policies at all, so there was nothing to review. If it has some, check what the API profile may read.")
 	}
 	if noRole {
-		why, step := "No interface has the role WAN", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
+		why, admin, step := "No interface has the role WAN", "It did not check admin access from the internet. ", "Set the role of the interfaces that face the internet to WAN on the FortiGate and run the review again."
 		switch {
 		case in.InterfacesUnread:
 			why, step = "The API admin's profile may not read the interfaces", "Give it read access to Network under System > Admin Profiles and run the review again."
 		case len(in.Interfaces) == 0:
 			why, step = "The FortiGate sent no interfaces at all", "Check what the API profile may read and run the review again."
+		case unsure:
+			why, admin, step = "The FortiGate left out roles or names of interfaces, and no other one has the role WAN", "", "Look the roles up on the FortiGate."
 		}
-		r.gap(why+".", allowsAllOutbound, opensService, notInspected, adminFromInternet)
-		r.Notes = append(r.Notes, why+", so the review doesn't know which ones face the internet. It did not check admin access from the internet. "+
+		r.gap(why+".", allowsAllOutbound, opensService, notInspected)
+		if admin != "" { // else each interface without a role is named below
+			r.gap(why+".", adminFromInternet)
+		}
+		r.Notes = append(r.Notes, why+", so the review doesn't know which ones face the internet. "+admin+
 			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. "+step)
 	}
-	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
-		if l := limited[c]; l != nil {
-			r.alsoGap("Not judged: "+every(l)+". It would be a finding, but it applies only under a further condition: see users, negated and other_limits in the list of policies.", c)
+	for _, c := range Checks.Checks {
+		var all []string
+		for _, what := range slices.Sorted(maps.Keys(left[c])) {
+			all = append(all, these(what, left[c][what]))
+		}
+		if all != nil {
+			r.alsoGap("The FortiGate left out: "+strings.Join(all, "; ")+". Without it this can't be checked there.", c)
 		}
 	}
-	if l := limited[neverApplies]; l != nil {
-		r.alsoGap("Not judged: whether "+every(l)+" hides later ones. The names don't tell, or it applies only under a further condition or until a date: see users, negated, internet services, other_limits and expires in the list of policies.", neverApplies)
+	if unclear != nil {
+		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
+			r.alsoGap("Not judged: "+these("policy", unclear)+". Each allows everything, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet (FGT-002) or not (FGT-001).", c)
+		}
+	}
+	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
+		if l := limited[c]; l != nil {
+			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated and other_limits in the list of policies.", c)
+		}
+	}
+	if len(mayHide) > 0 {
+		var l []string
+		for _, k := range slices.Sorted(maps.Keys(mayHide)) {
+			l = append(l, in.policyLabel(k))
+		}
+		hide := " hides"
+		if len(l) > 1 {
+			hide = " hide"
+		}
+		r.alsoGap("Not judged: whether "+these("policy", l)+hide+" later ones. The names don't tell, or it may apply only under a further condition or until a date: see users, negated, internet services, other_limits and expires in the list of policies.", neverApplies)
 	}
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
@@ -388,24 +534,56 @@ func Review(in ReviewInput) *Report {
 	return r
 }
 
-func policyLabel(p Policy) string {
-	if p.Name != "" {
-		return fmt.Sprintf("%d (%s)", p.ID, p.Name)
-	}
-	return fmt.Sprintf("%d", p.ID)
+// whomFields say who may go where with a policy.
+var whomFields = slices.Concat(policyLists, matchFields, LimitFields(""))
+
+// neededFields are the fields without which a check would guess.
+var neededFields = map[*checks.Check][]string{
+	allowsEverything: whomFields, allowsAllOutbound: whomFields, opensService: whomFields,
+	noLogging:         {"action", "logtraffic"},
+	notInspected:      {"action", "srcintf", "dstintf", "utm-status"},
+	neverApplies:      append(slices.Clone(whomFields), "schedule"),
+	switchedOff:       {"status"},
+	neverUsed:         {"policyid"},
+	longUnused:        {"policyid", "last_used"},
+	adminFromInternet: {"role", "allowaccess"},
 }
 
-// every names all of the policies, and only by their numbers when there are many.
-func every(labels []string) string {
+func (p Policy) missing(fields []string) bool {
+	return slices.ContainsFunc(p.NotSent, func(f string) bool { return slices.Contains(fields, f) })
+}
+
+// these names all of the policies or interfaces, and policies only by their numbers when there
+// are many. what ends with one of the two words.
+func these(what string, labels []string) string {
+	if len(labels) > 1 {
+		if s, ok := strings.CutSuffix(what, "policy"); ok {
+			what = s + "policie"
+		}
+		what += "s"
+	}
 	if len(labels) <= 5 {
-		return "policy " + strings.Join(labels, ", policy ")
+		return what + " " + strings.Join(labels, ", ")
 	}
 	var numbers []string
 	for _, l := range labels {
-		n, _, _ := strings.Cut(l, " ")
+		n, _, _ := strings.Cut(l, " (")
 		numbers = append(numbers, n)
 	}
-	return "policies " + strings.Join(numbers, ", ")
+	return what + " " + strings.Join(numbers, ", ")
+}
+
+// policyLabel is the number and the name of the policy at this place.
+func (in ReviewInput) policyLabel(i int) string {
+	p := in.Policies[i]
+	label := strconv.Itoa(p.ID)
+	if slices.Contains(p.NotSent, "policyid") {
+		label = fmt.Sprintf("at place %d of the list", i+1)
+	}
+	if p.Name != "" {
+		label += " (" + p.Name + ")"
+	}
+	return label
 }
 
 // Markdown renders the report for people, for the command-line review.
@@ -415,7 +593,14 @@ func (r *Report) Markdown() string {
 	if r.Hostname != "" || r.Firmware != "" {
 		fmt.Fprintf(&b, "Device %s, firmware %s. ", r.Hostname, r.Firmware)
 	}
-	fmt.Fprintf(&b, "Generated %s. %d policies, %d enabled.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed, r.PoliciesEnabled)
+	fmt.Fprintf(&b, "Generated %s. %d policies", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed)
+	if r.PoliciesEnabled != nil {
+		fmt.Fprintf(&b, ", %d enabled", *r.PoliciesEnabled)
+	}
+	b.WriteString(".\n\n")
+	if r.VersionNote != "" {
+		fmt.Fprintf(&b, "**Read this first:** %s\n\n", r.VersionNote)
+	}
 	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
 	if len(r.Findings) == 0 {
 		b.WriteString("No findings.")

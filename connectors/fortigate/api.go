@@ -5,10 +5,12 @@ package fortigate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,13 +99,15 @@ func (m *maybeInt) UnmarshalJSON(b []byte) error {
 
 // SystemStatus is the trimmed answer of get_system_status.
 type SystemStatus struct {
-	Device   string `json:"device"`
-	Hostname string `json:"hostname"`
-	Model    string `json:"model"`
-	Firmware string `json:"firmware"`
-	Build    int    `json:"build"`
-	Serial   string `json:"serial"`
-	VDOM     string `json:"vdom,omitempty"`
+	VersionNote string   `json:"version_note,omitempty"`
+	Device      string   `json:"device"`
+	Hostname    string   `json:"hostname"`
+	Model       string   `json:"model"`
+	Firmware    string   `json:"firmware"`
+	Build       int      `json:"build,omitempty"`
+	Serial      string   `json:"serial"`
+	VDOM        string   `json:"vdom,omitempty"`
+	NotSent     []string `json:"not_sent,omitempty"` // what the FortiGate left out
 }
 
 // SystemStatus reads model, hostname and firmware.
@@ -122,8 +126,19 @@ func (c *Client) SystemStatus(ctx context.Context) (*SystemStatus, error) {
 	if model == "" {
 		model = r.Model
 	}
+	var left []string
+	for _, f := range [][2]string{{"hostname", r.Hostname}, {"model", model}, {"serial", env.Serial}, {"version", env.Version}} {
+		if f[1] == "" {
+			left = append(left, f[0])
+		}
+	}
+	if env.Build == 0 {
+		left = append(left, "build")
+	}
 	return &SystemStatus{
-		Device: c.name, Hostname: r.Hostname, Model: model,
+		NotSent:     left,
+		VersionNote: VersionNote(env.Version),
+		Device:      c.name, Hostname: r.Hostname, Model: model,
 		Firmware: env.Version, Build: env.Build, Serial: env.Serial, VDOM: env.VDOM,
 	}, nil
 }
@@ -140,11 +155,12 @@ type Interface struct {
 	AdminAccess []string `json:"admin_access,omitempty"`
 	VDOM        string   `json:"vdom,omitempty"`
 	Description string   `json:"description,omitempty"`
+	NotSent     []string `json:"not_sent,omitempty"` // fields the FortiGate left out
 }
 
 // Interfaces lists interfaces.
 func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
-	var raw []struct {
+	var raw []entry[struct {
 		Name        string `json:"name"`
 		Alias       string `json:"alias"`
 		Type        string `json:"type"`
@@ -155,14 +171,16 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 		AllowAccess string `json:"allowaccess"`
 		VDOM        string `json:"vdom"`
 		Description string `json:"description"`
-	}
+	}]
 	if _, err := c.get(ctx, PathInterfaces, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Interface, 0, len(raw))
-	for _, r := range raw {
+	for _, e := range raw {
+		r := e.raw
 		out = append(out, Interface{
-			Name: r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
+			NotSent: e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess"),
+			Name:    r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
 			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(r.AllowAccess),
 			VDOM: r.VDOM, Description: r.Description,
 		})
@@ -171,21 +189,24 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 }
 
 // Zones reads which interfaces are in which zone. A policy can name a zone in place of an
-// interface.
+// interface. A name that the FortiGate left out, of a zone or of a member, is "".
 func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
-	var zones []struct {
+	var zones []entry[struct {
 		Name       string `json:"name"`
 		Interfaces []struct {
 			Name string `json:"interface-name"`
 		} `json:"interface"`
-	}
+	}]
 	if _, err := c.get(ctx, PathZones, &zones); err != nil {
 		return nil, err
 	}
 	out := map[string][]string{}
 	for _, z := range zones {
-		for _, i := range z.Interfaces {
-			out[z.Name] = append(out[z.Name], i.Name)
+		if z.notSent("interface") != nil {
+			out[z.raw.Name] = append(out[z.raw.Name], "")
+		}
+		for _, i := range z.raw.Interfaces {
+			out[z.raw.Name] = append(out[z.raw.Name], i.Name)
 		}
 	}
 	return out, nil
@@ -197,7 +218,7 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 		// A key without the right for the network gets empty lists here, without a mark. The
 		// FortiGate always has at least its own zone virtual-wan-link.
 		Zones   *[]any `json:"zone"`
-		Members []struct {
+		Members *[]struct {
 			Interface string `json:"interface"`
 			Zone      string `json:"zone"`
 		} `json:"members"`
@@ -205,11 +226,14 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 	if _, err := c.get(ctx, PathSDWAN, &sdwan); err != nil {
 		return nil, err
 	}
-	if sdwan.Zones != nil && len(*sdwan.Zones) == 0 {
+	if sdwan.Zones == nil || sdwan.Members == nil {
+		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate left out the zones or their members", c.name, PathSDWAN)
+	}
+	if len(*sdwan.Zones) == 0 {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read", c.name, PathSDWAN)
 	}
 	out := map[string][]string{}
-	for _, m := range sdwan.Members {
+	for _, m := range *sdwan.Members {
 		out[m.Zone] = append(out[m.Zone], m.Interface)
 	}
 	return out, nil
@@ -253,11 +277,33 @@ type Policy struct {
 	OtherLimits      []string `json:"other_limits,omitempty"` // what else has to be true for the policy to apply
 	Expires          string   `json:"expires,omitempty"`      // the policy ends then
 
+	NotSent []string `json:"not_sent,omitempty"` // fields the FortiGate left out: unknown, not off
+
 	// Internet services for IPv6, which stand in other_limits, take the place of its addresses.
 	from6, to6   []string
 	negatedLists []string // the fields behind negated
 	Comment      string   `json:"comment,omitempty"`
 }
+
+// MarshalJSON leaves out what the FortiGate didn't send, where the zero value would say something.
+func (p Policy) MarshalJSON() ([]byte, error) {
+	type plain Policy
+	return json.Marshal(struct {
+		ID      *int  `json:"id,omitempty"`
+		Enabled *bool `json:"enabled,omitempty"`
+		NAT     *bool `json:"nat,omitempty"`
+		plain
+	}{known(p.ID, "policyid", p.NotSent), known(p.Enabled, "status", p.NotSent), known(p.NAT, "nat", p.NotSent), plain(p)})
+}
+
+// The fields the relay counts on. The first two lists say which traffic a policy is for,
+// together with those of limits.go.
+var (
+	policyLists = []string{"srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups"}
+	matchFields = []string{"status", "action", "srcaddr-negate", "dstaddr-negate", "service-negate", "internet-service", "internet-service-src"}
+	showFields  = []string{"policyid", "schedule", "nat", "logtraffic", "utm-status", "ssl-ssh-profile", "inspection-mode",
+		"av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-type", "profile-group"}
+)
 
 type rawPolicy struct {
 	PolicyID         int       `json:"policyid"`
@@ -292,14 +338,17 @@ type rawPolicy struct {
 // Policies lists firewall policies in evaluation order.
 func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 	var raw []entry[rawPolicy]
-	if _, err := c.get(ctx, PathPolicies, &raw); err != nil {
+	env, err := c.get(ctx, PathPolicies, &raw)
+	if err != nil {
 		return nil, err
 	}
+	needed := slices.Concat(matchFields, showFields, LimitFields(env.Version))
 	out := make([]Policy, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
 		p := Policy{
-			ID: r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
+			NotSent: append(e.without(policyLists...), e.notSent(needed...)...),
+			ID:      r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
 			From: names(r.SrcIntf), To: names(r.DstIntf),
 			Sources: names(r.SrcAddr), Destinations: names(r.DstAddr),
 			Sources6: names(r.SrcAddr6), Destinations6: names(r.DstAddr6),
@@ -307,14 +356,17 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			NAT: r.NAT == "enable", Logging: r.LogTraffic, Comment: r.Comments,
 			SSLInspection: r.SSLSSHProfile, InspectionMode: r.InspectionMode,
 		}
+		if r.Action == "accept" { // it means something only in a policy that blocks
+			p.NotSent = slices.DeleteFunc(p.NotSent, func(f string) bool { return f == "match-vip" })
+		}
 		group := r.ProfileType == "group"
 		if group { // the policy's own profiles don't count then
 			p.SSLInspection = ""
 		}
-		if p.Action == "" {
+		if p.Action == "" && !slices.Contains(p.NotSent, "action") {
 			p.Action = "deny"
 		}
-		if p.Logging == "" {
+		if p.Logging == "" && !slices.Contains(p.NotSent, "logtraffic") {
 			p.Logging = "utm"
 		}
 		p.Users = append(append(names(r.Users), names(r.Groups)...), names(r.FSSOGroups)...)
@@ -341,34 +393,48 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 type PolicyHits struct {
 	ID             int        `json:"id"`
 	HitCount       *int64     `json:"hit_count,omitempty"` // nil when the FortiGate sent none
-	Bytes          int64      `json:"bytes"`
-	ActiveSessions int64      `json:"active_sessions"`
+	Bytes          *int64     `json:"bytes,omitempty"`
+	ActiveSessions *int64     `json:"active_sessions,omitempty"`
 	FirstUsed      *time.Time `json:"first_used,omitempty"`
 	LastUsed       *time.Time `json:"last_used,omitempty"`
+	NotSent        []string   `json:"not_sent,omitempty"` // fields the FortiGate left out
+}
+
+// MarshalJSON leaves out the number of a policy that the FortiGate didn't send.
+func (h PolicyHits) MarshalJSON() ([]byte, error) {
+	type plain PolicyHits
+	return json.Marshal(struct {
+		ID *int `json:"id,omitempty"`
+		plain
+	}{known(h.ID, "policyid", h.NotSent), plain(h)})
 }
 
 // PolicyHits reads hit counters for all policies.
 func (c *Client) PolicyHits(ctx context.Context) ([]PolicyHits, error) {
-	var raw []struct {
+	var raw []entry[struct {
 		PolicyID       flexInt  `json:"policyid"`
 		HitCount       maybeInt `json:"hit_count"`
-		Bytes          flexInt  `json:"bytes"`
-		ActiveSessions flexInt  `json:"active_sessions"`
+		Bytes          maybeInt `json:"bytes"`
+		ActiveSessions maybeInt `json:"active_sessions"`
 		FirstUsed      flexInt  `json:"first_used"`
 		LastUsed       flexInt  `json:"last_used"`
-	}
+	}]
 	if _, err := c.get(ctx, PathPolicyHits, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]PolicyHits, 0, len(raw))
-	for _, r := range raw {
+	for _, e := range raw {
+		r, fields := e.raw, []string{"policyid", "hit_count", "bytes", "active_sessions"}
+		if r.HitCount.n != nil && *r.HitCount.n > 0 { // a policy without hits has no time either
+			fields = append(fields, "first_used", "last_used")
+		}
 		if max(r.FirstUsed, r.LastUsed) > lastTime {
 			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: a time after the year 9999", c.name, PathPolicyHits)
 		}
 		out = append(out, PolicyHits{
-			ID: int(r.PolicyID), HitCount: r.HitCount.n, Bytes: int64(r.Bytes),
-			ActiveSessions: int64(r.ActiveSessions),
-			FirstUsed:      unixPtr(int64(r.FirstUsed)), LastUsed: unixPtr(int64(r.LastUsed)),
+			NotSent: e.notSent(fields...),
+			ID:      int(r.PolicyID), HitCount: r.HitCount.n, Bytes: r.Bytes.n, ActiveSessions: r.ActiveSessions.n,
+			FirstUsed: unixPtr(int64(r.FirstUsed)), LastUsed: unixPtr(int64(r.LastUsed)),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -394,11 +460,12 @@ type Address struct {
 	Members   []string `json:"members,omitempty"`
 	Interface string   `json:"interface,omitempty"`
 	Comment   string   `json:"comment,omitempty"`
+	NotSent   []string `json:"not_sent,omitempty"` // fields the FortiGate left out
 }
 
 // Addresses lists IPv4 address objects and address groups.
 func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
-	var raw []struct {
+	var raw []entry[struct {
 		Name                string `json:"name"`
 		Type                string `json:"type"`
 		Subnet              string `json:"subnet"`
@@ -409,40 +476,53 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		Wildcard            string `json:"wildcard"`
 		AssociatedInterface string `json:"associated-interface"`
 		Comment             string `json:"comment"`
-	}
+	}]
 	if _, err := c.get(ctx, PathAddresses, &raw); err != nil {
 		return nil, err
 	}
-	var groups []struct {
+	var groups []entry[struct {
 		Name    string    `json:"name"`
 		Member  []nameRef `json:"member"`
 		Comment string    `json:"comment"`
-	}
+	}]
 	if _, err := c.get(ctx, PathAddrGroups, &groups); err != nil {
 		return nil, err
 	}
 	out := make([]Address, 0, len(raw)+len(groups))
-	for _, r := range raw {
+	for _, e := range raw {
+		r := e.raw
 		a := Address{Name: r.Name, Kind: r.Type, Interface: r.AssociatedInterface, Comment: r.Comment}
+		fields := []string{"name", "type"}
 		switch r.Type {
 		case "", "ipmask":
+			if e.all["type"] == nil {
+				break // nobody knows what it is
+			}
+			fields = append(fields, "subnet")
 			a.Kind = "subnet"
 			a.Value = ipMaskToPrefix(r.Subnet)
 		case "iprange":
+			fields = append(fields, "start-ip", "end-ip")
 			a.Kind = "range"
-			a.Value = r.StartIP + "-" + r.EndIP
+			if e.notSent("start-ip", "end-ip") == nil {
+				a.Value = r.StartIP + "-" + r.EndIP
+			}
 		case "fqdn":
+			fields = append(fields, "fqdn")
 			a.Value = r.FQDN
 		case "geography":
+			fields = append(fields, "country")
 			a.Kind = "country"
 			a.Value = r.Country
 		case "wildcard":
+			fields = append(fields, "wildcard")
 			a.Value = r.Wildcard
 		}
+		a.NotSent = e.notSent(fields...)
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		out = append(out, Address{Name: g.Name, Kind: "group", Members: names(g.Member), Comment: g.Comment})
+		out = append(out, Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)})
 	}
 	return out, nil
 }
@@ -461,11 +541,12 @@ type Service struct {
 	Members  []string `json:"members,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Comment  string   `json:"comment,omitempty"`
+	NotSent  []string `json:"not_sent,omitempty"` // fields the FortiGate left out
 }
 
 // Services lists custom services and service groups.
 func (c *Client) Services(ctx context.Context) ([]Service, error) {
-	var raw []struct {
+	var raw []entry[struct {
 		Name     string   `json:"name"`
 		Protocol string   `json:"protocol"`
 		Number   maybeInt `json:"protocol-number"`
@@ -476,32 +557,42 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		SCTP     string   `json:"sctp-portrange"`
 		Category string   `json:"category"`
 		Comment  string   `json:"comment"`
-	}
+	}]
 	if _, err := c.get(ctx, PathServices, &raw); err != nil {
 		return nil, err
 	}
-	var groups []struct {
+	var groups []entry[struct {
 		Name    string    `json:"name"`
 		Member  []nameRef `json:"member"`
 		Comment string    `json:"comment"`
-	}
+	}]
 	if _, err := c.get(ctx, PathServiceGroups, &groups); err != nil {
 		return nil, err
 	}
 	out := make([]Service, 0, len(raw)+len(groups))
-	for _, r := range raw {
-		s := Service{Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
+	for _, e := range raw {
+		r := e.raw
+		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
 		// The FortiGate sends these fields for other services too, where they mean nothing.
 		switch r.Protocol {
 		case "IP":
+			s.NotSent = append(s.NotSent, e.notSent("protocol-number")...)
 			s.Number = r.Number.n
 		case "ICMP", "ICMP6":
+			s.NotSent = append(s.NotSent, e.notSent("icmptype")...)
 			s.ICMPType, s.ICMPCode = r.ICMPType.n, r.ICMPCode.n
+			if s.ICMPType != nil { // for every type there is no code, and FortiOS sends none
+				s.NotSent = append(s.NotSent, e.notSent("icmpcode")...)
+			}
+		default:
+			if strings.HasPrefix(r.Protocol, "TCP") {
+				s.NotSent = append(s.NotSent, e.notSent("tcp-portrange", "udp-portrange", "sctp-portrange")...)
+			}
 		}
 		out = append(out, s)
 	}
 	for _, g := range groups {
-		out = append(out, Service{Name: g.Name, Kind: "group", Members: names(g.Member), Comment: g.Comment})
+		out = append(out, Service{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)})
 	}
 	return out, nil
 }
@@ -511,10 +602,11 @@ type Tunnel struct {
 	Name          string           `json:"name"`
 	RemoteGateway string           `json:"remote_gateway,omitempty"`
 	Status        string           `json:"status"`
-	UpSelectors   int              `json:"up_selectors"`
+	UpSelectors   *int             `json:"up_selectors,omitempty"` // nil when the FortiGate left out the state of one
 	Selectors     []TunnelSelector `json:"selectors,omitempty"`
-	BytesIn       int64            `json:"bytes_in"`
-	BytesOut      int64            `json:"bytes_out"`
+	BytesIn       *int64           `json:"bytes_in,omitempty"`
+	BytesOut      *int64           `json:"bytes_out,omitempty"`
+	NotSent       []string         `json:"not_sent,omitempty"` // fields the FortiGate left out
 }
 
 // TunnelSelector is one phase 2 selector.
@@ -525,33 +617,45 @@ type TunnelSelector struct {
 
 // VPNTunnels lists IPsec tunnels with their state.
 func (c *Client) VPNTunnels(ctx context.Context) ([]Tunnel, error) {
-	var raw []struct {
-		Name     string  `json:"name"`
-		RGwy     string  `json:"rgwy"`
-		InBytes  flexInt `json:"incoming_bytes"`
-		OutBytes flexInt `json:"outgoing_bytes"`
-		ProxyID  []struct {
+	var raw []entry[struct {
+		Name     string   `json:"name"`
+		RGwy     string   `json:"rgwy"`
+		InBytes  maybeInt `json:"incoming_bytes"`
+		OutBytes maybeInt `json:"outgoing_bytes"`
+		ProxyID  []entry[struct {
 			P2Name string `json:"p2name"`
 			Status string `json:"status"`
-		} `json:"proxyid"`
-	}
+		}] `json:"proxyid"`
+	}]
 	if _, err := c.get(ctx, PathVPNIPsec, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Tunnel, 0, len(raw))
-	for _, r := range raw {
-		t := Tunnel{Name: r.Name, RemoteGateway: r.RGwy, BytesIn: int64(r.InBytes), BytesOut: int64(r.OutBytes), Status: "down"}
+	for _, e := range raw {
+		r := e.raw
+		t := Tunnel{NotSent: e.notSent("name", "rgwy", "incoming_bytes", "outgoing_bytes", "proxyid"), Name: r.Name, RemoteGateway: r.RGwy, BytesIn: r.InBytes.n, BytesOut: r.OutBytes.n, Status: "down"}
+		up := 0
 		for _, p := range r.ProxyID {
-			t.Selectors = append(t.Selectors, TunnelSelector{Name: p.P2Name, Status: p.Status})
-			if p.Status == "up" {
-				t.UpSelectors++
+			t.Selectors = append(t.Selectors, TunnelSelector{Name: p.raw.P2Name, Status: p.raw.Status})
+			for _, f := range p.notSent("p2name", "status") {
+				if !slices.Contains(t.NotSent, f) {
+					t.NotSent = append(t.NotSent, f)
+				}
+			}
+			if p.raw.Status == "up" {
+				up++
 			}
 		}
 		switch {
-		case t.UpSelectors > 0 && t.UpSelectors == len(r.ProxyID):
+		case slices.Contains(t.NotSent, "proxyid") || slices.Contains(t.NotSent, "status"):
+			t.Status = "unknown"
+		case up > 0 && up == len(r.ProxyID):
 			t.Status = "up"
-		case t.UpSelectors > 0:
+		case up > 0:
 			t.Status = "partly up"
+		}
+		if t.Status != "unknown" {
+			t.UpSelectors = &up
 		}
 		out = append(out, t)
 	}

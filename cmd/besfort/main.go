@@ -8,6 +8,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -309,7 +310,14 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, shownError(err))
 			continue
 		}
-		fmt.Fprintf(stdout, "  %s: ok, %s build %d\n", d.Name, shown(shown(st.Hostname)+" "+shown(st.Model)+", firmware "+shown(st.Firmware)), st.Build)
+		build := ""
+		if st.Build != 0 {
+			build = fmt.Sprintf(" build %d", st.Build)
+		}
+		fmt.Fprintf(stdout, "  %s: ok, %s%s\n", d.Name, shown(shown(st.Hostname)+" "+shown(st.Model)+", firmware "+cmp.Or(shown(st.Firmware), "unknown")), build)
+		if st.VersionNote != "" {
+			fmt.Fprintf(stdout, "    %s\n", shown(st.VersionNote))
+		}
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))

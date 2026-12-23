@@ -12,6 +12,12 @@
 | `fortigate_list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `fortigate_review_policies` | the status, interfaces, policies and hits above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
 
+If the FortiGate's version of FortiOS is not a tested one, `version_note` says so in each of these
+answers except the first. If the FortiGate leaves out a field that the relay counts on, `not_sent`
+names it: what depends on it is unknown, not empty, off or 0. The review then skips the checks that
+need the field for that policy or interface, and names them under `not_checked`. Before FortiOS 7.4,
+`not_sent` does not name missing fields that limit a policy, because some may not exist there.
+
 A policy field that the relay doesn't know, for example from a newer FortiOS, stands in
 `other_limits`, because it may limit when the policy applies.
 

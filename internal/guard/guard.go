@@ -87,8 +87,7 @@ func Check(v any, maxBytes int) (*Result, error) {
 		return nil, fmt.Errorf("guard: %w", err)
 	}
 	res := &Result{RawBytes: len(raw)}
-	tree = walk(tree, "$", res)
-	out, err := json.Marshal(tree)
+	out, err := write(walk(tree, "$", res))
 	if err != nil {
 		return nil, fmt.Errorf("guard: %w", err)
 	}
@@ -103,6 +102,24 @@ func Check(v any, maxBytes int) (*Result, error) {
 	sort.Slice(res.Warnings, func(i, j int) bool { return res.Warnings[i].Path < res.Warnings[j].Path })
 	res.JSON = out
 	return res, nil
+}
+
+// onTop is what a person has to know first. It stands before all other fields, which are sorted.
+const onTop = "version_note"
+
+func write(tree any) ([]byte, error) {
+	fields, ok := tree.(map[string]any)
+	note, has := fields[onTop]
+	if !ok || !has {
+		return json.Marshal(tree)
+	}
+	delete(fields, onTop)
+	top, err := json.Marshal(map[string]any{onTop: note})
+	if err != nil || len(fields) == 0 {
+		return top, err
+	}
+	rest, err := json.Marshal(fields)
+	return slices.Concat(top[:len(top)-1], []byte(","), rest[1:]), err
 }
 
 func walk(v any, path string, res *Result) any {

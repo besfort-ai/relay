@@ -58,6 +58,7 @@ type Client struct {
 	now   func() time.Time
 
 	mu      sync.Mutex
+	version string    // of FortiOS, from the last answer
 	refused *APIError // why the relay holds back: a refused key (401) or a blocked address (429)
 	since   time.Time
 	second  bool // the second try of a refused key was made
@@ -300,6 +301,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	}
 	c.mu.Lock()
 	c.accepted()
+	c.version = env.Version
 	c.mu.Unlock()
 	if limited(body) {
 		return nil, &RightError{Device: c.name, Path: path}

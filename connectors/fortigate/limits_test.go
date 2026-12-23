@@ -192,7 +192,7 @@ func TestFieldsThatLimitNothing(t *testing.T) {
 	//nolint:misspell // one name has the British spelling, and it is FortiOS's own
 	const always = `"uuid":"00000000-0000-51f1-0000-000000000001","uuid-idx":15849,"ztna-tags-match-logic":"or","reputation-direction":"destination","reputation-direction6":"destination",
 		"firewall-session-dirty":"check-all","policy-behaviour-type":"standard","ip-version-type":"ipv4","anti-replay":"enable","geoip-match":"physical-location","inspection-mode":"flow",
-		"profile-type":"single","profile-protocol-options":"default","ssl-ssh-profile":"no-inspection","auto-asic-offload":"enable","wanopt-detection":"active","wanopt-passive-opt":"default",
+		"profile-type":"single","profile-protocol-options":"default","ssl-ssh-profile":"no-inspection","auto-asic-offload":"enable","np-acceleration":"enable","wanopt-detection":"active","wanopt-passive-opt":"default",
 		"nat":"enable","port-preserve":"enable","vlan-cos-fwd":255,"vlan-cos-rev":255,"outbound":"enable","natip":"0.0.0.0 0.0.0.0","match-vip":"enable","comments":"x"`
 	const often = `"utm-status":"enable","av-profile":"x","webfilter-profile":"x","ips-sensor":"x","application-list":"x","dnsfilter-profile":"x","file-filter-profile":"x","dlp-profile":"x",
 		"emailfilter-profile":"x","waf-profile":"x","voip-profile":"x","traffic-shaper":"x","traffic-shaper-reverse":"x","per-ip-shaper":"x","ippool":"enable","poolname":[{"name":"x"}],
