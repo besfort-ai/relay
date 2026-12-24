@@ -102,7 +102,7 @@ func (a *Agent) Serve(conn net.PacketConn, h http.Handler) {
 
 func (a *Agent) answer(in []byte, h http.Handler) (out []byte) {
 	defer func() {
-		if recover() != nil { // a handler that breaks off, or a message that is not SNMP
+		if recover() != nil { // a message that is not SNMP
 			out = []byte{0x30, 0x20, 0x02}
 		}
 	}()
@@ -125,7 +125,12 @@ func (a *Agent) answer(in []byte, h http.Handler) (out []byte) {
 }
 
 // run asks the handler and builds the answer, with as many rows as fit into limit bytes.
-func (a *Agent) run(request *ber.Packet, h http.Handler, limit int) *ber.Packet {
+func (a *Agent) run(request *ber.Packet, h http.Handler, limit int) (answer *ber.Packet) {
+	defer func() {
+		if recover() != nil { // a handler that breaks off. With SNMPv3 the device signs even this
+			answer = octets("broken")
+		}
+	}()
 	kind, known := requests[request.Tag]
 	if !known {
 		kind = fmt.Sprint("request", request.Tag)
@@ -152,18 +157,18 @@ func (a *Agent) run(request *ber.Packet, h http.Handler, limit int) *ber.Packet 
 	r.RequestURI = address
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
-	var answer Answer
+	var got Answer
 	body := json.NewDecoder(rec.Body)
 	body.UseNumber() // a large counter must stay exact
 	if rec.Code == http.StatusRequestEntityTooLarge {
 		return pdu(2, request.Children[0], 1)
 	}
-	if err := body.Decode(&answer); err != nil || rec.Code != http.StatusOK {
+	if err := body.Decode(&got); err != nil || rec.Code != http.StatusOK {
 		return pdu(2, request.Children[0], 5)
 	}
 	var rows []*ber.Packet
 	size := 0
-	for _, row := range answer.Rows {
+	for _, row := range got.Rows {
 		p := sequence(oid(fmt.Sprint(row.OID)), row.value())
 		if size += len(p.Bytes()); size > limit {
 			if len(rows) == 0 || kind != "bulk" {

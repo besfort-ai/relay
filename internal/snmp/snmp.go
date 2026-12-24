@@ -9,6 +9,7 @@
 package snmp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +60,7 @@ type Client struct {
 
 	mu     sync.Mutex
 	engine *engine // nil until the device was asked for it
+	id     []byte  // of the device, once a signed answer has proven it
 }
 
 // NewClient checks the config. It does not contact the device.
@@ -233,8 +235,19 @@ func (s *Session) ask(r request) ([]Row, error) {
 // errNotMine is a reason to go on, which never leaves this package.
 var errNotMine = errors.New("an answer to another request")
 
+// unproven is what is wrong with a message that anybody on the network could have sent. The answer
+// of the device can still come, so this is the reason only when nothing better does. With refusal the
+// message says why the device doesn't accept the request. That counts more than other reasons.
+type unproven struct {
+	error
+	refusal bool
+}
+
+func (u unproven) Unwrap() error { return u.error }
+
 // exchange sends the message until read accepts an answer or the time is over.
 func exchange[T any](s *Session, message []byte, read func([]byte) (T, error)) (none T, err error) {
+	var reason unproven
 	for range attempts {
 		if _, err := s.conn.Write(message); err != nil && s.ctx.Err() == nil {
 			return none, errClosed
@@ -253,14 +266,29 @@ func exchange[T any](s *Session, message []byte, read func([]byte) (T, error)) (
 			if err != nil {
 				break
 			}
-			if s.bytes += n; s.bytes > s.c.maxBytes {
-				return none, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads at once", ErrIncomplete, s.c.maxBytes>>20)
+			if bytes.Equal(s.in[:n], message) {
+				continue // with SNMPv3 it has the right signature: the relay's own
 			}
 			got, err := read(s.in[:n])
-			if !errors.Is(err, errNotMine) {
+			var now unproven
+			switch {
+			case errors.As(err, &now):
+				if now.refusal || !reason.refusal {
+					reason = now
+				}
+			case !errors.Is(err, errNotMine):
+				if s.bytes += n; s.bytes > s.c.maxBytes {
+					return none, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads at once", ErrIncomplete, s.c.maxBytes>>20)
+				}
 				return got, err
 			}
 		}
+		if reason.refusal { // asking again would get the same
+			return none, reason.error
+		}
+	}
+	if reason.error != nil {
+		return none, reason.error
 	}
 	return none, ErrNoAnswer
 }
@@ -271,16 +299,20 @@ func (s *Session) readV2(in []byte, id int64) ([]Row, error) {
 	outer := &reader{in}
 	all, err := outer.within(tagSequence)
 	if err != nil || len(outer.rest) > 0 {
-		return nil, errMalformed
+		return nil, unproven{error: errMalformed}
 	}
 	if _, err := all.number(1, 1); err != nil {
-		return nil, err
+		return nil, unproven{error: err}
 	}
 	if community, err := all.expect(tagOctets); err != nil || string(community) != s.c.cfg.Community {
-		return nil, errMalformed
+		return nil, unproven{error: errMalformed}
 	}
 	a, err := readPDU(all)
-	return finish(a, err, id)
+	rows, err := finish(a, err, id)
+	if errors.Is(err, errMalformed) {
+		err = unproven{error: err}
+	}
+	return rows, err
 }
 
 func finish(a answer, err error, id int64) ([]Row, error) {

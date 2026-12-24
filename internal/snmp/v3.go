@@ -4,6 +4,7 @@
 package snmp
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -29,6 +30,11 @@ func (s *Session) askV3(id int64, pdu []byte) ([]Row, error) {
 		if !errors.Is(err, errOutOfStep) {
 			return rows, err
 		}
+		s.c.mu.Lock()
+		if s.c.engine == e && !e.confirmed {
+			s.c.engine = nil
+		}
+		s.c.mu.Unlock()
 		if again {
 			return nil, errors.New("the clock of the device's SNMP part does not run evenly, so it refuses every request")
 		}
@@ -45,6 +51,10 @@ func (s *Session) known(e *engine) bool {
 // errOutOfStep is a reason to ask once more. It never leaves this package.
 var errOutOfStep = errors.New("the device has started again since the last request")
 
+// errOtherDevice protects against a second device with the same user and passwords, which somebody
+// on the network could let answer in the place of this one.
+var errOtherDevice = errors.New("another device answers at this address, or it got a new SNMP id. If it was replaced or set up again, start the relay again")
+
 // engine returns what is known about the device, and asks it the first time.
 func (s *Session) engine() (*engine, error) {
 	s.c.mu.Lock()
@@ -60,43 +70,69 @@ func (s *Session) engine() (*engine, error) {
 	}
 	m, err := exchange(s, message, func(in []byte) (*sealed, error) {
 		m, err := readV3(slices.Clone(in))
-		if err == nil && m.id != id {
-			err = errNotMine
+		if err != nil {
+			return nil, unproven{error: err}
 		}
-		return m, err
+		if m.id != id {
+			return nil, errNotMine
+		}
+		if len(m.engine) < 5 || len(m.engine) > 32 { // RFC 3411, section 5
+			return nil, unproven{error: errMalformed}
+		}
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		if s.c.id != nil && !bytes.Equal(m.engine, s.c.id) {
+			return nil, unproven{error: errOtherDevice}
+		}
+		return m, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(m.engine) < 5 || len(m.engine) > 32 { // RFC 3411, section 5
-		return nil, errMalformed
-	}
 	if e, err = newEngine(&s.c.cfg, m.engine, m.boots, m.time); err != nil {
 		return nil, err
 	}
-	s.c.mu.Lock()
-	defer s.c.mu.Unlock()
-	s.c.engine = e
+	if e = s.c.keep(e); e == nil {
+		return s.engine() // from now on only the proven id counts, so this happens once
+	}
 	return e, nil
+}
+
+// keep notes what is known about the device, and returns what to use. While the relay was asking,
+// another session can have learned more. There is nothing to use when it proved another id.
+func (c *Client) keep(e *engine) *engine {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.engine == nil && (c.id == nil || bytes.Equal(e.id, c.id)) {
+		c.engine = e
+	}
+	return c.engine
 }
 
 // readV3 reads the answer to the message try, which holds the request id.
 func (s *Session) readV3(e *engine, in []byte, try, id int64) ([]Row, error) {
 	m, err := readV3(in)
 	if err != nil {
-		return nil, err
+		return nil, unproven{error: err}
 	}
 	if m.id != try {
 		return nil, errNotMine
 	}
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
+	if s.c.id != nil && !bytes.Equal(e.id, s.c.id) {
+		return nil, errOutOfStep // meanwhile another session has proven the id
+	}
 	if m.flags&flagAuth == 0 {
-		return nil, s.refused(m)
+		err := refused(m, s.c.id != nil)
+		return nil, unproven{err, !errors.Is(err, errMalformed) && !errors.Is(err, errForged)}
 	}
 	old := e.verify(&s.c.cfg, m)
 	if old != nil && !errors.Is(old, errOld) {
-		return nil, old
+		return nil, unproven{error: old}
+	}
+	if s.c.id == nil {
+		s.c.id, s.c.engine = e.id, e
 	}
 	data, err := e.open(m)
 	if err == nil {
@@ -113,7 +149,7 @@ func (s *Session) readV3(e *engine, in []byte, try, id int64) ([]Row, error) {
 		return nil, errOutOfStep // otherwise verify has noted the device's time
 	}
 	if old != nil {
-		return nil, old
+		return nil, unproven{error: old} // perhaps recorded before
 	}
 	if m.flags&flagPriv == 0 {
 		return nil, errForged // only the message above comes without encryption
@@ -122,8 +158,8 @@ func (s *Session) readV3(e *engine, in []byte, try, id int64) ([]Row, error) {
 }
 
 // refused reads a message without a signature. It only says what is wrong, or that the device has to
-// be asked for its id again.
-func (s *Session) refused(m *sealed) error {
+// be asked for its id again. known says that a signed answer has proven the id.
+func refused(m *sealed, known bool) error {
 	data, err := m.data.within(tagSequence)
 	if err == nil {
 		data, err = inner(data)
@@ -144,9 +180,15 @@ func (s *Session) refused(m *sealed) error {
 		return errors.New("the device refuses the sign-in: check the first password and its method")
 	case reportDecryption:
 		return errors.New("the device can't decrypt the request: check the second password and its method")
-	case reportEngine, reportTime: // the device was replaced or set up again
-		s.c.engine = nil
+	case reportEngine:
+		if known {
+			return errOtherDevice
+		}
 		return errOutOfStep
+	case reportTime:
+		if !known { // later the device signs this
+			return errOutOfStep
+		}
 	}
 	return errForged
 }
