@@ -5,7 +5,9 @@ package fortigate_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // A device can have a name that sounds like a secret. What the relay says about it stays readable.
@@ -82,6 +85,49 @@ func TestDevicesThatAnswerAndNot(t *testing.T) {
 	for i, answers := range []bool{true, false, false} {
 		if version, err := got[i].Check(t.Context()); (err == nil) != answers || (version != "") != answers {
 			t.Errorf("%s: %q %v", got[i].Name, version, err)
+		}
+	}
+}
+
+// With several devices, a tool asks the one that is named, and none when the name is missing or
+// unknown. A guess could show the settings of the wrong firewall.
+func TestNoToolGuessesTheDevice(t *testing.T) {
+	var clients []*fortigate.Client
+	mocks := map[string]*fortios.Server{}
+	for _, name := range []string{"office", "branch"} {
+		m, ts, pin := newLab(t)
+		c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: name, URL: ts.URL, VDOM: "root", Token: token, PinSHA256: pin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients, mocks[name] = append(clients, c), m
+	}
+	conn, err := fortigate.New(clients...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := func(name string) int { return mocks[name].Requests["GET"] }
+	tools := slices.DeleteFunc(conn.Tools(), func(tool *sdk.Tool) bool { return strings.HasSuffix(tool.Name, "list_devices") }) // it asks none
+	if len(tools) == 0 {
+		t.Fatal("no tools")
+	}
+	for _, tool := range tools {
+		for args, want := range map[string]string{``: "pass device, one of: branch, office", `{}`: "pass device, one of: branch, office", `{"device":"elsewhere"}`: `unknown device "elsewhere"; configured: branch, office`} {
+			if _, err := tool.Call(t.Context(), json.RawMessage(args)); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %s: %v, want %s", tool.Name, args, err, want)
+			}
+		}
+		if asked("office")+asked("branch") > 0 {
+			t.Fatalf("%s asked a device that nobody named", tool.Name)
+		}
+	}
+	// Each one is named once, so that always taking the first or the last is noticed.
+	for name, other := range map[string]string{"office": "branch", "branch": "office"} {
+		for _, tool := range tools {
+			before, others := asked(name), asked(other)
+			if _, err := tool.Call(t.Context(), json.RawMessage(`{"device":"`+name+`"}`)); err != nil || asked(name) == before || asked(other) != others {
+				t.Errorf("%s for %s: %v, asked %s %d times, %s %d times", tool.Name, name, err, name, asked(name)-before, other, asked(other)-others)
+			}
 		}
 	}
 }
