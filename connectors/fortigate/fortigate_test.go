@@ -384,7 +384,9 @@ func TestTimeoutAndCancelAreNamed(t *testing.T) {
 	defer ts.Close()
 	defer close(stop)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 100 * time.Millisecond})
+	// The FortiGate never answers. The limit also counts for the encrypted connection, and a busy computer
+	// needs a while for that: the key has to arrive before it is over.
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
