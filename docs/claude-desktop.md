@@ -13,6 +13,9 @@ with another address, for example over the VPN, enter that one too.
 
 ## Claude Desktop
 
+For one FortiGate, on macOS and Windows, there is [an extension](claude-desktop-extension.md): you enter the address
+and the key in a window. The way below is for everything else.
+
 Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
 
 ```json

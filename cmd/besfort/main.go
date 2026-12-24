@@ -39,6 +39,7 @@ import (
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 const usage = `besfort: read-only bridge between AI clients and your network devices.
@@ -58,6 +59,8 @@ Commands:
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
+  extension            the same for the extension of Claude Desktop, which hands over
+                       the address and the key
   connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
                        connect this relay to a Besfort server, with a one-time code from
                        there; --key-in-file is for a container
@@ -95,10 +98,10 @@ func (q quietLog) Write(p []byte) (int, error) {
 }
 
 // commands are the ones in the switch of run.
-var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "connect", "run", "status", "disconnect", "audit", "version", "help"}
+var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "extension", "connect", "run", "status", "disconnect", "audit", "version", "help"}
 
 // alone are the commands that take nothing. The others look at what stands behind them by themselves.
-var alone = []string{"init", "check", "mcp", "status", "disconnect", "version"}
+var alone = []string{"init", "check", "mcp", "extension", "status", "disconnect", "version"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
@@ -148,6 +151,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdReview(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "mcp":
 		err = cmdMCP(ctx, *cfgPath, stderr)
+	case "extension":
+		err = cmdExtension(ctx, *cfgPath, stderr)
 	case "connect":
 		err = cmdConnect(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "run":
@@ -527,11 +532,15 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 }
 
 func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
-	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
 		return err
 	}
+	return serveMCP(ctx, cfg, conn, stderr)
+}
+
+func serveMCP(ctx context.Context, cfg *config.Config, conn sdk.Connector, stderr io.Writer) error {
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	log, err := audit.Open(cfg.AuditFile)
 	if err != nil {
 		return err
