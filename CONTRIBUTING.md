@@ -29,6 +29,18 @@ There is no contributor licence agreement.
   only run `make fast`; the full suite is `full.yml`, started by hand and for
   every release.
 
+## Before a release
+
+Small updates of packages and actions can reach `main` without a person. So before every release,
+somebody reads what changed in them since the last one, and the release text says that it was done:
+
+```sh
+git diff v0.1.0 HEAD -- go.mod go.sum .github/workflows # with the number of the last release
+```
+
+For each new version, read the changes in its source, not only its release notes. The first release
+has none before it: look at every package in `go.mod` and every action.
+
 ## New connectors
 
 A connector implements `sdk.Connector` in `connectors/<name>`. Bring a mock of the
