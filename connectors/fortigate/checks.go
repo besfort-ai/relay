@@ -10,6 +10,7 @@ const (
 	docsPolicy   = "https://docs.fortinet.com/document/fortigate/7.4.8/administration-guide/656084/firewall-policy"
 	docsProfiles = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/889496/security-profiles"
 	docsAdmin    = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening"
+	docsServer   = "https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/55107/protecting-an-ssl-server"
 )
 
 var (
@@ -82,21 +83,29 @@ var (
 		Example: "The interface `wan1` has the role WAN, and HTTPS is ticked under Administrative Access: for IPv4, for IPv6 or for a second address.",
 		Repair:  "Network > Interfaces, edit the interface: Administrative Access, IPv4 and IPv6, and each address under Secondary IP Address. First make sure that you reach the FortiGate from the LAN or over VPN, so that you don't lock yourself out. Trusted hosts: System > Administrators, edit each one, Restrict login to trusted hosts. They count from everywhere, so before you save, put in the addresses you work from yourself, also in the LAN, and those of your monitoring.",
 		Leave:   "For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review can't see them, so the finding stays. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way."}
+	unprotected = &checks.Check{ID: "FGT-011", Title: "A server open to the internet has no protection against attacks", Severity: checks.Low,
+		Reason:  "Everybody on the internet can reach this server, and the firewall looks only at addresses and ports. IPS looks inside the traffic for known attacks and can stop them. In encrypted traffic it sees little, as long as the FortiGate doesn't look into it.",
+		Fix:     "Choose an IPS profile in the policy, if the license includes it. Keep the server up to date in any case.",
+		Docs:    docsServer,
+		Example: "A policy from `wan1` to `Web-Server` with source `all` and service `HTTPS`, without IPS and without a web application firewall. Antivirus or a web filter alone doesn't count.",
+		Repair:  "Policy & Objects > Firewall Policy, edit the policy: Security Profiles, IPS. For HTTPS also SSL Inspection: a profile that is set to `Protecting SSL Server` and has the certificate of your server. Do it at a quiet hour, and then try whether the server still answers.",
+		Leave:   "When the policy leads to something that protects the server itself, such as a web proxy of your own. A protection service on the internet is no reason: whoever knows the address of your server goes past it. Allow only the addresses of that service as the source, then this finding goes away too."}
 )
 
 // Checks are all checks of the firewall review.
 var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	allowsEverything, allowsAllOutbound, opensService, noLogging, notInspected,
-	neverApplies, neverUsed, longUnused, switchedOff, adminFromInternet,
+	neverApplies, neverUsed, longUnused, switchedOff, adminFromInternet, unprotected,
 }, NotLookedAt: []string{
 	"Policies that allow every service to certain destinations only, and those between your own networks that are for certain sources only. FGT-001 needs `all` as the source and as the destination, and FGT-002 as the destination.",
 	"Services that open every port of TCP or of UDP, but not of both. FGT-001 and FGT-002 also pass over a service of your own that the relay can't read completely, or that is limited to certain destinations, applications or source ports. They don't say when somebody limited the service `ALL` itself.",
-	"Whether traffic from the internet to your own servers has security profiles. FGT-005 looks only at traffic to the internet.",
-	"Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005 and FGT-010 only the role counts, and the SD-WAN zone `virtual-wan-link`.",
-	"Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS.",
+	"Whether an SSL inspection profile has the certificate of your server. Without it, IPS sees little of encrypted traffic to the server.",
+	"Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005, FGT-010 and FGT-011 only the role counts, and the SD-WAN zone `virtual-wan-link`.",
+	"Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS. FGT-011 names them only when nothing protects them against attacks.",
 	"Whether a service that is only for certain destinations leads anywhere, unless the policy is for all destinations, and which ports a service for certain applications opens. The report names such a policy under \"not checked\" when a port of FGT-003 can be open.",
 	"Services that are open to some addresses of the internet only. That is often right, and only you know whose addresses they are.",
 	"To which computer and port a virtual IP leads.",
+	"IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.",
 	"The local-in policies, which can limit or open the access to the FortiGate itself.",
 	"The admins: who they are, their trusted hosts, their passwords, and whether they need a second factor.",
 	"What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.",
@@ -122,4 +131,5 @@ var ruleNames = map[string]string{
 	"FGT-008": "stale_policy",
 	"FGT-009": "disabled_policy",
 	"FGT-010": "admin_access_on_wan",
+	"FGT-011": "server_without_ips",
 }

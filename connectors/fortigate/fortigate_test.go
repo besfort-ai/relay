@@ -1100,7 +1100,7 @@ func TestReviewWithoutInternetInterfaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		notes := strings.Join(rep.Notes, " ")
-		if (len(rep.NotChecked) == 4) != (c.want != nil) || c.want != nil && !strings.Contains(notes, strings.TrimSuffix(rep.NotChecked[0].Reason, ".")+", so") {
+		if (len(rep.NotChecked) == 5) != (c.want != nil) || c.want != nil && !strings.Contains(notes, strings.TrimSuffix(rep.NotChecked[0].Reason, ".")+", so") {
 			t.Errorf("%s: not checked: %v", name, rep.NotChecked)
 		}
 		for _, want := range c.want {
@@ -1248,15 +1248,15 @@ func TestMissingRight(t *testing.T) {
 	if _, err := d.SDWANZones(t.Context()); err == nil {
 		t.Error("an SD-WAN without any zone counts as read")
 	}
-	if ids, text := gaps(); ids != "002 003 005 010 " || !strings.Contains(text, "(FGT-010): The API admin's profile may not read the interfaces.") {
+	if ids, text := gaps(); ids != "002 003 005 011 010 " || !strings.Contains(text, "(FGT-010): The API admin's profile may not read the interfaces.") {
 		t.Errorf("not checked: %s\n%s", ids, text)
 	}
 	m.NoNetwork, m.Hidden[fortigate.PathZones] = false, true
-	if ids, text := gaps(); ids != "002 003 005 " || !strings.Contains(text, "(FGT-002): The zones outside SD-WAN could not be read.") {
+	if ids, text := gaps(); ids != "002 003 005 011 " || !strings.Contains(text, "(FGT-002): The zones outside SD-WAN could not be read.") {
 		t.Errorf("without zones, not checked: %s", ids)
 	}
 	m.Hidden[fortigate.PathInterfaces], m.Hidden[fortigate.PathPolicyHits] = true, true
-	if ids, _ := gaps(); ids != "007 008 002 003 005 010 " {
+	if ids, _ := gaps(); ids != "007 008 002 003 005 011 010 " {
 		t.Errorf("refused with 403, not checked: %s", ids)
 	}
 

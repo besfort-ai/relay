@@ -177,11 +177,15 @@ func TestBackupPolicies(t *testing.T) {
 	const sdwan = "config system sdwan\n    config zone\n        edit \"virtual-wan-link\"\n        next\n        edit \"lines\"\n        next\n    end\n" +
 		"    config members\n        edit 1\n            set interface \"wan1\"\n            set zone \"lines\"\n        next\n    end\nend\n"
 	open := "        set srcintf \"lan\"\n        set dstintf \"wan1\"\n        set action accept\n        set srcaddr \"all\"\n        set dstaddr \"all\"\n        set schedule \"always\"\n        set service \"ALL\"\n"
+	server := strings.NewReplacer("\"lan\"", "\"wan1\"", "\"wan1\"", "\"lan\"", "\"ALL\"", "\"HTTPS\"").Replace(open) + "        set logtraffic all\n        set utm-status enable\n"
 	for name, c := range map[string]struct {
 		policy string
 		found  []string
 		gap    string
 	}{
+		// Without the list of services nobody knows what HTTPS opens besides, so FGT-003 stays open.
+		"a server, only antivirus":  {server + "        set av-profile \"default\"\n", []string{"FGT-011"}, "FGT-003"},
+		"a server with IPS":         {server + "        set ips-sensor \"default\"\n", nil, "FGT-003"},
 		"open to the internet":      {open, []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 		"open through SD-WAN":       {strings.Replace(open, "\"wan1\"", "\"lines\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 		"no action is deny":         {strings.Replace(open, "        set action accept\n", "", 1), nil, ""},

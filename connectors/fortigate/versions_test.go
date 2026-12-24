@@ -75,8 +75,8 @@ func TestUntestedVersionIsNamed(t *testing.T) {
 // A field that the FortiGate leaves out is unknown. The checks that need it say so and find nothing
 // about these entries. Every other finding stays as it was.
 func TestMissingField(t *testing.T) {
-	who := "FGT-001 FGT-002 FGT-003 FGT-006"
-	all := "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009"
+	who := "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011"
+	all := "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009 FGT-011"
 	type missing struct{ path, field, checks string }
 	cases := []missing{
 		{fortigate.PathPolicies, "policyid", "FGT-007 FGT-008"},
@@ -86,12 +86,12 @@ func TestMissingField(t *testing.T) {
 		{fortigate.PathPolicies, "dstintf", who + " FGT-005"},
 		{fortigate.PathPolicies, "schedule", "FGT-006 FGT-009"},
 		{fortigate.PathPolicies, "logtraffic", "FGT-004"},
-		{fortigate.PathPolicies, "utm-status", "FGT-004 FGT-005"},
+		{fortigate.PathPolicies, "utm-status", "FGT-004 FGT-005 FGT-011"},
 		{fortigate.PathPolicyHits, "policyid", "FGT-007 FGT-008"},
 		{fortigate.PathPolicyHits, "hit_count", "FGT-007 FGT-008"},
 		{fortigate.PathPolicyHits, "last_used", "FGT-008"},
-		{fortigate.PathInterfaces, "name", "FGT-001 FGT-002 FGT-003 FGT-005"},
-		{fortigate.PathInterfaces, "role", "FGT-001 FGT-002 FGT-003 FGT-005 FGT-010"},
+		{fortigate.PathInterfaces, "name", "FGT-001 FGT-002 FGT-003 FGT-005 FGT-011"},
+		{fortigate.PathInterfaces, "role", "FGT-001 FGT-002 FGT-003 FGT-005 FGT-010 FGT-011"},
 		{fortigate.PathInterfaces, "allowaccess", "FGT-010"},
 		{fortigate.PathPolicies, "comments", ""}, {fortigate.PathPolicies, "nat", ""},
 	}
@@ -284,7 +284,7 @@ func TestMissingField(t *testing.T) {
 		}
 		slices.Sort(found)
 		gaps := fmt.Sprint(rep.NotChecked)
-		if strings.Join(found, ", ") != "FGT-001 2, FGT-001 4, FGT-002 1, FGT-003 2, FGT-005 1" || strings.Count(gaps, x.left) != 3 || strings.Count(gaps, "Not judged: policy 3.") != 2 {
+		if strings.Join(found, ", ") != "FGT-001 2, FGT-001 4, FGT-002 1, FGT-003 2, FGT-005 1" || strings.Count(gaps, x.left) != 4 || strings.Count(gaps, "Not judged: policy 3.") != 2 {
 			t.Errorf("%s: found %v, not checked %v", x.left, found, gaps)
 		}
 	}

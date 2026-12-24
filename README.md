@@ -29,7 +29,7 @@ What to do: Put these services behind the VPN, or restrict the source to known a
 ```
 
 That's one of 14 findings on the simulated firewall in this repo. There are
-[10 checks](docs/checks.md), and an assistant can run the same review and explain it.
+[11 checks](docs/checks.md), and an assistant can run the same review and explain it.
 
 ## It doesn't trust your devices either
 

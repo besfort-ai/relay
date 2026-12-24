@@ -417,6 +417,8 @@ type Policy struct {
 	from6, to6   []string
 	negatedLists []string // the fields behind negated
 
+	againstAttacks bool // IPS or a web application firewall is chosen
+
 	// What the review found in the address objects, see lookInside.
 	inside       string
 	unclearLists []string
@@ -522,6 +524,7 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 				for _, f := range profileFields {
 					if name, _ := e.all[f].(string); name != "" {
 						p.SecurityProfiles = append(p.SecurityProfiles, name)
+						p.againstAttacks = p.againstAttacks || f == "ips-sensor" || f == "waf-profile"
 					}
 				}
 			}
