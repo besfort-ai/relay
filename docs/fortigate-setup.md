@@ -119,8 +119,8 @@ right again, restart the relay. Too many requests also lead to `HTTP 429`.
 
 Without the right for Network the FortiGate answers, but with wrong values, for example no
 admin access on any interface. The relay passes none of them on and names the missing right.
-The review still runs without the interfaces or the hit counters, and lists the checks it
-could not do. `besfort check` reads only the status of the FortiGate, so it doesn't notice
+The review still runs without the interfaces, the zones, the services or the hit counters, and
+lists the checks it could not do. `besfort check` reads only the status of the FortiGate, so it doesn't notice
 such a gap. Hit counters reset when the
 FortiGate restarts, so "no hits" findings right after a boot mean little. The
 review says so.

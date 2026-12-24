@@ -106,6 +106,7 @@ type ReviewInput struct {
 	Device     string
 	Status     *SystemStatus
 	Policies   []Policy
+	Services   []Service    // nil when they could not be read
 	Hits       []PolicyHits // nil when the counters could not be read
 	Interfaces []Interface
 	// InterfacesUnread is true when the key may not read them.
@@ -116,13 +117,6 @@ type ReviewInput struct {
 	Now                      time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
-}
-
-// Ports and service names that should never be open to the whole internet.
-var riskyInbound = map[string]bool{
-	"ALL": true, "RDP": true, "SMB": true, "SAMBA": true, "TELNET": true, "FTP": true,
-	"SNMP": true, "MS-SQL": true, "MYSQL": true, "VNC": true, "SSH": true, "LDAP": true,
-	"NetBIOS": true, "NETBIOS": true, "WINS": true, "TFTP": true, "ALL_TCP": true, "ALL_UDP": true,
 }
 
 // Review runs the read-only firewall review. It never talks to the device.
@@ -243,6 +237,11 @@ func Review(in ReviewInput) *Report {
 	mayHide := map[int]bool{}
 	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
 	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
+	services := openedBy{map[string]Service{}, map[string]opened{}}
+	for _, s := range in.Services {
+		services.services[s.Name] = s
+	}
+	var unresolved []string // policies from the internet with services nobody can look into
 	for i, p := range in.Policies {
 		label := in.policyLabel(i)
 		object := "policy " + label
@@ -294,15 +293,22 @@ func Review(in ReviewInput) *Report {
 		}
 
 		if open := p.open(false); whom && accept && from == yes && open != no {
-			var risky []string
+			var risky, unknown []string
 			for _, s := range p.Services {
-				if riskyInbound[s] {
-					risky = append(risky, s)
+				o := services.of(s)
+				if len(o.risky) > 0 {
+					risky = append(risky, described(s, o.risky))
+				}
+				if !o.sure {
+					unknown = append(unknown, checks.Name(s))
 				}
 			}
 			others := p.ports(false).negated || p.ports(true).negated // it opens every service but its own
 			if others {
 				open = cantTell
+			}
+			if len(unknown) > 0 && !others {
+				unresolved = append(unresolved, label+" with "+strings.Join(unknown, ", "))
 			}
 			if len(risky) > 0 || others {
 				found(open, opensService, opensService.Found(object,
@@ -578,6 +584,13 @@ func Review(in ReviewInput) *Report {
 	}
 	if l := groups[notInspected]; l != nil {
 		r.alsoGap("Not judged: whether internet traffic is inspected in "+these("policy", l)+". The relay does not read which security profiles are in the profile group, and which one for encrypted traffic.", notInspected)
+	}
+	if len(unresolved) > 0 {
+		why := "The relay cannot tell all that these services let through."
+		if in.Services == nil {
+			why = "The services could not be read."
+		}
+		r.alsoGap("Not judged: which ports are open to the internet in "+these("policy", unresolved)+". "+why, opensService)
 	}
 	if len(unread) > 0 {
 		r.alsoGap("Not judged: whether encrypted traffic is inspected in "+these("policy", unread)+". The relay does not read what is set in there.", notInspected)

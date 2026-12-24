@@ -289,8 +289,13 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if herr != nil {
 		hits = nil
 	}
+	// Without them the review knows only FortiOS's own services by name.
+	services, err := d.Services(ctx)
+	if err != nil {
+		services = nil
+	}
 	return Review(ReviewInput{
-		Device: d.Name(), Status: status, Policies: policies, Hits: hits,
+		Device: d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr != nil, SDWANUnread: serr != nil, Now: c.now(),
 	}), nil
 }
