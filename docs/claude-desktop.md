@@ -27,7 +27,7 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
 ```
 
 Use the absolute path to the binary. Claude Desktop does not read your shell
-profile, so a bare `besfort` is not found. `go install ./cmd/besfort`
+profile, so a bare `besfort` is not found. [Installing it](../README.md#install)
 puts it in `$(go env GOPATH)/bin`, commonly `~/go/bin`.
 
 Add `"--config", "/path/to/config.json"` before `"mcp"` if the config is not in
@@ -73,11 +73,11 @@ Goose, LM Studio and Cline start local MCP servers the same way: command
 
 ## Where things are
 
-| What | macOS | Linux (root) | Windows |
+| What | macOS | Linux | Windows |
 |---|---|---|---|
-| Config | `~/Library/Application Support/besfort/relay/config.json` | `/etc/besfort/relay/config.json` | `%LocalAppData%\Besfort\relay\config.json` |
+| Config | `~/Library/Application Support/besfort/relay/config.json` | `~/.config/besfort/relay/config.json`, for root `/etc/besfort/relay/config.json` | `%LocalAppData%\Besfort\relay\config.json` |
 | Audit file | `audit.jsonl` next to the config | same | same |
-| Relay log | Claude Desktop's MCP log (stderr) | journal | Claude Desktop's MCP log (stderr) |
+| Relay log | Claude Desktop's MCP log (stderr) | the log of your AI client, for the service the journal | Claude Desktop's MCP log (stderr) |
 
 On Windows this is the config of the person who starts Claude Desktop. The service that connects to a
 Besfort server has its own in `%ProgramData%\Besfort\relay`, which only Administrators can open. Older
