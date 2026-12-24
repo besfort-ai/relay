@@ -71,7 +71,8 @@ No FortiGate at hand? Run the simulated one, and leave it running:
 go run github.com/besfort-ai/relay/cmd/mock-fortios@latest
 ```
 
-It prints an address, a token and `pin_sha256`. Use them in a second terminal in the same way.
+It prints an address, a token and `pin_sha256`. Use them in a second terminal in the same way. The token
+and the certificate are new at every start.
 
 ## Ask your assistant
 

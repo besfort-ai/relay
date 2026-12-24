@@ -11,6 +11,13 @@ their name, address, firmware version, whether they answer, and if not, why. The
 
 ## 1. Connect
 
+On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. First copy the program
+to where root and the service find it:
+
+```sh
+install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
+```
+
 Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
 `besfort check` must work; on Linux you run it in step 2. On Windows, do everything on this page
 in a terminal opened with "Run as administrator", also `besfort init` and storing the device tokens:
@@ -44,11 +51,11 @@ user could take the server's place while it is down.
 
 ### Linux
 
-Needs systemd 251 or newer. Copy the program to `/usr/local/bin/besfort` and
-[besfort.service](../service/besfort.service) to `/etc/systemd/system/`. Then give the
+Needs systemd 251 or newer. Get [besfort.service](../service/besfort.service), and give the
 service its own user, which can read the config and nothing else:
 
 ```sh
+curl -fo /etc/systemd/system/besfort.service https://raw.githubusercontent.com/besfort-ai/relay/main/service/besfort.service
 useradd --system --no-create-home --shell /usr/sbin/nologin besfort
 chown -R root:besfort /etc/besfort
 chmod 750 /etc/besfort
@@ -107,6 +114,9 @@ If the relay ever ends, Windows starts it again within five minutes. While it ru
   else on the computer or that they can change. The message says what to do.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
+- Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
+  version can write something into a line that the older one doesn't know. The older one then takes the file for
+  changed and doesn't start. Keep the file: the newer version can still check it.
 
 If the server removed the relay, `besfort run` ends and says so. Connect it with a new code.
 
@@ -146,8 +156,9 @@ device stays.
 1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
    better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
    for each device, with this computer's address under Trusted Hosts.
-2. On Linux, first copy the program to `/usr/local/bin/besfort`, copy the config to `/etc/besfort/relay/`, and do
-   steps 2 and 3 as root. On Linux and Windows, store the token again even on the same computer: the service has a
+2. On Linux, first copy the program as in [step 1](#1-connect), run `besfort init` as root, put the content of
+   your config into the file it names, and do steps 2 and 3 as root. On Linux and Windows, store the token
+   again even on the same computer: the service has a
    place of its own ([FortiGate](fortigate-setup.md#2-rest-api-admin)). In the config, `credential` names the
    place on this computer: `systemd:fortigate-fw1` on Linux, `dpapi:fortigate-fw1` on Windows,
    `keychain:fortigate-fw1` on macOS.
@@ -166,5 +177,6 @@ The calls you made before stay in the audit file of the relay. They are not copi
 
 On Ubuntu 26.04, with encrypted systemd credentials and a FortiGate virtual machine (7.4.14): the
 service, `connect`, `check`, `run` and `status`. `disconnect` was tried with a simulated FortiGate.
-Not tried: step 4 as a whole, and everything on Windows and macOS. If a step doesn't work, please
+Not tried: getting the program and the service file with the commands above, step 4 as a whole, and
+everything on Windows and macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
