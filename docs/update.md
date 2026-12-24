@@ -1,0 +1,129 @@
+# Update the relay
+
+The relay doesn't update itself, and it doesn't look for new versions. To hear of one by mail, open the
+[page of the relay](https://github.com/besfort-ai/relay) on GitHub, signed in, and choose Watch > Custom > Releases.
+
+The order here: first you try the new version beside the old one, which goes on. Then you swap them, which takes seconds.
+The old one stays on the computer until you are sure.
+
+## 1. Get the new version
+
+1. Read the text of the [release](https://github.com/besfort-ai/relay/releases/latest). It says what changed, and whether
+   you have to do something first.
+2. Download the file for your system and check it, as in the [start guide](start.md#1-download). Do this every time: the
+   relay holds keys to your devices.
+3. Unpack it, but don't copy the program over the old one yet. In the commands below, `FOLDER` is the name of the file
+   without `.tar.gz` or `.zip`.
+
+## 2. Linux, as a service
+
+Do this as root, in the folder where you unpacked. Put the new version beside the old one, and let it look at your config
+and your devices. Take one `-p LoadCredentialEncrypted=NAME` for each device token, as when you
+[set it up](connect.md#linux). If you gave the service another user than `besfort` then, write that name after `User=`:
+
+```sh
+install -m 755 FOLDER/besfort /usr/local/bin/besfort-new
+systemd-run --pipe --wait -p User=besfort -p LoadCredentialEncrypted=NAME /usr/local/bin/besfort-new --config /etc/besfort/relay/config.json check
+```
+
+Go on only when every device says `ok`. Then swap them:
+
+```sh
+cp -p /usr/local/bin/besfort /usr/local/bin/besfort-old
+mv /usr/local/bin/besfort-new /usr/local/bin/besfort
+systemctl restart besfort
+besfort --version
+```
+
+Wait some seconds, then ask:
+
+```sh
+besfort status
+```
+
+It says `Connected since` with a time from just now. Right after the start it can still say that the relay is not running,
+because the relay checks its audit file first. Ask again after a minute. If it still isn't connected then, look into the
+journal with `journalctl -u besfort`, and [go back](#5-go-back) if that doesn't help.
+
+## 3. Windows, as a service
+
+Do this in PowerShell opened with "Run as administrator", in the folder where you unpacked. First the new version looks at
+your config and your devices:
+
+```powershell
+cd FOLDER
+Copy-Item .\besfort.exe "C:\Program Files\Besfort\besfort-new.exe"
+cd "C:\Program Files\Besfort"
+.\besfort-new.exe check
+```
+
+Go on only when every device says `ok`. Windows doesn't let anybody replace a program that runs, so stop it for a moment:
+
+```powershell
+Stop-ScheduledTask -TaskName "Besfort relay"
+Copy-Item .\besfort.exe .\besfort-old.exe
+Move-Item -Force .\besfort-new.exe .\besfort.exe
+Start-ScheduledTask -TaskName "Besfort relay"
+.\besfort.exe --version
+```
+
+Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`.
+
+`Move-Item` says that the file is in use? Then an AI client or another window still runs the relay, or Windows has just
+started it again by itself, as it does every five minutes. Close the client, run the first line again, and go on with
+`Move-Item`.
+
+## 4. Without a server
+
+Your AI client starts the relay itself. So close the client, copy the new program over the old one as in the
+[start guide](start.md#2-unpack), run `besfort check`, and open the client again. Keep a copy of the old program first:
+
+| System | Command |
+|---|---|
+| Linux and macOS | `sudo cp -p /usr/local/bin/besfort /usr/local/bin/besfort-old` |
+| Windows, as Administrator | `Copy-Item "C:\Program Files\Besfort\besfort.exe" "C:\Program Files\Besfort\besfort-old.exe"` |
+
+A relay on macOS that is connected to a server works the same way: end `besfort run`, swap, and start it again.
+
+## 5. Go back
+
+The new version can write something into the audit file that the old one doesn't know. The old one would then take the file
+for changed and not start. So the file moves to another place, and the old version begins a new one. On Linux:
+
+```sh
+systemctl stop besfort
+mv -n /var/lib/besfort/audit.jsonl "/root/besfort-audit-$(date +%Y%m%d-%H%M%S).jsonl"
+mv /usr/local/bin/besfort-old /usr/local/bin/besfort
+systemctl start besfort
+```
+
+After some seconds, `besfort status` says `Connected since` again.
+
+On Windows, stop the task, move the audit file and `besfort-old.exe` in the same way, and start the task again.
+`besfort check` says where the audit file is. Without a server, close the AI client first, move both files, and open it again.
+
+**Keep the moved file.** It is the record of your calls. Its name has the date and the time, and `mv -n` replaces no file,
+so it never takes the place of one from before. Give it such a name on Windows and macOS too. The newer version, in the
+folder where you unpacked it, can still check it: `besfort audit verify FILE`, with the name of the moved file.
+
+If you added a setting to `config.json` that only the new version knows, take it out: the old one names it and doesn't start.
+
+Please [tell us](https://github.com/besfort-ai/relay/issues) what went wrong.
+
+## 6. When all is well
+
+After a few days, delete `besfort-old`. On Linux, look whether the file of the service changed in the new version:
+
+```sh
+curl -fsS https://raw.githubusercontent.com/besfort-ai/relay/main/service/besfort.service | diff /etc/systemd/system/besfort.service - && echo the same
+```
+
+Your own lines are in `systemctl edit besfort` and not in this file. So when it changed, you can take the new one as in the
+[guide](connect.md#linux), and run `systemctl daemon-reload` and `systemctl restart besfort`.
+
+## What was tried
+
+The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the relay, a simulated FortiGate and a small
+test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
+with `systemd-run` as the user of the service. Not tried: the service itself, step 4, and everything on Windows and macOS. If a step doesn't work, please
+[open an issue](https://github.com/besfort-ai/relay/issues).
