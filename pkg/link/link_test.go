@@ -668,6 +668,35 @@ func TestAnEndlessFirstRequest(t *testing.T) {
 	}
 }
 
+// Whoever is refused can't keep the connection, not even with a message that never ends.
+func TestARefusedConnectionEnds(t *testing.T) {
+	s := newSite(t)
+	var line *tls.Conn
+	client := s.network.client()
+	client.Transport.(*http.Transport).DialTLSContext = func(_ context.Context, network, address string) (net.Conn, error) {
+		var err error
+		line, err = tls.Dial(network, address, &tls.Config{RootCAs: s.network.RootCAs, MinVersion: tls.VersionTLS12})
+		return line, err
+	}
+	ws, _, err := websocket.Dial(t.Context(), s.url+LinkPath, &websocket.DialOptions{HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	w := newWire(ws, fast)
+	w.want(t, kindChallenge)
+	if err := w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	w.want(t, kindRefused)
+	// The head of a text of 2^40 bytes, and nothing behind it.
+	_, _ = line.Write([]byte{0x81, 0xff, 0, 0, 1, 0, 0, 0, 0, 0, 1, 2, 3, 4})
+	_ = line.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.Copy(io.Discard, line); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the server holds the connection of a refused relay")
+	}
+}
+
 // The environment is read once in a process, so another one takes this test's part of the relay.
 func TestTheProxyOfTheEnvironment(t *testing.T) {
 	const server = "besfort.example.com"

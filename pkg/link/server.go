@@ -149,9 +149,9 @@ func (s *Server) meet(ctx context.Context, w wire) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// link ends the connection. A close with a farewell would wait for the other end without a limit.
 	refuse := func(err error) (*Conn, error) {
 		_ = w.send(ctx, message{Kind: kindRefused, Reason: reasonOf(err)})
-		_ = w.ws.Close(websocket.StatusPolicyViolation, "refused")
 		return nil, err
 	}
 	if m.Kind != kindAuth {
