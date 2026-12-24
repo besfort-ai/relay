@@ -56,6 +56,8 @@ Ask:
 Then run `besfort audit verify`. Each call is in the audit file, and
 calls from Claude Desktop show the client as `claude-ai` with its version.
 
+No tools? [What to look at](problems.md#the-ai-client-shows-no-tools)
+
 ## Claude Code
 
 ```sh
@@ -77,7 +79,7 @@ Goose, LM Studio and Cline start local MCP servers the same way: command
 |---|---|---|---|
 | Config | `~/Library/Application Support/besfort/relay/config.json` | `~/.config/besfort/relay/config.json`, for root `/etc/besfort/relay/config.json` | `%LocalAppData%\Besfort\relay\config.json` |
 | Audit file | `audit.jsonl` next to the config | same | same |
-| Relay log | Claude Desktop's MCP log (stderr) | the log of your AI client, for the service the journal | Claude Desktop's MCP log (stderr) |
+| Relay log | Claude Desktop's MCP log (stderr) | the log of your AI client, for the service the journal | Claude Desktop's MCP log (stderr), for the service `relay.log` next to its config |
 
 On Windows this is the config of the person who starts Claude Desktop. The service that connects to a
 Besfort server has its own in `%ProgramData%\Besfort\relay`, which only Administrators can open. Older

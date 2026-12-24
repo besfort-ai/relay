@@ -153,7 +153,38 @@ var lists = []struct {
 		if ip == "0.0.0.0/0" { // it has none
 			ip = ""
 		}
-		return object{"not_sent": e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess"),
+		left := e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess")
+		words := func(part any, field string) (list []any, sent bool) {
+			o, _ := part.(object)
+			text, sent := o[field].(string)
+			for _, w := range strings.Fields(text) {
+				list = append(list, w)
+			}
+			return list, sent
+		}
+		access6, sent := words(e.get("ipv6"), "ip6-allowaccess")
+		if !sent {
+			left = append(left, "ip6-allowaccess")
+		}
+		var second []any
+		if list, sent := e.get("secondaryip").([]any); e.text("secondary-IP") != "disable" {
+			for _, x := range list {
+				o, _ := x.(object)
+				a := object{}
+				names, there := words(x, "allowaccess")
+				if sent = sent && there; names != nil { // the relay leaves out what is empty
+					a["admin_access"] = names
+				}
+				if ip := (entry{raw: o, used: map[string]bool{}}).prefix("ip"); ip != "" && ip != "0.0.0.0/0" {
+					a["address"] = ip
+				}
+				second = append(second, a)
+			}
+			if !sent {
+				left = append(left, "secondaryip")
+			}
+		}
+		return object{"not_sent": left, "admin_access_ipv6": access6, "second_addresses": second,
 			"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
 			"address": ip, "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
 	}}}, ""},

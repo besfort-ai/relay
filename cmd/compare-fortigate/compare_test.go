@@ -141,6 +141,24 @@ func TestSame(t *testing.T) {
 	}
 }
 
+// Admin access over IPv6 and on second addresses, with all that a FortiGate may leave out.
+func TestAccessOnEveryAddress(t *testing.T) {
+	m, d, ask := lab(t)
+	for _, port := range []string{
+		`"allowaccess":"https","ipv6":{"ip6-allowaccess":"ping ssh"},"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":"ssh"},{"id":2,"ip":"0.0.0.0 0.0.0.0","allowaccess":""}]`,
+		`"secondary-IP":"disable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":"ssh"}]`,
+		`"ipv6":null,"secondary-IP":"enable","secondaryip":null`,
+		`"ipv6":{},"secondary-IP":null,"secondaryip":[{"ip":"192.0.2.2 255.255.255.0"},{"allowaccess":"http"}]`,
+	} {
+		if err := m.SetResults(fortigate.PathInterfaces, json.RawMessage(`[{"name":"port1","role":"wan",`+port+`}]`)); err != nil {
+			t.Fatal(err)
+		}
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("%s: %d\n%s", port, n, out)
+		}
+	}
+}
+
 // Each value in an answer that is wrong or missing is noticed, and so is another order.
 func TestDifferences(t *testing.T) {
 	_, d, ask := lab(t)

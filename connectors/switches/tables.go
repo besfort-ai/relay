@@ -49,8 +49,14 @@ var (
 
 	// BRIDGE-MIB, RFC 4188
 	bridgePortInterface = oid("1.3.6.1.2.1.17.1.4.1.2")
+	bridgeAgingTime     = oid("1.3.6.1.2.1.17.4.2.0")
+	bridgeAddressPort   = oid("1.3.6.1.2.1.17.4.3.1.2")
+	bridgeAddressStatus = oid("1.3.6.1.2.1.17.4.3.1.3")
 
 	// Q-BRIDGE-MIB, RFC 4363
+	vlanAddressPort     = oid("1.3.6.1.2.1.17.7.1.2.2.1.2")
+	vlanAddressStatus   = oid("1.3.6.1.2.1.17.7.1.2.2.1.3")
+	vlanDatabase        = oid("1.3.6.1.2.1.17.7.1.4.2.1.3")
 	vlanCurrentPorts    = oid("1.3.6.1.2.1.17.7.1.4.2.1.4")
 	vlanCurrentUntagged = oid("1.3.6.1.2.1.17.7.1.4.2.1.5")
 	vlanName            = oid("1.3.6.1.2.1.17.7.1.4.3.1.1")
@@ -493,8 +499,9 @@ func (c *Client) VLANs(ctx context.Context, offset, limit int) (*Page[*VLAN], er
 			names := []string{}
 			for port := uint32(1); port < maxPort; port++ {
 				if in(port) {
-					names = append(names, name(port))
-					if err := r.grows(len(name(port)) + 3); err != nil {
+					n, _ := name(port)
+					names = append(names, n)
+					if err := r.grows(len(n) + 3); err != nil {
 						return nil, err
 					}
 				}
@@ -527,7 +534,7 @@ func (c *Client) VLANs(ctx context.Context, offset, limit int) (*Page[*VLAN], er
 }
 
 // portNames returns the name of the interface for a port number of the VLAN and address tables.
-func (r *reading) portNames() (func(port uint32) string, error) {
+func (r *reading) portNames() (func(port uint32) (name string, known bool), error) {
 	all, err := r.names()
 	if err != nil {
 		return nil, err
@@ -540,10 +547,10 @@ func (r *reading) portNames() (func(port uint32) string, error) {
 	for _, f := range all {
 		byIndex[f.Index] = f.Name
 	}
-	return func(port uint32) string {
+	return func(port uint32) (string, bool) {
 		if name := byIndex[ports[port]]; name != "" {
-			return name
+			return name, true
 		}
-		return fmt.Sprintf("bridge port %d", port)
+		return fmt.Sprintf("bridge port %d", port), false
 	}, nil
 }

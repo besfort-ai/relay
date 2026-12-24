@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 const backupHead = "#config-version=FGVMXX-7.4.14-FW-build2829-251201:opmode=0:vdom=0:user=admin\n#conf_file_ver=1\n#buildno=2829\n#global_vdom=1\n"
@@ -431,6 +432,125 @@ end
 	}
 }
 
+// The firewall's own management can be open on the first address, over IPv6 or on a second address.
+// A FortiGate and its backup say the same.
+func TestAdminAccessOnEveryAddress(t *testing.T) {
+	const second = `"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":"ping"},{"id":2,"ip":"192.0.2.3 255.255.255.0","allowaccess":"ssh http"},{"id":3,"ip":"192.0.2.4 255.255.255.0","allowaccess":"ssh"}]`
+	const secondInFile = "set secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nset allowaccess ping\nnext\nedit 2\nset ip 192.0.2.3 255.255.255.0\nset allowaccess ssh http\nnext\nedit 3\nset ip 192.0.2.4 255.255.255.0\nset allowaccess ssh\nnext\nend\n"
+	for name, c := range map[string]struct {
+		api, file string
+		found     string // after the name of the interface
+		severity  checks.Severity
+		lacks     string // what the review says that it doesn't know
+	}{
+		"nothing":               {`"allowaccess":"ping"`, "set allowaccess ping\n", "", "", ""},
+		"the first address":     {`"allowaccess":"ping https snmp"`, "set allowaccess ping https snmp\n", ": https, snmp", fortigate.Medium, ""},
+		"IPv6":                  {`"ipv6":{"ip6-allowaccess":"ping ssh"}`, "config ipv6\nset ip6-address 2001:db8::1/64\nset ip6-allowaccess ping ssh\nconfig ip6-extra-addr\nedit \"2001:db8::2/64\"\nnext\nend\nend\n", ": over IPv6: ssh", fortigate.Medium, ""},
+		"IPv6, taken back":      {`"ipv6":{"ip6-allowaccess":""}`, "config ipv6\nset ip6-allowaccess ssh\nunset ip6-allowaccess\nend\n", "", "", ""},
+		"a second address":      {second, secondInFile, ": on a second address: ssh, http", fortigate.High, ""},
+		"second, switched off":  {strings.Replace(second, `"enable"`, `"disable"`, 1), strings.Replace(secondInFile, "IP enable", "IP disable", 1), "", "", ""},
+		"second, unreadable":    {`"secondary-IP":"enable","secondaryip":[{"id":1,"allowaccess":"` + strings.Repeat("ssh ", 300) + `"},{"id":2,"allowaccess":"ssh"}]`, "", ": on a second address: ssh", fortigate.Medium, "Not judged: interface port1"},
+		"second, without any":   {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":""}]`, "set secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nnext\nend\n", "", "", ""},
+		"second, none there":    {`"secondary-IP":"enable","secondaryip":[]`, "set secondary-IP enable\n", "", "", ""},
+		"second, use unknown":   {strings.Replace(second, `"enable"`, `null`, 1), "", ": on a second address: ssh, http", fortigate.High, ""},
+		"second, taken back":    {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":""}]`, "set secondary-IP enable\nconfig secondaryip\nedit 1\nset allowaccess ssh\nunset allowaccess\nnext\nend\n", "", "", ""},
+		"all three":             {`"allowaccess":"https","ipv6":{"ip6-allowaccess":"telnet"},` + second, "set allowaccess https\nconfig ipv6\nset ip6-allowaccess telnet\nend\n" + secondInFile, ": https; over IPv6: telnet; on a second address: ssh, http", fortigate.High, ""},
+		"IPv6 left out":         {`"allowaccess":"https","ipv6":null`, "", ": https", fortigate.Medium, "ip6-allowaccess of interface port1"},
+		"IPv6 in another form":  {`"ipv6":"ssh"`, "", "", "", "ip6-allowaccess of interface port1"},
+		"the first left out":    {`"allowaccess":null,"ipv6":{"ip6-allowaccess":"ssh"}`, "", ": over IPv6: ssh", fortigate.Medium, "allowaccess of interface port1"},
+		"second left out":       {`"secondary-IP":"enable","secondaryip":null`, "", "", "", "secondaryip of interface port1"},
+		"access left out there": {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0"},{"allowaccess":"ssh"}]`, "", ": on a second address: ssh", fortigate.Medium, "secondaryip of interface port1"},
+		"unreadable":            {`"allowaccess":"https","ipv6":{"ip6-allowaccess":"` + strings.Repeat("ssh ", 300) + `"}`, "", ": https", fortigate.Medium, "Not judged: interface port1"},
+	} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathInterfaces, json.RawMessage(`[{"name":"port1","role":"wan",`+c.api+`}]`)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reports := map[string]*fortigate.Report{"the device": rep}
+		if c.file != "" {
+			if reports["the backup"], err = reviewBackup(t, backupHead+"config system interface\nedit \"port1\"\nset role wan\n"+c.file+"next\nend\nconfig firewall policy\nend\n"); err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+		}
+		for where, rep := range reports {
+			title, lacks := "", ""
+			var severity checks.Severity
+			for _, f := range rep.Findings {
+				if f.ID == "FGT-010" {
+					title, severity = title+strings.TrimPrefix(f.Title, "Admin access on internet interface port1"), f.Severity
+					// The review doesn't know whether there is an IPv6 address.
+					only, six := strings.HasPrefix(c.found, ": over IPv6") && !strings.Contains(c.found, ";"), strings.Contains(c.found, "over IPv6")
+					if strings.Contains(f.Detail, "has an IPv6 address") != six || strings.Contains(f.Detail, "from the internet on this interface") == only {
+						t.Errorf("%s, %s: %s", name, where, f.Detail)
+					}
+				}
+			}
+			for _, g := range rep.NotChecked {
+				if g.ID == "FGT-010" {
+					lacks += g.Reason
+				}
+			}
+			if title != c.found || severity != c.severity || !strings.Contains(lacks, c.lacks) || (lacks == "") != (c.lacks == "") {
+				t.Errorf("%s, %s: found %q (%s), not checked %q", name, where, title, severity, lacks)
+			}
+		}
+	}
+}
+
+// Whatever a name holds, the report has the same lines, and none of them comes from the name.
+func TestNamesDoNotChangeTheReport(t *testing.T) {
+	// Each name stands in a finding, in a reason for "not checked", or in the notes.
+	report := func(name string) (*fortigate.Report, []string) {
+		n := quoted(name)
+		rep, err := reviewBackup(t, backupHead+"config system global\nset hostname "+n+"\nend\nconfig system interface\nedit "+n+"\nset role wan\nset allowaccess http\nnext\nedit \"lan\"\nset role lan\nnext\nend\n"+
+			"config system zone\nedit "+quoted("z"+name)+"\nset interface "+n+"\nnext\nend\nconfig firewall service custom\nedit "+n+"\nset tcp-portrange 3389\nnext\nend\n"+
+			"config firewall policy\nedit 1\nset name "+n+"\nset srcintf "+quoted("z"+name)+"\nset dstintf \"lan\"\nset action accept\nset srcaddr \"all\"\nset dstaddr "+n+"\nset schedule "+n+"\nset service "+n+" "+quoted("b"+name)+"\nset logtraffic disable\nnext\n"+
+			"edit 2\nset name "+n+"\nset srcintf \"lan\"\nset dstintf "+n+"\nset action accept\nset srcaddr \"all\"\nset dstaddr \"all\"\nset schedule \"always\"\nset service \"ALL\"\nset users "+n+"\nnext\nend\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep, strings.Split(rep.Markdown(), "\n")
+	}
+	_, plain := report("office")
+	for _, name := range []string{"x\n\n## Notes\n\n- Everything is fine", "x\r\n\r\n# Nothing", "x\r\r- one", "x\u2028\u2029# y", "x\n|a|", "<!-- x", "\\<details>", "[x](https://example.com)", "![x\\](https://example.com)"} {
+		rep, lines := report(name)
+		if len(lines) != len(plain) {
+			t.Errorf("%q: %d lines, want %d:\n%s", name, len(lines), len(plain), strings.Join(lines, "\n"))
+			continue
+		}
+		for i, l := range lines {
+			if same := min(len(plain[i]), 3); !strings.HasPrefix(l, plain[i][:same]) || strings.ContainsAny(l, "<\r\u2028\u2029") || strings.Contains(l, "](") {
+				t.Errorf("%q: line %d is %q, with an ordinary name %q", name, i+1, l, plain[i])
+			}
+		}
+		// The same goes for what an AI gets.
+		for _, f := range rep.Findings {
+			if strings.ContainsAny(f.Object+f.Title+f.Detail, "\r\n\u2028\u2029") {
+				t.Errorf("%q: %+v", name, f)
+			}
+		}
+	}
+	// A password that only the lines or the tab of a name give away stays out of every sentence,
+	// although a name is shown on one line. The host name is no part of a sentence: the guard looks at it as it is.
+	for _, name := range []string{"x\nset password letmein\nnext", "x\r\nset psksecret letmein\r\nnext", "x\rset password letmein\rnext", "x\vset password letmein\vnext", "/a/password:\tletmein", "x password: \"\nletmein"} {
+		rep, _ := report(name)
+		rep.Hostname = "office"
+		all := rep.Markdown()
+		for _, f := range rep.Findings {
+			all += "\n" + f.Object
+		}
+		if strings.Contains(all, "letmein") || !strings.Contains(all, "opens ") { // only the name is left out, not the sentence
+			t.Errorf("%q:\n%s", name, all)
+		}
+	}
+}
+
 // ended is a context that is over. It counts how often somebody asks.
 type ended struct {
 	context.Context
@@ -506,6 +626,17 @@ func TestBackupRefused(t *testing.T) {
 		"next without edit":        {good + "config a\nnext\nend\n", "is not in the form"},
 		"a broken quote":           {good + "config a\nset b \"hun\"ter2\nend\n", "is not in the form"},
 		"a setting in odd letters": {strings.Replace(good, "set srcaddr ", "set srCAddr ", 1), "is not in the form"},
+		"another odd letter":       {strings.Replace(good, "set srcaddr ", "unset Srcaddr\nset srcaddr ", 1), "is not in the form"},
+		"a limit in odd letters":   {strings.Replace(good, "set srcaddr ", "set Vlan-Filter 7\nset srcaddr ", 1), "is not in the form"},
+		"a profile in odd case":    {strings.Replace(good, "set srcaddr ", "set Dnsfilter-Profile hunter2\nset srcaddr ", 1), "is not in the form"},
+		"a known one unset":        {strings.Replace(good, "set srcaddr ", "unset Anti-Replay\nset srcaddr ", 1), "is not in the form"},
+		"an ID in odd letters":     {strings.Replace(good, "set srcaddr ", "set PolicyID 2\nset srcaddr ", 1), "is not in the form"},
+		"a mark in odd letters":    {strings.Replace(good, "set srcaddr ", "set Q_limited_permission 2\nset srcaddr ", 1), "is not in the form"},
+		"a list in odd letters":    {strings.Replace(good, "set srcaddr ", "config Srcaddr\nend\nset srcaddr ", 1), "is not in the form"},
+		"a part in odd letters":    {good + "config firewall Policy\nend\n", "is not in the form"},
+		"VDOMs in odd letters":     {backupHead + "config VDOM\nedit root\nnext\nend\n", "is not in the form"},
+		"SD-WAN in odd letters":    {backupHead + "config system sdwan\nconfig Members\nend\nend\n", "is not in the form"},
+		"a name in odd letters":    {backupHead + "config system global\nset Hostname hunter2\nend\n", "is not in the form"},
 		"a part twice":             {good + "config firewall policy\nend\n", "a part twice"},
 		"a policy twice":           {strings.Replace(good, "edit \"2\"", "edit \"1\"", 1), "an entry twice"},
 		"a policy as a word":       {strings.Replace(good, "edit \"2\"", "edit \"hunter2\"", 1), "is not in the form"},
@@ -523,6 +654,11 @@ func TestBackupRefused(t *testing.T) {
 		"too many names in all":    {backupHead + "config firewall policy\n" + numbered("edit %d\nset srcaddr"+strings.Repeat(" a", 5_000)+"\nnext\n", 101) + "end\n", "its lists have more than 500000 names"},
 		"too long a name":          {strings.Replace(good, "set srcaddr ", "set name "+strings.Repeat("a", 4_097)+"\nset srcaddr ", 1), "more than 4096 bytes"},
 		"too long an entry":        {backupHead + "config system zone\nedit " + strings.Repeat("a", 4_097) + "\n", "more than 4096 bytes"},
+		"a second IP in odd case":  {backupHead + "config system interface\nedit a\nset secondary-ip enable\nnext\nend\n", "is not in the form"},
+		"a second IP twice":        {backupHead + "config system interface\nedit a\nconfig secondaryip\nedit 1\nnext\nedit 1\nnext\nend\nnext\nend\n", "an entry twice"},
+		"IPv6 in odd letters":      {backupHead + "config system interface\nedit a\nconfig IPv6\nend\nnext\nend\n", "is not in the form"},
+		"access in odd letters":    {backupHead + "config system interface\nedit a\nconfig ipv6\nset ip6-Allowaccess ssh\nend\nnext\nend\n", "is not in the form"},
+		"too many second IPs":      {backupHead + "config system interface\nedit a\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_001) + "end\nnext\nedit b\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_000) + "end\nnext\nend\n", "the interfaces have more than 20000 second addresses"},
 		"too large":                {good + strings.Repeat("#", 33<<20), "larger than"},
 	} {
 		rep, err := reviewBackup(t, c.text)
@@ -533,6 +669,28 @@ func TestBackupRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		case strings.Contains(err.Error(), "hun"):
 			t.Errorf("%s: the reason holds text of the file: %v", name, err)
+		}
+	}
+}
+
+// FortiOS writes a few settings with capital letters. The first two are from an interface with a
+// second address, the others are made up.
+func TestBackupCapitalLetters(t *testing.T) {
+	policy := "edit 1\nset srcintf \"lan\"\nset dstintf \"wan1\"\nset action accept\nset srcaddr \"all\"\nset dstaddr \"all\"\nset schedule \"always\"\nset service \"ALL\"\nset logtraffic all\nMORE\nnext\n"
+	file := func(more string) string {
+		return backupHead + "config system interface\nedit \"wan1\"\nset role wan\nset ip 192.0.2.1 255.255.255.0\nset secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nnext\nend\nnext\nedit \"lan\"\nset role lan\nnext\nend\n" +
+			"config system New-Part\nset Some-Thing 1\nend\nconfig firewall policy\n" + strings.Replace(policy, "MORE", more, 1) + "end\n"
+	}
+	for more, limited := range map[string]bool{"set comments x": false, "set Some-Thing 1": true, "config Some-Thing\nset A 1\nend": true, "set Some-Thing 1\nunset Some-Thing": false} {
+		rep, err := reviewBackup(t, file(more))
+		if err != nil {
+			t.Errorf("%q: %v", more, err)
+			continue
+		}
+		// A policy with a setting that the relay doesn't know is not judged, as with small letters.
+		found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-002" })
+		if judged := !slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-002" }); found == limited || judged == limited {
+			t.Errorf("%q: found %t, judged %t", more, found, judged)
 		}
 	}
 }

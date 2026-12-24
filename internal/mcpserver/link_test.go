@@ -175,6 +175,8 @@ func (c slowConnector) Tools() []*sdk.Tool {
 		switch in.Do {
 		case "answer late":
 			return "late", nil
+		case "blame the device": // as a connector does that only sees a question without an answer
+			return nil, errors.New("the device did not answer in time")
 		case "stop slowly":
 			<-c.stop
 		}
@@ -423,6 +425,35 @@ func TestALocalCallCanBeCanceled(t *testing.T) {
 	if e := log.last(t, 1); e.Outcome != audit.Canceled {
 		t.Errorf("%+v", e)
 	}
+}
+
+// Without a server nobody else limits a call.
+func TestALocalCallHasATimeLimit(t *testing.T) {
+	// The tool stops with an error, has a result too late, or takes its device for slow.
+	for _, do := range []string{"", "answer late", "blame the device"} {
+		log := &memAudit{}
+		client := connect(t, mcpserver.Options{Audit: log, CallTime: 20 * time.Millisecond}, slowConnector{started: make(chan bool, 1)})
+		res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "slow", Arguments: map[string]any{"do": do}})
+		if err != nil || !res.IsError || !strings.Contains(text(res), "the time limit of the call is over") {
+			t.Errorf("%q: %v, %+v", do, err, res)
+		}
+		if e := log.last(t, 1); e.Outcome != audit.Failed || !strings.Contains(e.Error, "time limit") {
+			t.Errorf("%q: %+v", do, e)
+		}
+	}
+}
+
+// The limit is two minutes when nobody sets another one.
+func TestALocalCallEndsAfterTwoMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &memAudit{}
+		client := connect(t, mcpserver.Options{Audit: log}, slowConnector{started: make(chan bool, 1)})
+		start := time.Now()
+		res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "slow", Arguments: map[string]any{"do": ""}})
+		if took := time.Since(start); err != nil || !res.IsError || took != 2*time.Minute {
+			t.Errorf("after %s: %v, %+v", took, err, res)
+		}
+	})
 }
 
 // A call can end while the relay still checks its result, and the check itself can crash.

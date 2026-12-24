@@ -23,9 +23,16 @@ const (
 var (
 	marks = strings.NewReplacer(begin, "", end, "")
 	// The guard has to see that a name holds characters nobody sees, so they become another one.
-	inName = strings.NewReplacer(begin, "\x03", end, "\x03")
-	marked = regexp.MustCompile(begin + `[^` + end + `]*` + end)
+	inName  = strings.NewReplacer(begin, "\x03", end, "\x03")
+	oneLine = lineEnds(" ")
+	lines   = lineEnds("\n")
+	marked  = regexp.MustCompile(begin + `[^` + end + `]*` + end)
 )
+
+// lineEnds puts something else in place of everything that can end a line.
+func lineEnds(with string) *strings.Replacer {
+	return strings.NewReplacer("\r\n", with, "\n", with, "\r", with, "\t", " ", "\v", with, "\f", with, "\u0085", with, "\u2028", with, "\u2029", with)
+}
 
 // maxName is the longest name in a sentence, in bytes. Real names are much shorter. Looking for
 // secrets in one of several MB, in each sentence that has it, would take most of a minute.
@@ -76,8 +83,20 @@ func NoNames(s string) string { return strings.TrimSpace(marked.ReplaceAllString
 // objects to are left out, and when that is not enough, every name is. The guard says so in the
 // result, as for everything else it removes. When ctx is over first, the text comes back as it is,
 // and the guard must not let it out.
+//
+// A name stays on one line: with line ends in it, it could look like more findings. The guard
+// judges a word by what else is on its line, so it is asked about the name as it was, too.
 func Sentence(ctx context.Context, s string) string {
-	why := func(s string) string { _, reason := guard.Text(ctx, marks.Replace(s)); return reason }
+	why := func(s string) string {
+		s = marks.Replace(s)
+		_, reason := guard.Text(ctx, s)
+		for _, form := range []string{lines.Replace(s), oneLine.Replace(s)} {
+			if reason == "" && form != s {
+				_, reason = guard.Text(ctx, form)
+			}
+		}
+		return reason
+	}
 	whole := why(s)
 	for _, leaveOut := range []func(name string) string{
 		func(string) string { return "" },
@@ -90,7 +109,7 @@ func Sentence(ctx context.Context, s string) string {
 			}
 			return name
 		}); why(out) == "" {
-			return marks.Replace(out)
+			return marks.Replace(marked.ReplaceAllStringFunc(out, oneLine.Replace))
 		}
 	}
 	return marks.Replace(s) // no name is the reason, so the guard decides

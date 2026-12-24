@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
@@ -32,20 +31,14 @@ var (
 	ErrIncomplete = errors.New("the answer is not complete")
 	// ErrNotReadOnly is returned when anything but a search for known attributes is tried.
 	ErrNotReadOnly = errors.New("only searches for known attributes are allowed (read-only connector)")
-
-	errPartTooLarge = fmt.Errorf("%w: one part of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxPacketBytes>>20)
-	errTooLarge     = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
 )
 
 const (
-	pageSize       = 1000 // the most a domain controller sends at once by default
-	maxPages       = 5000
-	maxAnswerBytes = 512 << 20 // for one tool call
-	maxPacketBytes = 4 << 20   // for one object. A group with 5,000 members, the most at once, needs about 1 MB
-	maxNesting     = 16        // answers and the relay's own filters need less than ten levels
+	pageSize = 1000 // the most a domain controller sends at once by default
+	maxPages = 5000
 )
 
-func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxPacketBytes, maxNesting }
+func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxMessageBytes, maxNesting }
 
 // readable are all attributes the relay ever asks for. Passwords, their hashes, recovery keys
 // and the passwords of local administrators are not among them.
@@ -126,46 +119,6 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 
 // Name is the domain's name in the relay.
 func (c *Client) Name() string { return c.cfg.Name }
-
-// gate is the connection to the domain controller. Everything the relay sends passes it.
-type gate struct {
-	net.Conn
-	left int // bytes the relay still reads
-
-	mu     sync.Mutex
-	reason error // why the gate closed the connection
-}
-
-func (g *gate) Write(p []byte) (int, error) {
-	if !allowed(p) {
-		return 0, g.shut(ErrNotReadOnly)
-	}
-	return g.Conn.Write(p)
-}
-
-func (g *gate) Read(p []byte) (int, error) {
-	n, err := g.Conn.Read(p)
-	if g.left -= n; g.left < 0 {
-		return 0, g.shut(errTooLarge)
-	}
-	return n, err
-}
-
-func (g *gate) shut(reason error) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.reason == nil {
-		g.reason = reason
-	}
-	_ = g.Close()
-	return reason
-}
-
-func (g *gate) why() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.reason
-}
 
 // allowed reports whether p is exactly one LDAP message that reads and nothing else.
 func allowed(p []byte) bool {
@@ -252,7 +205,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.Error(err))
 	}
-	g := &gate{Conn: conn, left: c.limit}
+	g := &gate{Conn: conn, limit: c.limit}
 	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true)}
 	s.ldap.SetTimeout(c.cfg.Timeout)
 	s.ldap.Start()
@@ -329,6 +282,7 @@ func (s *session) bind() (err error) {
 	if err := s.ldap.Bind(s.c.cfg.User, s.c.cfg.Password); err != nil {
 		return err
 	}
+	s.gate.signedIn.Store(true)
 	return s.gate.SetWriteDeadline(time.Time{})
 }
 
@@ -382,8 +336,6 @@ func (s *session) reason(err error) error {
 		if code.ResultCode == ldap.LDAPResultSizeLimitExceeded || code.ResultCode == ldap.LDAPResultTimeLimitExceeded {
 			reason = fmt.Errorf("%w: %w", ErrIncomplete, reason)
 		}
-	case strings.Contains(err.Error(), "greater than maximum"): // no name here either
-		reason = errPartTooLarge
 	}
 	return reason
 }

@@ -12,6 +12,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const appendFlag = os.O_APPEND
+
+// write adds a line at the end of the file, which is at size.
+func write(f *os.File, line []byte, _ int64) error {
+	_, err := f.Write(line)
+	return err
+}
+
 // lock waits until no other relay program writes to the file.
 func lock(f *os.File) error {
 	for {

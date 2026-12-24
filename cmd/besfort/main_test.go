@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 		if keys := os.Getenv("BESFORT_TEST_KEYS"); keys != "" {
 			useFolder(keys)
 		}
+		if path := os.Getenv("BESFORT_TEST_LOG"); path != "" {
+			logPath = func() string { return path }
+		}
 		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

@@ -4,7 +4,7 @@
 |---|---|---|
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |
 | `get_device_status` | `monitor/system/status` | Model, hostname, firmware |
-| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
+| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
@@ -26,6 +26,8 @@ A policy field that the relay doesn't know, for example from a newer FortiOS, st
 
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.
+
+A call may take two minutes. Then the relay stops it and says so. `besfort review` has no such limit.
 
 The AI gets the findings in pages. Every page also says how many findings there
 are in all, by severity and by kind, so nobody takes one page for the whole

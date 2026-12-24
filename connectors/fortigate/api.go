@@ -157,11 +157,21 @@ type Interface struct {
 	Mode        string   `json:"mode,omitempty"`
 	Address     string   `json:"address,omitempty"`
 	AdminAccess []string `json:"admin_access,omitempty"`
+	// IPv6 and each further address have admin access of their own.
+	AdminAccess6    []string        `json:"admin_access_ipv6,omitempty"`
+	SecondAddresses []SecondAddress `json:"second_addresses,omitempty"`
+
 	VDOM        string   `json:"vdom,omitempty"`
 	Description string   `json:"description,omitempty"`
 	NotSent     []string `json:"not_sent,omitempty"` // fields the FortiGate left out
 
-	accessUnread bool // AdminAccess holds no names, but a text that can't be split into them
+	accessUnread bool // one of the lists of admin access is a text that can't be split into names
+}
+
+// SecondAddress is a further IPv4 address of an interface.
+type SecondAddress struct {
+	Address     string   `json:"address,omitempty"`
+	AdminAccess []string `json:"admin_access,omitempty"`
 }
 
 // Interfaces lists interfaces.
@@ -185,14 +195,41 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 	for _, e := range raw {
 		r := e.raw
 		access, read := accessNames(ctx, r.AllowAccess)
+		left := e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess")
+		access6, read6, sent := accessIn(ctx, e.all["ipv6"], "ip6-allowaccess")
+		if !sent {
+			left = append(left, "ip6-allowaccess")
+		}
+		var second []SecondAddress
+		if e.all[secondaryIP] != "disable" { // then FortiOS uses none of them
+			list, ok := e.all["secondaryip"].([]any)
+			for _, x := range list {
+				names, readable, sent := accessIn(ctx, x, "allowaccess")
+				o, _ := x.(map[string]any)
+				ip, _ := o["ip"].(string)
+				second = append(second, SecondAddress{interfaceAddress(ip), names})
+				read, ok = read && readable, ok && sent
+			}
+			if !ok {
+				left = append(left, "secondaryip")
+			}
+		}
 		out = append(out, Interface{
-			NotSent: e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess"),
-			Name:    r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
-			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: access, accessUnread: !read,
+			NotSent: left, AdminAccess6: access6, SecondAddresses: second,
+			Name: r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
+			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: access, accessUnread: !read || !read6,
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
 	return out, ctx.Err()
+}
+
+// accessIn reads the admin access in a part of an interface. sent is false when it isn't there.
+func accessIn(ctx context.Context, part any, field string) (names []string, readable, sent bool) {
+	o, _ := part.(map[string]any)
+	text, sent := o[field].(string)
+	names, readable = accessNames(ctx, text)
+	return names, readable, sent
 }
 
 // ScheduleEnds reads when each one-time schedule ends, and each group that holds only such ones. The

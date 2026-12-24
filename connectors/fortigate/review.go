@@ -508,23 +508,47 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		if ifc.accessUnread {
 			accessUnread = append(accessUnread, label)
-			continue
 		}
+		for _, f := range []string{"allowaccess", "ip6-allowaccess", "secondaryip"} {
+			if slices.Contains(ifc.NotSent, f) { // the others still count
+				lacks(adminFromInternet, f+" of interface", label)
+			}
+		}
+		var second []string
+		for _, a := range ifc.SecondAddresses {
+			second = append(second, a.AdminAccess...)
+		}
+		const overIPv6 = "over IPv6: "
 		var bad []string
 		sev := adminFromInternet.Severity
-		for _, a := range ifc.AdminAccess {
-			switch a {
-			case "http", "telnet":
-				bad = append(bad, a)
-				sev = High
-			case "https", "ssh", "snmp":
-				bad = append(bad, a)
+		for _, list := range []struct {
+			where  string
+			access []string
+		}{{"", ifc.AdminAccess}, {overIPv6, ifc.AdminAccess6}, {"on a second address: ", second}} {
+			var open []string
+			for _, a := range list.access {
+				if a == "http" || a == "telnet" {
+					sev = High
+				} else if a != "https" && a != "ssh" && a != "snmp" {
+					continue
+				}
+				if !slices.Contains(open, a) {
+					open = append(open, a)
+				}
+			}
+			if open != nil {
+				bad = append(bad, list.where+strings.Join(open, ", "))
 			}
 		}
 		if len(bad) > 0 {
-			f := adminFromInternet.Found("interface "+label,
-				"Admin access on internet interface "+label+": "+strings.Join(bad, ", "),
-				"The firewall's own management can be reached from the internet on this interface.")
+			detail := "The firewall's own management can be reached from the internet on this interface."
+			six := slices.ContainsFunc(bad, func(b string) bool { return strings.HasPrefix(b, overIPv6) })
+			if six && len(bad) == 1 {
+				detail = "The firewall's own management can be reached from the internet as soon as this interface has an IPv6 address."
+			} else if six {
+				detail += " Over IPv6 that is so as soon as it has an IPv6 address."
+			}
+			f := adminFromInternet.Found("interface "+label, "Admin access on internet interface "+label+": "+strings.Join(bad, "; "), detail)
 			f.Severity = sev
 			add(adminFromInternet, f, 0, checks.Field(ifc.Name))
 		}
@@ -768,7 +792,7 @@ var neededFields = map[*checks.Check][]string{
 	switchedOff:       {"status"},
 	neverUsed:         {"policyid"},
 	longUnused:        {"policyid", "last_used"},
-	adminFromInternet: {"role", "allowaccess"},
+	adminFromInternet: {"role"}, // each list of admin access is looked at on its own
 }
 
 func (p Policy) missing(fields []string) bool {
@@ -808,15 +832,19 @@ func (in ReviewInput) policyLabel(i int) string {
 	return label
 }
 
+// inMarkdown is for a text that can hold something from the device. It stays on its line, and can
+// neither hide what comes after it, nor hide an address behind other words, nor show a picture.
+var inMarkdown = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "<", "&lt;", "](", "]&#40;")
+
 // Markdown renders the report for people, for the command-line review.
 func (r *Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Firewall review: %s\n\n", r.Device)
+	fmt.Fprintf(&b, "# Firewall review: %s\n\n", inMarkdown.Replace(r.Device))
 	switch {
 	case r.Hostname != "":
-		fmt.Fprintf(&b, "Device %s, firmware %s. ", r.Hostname, r.Firmware)
+		fmt.Fprintf(&b, "Device %s, firmware %s. ", inMarkdown.Replace(r.Hostname), inMarkdown.Replace(r.Firmware))
 	case r.Firmware != "": // a backup of one VDOM may have no host name
-		fmt.Fprintf(&b, "Firmware %s. ", r.Firmware)
+		fmt.Fprintf(&b, "Firmware %s. ", inMarkdown.Replace(r.Firmware))
 	}
 	fmt.Fprintf(&b, "Generated %s. %d policies", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed)
 	if r.PoliciesEnabled != nil {
@@ -840,18 +868,18 @@ func (r *Report) Markdown() string {
 	}
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
-			strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail, reasons[f.ID], f.Recommendation)
+			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, inMarkdown.Replace(f.Detail), reasons[f.ID], f.Recommendation)
 	}
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Not checked, or not completely\n\n")
 		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, g.Reason)
+			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, inMarkdown.Replace(g.Reason))
 		}
 		b.WriteString("\n")
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", n)
+		fmt.Fprintf(&b, "- %s\n", inMarkdown.Replace(n))
 	}
 	return b.String()
 }
