@@ -17,7 +17,7 @@ func CAFile(t *testing.T, der []byte) string {
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := closeFile(path); err != nil {
+	if err := closeFile(t, path); err != nil {
 		t.Fatal(err)
 	}
 	return path

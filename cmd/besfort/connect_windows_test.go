@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/besfort-ai/relay/internal/connectortest"
 	"github.com/besfort-ai/relay/internal/secrets"
-	"golang.org/x/sys/windows"
 )
 
 // An Administrator gets no certificate authority that others can change.
 func TestAuthorityThatOthersCanChange(t *testing.T) {
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Skip("only for Administrators")
+	if admin, err := connectortest.IsAdmin(); err != nil || !admin {
+		t.Skip("only for Administrators", err)
 	}
 	path := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {

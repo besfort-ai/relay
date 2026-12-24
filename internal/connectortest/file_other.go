@@ -5,4 +5,6 @@
 
 package connectortest
 
-func closeFile(string) error { return nil }
+import "testing"
+
+func closeFile(*testing.T, string) error { return nil }
