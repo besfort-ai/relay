@@ -56,6 +56,8 @@ Ask:
 Then run `besfort audit verify`. Each call is in the audit file, and
 calls from Claude Desktop show the client as `claude-ai` with its version.
 
+No tools? [What to look at](problems.md#the-ai-client-shows-no-tools)
+
 ## Claude Code
 
 ```sh
