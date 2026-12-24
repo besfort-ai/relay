@@ -94,6 +94,8 @@ var (
 	ErrFailed       = errors.New("something went wrong at the other end: try again later")
 	ErrCallFailed   = errors.New("the call failed on the relay")
 	ErrMessage      = errors.New("not a valid message")
+	ErrNotTaken     = errors.New("the server ended the connection, because a message of this relay is not valid: update the older one of the two")
+	ErrSilent       = errors.New("nothing came from the other end for too long")
 )
 
 // Tool is what a relay tells the server about one of its tools.
@@ -211,6 +213,11 @@ func (r *Result) UnmarshalJSON(data []byte) error {
 	return err
 }
 
+// tooMany says how many entries a list may have.
+type tooMany int
+
+func (most tooMany) Error() string { return fmt.Sprintf("more than %d entries", int(most)) }
+
 // readList stops at the first entry too many. A list of empty entries takes far more
 // memory than its text, so it must not be read to the end first.
 func readList[T any](data []byte, most int) ([]T, error) {
@@ -223,7 +230,7 @@ func readList[T any](data []byte, most int) ([]T, error) {
 	var list []T
 	for d.More() {
 		if len(list) == most {
-			return nil, fmt.Errorf("more than %d entries", most)
+			return nil, tooMany(most)
 		}
 		var entry T
 		if err := d.Decode(&entry); err != nil {
@@ -236,10 +243,14 @@ func readList[T any](data []byte, most int) ([]T, error) {
 
 // parse reads one message and checks that everything its kind needs is there.
 // A kind it does not know is no error, so that a later version can add one.
+// Its errors go into the log, so they never quote what the other end sent.
 func parse(data []byte) (message, error) {
 	var m message
 	if err := json.Unmarshal(data, &m); err != nil {
-		return message{}, fmt.Errorf("%w: %w", ErrMessage, err)
+		if most, ok := errors.AsType[tooMany](err); ok {
+			return message{}, fmt.Errorf("%w: %w", ErrMessage, most)
+		}
+		return message{}, fmt.Errorf("%w: it is not JSON, or a field does not fit", ErrMessage)
 	}
 	ok := true
 	switch m.Kind {
@@ -288,9 +299,12 @@ func checkTools(tools []Tool) error {
 		return fmt.Errorf("%w: %d tools, at most %d", ErrMessage, len(tools), MaxTools)
 	}
 	seen := map[string]bool{}
-	for _, t := range tools {
-		if !toolName.MatchString(t.Name) || seen[t.Name] {
-			return fmt.Errorf("%w: tool name %q is not valid or there twice", ErrMessage, cut(t.Name))
+	for i, t := range tools {
+		if !toolName.MatchString(t.Name) {
+			return fmt.Errorf("%w: the name of tool %d is not valid", ErrMessage, i+1)
+		}
+		if seen[t.Name] {
+			return fmt.Errorf("%w: tool %q is there twice", ErrMessage, t.Name)
 		}
 		seen[t.Name] = true
 		if t.Access != ReadOnly {
@@ -305,6 +319,7 @@ var reasons = map[string]error{
 	"unknown_relay": ErrUnknownRelay, "version": ErrVersion, "signature": ErrSignature, "busy": ErrBusy,
 	"time_limit": ErrTimeLimit, "unknown_tool": ErrUnknownTool, "too_large": ErrTooLarge, "failed": ErrFailed,
 	"replaced": ErrReplaced, "bad_code": ErrBadCode, "call_failed": ErrCallFailed,
+	"message": ErrNotTaken,
 }
 
 func reasonOf(err error) string {
