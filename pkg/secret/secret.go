@@ -7,6 +7,7 @@
 package secret
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"regexp"
@@ -171,7 +172,16 @@ var forms = []form{
 	{[]string{"://"}, false, inAddress}, // https://user:password@host
 }
 
-var allForms = append(slices.Clip(forms), lines...)
+var allForms = everyForm()
+
+func everyForm() []form {
+	all := append(slices.Clone(forms), form{[]string{"value"}, true, valueFirst})
+	for _, f := range lines {
+		f.find = inStrings(f.find)
+		all = append(all, f)
+	}
+	return all
+}
 
 var (
 	// Also in brackets or quotes, as in "https://<admin>:password@host".
@@ -239,15 +249,18 @@ func basic(s string) bool {
 
 // Parts of the patterns below.
 const (
-	mark  = `(?:%(?:25)*2[27]|&(?:quot|apos|#3[49]|#[xX]2[27]);|\\*["'])`
-	quote = `(?:` + mark + `|\\*)`
-	blank = `(?:\s|%(?:25)*20)*`
+	encoded = `%(?:25)*2[27]|&(?:quot|apos|#3[49]|#[xX]2[27]);` // quotes as in an address or in HTML
+	mark    = `(?:` + encoded + `|\\*["'])`
+	quote   = `(?:` + mark + `|\\*)`
+	blank   = `(?:\s|%(?:25)*20)*`
 	// What stands in front of a value. A blank written as in an address belongs to it only when a quote
 	// written the same way follows. Otherwise it is a part of the value and makes it unusual.
 	open      = `(?:` + blank + `%(?:25)*2[27]|\s*` + quote + `)`
 	colonSign = `(?::|%(?:25)*3[aA]|&(?:#58|#[xX]3[aA]|colon);)`
 	// "user[password]", "password[]" and "password[0]"
 	brackets = `(?:\\*["']?(?:\]|%(?:25)*5[dD]|\[[0-9]{0,3}\]|%(?:25)*5[bB][0-9]{0,3}%(?:25)*5[dD])){0,8}`
+	// What stands between two fields, also a comment.
+	pause = `[\s,;]*(?:#[^\n]*\n[\s,;]*)*`
 	// What can stand in a tag before the value.
 	inside = `\s*(?:<(?:[\pL\pN_.-]+:)?(?:[Vv]alue|string)(?:\s[^<>]*)?>\s*)?(?:<!\[CDATA\[\s*)?`
 )
@@ -257,7 +270,9 @@ var (
 	// "api key" and "community string" are one name in two words. "room key" is not.
 	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community|key)$`)
 	// These two words name a code that lets somebody in. "status code" does not.
-	codeWords = regexp.MustCompile(`(?i)^(?:activation|recovery|backup|verification) codes?$`)
+	codeWords = regexp.MustCompile(`(?i)^(?:activation|recovery|backup|verification) codes?$|^(?:nt|lm|ntlm) hash(?:es)?$`)
+	capitals  = regexp.MustCompile(`^[A-Z0-9-]{6,}$`)
+	inMark    = regexp.MustCompile(mark + `$`)
 	// These two words together are never anything else.
 	sureWords  = regexp.MustCompile(`(?i)^(?:(?:pre-?)?shared keys?|snmp community)$`)
 	secondWord = regexp.MustCompile(`(?i)^(?:keys?|materials?|string)(?:[_-]?(?:value|data|string|text|hex|material)s?)?$`) // also "api keyValue", but not "encryption key_length"
@@ -265,8 +280,13 @@ var (
 	// The name can stand in brackets, as in "user[password]=", and signs can be written as in an address: "%3D".
 	equals = regexp.MustCompile(`^` + brackets + `(?:` + quote + `(?:\s|\+|%(?:25)*20)*(?:=|%(?:25)*3[dD]|&(?:#61|#[xX]3[dD]|equals);)|%(?:25)*2[27]%(?:25)*3[aA])` + open)
 	// The same with a colon. Behind a quote that is written as in an address it counts like "=" above.
-	colon        = regexp.MustCompile(`^` + brackets + quote + `\s*` + colonSign + open)
-	writtenQuote = regexp.MustCompile(`(?:%(?:25)*2[27]|&[^&;]*;)$`)
+	colon         = regexp.MustCompile(`^` + brackets + quote + `\s*` + colonSign + open)
+	writtenQuote  = regexp.MustCompile(`(?:` + encoded + `)$`)
+	letter        = regexp.MustCompile(`[\pL\pN]`)
+	quoteFirst    = regexp.MustCompile("^(?:[\"'\\\\]|&(?:quot|apos|#3[49]|#[xX]2[27]);)")
+	writtenBlanks = regexp.MustCompile(`^(?:%(?:25)*20)+`)
+	// What can stand behind the closing quote of a value.
+	afterQuote = regexp.MustCompile(`^(?:$|[\s,}\])<]|%(?:25)*(?:2[cC]|7[dD]|5[dD]))`)
 	// A sign in front of a name, written as in an address, looks like a part of it: "%3Fpassword".
 	inName = regexp.MustCompile(`^(?:25)*[0-9A-Fa-f]{2}`)
 	// The start of a tag, and what follows its name, as in "<x:password type=\"plain\">".
@@ -275,14 +295,29 @@ var (
 	nothing = regexp.MustCompile(`^<(?:/|[^<>]*/>|[^<>]*>\s*</)`) // the end of the tag, or an empty one in it
 	// The name can also be the value of an attribute or a field, and its value stands in the next
 	// one or in the tag: <add key="password" value="x"/>, <item name="password">x</item>.
-	entry        = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:name|key)\\*["']?\s*[=:]\s*\\*["']$`)
-	entryValue   = regexp.MustCompile(`(?i)^\\*["'](?:[^<>{}]{0,200}?[\s,"'])?value\\*["']?\s*[=:]\s*\\*["']?`)
+	entry      = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:name|key)\\*["']?\s*[=:]\s*\\*["']$`)
+	entryValue = regexp.MustCompile(`(?i)^\\*["'](?:[^<>{}]{0,200}?[\s,"'])?value\\*["']?\s*[=:]\s*\\*["']?`)
+	// A tag for the name and one for the value: <key>password</key><string>x</string>.
+	nameTag  = regexp.MustCompile(`(?i)<(?:key|name)>[^<>]*$`)
+	valueTag = regexp.MustCompile(`(?i)^\s*</(?:key|name)>\s*<(?:string|value|data)(?:\s[^<>]*)?>\s*(?:<!\[CDATA\[\s*)?`)
+	// The value first: {"value":"x","name":"password"}.
+	valueAndName = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.-])value\\*["']?\s*[:=]\s*(?:"((?:[^"\\\n]|\\[^\n])+)"|'((?:[^'\\\n]|\\[^\n])+)'|` +
+		// The quotes with one "\\", and in them others with three.
+		`\\"((?:[^"\\\n]|(?:\\\\){1,2}[^"\\\n]|\\\\\\"|\\[^"\\\n]|\\\\\\\\)+)\\"|\\'((?:[^'\\\n]|(?:\\\\){1,2}[^'\\\n]|\\\\\\'|\\[^'\\\n]|\\\\\\\\)+)\\'|\\+"((?:[^"\\\n]|\\+[^"\\\n])+)\\+"|\\+'((?:[^'\\\n]|\\+[^'\\\n])+)\\+')` +
+		`[^<>{}]{0,200}?[^\pL\pN_.-](?:name|key)\\*["']?\s*[:=]\s*\\*["']([^"'\\<>{}\n]+)\\*["']`)
+	keyword      = regexp.MustCompile(`(?i)(?:name|key)\\*["']?\s*[:=]\s*\\*["']$`) // right before the name
 	onPage       = regexp.MustCompile(`(?i)<(?:a|label|legend|button|option|select|div|span|p|h[1-6]|li|t[dh]|strong|form|fieldset)\s[^<>]*$`)
 	button       = regexp.MustCompile(`(?i)^[^<>{}]{0,200}?\stype\s*=\s*["']?(?:submit|button|reset|image)\b`)
 	buttonBefore = regexp.MustCompile(`(?i)<[^<>]*\stype\s*=\s*["']?(?:submit|button|reset|image)\b[^<>]*$`)
-	entryTag     = regexp.MustCompile(`^["'](?:[^<>]{0,200}[^<>/])?>` + inside)
-	spaces       = regexp.MustCompile(`^\s+`)
-	scheme       = regexp.MustCompile(`(?i)^(?:bearer|token|basic|digest|apikey)\s+`)
+	isButton     = regexp.MustCompile(`(?i)\stype\s*=\s*["']?(?:submit|button|reset|image)\b`)
+	// Between a value and its name there are only other fields, when no brackets hold them together. An empty
+	// line or a "-" begins the next entry. And a value that has a name in front of it belongs to that one.
+	otherFields = regexp.MustCompile(`^\\*["']?` + pause + `(?:\\*["']?[\pL\pN_.-]+\\*["']?\s*[:=]\s*(?:\\*"[^"\n]*"|\\*'[^'\n]*'|\S+|[^\n]*\n)` + pause + `)*\\*["']?$`)
+	nextEntry   = regexp.MustCompile(`\n[ \t]*(?:-[ \t]|\r?\n)`)
+	ownName     = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.-])(?:name|key)\\*["']?\s*[:=][^\n]*(?:\r?\n[^\n]*)?$`)
+	entryTag    = regexp.MustCompile(`^["'](?:[^<>]{0,200}[^<>/])?>` + inside)
+	spaces      = regexp.MustCompile(`^\s+`)
+	scheme      = regexp.MustCompile(`(?i)^(?:bearer|token|basic|digest|apikey)\s+`)
 	// Values that are no secrets.
 	harmless    = regexp.MustCompile(`(?i)^(?:yes|no|none|null|true|false|on|off|enabled?|disabled?|required|optional|expired|unknown|not set)?$`)
 	numbers     = regexp.MustCompile(`^[0-9]{3,12}(?:$|[^\pL\pN])`)
@@ -382,6 +417,7 @@ func valueOf(s, before string, from, begin, end int) int {
 	next := strings.TrimLeftFunc(rest[:min(len(rest), near)], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\`, r) })
 	inTag := tag.MatchString(s[max(0, begin-60):begin]) && tagEnd.MatchString(rest)
 	inEntry := begin > 0 && (s[begin-1] == '"' || s[begin-1] == '\'') && entry.MatchString(s[max(0, begin-20):begin])
+	inEntry = inEntry || strings.HasPrefix(next, "<") && nameTag.MatchString(s[max(0, begin-60):begin]) && valueTag.MatchString(rest)
 	if !set && !inTag && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:]%[&+", rune(next[0]))) && !inEntry {
 		return -1
 	}
@@ -393,7 +429,7 @@ func valueOf(s, before string, from, begin, end int) int {
 	entryGap := ""
 	if inEntry {
 		if entryGap = entryValue.FindString(rest); entryGap == "" {
-			entryGap = entryTag.FindString(rest)
+			entryGap = cmp.Or(entryTag.FindString(rest), valueTag.FindString(rest))
 		}
 		// On a web page such a name also stands on what people read and click.
 		if entryGap != "" && (onPage.MatchString(s[max(0, begin-60):begin]) || button.MatchString(rest) || buttonBefore.MatchString(s[max(0, begin-60):begin]) || len(words(name)) > 1 && !slices.ContainsFunc(readings(name), endsLikeField)) {
@@ -409,7 +445,7 @@ func valueOf(s, before string, from, begin, end int) int {
 	// sure says that nothing but a secret stands behind this name. The other names are also
 	// ordinary words: "Community: Guests".
 	parts := words(name)
-	sure, quoted := holds(strings.Join(parts, ""), password) || len(parts) > 1, rest != "" && strings.ContainsRune(`"'\&`, rune(rest[0]))
+	sure, quoted := holds(strings.Join(parts, ""), password) || len(parts) > 1, quoteFirst.MatchString(rest)
 	if behindColon != "" && (rest[0] == ':' || rest[0] == '%' || strings.HasPrefix(rest, "&#")) {
 		if computerOrFile(s, before, begin, end) {
 			return -1
@@ -427,6 +463,7 @@ func valueOf(s, before string, from, begin, end int) int {
 	case isEqual:
 		sure = true
 	case behindColon != "":
+		quoted = quoted || inMark.MatchString(behindColon)
 		gap, sure = behindColon, sure || quoted
 	case entryGap != "":
 		gap, sure = entryGap, true
@@ -439,7 +476,8 @@ func valueOf(s, before string, from, begin, end int) int {
 		return -1
 	}
 	// A quote that is written as in HTML or in an address stands around data, and not in a sentence.
-	written := writtenQuote.MatchString(gap)
+	writtenAs := writtenQuote.FindString(gap)
+	written := writtenAs != ""
 	sure = sure || written
 	value := rest[len(gap):]
 	if value == "" || value[0] == '<' && strings.HasSuffix(strings.TrimSpace(gap), ">") && (!inTag || nothing.MatchString(value)) || strings.HasPrefix(value, "]]>") || strings.HasPrefix(value, RemovedByRelay) || strings.HasPrefix(value, RemovedByServer) {
@@ -451,7 +489,20 @@ func valueOf(s, before string, from, begin, end int) int {
 	pin := len(parts) > 0 && parts[len(parts)-1] == "pin"
 	// "adminPin=x" holds one, "PIN pad" and "Pin: SHA256:3f9a11" don't.
 	isPIN := func() bool {
-		return numbers.MatchString(word) || len(parts) > 1 && isEqual || (quoted || written) && !fingerprint.MatchString(word) || (len(parts) > 1 || isEqual) && mixed(word)
+		return numbers.MatchString(writtenBlanks.ReplaceAllString(word, "")) || len(parts) > 1 && isEqual || (quoted || written) && !fingerprint.MatchString(word) || (len(parts) > 1 || isEqual) && mixed(word)
+	}
+	isCode := func() bool {
+		return follows && codeWords.MatchString(before+" "+name) && capitals.MatchString(word) && !aboutIt.MatchString(word)
+	}
+	if written {
+		inQuotes, after, closed := strings.Cut(value[:min(len(value), enough)], writtenAs)
+		inQuotes = strings.TrimSpace(inQuotes)
+		switch nothing := harmless.MatchString(inQuotes); {
+		case closed && nothing && afterQuote.MatchString(after):
+			return -1
+		case !nothing && letter.MatchString(inQuotes): // everything in the quotes is the value, also when they never close
+			line, word = inQuotes, inQuotes
+		}
 	}
 	alone := len(strings.TrimSpace(line)) <= len(word)+2 // but for quotes
 	switch {
@@ -461,10 +512,70 @@ func valueOf(s, before string, from, begin, end int) int {
 		return -1
 	case isSet && !quotedValue(line) && (!alone || about.MatchString(strings.ToLower(word))) && !mixed(word):
 		return -1
-	case !isSet && !sure && !pin && !mixed(firstOf(scheme.ReplaceAllString(line, ""))) && (!alone || len(word) < 20):
+	case !isSet && !sure && !pin && !isCode() && !mixed(firstOf(scheme.ReplaceAllString(line, ""))) && (!alone || len(word) < 20):
 		return -1
 	}
 	return end + len(gap)
+}
+
+// valueFirst finds a secret whose name stands behind it in the same object or tag.
+func valueFirst(text string) (found [][2]int) {
+	const near = 200
+	for _, m := range valueAndName.FindAllStringSubmatchIndex(text, -1) {
+		var from, to int
+		for i := 2; i < len(m)-2; i += 2 {
+			if m[i] >= 0 {
+				from, to = m[i], m[i+1]
+			}
+		}
+		// In a tag, the name of a button is only what people click.
+		before, after := text[max(0, m[0]-near):m[0]+1], text[m[1]:min(len(text), m[1]+near)]
+		between := text[to:m[len(m)-2]]
+		between = between[:keyword.FindStringIndex(between)[0]]
+		switch at := opened(before); {
+		case at >= 0 && before[at] == '<':
+			after, _, _ = strings.Cut(after, ">")
+			if isButton.MatchString(before[at:] + " " + between + " " + after) {
+				continue
+			}
+		case at < 0:
+			own := before[strings.LastIndexAny(before, "<>{}")+1:]
+			if entries := nextEntry.FindAllStringIndex(own, -1); len(entries) > 0 {
+				own = own[entries[len(entries)-1][1]:]
+			}
+			if nextEntry.MatchString(between) || !otherFields.MatchString(between) || ownName.MatchString(own) {
+				continue
+			}
+		}
+		name, value := text[m[len(m)-2]:m[len(m)-1]], text[from:to]
+		if strings.HasSuffix(strings.ToLower(name), "community") && routes.MatchString(value) {
+			continue
+		}
+		if (len(words(name)) == 1 || slices.ContainsFunc(readings(name), endsLikeField)) && Field(name) && !harmless.MatchString(value) && !strings.HasPrefix(value, RemovedByRelay) && !strings.HasPrefix(value, RemovedByServer) {
+			found = append(found, [2]int{from, to})
+		}
+	}
+	return found
+}
+
+// opened returns where the tag or the object begins that is still open at the end of s, or -1.
+func opened(s string) int {
+	closed := 0
+	for at := len(s) - 1; at >= 0; at-- {
+		switch s[at] {
+		case '<':
+			return at
+		case '>':
+			return -1
+		case '}':
+			closed++
+		case '{':
+			if closed--; closed < 0 {
+				return at
+			}
+		}
+	}
+	return -1
 }
 
 // host reports whether a name with a secret's word in it is the name of a computer or a file, such
@@ -522,17 +633,19 @@ func Hide(text, placeholder string) string {
 	if at := named(context.Background(), text); at >= 0 {
 		text, rest = text[:at], placeholder
 	}
+	// All look at the same text. A placeholder of one would hide from another where a command begins.
+	var found [][2]int
+	lower := strings.ToLower(text)
 	for _, f := range allForms {
-		if !f.possible(text, strings.ToLower(text)) {
-			continue
+		if f.possible(text, lower) {
+			found = append(found, f.find(text)...)
 		}
-		var out strings.Builder
-		from := 0
-		for _, at := range f.find(text) {
-			out.WriteString(text[from:at[0]] + placeholder)
-			from = at[1]
-		}
-		text = out.String() + text[from:]
 	}
-	return text + rest
+	var out strings.Builder
+	from := 0
+	for _, at := range joined(found) {
+		out.WriteString(text[from:at[0]] + placeholder)
+		from = at[1]
+	}
+	return out.String() + text[from:] + rest
 }
