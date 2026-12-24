@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -58,7 +57,7 @@ For a firewall review, call review_firewall and explain its findings; it already
 type Tools struct {
 	opts    Options
 	limiter *rate.Limiter
-	list    []*sdk.Tool
+	list    []*tool
 	denied  denied
 	devices devices
 }
@@ -75,7 +74,7 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 		opts.CallsPerMinute = 60
 	}
 	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
-	seen, own, useful := map[string]bool{}, []*sdk.Tool(nil), []sdk.Connector(nil)
+	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
 		if d, ok := c.(sdk.DeviceLister); ok {
 			ts.devices.listers = append(ts.devices.listers, d)
@@ -86,26 +85,9 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 		}
 		useful = append(useful, c)
 	}
-	add := func(all []*sdk.Tool) error {
-		for _, t := range all {
-			if seen[t.Name] {
-				return fmt.Errorf("mcpserver: tool %q offered twice", t.Name)
-			}
-			seen[t.Name] = true
-			if t.Access != sdk.Read {
-				return fmt.Errorf("mcpserver: %s: %w", t.Name, ErrWriteBlocked)
-			}
-			ts.list = append(ts.list, t)
-		}
-		return nil
-	}
-	if err := add(own); err != nil {
+	var err error
+	if ts.list, err = collect(own, useful); err != nil {
 		return nil, err
-	}
-	for _, c := range useful {
-		if err := add(c.Tools()); err != nil {
-			return nil, err
-		}
 	}
 	return ts, nil
 }
@@ -168,7 +150,7 @@ func (ts *Tools) Server() *mcp.Server {
 }
 
 // find returns the tool with this name, or nil.
-func (ts *Tools) find(name string) *sdk.Tool {
+func (ts *Tools) find(name string) *tool {
 	for _, t := range ts.list {
 		if t.Name == name {
 			return t
@@ -204,7 +186,7 @@ func (a *asked) device() string {
 
 // call runs one tool with all steps and returns the texts for the caller. ev says who
 // asks; the rest of the audit line is filled in here.
-func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev audit.Event, maxBytes int) link.Result {
+func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev audit.Event, maxBytes int) link.Result {
 	start := time.Now()
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
 	clean := len(args) == 0 || audit.Fits(args)
@@ -300,7 +282,7 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 // run calls the tool and checks what it returns. withheld says that there is a result, but
 // it cannot be checked. A crash is an error like any other, so that the call still gets its
 // audit line.
-func (ts *Tools) run(ctx context.Context, t *sdk.Tool, args json.RawMessage, maxBytes int) (res *guard.Result, withheld bool, err error) {
+func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxBytes int) (res *guard.Result, withheld bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", crash.Where(v))
