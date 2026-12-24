@@ -506,6 +506,9 @@ func (r *report) object(where string, got, before, after object) {
 		case live(k, before) && g != nil && r.moved:
 			r.unclear++
 			fmt.Fprintf(r.out, "  can't tell: %s, %s: the relay says %s, the FortiGate %s before and %s after\n", where, k, quote(g), quote(w), quote(l))
+		case counters[k] && startedAgain(g, w, l):
+			r.unclear++
+			fmt.Fprintf(r.out, "  can't tell: %s, %s: the relay says %s, and the counter of the FortiGate started again, with %s before and %s after\n", where, k, quote(g), quote(w), quote(l))
 		default:
 			r.differ("%s, %s: the relay says %s, the FortiGate %s", where, k, quote(g), quote(w))
 		}
@@ -521,18 +524,26 @@ func cleaned(v any) any {
 	return plain(json.RawMessage(res.JSON))
 }
 
-// between reports whether v can be right when the counter was a before and b after.
-func between(v, a, b any) bool {
-	number := func(x any) (n int64) {
-		switch t := x.(type) {
-		case json.Number:
-			n, _ = t.Int64()
-		case string:
-			at, _ := time.Parse(time.RFC3339, t)
-			n = at.Unix()
-		}
-		return n
+// number is the value of a counter, or of the time of a first or last use.
+func number(x any) (n int64) {
+	switch t := x.(type) {
+	case json.Number:
+		n, _ = t.Int64()
+	case string:
+		at, _ := time.Parse(time.RFC3339, t)
+		n = at.Unix()
 	}
+	return n
+}
+
+// startedAgain reports whether the counter went back from a to b, so that v can be from before that
+// or from after it. How far it got before, nobody knows, so a wrong number can look the same.
+func startedAgain(v, a, b any) bool {
+	return v != nil && a != nil && b != nil && number(b) < number(a) && (number(v) >= number(a) || number(v) <= number(b))
+}
+
+// between reports whether v is right when the counter was a before and b after.
+func between(v, a, b any) bool {
 	switch { // no counter is not the same as zero
 	case v == nil:
 		return a == nil || b == nil
@@ -540,8 +551,6 @@ func between(v, a, b any) bool {
 		return false
 	case a == nil:
 		return number(v) <= number(b)
-	case number(b) < number(a): // it started again
-		return number(v) >= number(a) || number(v) <= number(b)
 	}
 	return number(v) >= number(a) && number(v) <= number(b)
 }
@@ -568,7 +577,7 @@ func everything(ctx context.Context, d *device) (map[string]*reading, error) {
 	return all, nil
 }
 
-var errChanged = errors.New("the FortiGate's list got longer or shorter while it was read, so it can't be compared; try again")
+var errChanged = errors.New("the FortiGate's list got longer or shorter while it was read, or was refused only a part of the time, so it can't be compared; try again")
 
 var errMoves = errors.New("no look was without a difference or a value that moved, and no difference was there in every look, so nobody can tell whether the relay is right; try again when the FortiGate has less to do")
 
@@ -594,6 +603,9 @@ func again(out io.Writer, once bool, look func(io.Writer) (seen, error)) (int, e
 		fmt.Fprint(out, text.String())
 		if looks > 1 {
 			fmt.Fprintf(out, "%d looks, because values move. Only what was different every time counts: %s\n", looks, cmp.Or(strings.Join(always, "; "), "nothing"))
+		}
+		if len(found.unread) > 0 {
+			fmt.Fprintf(out, "Not compared, because the FortiGate refused or left out these values: %s\n", strings.Join(found.unread, ", "))
 		}
 		switch {
 		case err != nil || len(always) > 0:
@@ -642,6 +654,9 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	}
 	r := &report{out: out}
 	for _, path := range slices.Sorted(maps.Keys(before)) {
+		if refusedList(before, path) != refusedList(after, path) {
+			return seen{}, fmt.Errorf("%s: %w", path, errChanged)
+		}
 		if refusedList(before, path) {
 			r.unread = append(r.unread, path)
 		}
@@ -699,7 +714,12 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		fmt.Fprintf(out, "%s: %d entries compared\n", listDevices, len(d.all))
 	}
 	const status = "monitor/system/status"
-	version, _ := before[status].whole["version"].(string)
+	var version string // every answer names it, and the key may not read each of them
+	for _, path := range append([]string{status}, slices.Sorted(maps.Keys(before))...) {
+		if version == "" {
+			version, _ = before[path].whole["version"].(string)
+		}
+	}
 	r.version = fortigate.VersionNote(version)
 	if t := "get_device_status"; !refused(t, status) {
 		w, e := entry{raw: before[status].whole, used: map[string]bool{}}, entry{raw: before[status].entries[0], used: map[string]bool{}}
@@ -791,10 +811,10 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 }
 
 // noSDWAN reports whether the FortiGate sent no zone of SD-WAN, not even its own. That is how it
-// refuses them, without an error.
+// refuses them, without an error. Without the zones or the members nobody can tell either.
 func noSDWAN(before map[string]*reading) bool {
 	e := before["cmdb/system/sdwan"].entries
-	return len(e) == 1 && reflect.DeepEqual(e[0]["zone"], []any{})
+	return len(e) == 1 && (e[0]["zone"] == nil || e[0]["members"] == nil || reflect.DeepEqual(e[0]["zone"], []any{}))
 }
 
 // refusedList reports whether the FortiGate refused what is at this path, with an error or in its
