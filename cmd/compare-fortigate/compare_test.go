@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -83,7 +84,7 @@ func check(t *testing.T, d *device, ask asker, findings string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(n), out.String()
+	return len(n.different), out.String()
 }
 
 const labFindings = "FGT-001 high policy 9, FGT-002 medium policy 1, FGT-003 high policy 3, FGT-004 medium policy 2, FGT-004 medium policy 4, FGT-004 medium policy 9, FGT-005 low policy 2, FGT-005 low policy 5, FGT-006 high policy 6, " +
@@ -275,23 +276,28 @@ func TestMissingRight(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(m *fortios.Server)
 		open   string
+		unread string // the addresses that the end has to name
 	}{
-		"interfaces and SD-WAN, wrong values": {func(m *fortios.Server) { m.NoNetwork = true }, "FGT-002 FGT-003 FGT-005 FGT-010"},
-		"interfaces, 403":                     {func(m *fortios.Server) { m.Hidden[fortigate.PathInterfaces] = true }, "FGT-002 FGT-003 FGT-005 FGT-010"},
-		"zones, 403":                          {func(m *fortios.Server) { m.Hidden[fortigate.PathZones] = true }, "FGT-002 FGT-003 FGT-005"},
-		"SD-WAN, 403":                         {func(m *fortios.Server) { m.Hidden[fortigate.PathSDWAN] = true }, "FGT-002 FGT-003 FGT-005"},
+		"interfaces and SD-WAN, wrong values": {func(m *fortios.Server) { m.NoNetwork = true }, "FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/system/interface, cmdb/system/sdwan"},
+		"interfaces, 403":                     {func(m *fortios.Server) { m.Hidden[fortigate.PathInterfaces] = true }, "FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/system/interface"},
+		"zones, 403":                          {func(m *fortios.Server) { m.Hidden[fortigate.PathZones] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/zone"},
+		"SD-WAN, 403":                         {func(m *fortios.Server) { m.Hidden[fortigate.PathSDWAN] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
 		"SD-WAN, no zone": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathSDWAN, object{"zone": []any{}, "members": []any{}})
-		}, "FGT-002 FGT-003 FGT-005"},
-		"no policies":            {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009"},
-		"counters, 403":          {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008"},
-		"counters, wrong values": {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008"},
+		}, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
+		"no policies":            {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009", ""},
+		"counters, 403":          {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
+		"counters, wrong values": {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 	} {
 		m, d, ask := lab(t)
 		c.change(m)
 		n, out := check(t, d, ask, "")
 		if n != 0 || strings.Count(out, "not checked: ") != len(strings.Fields(c.open)) {
 			t.Errorf("%s: %d\n%s", name, n, out)
+		}
+		_, err := again(io.Discard, false, func(w io.Writer) (seen, error) { return compare(t.Context(), w, d, ask, "") })
+		if want := map[bool]string{true: "<nil>", false: "not everything was compared: " + c.unread + ";"}[c.unread == ""]; !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("%s: the end is %v, want %q", name, err, want)
 		}
 		// The review doesn't say it, or says too little.
 		for _, gaps := range []any{nil, []any{object{"id": "FGT-002"}}} {
@@ -339,7 +345,7 @@ func TestMoving(t *testing.T) {
 		{"up_selectors", 1, 0, 2, 0}, {"up_selectors", 1, 0, 0, 1}, {"status", "enable", "disable", "deny", 1},
 		{"name", "b", "a", "b", 0}, {"name", "c", "a", "b", 1},
 	} {
-		r.different, r.moved = nil, x.before != x.after
+		r.seen, r.moved = seen{}, x.before != x.after
 		r.object("", object{x.field: x.got}, object{x.field: x.before}, object{x.field: x.after})
 		if len(r.different) != x.different {
 			t.Errorf("%+v: %v", x, r.different)
@@ -361,7 +367,7 @@ func TestLooksAgain(t *testing.T) {
 		looks, n int
 	}{{0, false, 1, 0}, {1, false, 2, 0}, {1, true, 3, 1}} {
 		looks, out := 0, strings.Builder{}
-		n, err := again(&out, false, func(w io.Writer) ([]string, error) {
+		n, err := again(&out, false, func(w io.Writer) (seen, error) {
 			looks++
 			return compare(t.Context(), w, d, func(ctx context.Context, tool string) ([]string, string, error) {
 				if looks <= x.restless {
@@ -379,13 +385,54 @@ func TestLooksAgain(t *testing.T) {
 			t.Errorf("%+v: %d after %d looks, %v\n%s", x, n, looks, err, out.String())
 		}
 	}
-	places := [][]string{{"a", "b"}, {"b", "c"}, {"c"}} // nothing is different every time
-	n, err := again(io.Discard, false, func(io.Writer) ([]string, error) { p := places[0]; places = places[1:]; return p, nil })
-	if n != 0 || err != nil || len(places) != 0 {
-		t.Errorf("%d, %v, %d looks too few", n, err, len(places))
+	places := func(all ...string) seen { return seen{different: all} }
+	unclear := seen{unclear: 1}
+	for name, x := range map[string]struct {
+		looks []seen
+		n     int
+		err   string
+	}{
+		"none in every look, and no look without any": {[]seen{places("a", "b"), places("b", "c"), places("c")}, 0, errMoves.Error()},
+		"none in the last look":                       {[]seen{places("a"), places("b"), {}}, 0, "<nil>"},
+		"one in every look":                           {[]seen{places("a", "b"), places("b", "c"), places("b")}, 1, "<nil>"},
+		"a value moves in every look":                 {[]seen{unclear, unclear, unclear}, 0, errMoves.Error()},
+		"a value moves in two looks":                  {[]seen{unclear, unclear, {}}, 0, "<nil>"},
+		"it differs, then it moves":                   {[]seen{places("a"), places("a"), unclear}, 0, errMoves.Error()},
+		"one in every look, and a value moves":        {[]seen{places("a"), places("a"), {[]string{"a"}, 1, nil}}, 1, "<nil>"},
+		"refused":                                     {[]seen{{unread: []string{"x", "y"}}}, 0, "not everything was compared: x, y;"},
+		"refused, and one in every look":              {[]seen{{[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}}, 1, "<nil>"},
+	} {
+		n, err := again(io.Discard, false, func(io.Writer) (seen, error) { p := x.looks[0]; x.looks = x.looks[1:]; return p, nil })
+		if n != x.n || !strings.Contains(fmt.Sprint(err), x.err) || len(x.looks) != 0 {
+			t.Errorf("%s: %d, %v, %d looks too few", name, n, err, len(x.looks))
+		}
+	}
+	// Answers from a folder are there already, so there is only one look.
+	once := 0
+	if n, err := again(io.Discard, true, func(io.Writer) (seen, error) { once++; return unclear, nil }); n != 0 || once != 1 || !errors.Is(err, errMoves) {
+		t.Errorf("a value that moved before the answers were there: %d after %d looks, %v", n, once, err)
+	}
+
+	// The number goes up while the relay is asked, and is another one before and after.
+	for restless, want := range map[int]error{2: nil, 3: errMoves} {
+		looks, now := 0, 10
+		sessions(now)
+		n, err := again(io.Discard, false, func(w io.Writer) (seen, error) {
+			looks++
+			return compare(t.Context(), w, d, func(ctx context.Context, tool string) ([]string, string, error) {
+				if tool == "get_firewall_rule_hits" && looks <= restless {
+					sessions(now + 1)
+					defer func() { now += 2; sessions(now) }()
+				}
+				return ask(ctx, tool)
+			}, "")
+		})
+		if n != 0 || !errors.Is(err, want) || looks != 3 {
+			t.Errorf("moves in %d looks: %d after %d looks, %v", restless, n, looks, err)
+		}
 	}
 	left := []error{errChanged, errChanged, nil} // a list that changed twice
-	n, err = again(io.Discard, false, func(io.Writer) ([]string, error) { err := left[0]; left = left[1:]; return nil, err })
+	n, err := again(io.Discard, false, func(io.Writer) (seen, error) { err := left[0]; left = left[1:]; return seen{}, err })
 	if n != 0 || err != nil || len(left) != 0 {
 		t.Errorf("%d, %v, %d looks too few", n, err, len(left))
 	}

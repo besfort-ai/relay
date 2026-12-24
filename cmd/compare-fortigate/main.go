@@ -18,6 +18,10 @@
 // It prints "set on the FortiGate, but not in the answer" for fields the relay does not pass on.
 // They are no mistake, but worth a look.
 //
+// It ends with 0 when nothing differed or moved in the last look and the FortiGate refused nothing,
+// with 1 when something differed in every look, and with 2 when it could not compare everything or
+// nobody can tell. Only with -findings does it check whether the review found the right things.
+//
 // What it prints comes from your FortiGate. Look at it before you show it to anybody.
 package main
 
@@ -96,7 +100,7 @@ func run(ctx context.Context, path, name, relay, folder, findings string) (diffe
 		ask = files(folder, os.Stdin)
 	}
 	d.late = folder != ""
-	return again(os.Stdout, d.late, func(out io.Writer) ([]string, error) { return compare(ctx, out, d, ask, findings) })
+	return again(os.Stdout, d.late, func(out io.Writer) (seen, error) { return compare(ctx, out, d, ask, findings) })
 }
 
 // device reads the FortiGate without the relay's own client.
