@@ -6,6 +6,9 @@ and were compared with the admin pages of 7.4.14.
 Made for FortiOS 7.4 and tested on 7.4.14. Other versions are untested. On those, the relay says so in every answer, in the review and
 in `besfort check`. It still works, but values can be missing or wrong, so compare them with the firewall.
 
+First write an example config with `besfort init`. It says where the file is and what to do next. The steps
+below give you what belongs in it.
+
 ## 1. Admin profile
 
 System > Admin Profiles > Create New, name `besfort-read-only`. In a new profile every area
