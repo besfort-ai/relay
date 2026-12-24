@@ -13,23 +13,36 @@ import (
 )
 
 // Where says for the log what kind of crash it was and where, for example
-// "runtime.boundsError at fortigate/client.go:120". The text of a crash can quote a device or
-// the arguments of a call, so it stays out. Call it in the deferred function that recovers.
+// "runtime.boundsError at fortigate/client.go:120". When it happened in a package of somebody else,
+// also the place of ours that called it: "string at big/natdiv.go:520, called at
+// fortigate/client.go:120". The text of a crash can quote a device or the arguments of a call, so
+// it stays out. Call it in the deferred function that recovers.
 func Where(v any) string {
-	where := "an unknown place"
+	where := ""
 	pcs := make([]uintptr, 64)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
 	for panicking := false; ; {
 		f, more := frames.Next()
-		inRuntime := strings.HasPrefix(f.Function, "runtime.")
-		if panicking && !inRuntime {
-			where = filepath.Base(filepath.Dir(f.File)) + "/" + filepath.Base(f.File) + ":" + strconv.Itoa(f.Line)
-			break
+		if panicking && !strings.HasPrefix(f.Function, "runtime.") {
+			place := filepath.Base(filepath.Dir(f.File)) + "/" + filepath.Base(f.File) + ":" + strconv.Itoa(f.Line)
+			ours := strings.HasPrefix(f.Function, "github.com/besfort-ai/") || strings.HasPrefix(f.Function, "main.")
+			switch {
+			case where == "":
+				where = place
+			case ours:
+				where += ", called at " + place
+			}
+			if ours {
+				break
+			}
 		}
 		panicking = panicking || f.Function == "runtime.gopanic"
 		if !more {
 			break
 		}
+	}
+	if where == "" {
+		where = "an unknown place"
 	}
 	return fmt.Sprintf("%T at %s", v, where)
 }
