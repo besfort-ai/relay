@@ -62,9 +62,10 @@ A call from a server passes the same steps on the relay as a local one: rate lim
 audit line (`TestCallsFromAServerPassTheSameSteps`). A call that is canceled, or ends with the
 connection, has an audit line too (`TestCanceledCallsAreInTheAuditFile`). So does one the relay
 refuses, for example for a tool that it does not offer (`TestARefusedCallHasALine`), or with
-arguments that are no clean JSON (`TestArgumentsAreCleanJSON`). At most 20 denied calls a minute get
-a line of their own, so that nobody can fill the disk with them. The last of these lines says that
-the rest are only counted, and one more line gives the number (`TestManyDeniedCalls`).
+arguments that are no clean JSON or too long for the line (`TestArgumentsAreCleanJSON`). At most 20
+denied calls a minute get a line of their own, so that nobody can fill the disk with them. The last
+of these lines says that the rest are only counted, and one more line gives the number
+(`TestManyDeniedCalls`).
 
 The audit file keeps the arguments of a call without the secrets that somebody put into them, by the
 same rules as for results (`TestArguments`). When a tool crashes, the log says what kind of crash it

@@ -469,15 +469,24 @@ func TestArgumentsAreCleanJSON(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	large := `{"do":"` + strings.Repeat("a", 5000) + `\ud800"}` // too long for the line anyway
+	large := `{"do":"` + strings.Repeat("a", 5000) + `"}`
 	for i, args := range []string{`{"do":"\ud800"}`, `{"do":"","do":""}`, "{\"do\":\"\xff\"}", `{"do":"","n":12345678901234567890}`, large} {
 		res := tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(args)})
 		if len(slow.started) != 0 {
 			t.Fatalf("%q reached the tool", args)
 		}
-		if e := log.last(t, i+1); !res.Failed || e.Decision != audit.Denied || e.Args != nil {
+		why := "no clean JSON"
+		if args == large {
+			why = "too long"
+		}
+		if e := log.last(t, i+1); !res.Failed || e.Decision != audit.Denied || e.Args != nil || !strings.Contains(e.Reason, why) {
 			t.Errorf("%q: %+v, %+v", args, res, e)
 		}
+	}
+	// Spaces between the values don't count: the audit file leaves them out.
+	res := tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(`{"do":` + strings.Repeat(" ", 5000) + `"crash"}`)})
+	if e := log.last(t, 6); e.Decision != audit.Allowed || !strings.Contains(string(e.Args), "crash") {
+		t.Errorf("spaces: %+v, %+v", res, e)
 	}
 }
 

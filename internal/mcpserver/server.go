@@ -8,11 +8,13 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -184,13 +186,20 @@ func (a *asked) device() string {
 	return guard.Cut(a.devices[0], 120)
 }
 
+// maxArgs is how long the arguments of a call can be in the audit file. Longer ones are refused, so
+// that no call runs whose line doesn't say what was asked.
+const maxArgs = 4096
+
 // call runs one tool with all steps and returns the texts for the caller. ev says who
 // asks; the rest of the audit line is filled in here.
 func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev audit.Event, maxBytes int) link.Result {
 	start := time.Now()
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
 	clean := len(args) == 0 || audit.Fits(args)
-	if clean && len(args) <= 4096 {
+	var short bytes.Buffer // without the spaces between the values, as in the audit file
+	_ = json.Compact(&short, args)
+	fits := short.Len() <= maxArgs
+	if clean && fits {
 		ev.Args = guard.Arguments(args)
 	}
 
@@ -225,6 +234,10 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 	if !clean {
 		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments that are no clean JSON, or a number with too many digits", audit.Failed
 		return finish(true, "The arguments are no clean JSON, or a number in them has too many digits.")
+	}
+	if !fits {
+		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments too long for the audit file", audit.Failed
+		return finish(true, fmt.Sprintf("The arguments are too long. At most %d bytes are possible.", maxArgs))
 	}
 	ev.Decision = audit.Allowed
 
