@@ -30,6 +30,7 @@ import (
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/internal/secrets"
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
@@ -55,7 +56,7 @@ func lab(t *testing.T) (*fortios.Server, *device, asker) {
 	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	f := config.FortiGate{Name: "fw1", URL: srv.URL, Credential: "env:BESFORT_LAB_TOKEN", PinSHA256: hex.EncodeToString(sum[:])}
-	d := must(open(t.Context(), f))
+	d := must(open(t.Context(), secrets.NewResolver(), f))
 	cl := must(fortigate.NewClient(fortigate.DeviceConfig{Name: f.Name, URL: f.URL, Token: "lab-token", PinSHA256: f.PinSHA256}))
 	c := must(fortigate.New(cl))
 	s := must(mcpserver.New(mcpserver.Options{Audit: noLog{}, CallsPerMinute: 1e6, Logger: slog.New(slog.DiscardHandler)}, c))
@@ -667,7 +668,7 @@ func TestKeyStaysHere(t *testing.T) {
 	// Both servers have the same certificate, so only the rule for redirects can stop the second try.
 	sum := sha256.Sum256(first.Certificate().Raw)
 	for _, x := range []struct{ url, pin string }{{other.URL, strings.Repeat("00", 32)}, {first.URL, hex.EncodeToString(sum[:])}} {
-		d, err := open(t.Context(), config.FortiGate{Name: "fw1", URL: x.url, Credential: "env:BESFORT_LAB_TOKEN", PinSHA256: x.pin})
+		d, err := open(t.Context(), secrets.NewResolver(), config.FortiGate{Name: "fw1", URL: x.url, Credential: "env:BESFORT_LAB_TOKEN", PinSHA256: x.pin})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -703,7 +704,7 @@ func TestRelaysKeyStaysHere(t *testing.T) {
 func TestAddress(t *testing.T) {
 	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
 	for _, u := range []string{"http://192.0.2.1", "https://192.0.2.1/path", "https://user@192.0.2.1"} {
-		if _, err := open(t.Context(), config.FortiGate{Name: "fw1", URL: u, Credential: "env:BESFORT_LAB_TOKEN"}); err == nil {
+		if _, err := open(t.Context(), secrets.NewResolver(), config.FortiGate{Name: "fw1", URL: u, Credential: "env:BESFORT_LAB_TOKEN"}); err == nil {
 			t.Errorf("%s was accepted", u)
 		}
 	}

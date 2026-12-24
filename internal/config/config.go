@@ -7,13 +7,16 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/secrets"
@@ -27,9 +30,62 @@ type Config struct {
 	MaxResultKB int `json:"max_result_kb,omitempty"`
 	// CallsPerMinute limits tool calls from the AI client. Default 60.
 	CallsPerMinute int `json:"calls_per_minute,omitempty"`
+	// OpenBao is where credentials that begin with openbao: are kept. Nil means nowhere.
+	OpenBao *OpenBao `json:"openbao,omitempty"`
 	// FortiGate lists the FortiGates the relay may read.
 	FortiGate []FortiGate `json:"fortigate"`
 }
+
+// OpenBao says how the relay reads keys from the customer's own OpenBao.
+type OpenBao struct {
+	URL string `json:"url"`
+	// Mount is the path of the key/value engine, version 2. Default "secret".
+	Mount string `json:"mount,omitempty"`
+	// Folder is the part of the path between the mount and the name of a secret.
+	Folder    string `json:"folder,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	// RoleID is the relay's role when it signs in with AppRole. Then Credential is where the secret id
+	// is kept. Without a role it is where the relay's token for OpenBao is kept.
+	RoleID     string `json:"role_id,omitempty"`
+	Credential string `json:"credential"`
+	PinSHA256  string `json:"pin_sha256,omitempty"`
+	CAFile     string `json:"ca_file,omitempty"`
+}
+
+// MountOrDefault returns the path of the key/value engine.
+func (o OpenBao) MountOrDefault() string { return cmp.Or(o.Mount, "secret") }
+
+// pathRE is one or more names with a slash between them. None can be "." or "..".
+var pathRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+
+func (o OpenBao) validate() error {
+	var errs []error
+	u, err := url.Parse(o.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		errs = append(errs, errors.New("openbao: url must be just https://host[:port]"))
+	}
+	for name, path := range map[string]string{"mount": o.Mount, "folder": o.Folder, "namespace": o.Namespace} {
+		if path != "" && !pathRE.MatchString(path) {
+			errs = append(errs, fmt.Errorf("openbao: %s may hold only letters, digits, dot, dash and underscore, with a slash between two names", name))
+		}
+	}
+	switch {
+	case o.Credential == "":
+		errs = append(errs, errors.New("openbao: credential is missing: it says where the relay's own token or secret id for OpenBao is kept"))
+	case inOpenBao(o.Credential):
+		errs = append(errs, errors.New("openbao: the relay's own credential can't be in OpenBao itself: keep it on this computer"))
+	default:
+		if err := secrets.ForDevice(o.Credential); err != nil {
+			errs = append(errs, fmt.Errorf("openbao: %w", err))
+		}
+	}
+	if o.PinSHA256 != "" && o.CAFile != "" {
+		errs = append(errs, errors.New("openbao: set pin_sha256 or ca_file, not both"))
+	}
+	return errors.Join(errs...)
+}
+
+func inOpenBao(credential string) bool { return strings.HasPrefix(credential, "openbao:") }
 
 // FortiGate is one device entry.
 type FortiGate struct {
@@ -94,6 +150,9 @@ func Load(path string) (*Config, error) {
 			c.FortiGate[i].CAFile = filepath.Join(filepath.Dir(path), c.FortiGate[i].CAFile)
 		}
 	}
+	if c.OpenBao != nil && c.OpenBao.CAFile != "" && !filepath.IsAbs(c.OpenBao.CAFile) {
+		c.OpenBao.CAFile = filepath.Join(filepath.Dir(path), c.OpenBao.CAFile)
+	}
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -108,6 +167,9 @@ func (c *Config) Validate() error {
 	}
 	if c.CallsPerMinute < 0 || c.CallsPerMinute > 600 {
 		errs = append(errs, errors.New("calls_per_minute must be between 1 and 600"))
+	}
+	if c.OpenBao != nil {
+		errs = append(errs, c.OpenBao.validate())
 	}
 	seen := map[string]bool{}
 	for i, f := range c.FortiGate {
@@ -127,6 +189,12 @@ func (c *Config) Validate() error {
 		}
 		if err := secrets.ForDevice(f.Credential); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
+		}
+		if c.OpenBao != nil && f.Credential != "" && strings.EqualFold(f.Credential, c.OpenBao.Credential) {
+			errs = append(errs, fmt.Errorf("%s: its credential is the one that opens OpenBao, and the FortiGate would get it: name the FortiGate's own key, for example openbao:fortigate-fw1", where))
+		}
+		if inOpenBao(f.Credential) && c.OpenBao == nil {
+			errs = append(errs, fmt.Errorf("%s: the credential is in OpenBao, but the config has no part \"openbao\" that says where that is", where))
 		}
 		if f.PinSHA256 != "" && f.CAFile != "" {
 			errs = append(errs, fmt.Errorf("%s: set pin_sha256 or ca_file, not both", where))

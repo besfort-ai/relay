@@ -36,6 +36,7 @@ import (
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
 
@@ -247,6 +248,9 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if err := secrets.ForDevice(args[1]); err != nil {
 		return err
 	}
+	if backend == "openbao" {
+		return errors.New("openbao: the relay only reads there. Store the key with OpenBao's own program or page, in the field \"token\"")
+	}
 	store, ok := openStores().Store(backend)
 	if !ok {
 		return secrets.ErrBackend
@@ -298,7 +302,10 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigat
 	if err != nil {
 		return nil, nil, err
 	}
-	res := openStores()
+	res, err := openbao.Add(openStores(), cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("config %s: %w", cfgPath, err)
+	}
 	var clients []*fortigate.Client
 	for _, d := range cfg.FortiGate {
 		tok, err := res.Resolve(ctx, d.Credential)

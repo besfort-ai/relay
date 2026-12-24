@@ -49,6 +49,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
 
@@ -80,7 +81,11 @@ func run(ctx context.Context, path, name, relay, folder, findings string) (diffe
 	if i < 0 {
 		return 0, errors.New("choose one FortiGate of the config file with -device")
 	}
-	d, err := open(ctx, cfg.FortiGate[i])
+	res, err := openbao.Add(secrets.NewResolver(), cfg)
+	if err != nil {
+		return 0, err
+	}
+	d, err := open(ctx, res, cfg.FortiGate[i])
 	if err != nil {
 		return 0, err
 	}
@@ -112,8 +117,8 @@ type device struct {
 	http  *http.Client
 }
 
-func open(ctx context.Context, f config.FortiGate) (*device, error) {
-	token, err := secrets.NewResolver().Resolve(ctx, f.Credential)
+func open(ctx context.Context, res *secrets.Resolver, f config.FortiGate) (*device, error) {
+	token, err := res.Resolve(ctx, f.Credential)
 	if err != nil {
 		return nil, err
 	}
