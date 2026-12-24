@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/pkg/link"
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -119,6 +120,19 @@ func TestDevicesAndSinceWhen(t *testing.T) {
 			t.Errorf("log: %s", l)
 		}
 	})
+}
+
+// A connector can catch a crash beside its caller. The place of it is for the log only.
+func TestCrashBesideTheCheck(t *testing.T) {
+	var log strings.Builder
+	c, tools := newChecked(t, &log)
+	c.set("fw", answers("", fmt.Errorf("fortigate fw: %w", &crash.Error{Place: "string at some/file.go:7"})))
+	if got := tools.Devices(t.Context()); len(got) != 1 || got[0].Reachable || got[0].Problem != "fortigate fw: the check crashed" {
+		t.Errorf("%+v", got)
+	}
+	if l := log.String(); !strings.Contains(l, `device=list/fw panic="string at some/file.go:7"`) {
+		t.Errorf("log: %s", l)
+	}
 }
 
 // Many devices that hang do not make a healthy one look away, wherever it waits.

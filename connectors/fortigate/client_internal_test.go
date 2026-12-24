@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/devicetls"
 )
 
@@ -147,8 +148,8 @@ func TestUnansweredQuestionsCount(t *testing.T) {
 			{0, 0, refused}, {5 * minute, second, "canceled"}, {6 * minute, 0, refused}, {day, 0, refused}}},
 		"refused, then not reached": {[]int{401, away, 401}, []question{
 			{0, 0, refused}, {5 * minute, 0, off}, {6 * minute, 0, refused}, {day, 0, refused}}},
-		"refused, then a problem": {[]int{401, 500, 401}, []question{
-			{0, 0, refused}, {5 * minute, 0, "HTTP 500"}, {5*minute + 1, 0, refused}, {10*minute - 1, 0, refused}, {10 * minute, 0, refused}, {day, 0, refused}}},
+		"refused, then a problem": {[]int{401, 500, 200}, []question{
+			{0, 0, refused}, {5 * minute, 0, "HTTP 500"}, {5*minute + 1, 0, refused}, {10*minute - 1, 0, refused}, {10 * minute, 0, fine}}},
 		"blocked, then no answer": {[]int{429, never, never, 200}, []question{
 			{0, 0, "HTTP 429"}, {minute, 0, slow}, {6 * minute, 0, long}, {7 * minute, 0, slow}, {13 * minute, 0, fine}}},
 		"an answer that says nothing about the key": {[]int{never, 500, 302, html, 200}, []question{
@@ -197,8 +198,6 @@ func TestUnansweredQuestionsCount(t *testing.T) {
 		})
 	}
 }
-
-// Questions at the same time are one try. One that was stopped before it began is none.
 
 // slowFortiGate gives the same answer each time, after a while.
 type slowFortiGate struct {
@@ -360,7 +359,8 @@ func TestCheckOfASlowFortiGate(t *testing.T) {
 func TestCrashInTheCheck(t *testing.T) {
 	c := (&slowFortiGate{right: func() bool { panic("hunter2") }}).client()
 	for range 2 {
-		if _, err := c.check(t.Context()); err == nil || !strings.Contains(err.Error(), "crashed: string at fortigate/client_internal_test.go") || strings.Contains(err.Error(), "hunter2") {
+		_, err := c.check(t.Context())
+		if caught := (*crash.Error)(nil); !errors.As(err, &caught) || !strings.HasPrefix(caught.Place, "string at fortigate/client_internal_test.go:") || err.Error() != "fortigate lab: the check crashed" {
 			t.Errorf("%v", err)
 		}
 	}

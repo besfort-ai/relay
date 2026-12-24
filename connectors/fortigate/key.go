@@ -179,7 +179,7 @@ type statusCheck struct {
 func (r *statusCheck) do(ctx context.Context, c *Client) {
 	defer func() {
 		if v := recover(); v != nil { // nobody else would catch it here
-			r.err = fmt.Errorf("fortigate %s: the check crashed: %s", c.name, crash.Where(v))
+			r.err = fmt.Errorf("fortigate %s: %w", c.name, &crash.Error{Place: crash.Where(v)})
 		}
 		c.mu.Lock()
 		c.checking = nil
