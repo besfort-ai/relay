@@ -121,7 +121,7 @@ besfort check
 With a token stored on Linux as root, only a service can read it. Then
 [let systemd start the check](connect.md#linux).
 
-When something is wrong, the text says what to look at. `HTTP 401` means the token
+When something is wrong, the text says what to look at, and [this page](problems.md) says more. `HTTP 401` means the token
 or trusted hosts are wrong. `HTTP 403` means the profile lacks read access to that
 area. `HTTP 429` means that the FortiGate blocks the relay's address for a while. It
 does that after three refused tries, then refuses the right key too, and

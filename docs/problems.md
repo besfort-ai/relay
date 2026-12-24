@@ -1,0 +1,96 @@
+# When something doesn't work
+
+Look for what you see, then read what to do. The relay's own messages mostly say it too. Start with this
+command. It asks every FortiGate in your config once:
+
+```sh
+besfort check
+```
+
+## The program doesn't start
+
+| What you see | Why | What to do |
+|---|---|---|
+| `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
+| `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
+| `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
+| `unexpected EOF` or `invalid character` behind the name of the config | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
+| `invalid escape sequence` | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
+
+## The key
+
+| What you see | Why | What to do |
+|---|---|---|
+| `credential must begin with keychain:, dpapi:, systemd: or env:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
+| `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
+| `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
+| `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux) |
+| `HTTP 401: token refused` | The key is old or wrong, its admin is off, the FortiGate doesn't expect this computer, or it is just starting | Compare the admin's trusted hosts with the address of this computer. Over a VPN it is often another one. After a start of the FortiGate, wait until it is up, then restart the relay |
+| `HTTP 429` | The FortiGate blocks this computer for a while | Wait. [How long, and why](fortigate-setup.md#4-check) |
+| `HTTP 403: permission denied` | The admin's profile can't read this area | [Compare the profile](fortigate-setup.md#1-admin-profile) |
+
+## The FortiGate doesn't answer
+
+| What you see | Why | What to do |
+|---|---|---|
+| `the relay can't reach` | The address or port is wrong, the FortiGate is off, or something is in between | Open the address from the config in a browser on the same computer. If that doesn't work either, it isn't the relay. The browser may go through your company's proxy. The relay asks a FortiGate directly |
+| `did not answer in time` | Something took the connection, but the answer didn't come. The FortiGate is too slow, or something else is at that port | Wait and try again. The relay [waits a moment itself](fortigate-setup.md#4-check) before it asks again |
+| `the name ... is not known in the relay's network` | This computer can't look up the name | Use the IP address |
+| `certificate does not match the pinned SHA-256` | The FortiGate has a new certificate, or somebody else answers | [Find out which one](fortigate-setup.md#certificate-changed) before you change anything |
+| `not signed by an authority this relay trusts`, and the config has neither `pin_sha256` nor `ca_file` | Mostly the FortiGate made its certificate itself. But somebody else can answer too, for example a company proxy | [Compare the certificate with the one on the FortiGate](fortigate-setup.md#3-certificate). Only when both are the same, add its fingerprint |
+| The same message, and the config has a `ca_file` | The certificate doesn't come from your authority. The FortiGate has another one now, or somebody else answers | Find out which certificate answers there, and why. Don't change to a fingerprint because of this message |
+| `answer is not FortiOS JSON` or `the answer leads to another page` | Something else answers there, often the page for VPN users | Use the port of the admin page |
+| `does not know this VDOM` | `vdom` in the config is misspelled | Compare it with the FortiGate, also capital and small letters |
+
+## The AI client shows no tools
+
+1. Run `besfort check`. When it stops at once with `error:` and a message about the config or a key, the client can't
+   start the relay either. `FAILED` behind a FortiGate is not the reason: the relay starts then too, and its answers
+   say what is wrong.
+   Run `besfort audit verify` as well. When the [record of calls](#the-record-of-calls) was changed, the relay doesn't start.
+2. Look at the path in the client's settings. It has to be the whole path to the program, not just `besfort`.
+3. Quit the client completely and open it again. Closing the window isn't enough for Claude Desktop.
+4. Look into the client's log. The relay writes there why it stopped. [Where it is](claude-desktop.md#where-things-are)
+
+On Linux, a key that you typed into a terminal is only there. Start the client in the same terminal.
+
+## The answers look odd
+
+| What you see | Why | What to do |
+|---|---|---|
+| `[removed by relay: secret]` | The text looked like a password or key | Nothing. If it was none, please [tell us](https://github.com/besfort-ai/relay/issues) what kind of text it was, without the text |
+| `[removed by relay: text looked like instructions to an AI]` | Somebody wrote a text into the FortiGate that an AI could take for an order | Read it on the FortiGate and find out who wrote it |
+| `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once | Wait a minute. `calls_per_minute` in the config changes the number |
+| A check stands under "not checked" | The relay couldn't read what the check needs | The reason is behind it. Often it is the admin's profile |
+| Many policies "with no hits" | The FortiGate counts from its last start | Look again after some weeks |
+| The version "is untested" | The relay is made for FortiOS 7.4 | The answers can still be right. Compare the important ones with the FortiGate |
+
+## The record of calls
+
+`line 5: hash does not match its content` means that somebody or something changed the audit file. The relay then
+doesn't start, because the record would no longer prove anything.
+
+1. Quit all AI clients, and stop the service if there is one. Each of them has a relay of its own. One that still runs
+   would go on writing into the file that you put aside.
+2. Move the file to another folder and keep it.
+3. Start everything again. The relay begins a new file.
+
+An [older version of the relay](connect.md#3-look-move-disconnect) can say the same about a file of a newer one.
+
+## The connection to a server
+
+| What you see | Why | What to do |
+|---|---|---|
+| `certificate signed by unknown authority` | The server's certificate comes from your own authority, or something else answers, for example a company proxy | Find out who made the certificate. Only when it is your own authority, name it with [`--ca-file`](connect.md#1-connect) |
+| `the server cannot be reached` | The address is wrong, or this computer needs a proxy | Open the address in a browser on this computer. For a proxy, set `HTTPS_PROXY` |
+| `this code is wrong, was used already or has expired` | A code works once and only for a few minutes | Get a new one on the page "Relay" |
+| `this relay is not known to the server` | Somebody removed it there, or connected another computer. The server has one relay for each organization, and the new one takes the place | First find out whether another computer is connected now. Connecting this one again ends the other one. Then `besfort disconnect`, and connect it with a new code |
+| `another relay connected with the same key` | `besfort run` was started twice, for example by hand next to the service, or the computer was copied | Stop one of the two. Only one computer can be connected. A new code for a second one ends the first |
+
+`besfort status` says since when the relay is not connected, and why. More is in [its log](connect.md#where-the-relay-writes-what-happens).
+
+## Nothing here fits
+
+Please [open an issue](https://github.com/besfort-ai/relay/issues) with the message, the version from `besfort --version` and your
+system. Take out addresses and names that others shouldn't see. If it is about security, [write to us privately](../SECURITY.md).

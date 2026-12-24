@@ -63,7 +63,7 @@ besfort review
 No key yet? [Review a backup file](docs/backup-review.md), without a connection to the FortiGate:
 `besfort review --backup backup.conf`
 
-The [FortiGate guide](docs/fortigate-setup.md) has every step.
+The [FortiGate guide](docs/fortigate-setup.md) has every step. Something [doesn't work](docs/problems.md)?
 
 No FortiGate at hand? Run the simulated one, and leave it running:
 
