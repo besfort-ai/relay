@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,113 @@ func TestReviewPageStaysSmallAndSafe(t *testing.T) {
 	for i, c := range page.Checks {
 		if g := got.Checks[i]; g["id"] != c.ID || g["title"] != c.Title || g["reason"] != c.Reason || g["fix"] != c.Fix || g["docs"] != c.Docs {
 			t.Errorf("check %s arrives as %v", c.ID, g)
+		}
+	}
+}
+
+// The counters go up only when a new connection matches, so a policy with an open session is in use. And some
+// versions of FortiOS don't count what comes in through a VPN policy of the old kind.
+func TestUseThatTheCountersMiss(t *testing.T) {
+	const (
+		unsaid  = "The FortiGate did not say whether a session is still open."
+		notSure = "whether policy 7 with the action IPsec is still used"
+	)
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	number := func(n int64) *int64 { return &n }
+	day := func(ago int) *time.Time { d := now.AddDate(0, 0, -ago); return &d }
+	for _, c := range []struct {
+		action, version string
+		hits            int64
+		last            *time.Time
+		sessions        *int64
+		want            string // the check that reports it, or "not judged"
+	}{
+		{"accept", "v7.4.14", 0, nil, number(0), "FGT-007"},
+		{"accept", "v7.4.14", 0, nil, nil, "FGT-007"},
+		{"accept", "v7.4.14", 0, nil, number(1), ""},
+		{"accept", "v7.4.14", 5, day(120), number(0), "FGT-008"},
+		{"accept", "v7.4.14", 5, day(120), nil, "FGT-008"},
+		{"accept", "v7.4.14", 5, day(120), number(1), ""},
+		{"accept", "v7.4.4", 0, nil, number(0), "FGT-007"},
+		{"deny", "v7.4.14", 0, nil, number(0), "FGT-007"}, // what a policy blocks is a connection, but no session
+		{"deny", "v7.4.14", 5, day(120), number(0), "FGT-008"},
+		{"deny", "v7.4.14", 5, day(1), number(0), ""},
+		{"ipsec", "v7.0.17", 0, nil, number(0), "not judged"},
+		{"ipsec", "v7.2.8", 0, nil, number(0), "not judged"},
+		{"ipsec", "v7.2.9", 0, nil, number(0), "FGT-007"},
+		{"ipsec", "v7.4.0", 0, nil, number(0), "not judged"},
+		{"ipsec", "v7.4.4", 0, nil, number(0), "not judged"},
+		{"ipsec", "v7.4.4", 0, nil, number(1), ""},
+		{"ipsec", "v7.4.4", 5, day(120), number(0), "not judged"},
+		{"ipsec", "v7.4.4", 5, day(89), number(0), ""},
+		{"ipsec", "v7.4.4", 5, nil, number(0), ""},
+		{"ipsec", "v7.4.5", 5, day(120), number(0), "FGT-008"},
+		{"ipsec", "v7.6.0", 0, nil, number(0), "not judged"},
+		{"ipsec", "v7.6.1", 0, nil, number(0), "FGT-007"},
+		{"ipsec", "v8.0.0", 0, nil, number(0), "FGT-007"},
+		{"ipsec", "", 0, nil, number(0), "not judged"},
+		{"ipsec", "unreadable", 0, nil, number(0), "not judged"},
+	} {
+		in := fortigate.ReviewInput{Now: now, Policies: []fortigate.Policy{{ID: 7, Enabled: true, Action: c.action, From: []string{"lan"}, To: []string{"dmz"},
+			Sources: []string{"LAN"}, Destinations: []string{"server"}, Services: []string{"HTTPS"}, Schedule: "always", Logging: "all"}},
+			Hits: []fortigate.PolicyHits{{ID: 7, HitCount: &c.hits, LastUsed: c.last, ActiveSessions: c.sessions}}}
+		if c.version != "" {
+			in.Status = &fortigate.SystemStatus{Firmware: c.version}
+		}
+		rep, got := fortigate.Review(in), ""
+		for _, f := range rep.Findings {
+			if f.ID == "FGT-007" || f.ID == "FGT-008" {
+				got += f.ID
+				if strings.Contains(f.Detail, unsaid) != (c.sessions == nil) || strings.Contains(f.Title+strings.Replace(f.Detail, unsaid, "", 1), "session") || strings.Contains(f.Title+f.Detail, "raffic") || !strings.Contains(f.Detail, " connection matched it ") {
+					t.Errorf("%+v: %s", c, f.Detail)
+				}
+			}
+		}
+		var gaps []string
+		for _, g := range rep.NotChecked {
+			if strings.Contains(g.Reason, notSure) {
+				gaps = append(gaps, g.ID)
+			}
+		}
+		if slices.Equal(gaps, []string{"FGT-007", "FGT-008"}) {
+			got += "not judged"
+		} else if gaps != nil {
+			t.Errorf("%+v: named only for %v", c, gaps)
+		}
+		if got != c.want {
+			t.Errorf("%s on %q with %d hits, sessions %v: %q, want %q", c.action, c.version, c.hits, c.sessions, got, c.want)
+		}
+	}
+}
+
+// Bytes without a hit are traffic of a session that is older than the counters. The policy is in use, or was not long ago.
+func TestTrafficWithoutAHit(t *testing.T) {
+	for _, c := range []struct {
+		hits, bytes, sessions int64
+		want                  string
+	}{
+		{0, 0, 0, "FGT-007"}, {0, 900, 0, "not judged"}, {0, 900, 1, ""}, {3, 900, 0, ""},
+	} {
+		in := fortigate.ReviewInput{Policies: []fortigate.Policy{{ID: 7, Enabled: true, Action: "accept", From: []string{"lan"}, To: []string{"dmz"},
+			Sources: []string{"LAN"}, Destinations: []string{"server"}, Services: []string{"HTTPS"}, Schedule: "always", Logging: "all"}},
+			Hits: []fortigate.PolicyHits{{ID: 7, HitCount: &c.hits, Bytes: &c.bytes, ActiveSessions: &c.sessions}}}
+		rep, got := fortigate.Review(in), ""
+		for _, f := range rep.Findings {
+			if f.ID == "FGT-007" || f.ID == "FGT-008" {
+				got += f.ID
+			}
+		}
+		gaps := 0
+		for _, g := range rep.NotChecked {
+			if (g.ID == "FGT-007" || g.ID == "FGT-008") && strings.Contains(g.Reason, "whether policy 7 is still used. The FortiGate counted traffic, but no new connection.") {
+				gaps++
+			}
+		}
+		if gaps == 2 {
+			got += "not judged"
+		}
+		if got != c.want || gaps == 1 {
+			t.Errorf("%+v: %q and %d gaps, want %q", c, got, gaps, c.want)
 		}
 	}
 }

@@ -193,7 +193,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("get_firewall_rule_hits", "Hit counters of firewall rules",
-			forFortiGates+"Hit count, bytes and first and last use of each firewall rule (policy) since the counters were last reset. Shows unused rules. "+readNotes,
+			forFortiGates+"Hit count, bytes and first and last use of each firewall rule (policy) since the counters were last reset. Hits, first and last use count new connections only, allowed or blocked: a rule with active_sessions is in use, and one with bytes but no hits was used. Before FortiOS 7.2.9, 7.4.5 and 7.6.1, what comes in through a rule with action ipsec is not counted. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {

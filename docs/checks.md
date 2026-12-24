@@ -70,16 +70,16 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 ### FGT-007: A policy has no hits
 
 - Severity: low
-- Example: A policy that is switched on, and its hit counter is 0.
+- Example: A policy that is switched on, its hit counter is 0, no traffic was counted, and no session is open.
 - Why it matters: If it allows something, it is an opening that may not be needed. And every extra policy makes the list harder to check.
 - What to do: Check whether it is still needed; disable it for a while before deleting.
 - Where: Policy & Objects > Firewall Policy, switch the policy off. When nobody has missed it for a while, delete it.
 - Fine to leave: When the policy is new, when the counters started again not long ago, for example after a reboot, or when it is for something rare, such as a second internet line.
 
-### FGT-008: A policy was not used for 90 days
+### FGT-008: A policy had no new connection for 90 days
 
 - Severity: low
-- Example: A policy that is switched on and was last used 120 days ago.
+- Example: A policy that is switched on, its last new connection was 120 days ago, and no session is open.
 - Why it matters: What it was made for may be gone. If it allows something, the opening is still there.
 - What to do: Check whether it is still needed.
 - Where: Policy & Objects > Firewall Policy, switch the policy off. When nobody has missed it for a while, delete it.

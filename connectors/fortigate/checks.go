@@ -59,13 +59,13 @@ var (
 	neverUsed = &checks.Check{ID: "FGT-007", Title: "A policy has no hits", Severity: checks.Low,
 		Reason:  "If it allows something, it is an opening that may not be needed. And every extra policy makes the list harder to check.",
 		Fix:     "Check whether it is still needed; disable it for a while before deleting.",
-		Example: "A policy that is switched on, and its hit counter is 0.",
+		Example: "A policy that is switched on, its hit counter is 0, no traffic was counted, and no session is open.",
 		Repair:  "Policy & Objects > Firewall Policy, switch the policy off. When nobody has missed it for a while, delete it.",
 		Leave:   "When the policy is new, when the counters started again not long ago, for example after a reboot, or when it is for something rare, such as a second internet line."}
-	longUnused = &checks.Check{ID: "FGT-008", Title: "A policy was not used for 90 days", Severity: checks.Low,
+	longUnused = &checks.Check{ID: "FGT-008", Title: "A policy had no new connection for 90 days", Severity: checks.Low,
 		Reason:  "What it was made for may be gone. If it allows something, the opening is still there.",
 		Fix:     "Check whether it is still needed.",
-		Example: "A policy that is switched on and was last used 120 days ago.",
+		Example: "A policy that is switched on, its last new connection was 120 days ago, and no session is open.",
 		Repair:  "Policy & Objects > Firewall Policy, switch the policy off. When nobody has missed it for a while, delete it.",
 		Leave:   "When it is for something that happens once or twice a year."}
 	switchedOff = &checks.Check{ID: "FGT-009", Title: "A policy is disabled or has run out", Severity: checks.Info,

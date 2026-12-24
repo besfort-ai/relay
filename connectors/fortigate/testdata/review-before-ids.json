@@ -93,15 +93,15 @@
       "severity": "low",
       "policy_id": 4,
       "title": "Policy 4 (Old file share) has no hits",
-      "detail": "No traffic matched it since the counters were last reset (reboot or manual reset).",
+      "detail": "No connection matched it since the counters were last reset (reboot or manual reset).",
       "recommendation": "Check whether it is still needed; disable it for a while before deleting."
     },
     {
       "rule": "stale_policy",
       "severity": "low",
       "policy_id": 7,
-      "title": "Policy 7 (Branch VPN in) was last used 2 Jun 2026",
-      "detail": "No traffic matched it for 200 days.",
+      "title": "Policy 7 (Branch VPN in) last matched a new connection on 2 Jun 2026",
+      "detail": "No new connection matched it for 200 days.",
       "recommendation": "Check whether it is still needed."
     },
     {

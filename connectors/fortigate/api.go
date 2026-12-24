@@ -479,7 +479,7 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			p.Logging = "utm"
 		}
 		p.Users = append(append(names(r.Users), names(r.Groups)...), names(r.FSSOGroups)...)
-		limits(e.all, &p)
+		limits(e.all, env.Version, &p)
 		if r.UTMStatus == "enable" {
 			if group {
 				p.ProfileGroup = r.ProfileGroup

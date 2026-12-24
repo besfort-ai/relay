@@ -485,3 +485,85 @@ func TestScheduleIsNamed(t *testing.T) {
 		}
 	}
 }
+
+// Up to FortiOS 7.2.0, the switch for "everything but these addresses" is one for IPv4 and IPv6. From
+// 7.2.1 on each has its own. A FortiGate and its backup say the same.
+func TestOneSwitchForBothVersionsOfIP(t *testing.T) {
+	const (
+		one  = "one switch"
+		both = "a switch each"
+	)
+	for version, kind := range map[string]string{"6.4.15": one, "7.0.17": one, "7.2.0": one, "7.2.1": both, "7.2.12": both, "7.4.14": both, "8.0.0": both, "": both} {
+		for _, x := range []struct {
+			api, file string
+			leads     map[string]string // where RDP is open to everybody
+			doubt     map[string]bool
+		}{
+			{`"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"LAN6"}],"dstaddr-negate":"enable"`, "set srcaddr6 all\nset dstaddr6 LAN6\nset dstaddr-negate enable\n",
+				map[string]string{one: "everything but LAN6", both: "LAN6"}, nil},
+			{`"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}],"srcaddr-negate":"enable"`, "set srcaddr6 LAN6\nset dstaddr6 all\nset srcaddr-negate enable\n",
+				nil, map[string]bool{one: true}},
+			// Without addresses for IPv6 the policy isn't for IPv6 at all.
+			{`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"LAN"}],"dstaddr-negate":"enable"`, "set srcaddr all\nset dstaddr LAN\nset dstaddr-negate enable\n",
+				map[string]string{one: "everything but LAN", both: "everything but LAN"}, nil},
+		} {
+			conn, m := lab(t, time.Now())
+			if m.Version = "v" + version; version == "" {
+				m.Version = ""
+			}
+			if kind == one {
+				m.LeaveOut = map[string][]string{fortigate.PathPolicies: {"srcaddr6-negate", "dstaddr6-negate"}}
+			}
+			if err := errors.Join(m.SetResults(fortigate.PathAddresses, raw(`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`)),
+				m.SetResults(fortigate.PathAddresses6, raw(`{"name":"LAN6","type":"ipprefix","ip6":"fd00::/8"}`)),
+				m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all",`+x.api+`}`))); err != nil {
+				t.Fatal(err)
+			}
+			d, _ := conn.Device("")
+			live, err := conn.Review(t.Context(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reports := map[string]*fortigate.Report{"FortiGate": live}
+			if version != "" { // a backup always has one
+				if reports["backup"], err = reviewBackup(t, strings.Replace(backupHead, "7.4.14", version, 1)+`config system interface
+edit "port1"
+set vdom "root"
+set role wan
+next
+edit "port2"
+set vdom "root"
+set role lan
+next
+end
+config firewall address
+edit "LAN"
+set subnet 10.0.0.0 255.0.0.0
+next
+end
+config firewall address6
+edit "LAN6"
+set ip6 fd00::/8
+next
+end
+config firewall policy
+edit 1
+set srcintf "port1"
+set dstintf "port2"
+set action accept
+set schedule "always"
+set service "RDP"
+set logtraffic all
+`+x.file+"next\nend\n"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for from, rep := range reports {
+				leads := x.leads[kind]
+				if detail := opensRDP(rep); (detail == "") != (leads == "") || leads != "" && !strings.Contains(detail, "is allowed to "+leads+" on RDP.") || notJudged(rep) != x.doubt[kind] {
+					t.Errorf("%s with %q, %s: want %q, not judged %t: %q, %v", from, version, x.api, leads, x.doubt[kind], detail, rep.NotChecked)
+				}
+			}
+		}
+	}
+}

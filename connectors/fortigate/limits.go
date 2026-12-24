@@ -71,8 +71,8 @@ utm-status uuid uuid-idx videofilter-profile virtual-patch-profile vlan-cos-fwd 
 wanopt-detection wanopt-passive-opt wanopt-peer wanopt-profile wccp webcache webcache-https webfilter-profile webproxy-forward-server webproxy-profile
 ztna-ems-tag-negate ztna-ems-tag6-negate ztna-policy-redirect ztna-status ztna-tags-match-logic`)
 
-// limits fills in what else limits the policy.
-func limits(all map[string]any, out *Policy) {
+// limits fills in what else limits the policy. The version is the FortiGate's.
+func limits(all map[string]any, version string, out *Policy) {
 	on := func(field string) bool { return all[field] == "enable" }
 	services := func(kind string) (names []string) {
 		if !on(kind) {
@@ -146,6 +146,13 @@ func limits(all map[string]any, out *Policy) {
 	for _, field := range []string{"srcaddr", "dstaddr", "service", "srcaddr6", "dstaddr6", "internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
 		if on(field + "-negate") {
 			out.Negated, out.negatedLists = true, append(out.negatedLists, field)
+		}
+	}
+	if before(version, "7.2", 1) { // one switch for IPv4 and IPv6, says Fortinet's command reference up to 7.2.0
+		for _, field := range []string{"srcaddr", "dstaddr"} {
+			if on(field + "-negate") {
+				out.negatedLists = append(out.negatedLists, field+"6")
+			}
 		}
 	}
 	if on("policy-expiry") {
