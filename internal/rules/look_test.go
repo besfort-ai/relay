@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,148 @@ func TestLookNamesWhatNobodyKnows(t *testing.T) {
 				t.Errorf("%s: %s names it with a reason is %t: %v", name, one.ID, named, got.Left[one])
 			}
 		}
+	}
+}
+
+// A rule of the firewall itself hides others, and nothing is found about it. A check that this kind
+// of firewall doesn't have is left out.
+func TestGivenRules(t *testing.T) {
+	everything := List{Names: []string{"any"}, All: true}
+	lan := List{Names: []string{"a", "b"}, Shown: "all interfaces"}
+	rule := func(label string) Rule {
+		return Rule{Label: label, On: Yes, Action: "pass", Allows: Yes, FromInternet: No, ToInternet: No, In: lan, Out: everything, Paths: []Path{{everything, everything}}, Services: everything, Logs: Yes}
+	}
+	own, mine := rule("1"), rule("2")
+	own.Given, own.Action, own.Allows, mine.Late = true, "block", No, " Because of its kind."
+	mine.Unknown = map[Question]string{WhatIsLogged: "log"}
+	r, err := Look(t.Context(), []Rule{own, mine}, Options{
+		Words:  Words{Rule: "rule", Everybody: "source any", Everywhere: "Everything", EveryService: "every service"},
+		Checks: Checks{AllowsEverything: &checks.Check{ID: "X-1"}, NeverApplies: &checks.Check{ID: "X-2"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, f := range r.Findings {
+		found = append(found, f.ID+" "+f.Object+": "+checks.NoNames(f.Detail))
+	}
+	want := []string{"X-1 rule 2: Everything, every service, from all interfaces to .", "X-2 rule 2: Rule 1 comes first and matches all traffic this rule would match, so this one never applies. Because of its kind. The earlier rule has the opposite action ( instead of )."}
+	if !slices.Equal(found, want) {
+		t.Errorf("found\n%s\nwant\n%s", strings.Join(found, "\n"), strings.Join(want, "\n"))
+	}
+	if mine.Logs = CantTell; mine.Unknown != nil {
+		mine.Unknown = nil
+		if again, err := Look(t.Context(), []Rule{mine}, Options{Words: Words{Rule: "rule"}, Checks: Checks{AllowsEverything: &checks.Check{ID: "X-1"}}}); err != nil || len(again.Unclear) != 0 {
+			t.Errorf("a check that this firewall doesn't have is named: %v, %v", again.Unclear, err)
+		}
+	}
+	if len(r.Left) != 0 || r.On != 1 || r.Active[0] || !r.Active[1] {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Without a check, nothing of it is found or counted, whatever the rule is.
+func TestLookWithoutChecks(t *testing.T) {
+	everything, port := List{Names: []string{"any"}, All: true}, List{Names: []string{"wan"}}
+	open := Rule{Label: "1", On: Yes, Allows: Yes, FromInternet: Yes, ToInternet: No, FromInside: Yes, In: port, Out: port, Paths: []Path{{everything, everything}}, Services: everything, Logs: No, Hits: new(int64)}
+	with := func(change func(*Rule)) Rule { r := open; change(&r); return r }
+	used, long := int64(5), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	all := map[string]Rule{
+		"open":          open,
+		"off":           with(func(r *Rule) { r.On = No }),
+		"ended":         with(func(r *Rule) { r.Over = "It ended." }),
+		"limited":       with(func(r *Rule) { r.Limited = true }),
+		"outbound":      with(func(r *Rule) { r.FromInternet, r.ToInternet = No, Yes }),
+		"some outbound": with(func(r *Rule) { r.FromInternet, r.ToInternet, r.Paths = No, Yes, []Path{{port, everything}} }),
+		"a risky one": with(func(r *Rule) {
+			r.Services = List{Names: []string{"RDP"}}
+			r.Risky = []Service{{Name: "RDP"}}
+			r.Unresolved = r.Risky
+		}),
+		"not used long":  with(func(r *Rule) { r.Hits, r.LastUsed = &used, &long }),
+		"nobody knows":   with(func(r *Rule) { r.On, r.Allows, r.Logs = CantTell, CantTell, CantTell }),
+		"nothing filled": {},
+	}
+	options := Options{Words: Words{Rule: "rule"}, Counters: true, Now: long.AddDate(1, 0, 0), Stale: time.Hour}
+	for name, r := range all {
+		for _, only := range []Checks{{}, {AllowsEverything: &checks.Check{ID: "X-1"}}, {AllowsAllOutbound: &checks.Check{ID: "X-2"}}, {NeverApplies: &checks.Check{ID: "X-3"}}} {
+			options.Checks = only
+			got, err := Look(t.Context(), []Rule{r, r}, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := got.Limited[nil]; ok || got.Left[nil] != nil || got.Unclear[nil] != nil {
+				t.Errorf("%s: something is noted for no check: %+v", name, got)
+			}
+			for _, f := range got.Findings {
+				if f.Check == nil || !slices.Contains(only.all(), f.Check) {
+					t.Errorf("%s: a finding of a check that this firewall doesn't have: %+v", name, f)
+				}
+			}
+			if only == (Checks{}) && (len(got.Findings) > 0 || len(got.SomeOut) > 0 || len(got.Unresolved) > 0 || len(got.MayHide) > 0) {
+				t.Errorf("%s: %+v", name, got)
+			}
+		}
+	}
+}
+
+// Nobody knows what a rule of the firewall itself is for. Then it may hide a later one.
+func TestAGivenRuleNobodyKnowsMayHide(t *testing.T) {
+	all := List{Names: []string{"any"}, All: true}
+	first := Rule{Label: "1", Given: true, On: Yes, In: all, Out: all, Services: all, Paths: []Path{{all, all}}, Unknown: map[Question]string{WhatComesFirst: "source"}}
+	second := first
+	second.Label, second.Given, second.Unknown = "2", false, nil
+	for on, want := range map[Answer][]int{Yes: {0}, CantTell: {0}, No: nil} {
+		first.On = on
+		r, err := Look(t.Context(), []Rule{first, second}, Options{Words: Words{Rule: "rule"}, Checks: Checks{NeverApplies: &checks.Check{ID: "X-1"}}})
+		if err != nil || !slices.Equal(r.MayHide, want) || len(r.Findings) > 0 {
+			t.Errorf("on %d: may hide %v, want %v; %v, %v", on, r.MayHide, want, r.Findings, err)
+		}
+	}
+}
+
+func TestAddressesAndPorts(t *testing.T) {
+	ranges := func(all ...string) (out []Range) {
+		for _, p := range all {
+			out = append(out, PrefixRange(netip.MustParsePrefix(p)))
+		}
+		return out
+	}
+	for _, c := range []struct {
+		ranges []Range
+		every  bool
+		size   float64
+	}{
+		{ranges("0.0.0.0/0"), true, 1 << 32},
+		{ranges("128.0.0.0/1", "0.0.0.0/1"), true, 1 << 32},
+		{ranges("0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"), false, 1<<32 - 1<<29},
+		{ranges("10.0.0.0/8", "10.1.0.0/16"), false, 1 << 24},
+		{[]Range{{netip.MustParseAddr("0.0.0.1"), netip.MustParseAddr("255.255.255.255")}}, false, 1<<32 - 1},
+		{nil, false, 0},
+	} {
+		if e, n := EveryAddress(c.ranges), Size(c.ranges, false); e != c.every || n != c.size {
+			t.Errorf("%v: %v %v", c.ranges, e, n)
+		}
+	}
+	if !EveryAddress(ranges("::/0")) || Size(ranges("::/0"), true) != 1<<125 || Size(ranges("fd00::/8"), true) != 0 {
+		t.Error("IPv6")
+	}
+	// IPv4 and IPv6 stay apart, and the list of the caller stays as it was.
+	both := ranges("fd00::/8", "128.0.0.0/1", "0.0.0.0/1")
+	before := slices.Clone(both)
+	if got := Merged(both); !slices.Equal(got, ranges("0.0.0.0/0", "fd00::/8")) || !slices.Equal(both, before) {
+		t.Errorf("merged %v, and the list is %v", got, both)
+	}
+	if got := RiskyIn("TCP", 1, 65535); len(got) != 12 || slices.Contains(got, "TFTP") {
+		t.Errorf("%q", got)
+	}
+	for port, name := range map[int]string{1433: "MS-SQL", 1434: "MS-SQL", 5900: "VNC"} {
+		if got := RiskyIn("TCP", port, port); !slices.Equal(got, []string{name}) {
+			t.Errorf("port %d: %q", port, got)
+		}
+	}
+	if got := RiskyIn("UDP", 137, 138); !slices.Equal(got, []string{"NetBIOS"}) {
+		t.Errorf("%q", got)
 	}
 }
 

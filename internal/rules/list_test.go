@@ -131,6 +131,25 @@ func TestHidesWithUnclearRules(t *testing.T) {
 	}
 }
 
+// A rule whose addresses nobody filled in is neither open nor closed.
+func TestRuleWithoutPaths(t *testing.T) {
+	all := List{Names: []string{"all"}, All: true}
+	full := Rule{On: Yes, In: all, Out: all, Services: all, Paths: []Path{{From: all, To: all}, {From: all, To: all}}}
+	empty := full
+	empty.Paths = nil
+	for r, want := range map[*Rule]Answer{&empty: CantTell, &full: Yes} {
+		if all, some := r.Open(); all != want || some != want {
+			t.Errorf("%d paths, open: %v and %v", len(r.Paths), all, some)
+		}
+	}
+	if one, where, unclear := empty.LetsIn([]Service{{Name: "RDP"}}); one != CantTell || where != nil || !unclear {
+		t.Errorf("lets in: %v %v %t", one, where, unclear)
+	}
+	if a, b, c := Hides(&empty, &full), Hides(&full, &empty), Hides(&empty, &empty); a != CantTell || b != CantTell || c != CantTell || Hides(&full, &full) != Yes {
+		t.Errorf("hides: %v %v %v", a, b, c)
+	}
+}
+
 // The lists of a rule can be very long. To compare two of them must not take minutes, because
 // nothing stops it in between.
 func TestLongLists(t *testing.T) {

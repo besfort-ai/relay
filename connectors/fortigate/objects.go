@@ -278,7 +278,7 @@ func (l looker) address(name string, six int) meaning {
 		if o, there := [2]map[string]AddressObject{l.Addresses, l.Addresses6}[six][name]; there {
 			var ranges []string
 			for _, r := range o.ranges {
-				ranges = append(ranges, r.from.String()+"-"+r.to.String())
+				ranges = append(ranges, r.From.String()+"-"+r.To.String())
 			}
 			members, ok := all(o.members, of)
 			without, known := all(o.leftOut, of)
