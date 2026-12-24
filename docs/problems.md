@@ -26,7 +26,7 @@ besfort check
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
-| `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux) |
+| `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux). Do you only want to try the relay? Then do [step 4 of the start](start.md#4-tell-the-relay-about-your-fortigate) as your normal user, not as root |
 | `HTTP 401: token refused` | The key is old or wrong, its admin is off, the FortiGate doesn't expect this computer, or it is just starting | Compare the admin's trusted hosts with the address of this computer. Over a VPN it is often another one. After a start of the FortiGate, wait until it is up, then restart the relay |
 | `HTTP 429` | The FortiGate blocks this computer for a while | Wait. [How long, and why](fortigate-setup.md#4-check) |
 | `HTTP 403: permission denied` | The admin's profile can't read this area | [Compare the profile](fortigate-setup.md#1-admin-profile) |
