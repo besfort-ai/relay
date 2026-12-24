@@ -806,6 +806,15 @@ func TestIncompleteAnswer(t *testing.T) {
 		"too large": func(w http.ResponseWriter) {
 			_, _ = io.WriteString(w, start+strings.Repeat(" ", 32<<20)+"]}")
 		},
+		"too many entries": func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, start+strings.Repeat(",{}", 50_000)+"]}")
+		},
+		"too many objects": func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, `{"status":"success","results":[{"policyid":1,"srcaddr":[{}`+strings.Repeat(",{}", 300_000)+"]}]}")
+		},
+		"too many values": func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, `{"status":"success","results":[{"policyid":1,"srcaddr":[0`+strings.Repeat(",0", 1_500_000)+"]}]}")
+		},
 	} {
 		for _, path := range []string{fortigate.PathSystemStatus, fortigate.PathPolicies, fortigate.PathInterfaces, fortigate.PathPolicyHits} {
 			m, err := fortios.New(token)
@@ -830,7 +839,8 @@ func TestIncompleteAnswer(t *testing.T) {
 			if name == "ends in the middle" && !strings.HasSuffix(err.Error(), "it ends in the middle; try again") {
 				t.Errorf("%s: err = %v", name, err)
 			}
-			if name == "too large" && !strings.Contains(err.Error(), "larger than 32 MB") {
+			want := map[string]string{"too large": "larger than 32 MB", "too many entries": "more than 50000 entries", "too many objects": "more than 300000 objects", "too many values": "more than 1500000 values"}[name]
+			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: err = %v", name, err)
 			}
 		}

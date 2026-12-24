@@ -29,6 +29,14 @@ var ErrIncomplete = errors.New("the answer is not complete")
 // maxResponseBytes caps what the relay reads from a FortiGate in one call.
 const maxResponseBytes = 32 << 20
 
+// An answer full of small entries takes far more memory than its text, so these have a limit too.
+// There is room for 6,000 policies with 250 values and 50 objects each, such as the names in a list.
+const (
+	mostEntries = 50_000
+	mostObjects = 300_000
+	mostValues  = 1_500_000
+)
+
 // DeviceConfig says how to reach one FortiGate.
 type DeviceConfig struct {
 	// Name is the device's name in the relay, used by the AI client.
@@ -285,6 +293,9 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: resp.StatusCode})
 	}
+	if err := tooMany(body); err != nil {
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, err)
+	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
 		if err.Error() == "unexpected end of JSON input" { // Go has no type for this one
@@ -331,6 +342,51 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate did not answer for the VDOM in the settings; check vdom there, also capital and small letters", c.name, path)
 	}
 	return &env, nil
+}
+
+// tooMany counts the entries of the results, all objects and all values, before anything is made of them. It
+// doesn't care whether the text is valid JSON: reading it finds that out.
+func tooMany(body []byte) error {
+	depth, entries, objects, values, quoted := 0, 0, 0, 0, false
+	for i := 0; i < len(body); i++ {
+		b := body[i]
+		if quoted {
+			switch b {
+			case '\\':
+				i++
+			case '"':
+				quoted = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			quoted = true
+		case '{', '[':
+			depth++
+			values++
+			if b == '{' {
+				objects++
+			}
+		case '}', ']':
+			depth--
+		case ',':
+			values++
+			if depth == 2 { // the answer is an object, and the results are a list in it
+				entries++
+			}
+		}
+		if entries >= mostEntries {
+			return fmt.Errorf("it has more than %d entries, the most the relay reads", mostEntries)
+		}
+		if objects > mostObjects {
+			return fmt.Errorf("it has more than %d objects, the most the relay reads", mostObjects)
+		}
+		if values > mostValues {
+			return fmt.Errorf("it has more than %d values, the most the relay reads", mostValues)
+		}
+	}
+	return nil
 }
 
 // complete checks that the n entries that came are all the FortiGate has.
