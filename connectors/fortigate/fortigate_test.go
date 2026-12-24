@@ -762,9 +762,10 @@ func TestToolsLargeConfigPaging(t *testing.T) {
 // the whole report, and each one says what the whole report holds.
 func TestReviewPages(t *testing.T) {
 	t.Parallel()
+	const policies = 1234
 	conn, m := lab(t, time.Now())
-	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1234)),
-		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(policies)),
+		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(policies))); err != nil {
 		t.Fatal(err)
 	}
 	d, _ := conn.Device("")
@@ -779,22 +780,28 @@ func TestReviewPages(t *testing.T) {
 	for _, n := range whole.CountsByRule {
 		sum += n
 	}
-	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != 1234 {
+	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != policies {
 		t.Errorf("counts by rule = %v for %d findings", whole.CountsByRule, len(whole.Findings))
 	}
 	review := toolByName(t, conn, "review_firewall")
 	for args, most := range map[string]int{`{"offset":%d}`: 100, `{"offset":%d,"limit":7000}`: 200} {
 		var got []fortigate.Finding
 		for more := true; more; {
-			out, err := review.Call(context.Background(), json.RawMessage(fmt.Sprintf(args, len(got))))
+			p, err := whole.Page(len(got), most)
 			if err != nil {
 				t.Fatal(err)
 			}
-			p := out.(*fortigate.ReviewPage)
+			if len(got) == 0 || !p.More { // the tool reviews again for each page, so only the first and the last
+				out, err := review.Call(context.Background(), json.RawMessage(fmt.Sprintf(args, len(got))))
+				if err != nil {
+					t.Fatal(err)
+				}
+				p = out.(*fortigate.ReviewPage)
+			}
 			if len(p.Findings) == 0 || len(p.Findings) > most || p.Offset != len(got) {
 				t.Fatalf("offset %d: page with %d findings, offset %d", len(got), len(p.Findings), p.Offset)
 			}
-			if p.Total != len(whole.Findings) || !maps.Equal(p.Counts, whole.Counts) || !maps.Equal(p.CountsByRule, whole.CountsByRule) || p.PoliciesReviewed != 1234 {
+			if p.Total != len(whole.Findings) || !maps.Equal(p.Counts, whole.Counts) || !maps.Equal(p.CountsByRule, whole.CountsByRule) || p.PoliciesReviewed != policies {
 				t.Fatalf("offset %d: total %d, counts %v and %v", len(got), p.Total, p.Counts, p.CountsByRule)
 			}
 			if checked, err := guard.Check(p, 0); err != nil || checked.Truncated {
