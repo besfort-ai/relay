@@ -11,8 +11,8 @@ their name, address, firmware version, whether they answer, and if not, why. The
 
 ## 1. Connect
 
-On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. First copy the program
-to where root and the service find it:
+On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. With the
+[start guide](start.md) the program is where root and the service find it. If you built it with Go, copy it there first:
 
 ```sh
 install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
@@ -51,12 +51,25 @@ user could take the server's place while it is down.
 
 ### Linux
 
-Needs systemd 251 or newer. Get [besfort.service](../service/besfort.service), and give the
-service its own user, which can read the config and nothing else:
+Needs systemd 251 or newer. The service gets a user of its own, `besfort`. First look whether somebody on this
+computer has that name already:
+
+```sh
+getent passwd besfort; getent group besfort
+```
+
+If this shows nothing, go on. If the first line has `Besfort relay` in it, both lines are the relay's own, from an earlier
+setup. Go on too, and `useradd` will say that the user exists already. That is fine.
+
+Otherwise the name belongs to somebody else. Then take another name, such as `besfort-relay`, for the user and the group in all
+commands of this page, and add `User=besfort-relay` and `Group=besfort-relay` below `[Service]` when you run
+`systemctl edit besfort` further down. The service itself keeps its name.
+
+Get [besfort.service](../service/besfort.service), and give the service its user, which can read the config and nothing else:
 
 ```sh
 curl -fo /etc/systemd/system/besfort.service https://raw.githubusercontent.com/besfort-ai/relay/main/service/besfort.service
-useradd --system --no-create-home --shell /usr/sbin/nologin besfort
+useradd --system --no-create-home --shell /usr/sbin/nologin --comment "Besfort relay" besfort
 chown -R root:besfort /etc/besfort
 chmod 750 /etc/besfort
 chmod 2750 /etc/besfort/relay
@@ -64,7 +77,7 @@ chmod 640 /etc/besfort/relay/*.json
 ```
 
 In `config.json` set `"audit_file": "/var/lib/besfort/audit.jsonl"`, the only place the
-service can write to. A device's `ca_file` must be readable for the group `besfort`.
+service can write to. A device's `ca_file` must be readable for the group of the service.
 
 Tell the service which device tokens it may read. Run `systemctl edit besfort` and write this
 between the two comments at the top, with one `LoadCredentialEncrypted` line for each token:
@@ -163,8 +176,18 @@ rm -r /etc/systemd/system/besfort.service /etc/systemd/system/besfort.service.d
 systemctl daemon-reload
 rm -r /usr/local/bin/besfort /etc/besfort/relay /var/lib/besfort
 rmdir /etc/besfort
-userdel besfort
 ```
+
+Remove the user of the service. If you took another name in step 2, put it into the first line. This deletes the user only
+if it has the mark from step 2, so nobody else's account:
+
+```sh
+SERVICE_USER=besfort
+getent passwd "$SERVICE_USER" | grep ':Besfort relay:' && userdel "$SERVICE_USER"
+```
+
+If this shows nothing, the user was made with an older version of this page, or it belongs to somebody else. Look at it
+yourself before you delete it.
 
 The device tokens are still there. Delete the file of each one, with the NAME from step 2:
 
@@ -206,7 +229,7 @@ The calls you made before stay in the audit file of the relay. They are not copi
 ## What was tried
 
 On Ubuntu 26.04, with encrypted systemd credentials and a FortiGate virtual machine (7.4.14): the
-service, `connect`, `check`, `run` and `status`. `disconnect` was tried with a simulated FortiGate.
-Not tried: getting the program and the service file with the commands above, step 4 as a whole, and
-everything on Windows and macOS. If a step doesn't work, please
+service, `connect`, `check`, `run` and `status`. Then all steps for Linux up to the removal, with another
+user name for the service, a simulated FortiGate and a small test server.
+Not tried: everything on Windows and macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
