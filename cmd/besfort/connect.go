@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -309,8 +310,55 @@ func cmdStatus(cfgPath string, stdout io.Writer) error {
 	return nil
 }
 
-// cmdRun keeps the relay connected until it is stopped, disconnected or refused for good.
-func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
+// logPath is the file for "besfort run --log". It is always in the relay's own folder, which on
+// Windows nobody else can change. Tests replace it.
+var logPath = func() string { return filepath.Join(filepath.Dir(config.DefaultPath()), "relay.log") }
+
+// maxLog is the size at which the next start begins a new log file.
+const maxLog = 10 << 20
+
+// cmdRun is keepConnected, with its messages in a file if somebody asks for that.
+func cmdRun(ctx context.Context, cfgPath string, args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	toFile := fs.Bool("log", false, "write the messages to "+logPath())
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return errors.New("usage: besfort run [--log]")
+	}
+	if !*toFile {
+		return keepConnected(ctx, cfgPath, stderr)
+	}
+	f, err := openLog(logPath())
+	if err != nil {
+		return fmt.Errorf("the relay's log: %w", err)
+	}
+	defer f.Close()
+	log.SetOutput(quietLog{f})
+	defer log.SetOutput(quietLog{stderr})
+	err = keepConnected(ctx, cfgPath, plainWriter{f})
+	if err != nil {
+		slog.New(slog.NewJSONHandler(plainWriter{f}, nil)).Error("the relay ended", "error", err.Error())
+	}
+	return err
+}
+
+// openLog opens the log file. A long one is kept once, under another name. When that isn't possible,
+// for example because another program reads it on Windows, it gets longer: the relay has to start.
+func openLog(path string) (*os.File, error) {
+	if err := secrets.MakeFolder(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(path); err == nil && info.Size() > maxLog {
+		_ = os.Rename(path, path+".old")
+	}
+	return secrets.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// keepConnected keeps the relay connected until it is stopped, disconnected or refused for good.
+func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	c, err := loadConnection(cfgPath)
 	if err != nil {
 		return errStay{err}

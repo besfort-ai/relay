@@ -57,7 +57,8 @@ Commands:
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
   connect [--name NAME] [--ca-file FILE] https://SERVER CODE
                        connect this relay to a Besfort server, with a one-time code from there
-  run                  keep the relay connected until you stop it
+  run [--log]          keep the relay connected until you stop it, with --log it
+                       writes its messages to relay.log next to its default config
   status               show whether the relay is connected
   disconnect           delete the relay's key and forget the server
   audit verify [FILE]  check the hash chain of the audit file
@@ -128,7 +129,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "connect":
 		err = cmdConnect(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "run":
-		err = cmdRun(ctx, *cfgPath, stderr)
+		err = cmdRun(ctx, *cfgPath, rest[1:], stderr)
 	case "status":
 		err = cmdStatus(*cfgPath, stdout)
 	case "disconnect":
