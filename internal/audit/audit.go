@@ -89,7 +89,7 @@ func Open(path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	f, err := secrets.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	f, err := secrets.OpenFile(path, os.O_CREATE|os.O_RDWR|appendFlag, 0o600)
 	if errors.Is(err, secrets.ErrForeign) {
 		return nil, fmt.Errorf("audit: the relay does not write to %s: %w. In a terminal opened with \"Run as administrator\", rename the file and keep it, because it is a record. The relay then starts a new one", path, err)
 	}
@@ -156,13 +156,13 @@ func (l *Log) Append(e Event) (Event, error) {
 		return e, fmt.Errorf("audit: %w", err)
 	}
 	size := int64(line.Len())
-	_, err = l.f.Write(line.Bytes())
+	err = write(l.f, line.Bytes(), l.size)
 	if err == nil {
 		err = l.f.Sync()
 	}
 	if err != nil {
-		_ = l.f.Truncate(l.size) // no half line, or the next one would break the chain
-		return e, fmt.Errorf("audit: %w", err)
+		// No half line, or the next one would break the chain.
+		return e, fmt.Errorf("audit: %w", errors.Join(err, l.f.Truncate(l.size)))
 	}
 	l.size, l.seq, l.prev = l.size+size, e.Seq, e.Hash
 	return e, nil

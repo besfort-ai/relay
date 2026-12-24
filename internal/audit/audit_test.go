@@ -89,6 +89,53 @@ func TestTwoWriters(t *testing.T) {
 	}
 }
 
+// When only half a line could be written, Append takes it back the way it is done here.
+func TestHalfLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	e := Event{Tool: "x", Access: "read", Decision: Allowed, Outcome: OK}
+	if _, err := l.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(l.f, []byte(`{"seq":2,"ti`), l.size); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.f.Truncate(l.size); err != nil {
+		t.Errorf("the half line stays in the file: %v", err)
+	}
+	if _, err := l.Append(e); err != nil {
+		t.Errorf("the next line: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := Verify(bytes.NewReader(b)); err != nil || n != 2 {
+		t.Errorf("%d lines, %v", n, err)
+	}
+}
+
+// When the half line can't be taken back either, the error says so.
+func TestHalfLineStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if l.f, err = os.Open(path); err != nil { // only for reading
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if _, err := l.Append(Event{Tool: "x"}); err == nil || !strings.Contains(err.Error(), "truncate") {
+		t.Errorf("the error: %v", err)
+	}
+}
+
 func TestTamper(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	l, _ := Open(path)
