@@ -29,10 +29,59 @@ jobs:
     name: full test run
     uses: ./.github/workflows/full.yml
 
-  build:
-    name: build the files
+  check:
+    name: make check
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tools for the checks
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go env GOPATH | sed 's#$#/bin#' >> "$GITHUB_PATH"
+      - run: make check
+      - name: The tests left no files behind
+        run: test -z "$(git status --porcelain --untracked-files=all --ignored)"
+
+  parts:
+    name: list of the parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      file: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 \
+            mod -json -licenses -std -noserial -notimestamp -output parts.cdx.json .
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parts
+          path: parts.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # What is made here gets published. So only Go, GitHub's own actions and the code of this repository
+  # with its fixed libraries run here, no other tool.
+  build:
+    name: build the files
+    needs: parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       files: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -45,18 +94,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Tools for the checks
-        run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          go env GOPATH | sed 's#$#/bin#' >> "$GITHUB_PATH"
       - name: Build
-        run: scripts/release.sh "$NUMBER"
-      - name: List of the parts
+        run: scripts/release.sh "$NUMBER" without-checks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.parts.outputs.file }}
+          path: ${{ runner.temp }}/parts
+      - name: Add the list of the parts
         run: |
           list="besfort-$NUMBER-parts.cdx.json"
-          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 \
-            mod -json -licenses -std -noserial -notimestamp -output "dist/$list" .
+          cp "$RUNNER_TEMP/parts/parts.cdx.json" "dist/$list"
           cd dist
           sha256sum "$list" >> SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
@@ -132,14 +179,14 @@ jobs:
             *) scripts/try-start.sh "$file" "$mock" ;;
           esac
 
-  draft:
-    name: draft release
+  prove:
+    name: prove where the files come from
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [tests, build, try]
+    needs: [tests, check, build, try]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # the draft release
+      contents: read
       id-token: write # who built it, for the attestation
       attestations: write
     steps:
@@ -155,10 +202,30 @@ jobs:
           (cd dist && sha256sum --check --strict SHA256SUMS)
           diff <(cd dist && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | sort) <(sed 's/^[0-9a-f]*  //' dist/SHA256SUMS | sort)
           [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" ]
-      - name: Prove where the files come from
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
+
+  draft:
+    name: draft release
+    needs: [build, prove]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the draft release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.files }}
+          path: dist
+      - name: Every file has a checksum, and the tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          diff <(cd dist && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | sort) <(sed 's/^[0-9a-f]*  //' dist/SHA256SUMS | sort)
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" ]
       - name: Draft
         env:
           GH_TOKEN: ${{ github.token }}

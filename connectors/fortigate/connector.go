@@ -206,7 +206,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_address_objects", "List address objects",
-			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. "+readNotes,
+			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. A group with excluded_members holds the addresses of its members without those of the excluded ones. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {

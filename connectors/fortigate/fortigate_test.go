@@ -616,6 +616,19 @@ func TestBadConfig(t *testing.T) {
 	}
 }
 
+// The error says how the address has to look.
+func TestBadAddress(t *testing.T) {
+	for _, address := range []string{
+		"https://admin:hunter2@192.168.1.1", "https://admin:hunter2/x@192.168.1.1", "https://admin:hunter2%@192.168.1.1", "https://admin:hunter2 @192.168.1.1",
+		"https://admin:hunter2\n@192.168.1.1", "https://hunter2#x@192.168.1.1", "https://hunter2/x@192.168.1.1", "https://hunter2?x@192.168.1.1", "hunter2://192.168.1.1", ":hunter2@192.168.1.1",
+	} {
+		_, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "fw1", URL: address, Token: "x"})
+		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.HasPrefix(err.Error(), "fortigate fw1: ") || !strings.Contains(err.Error(), "https://") {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}
+
 func lab(t *testing.T, now time.Time) (*fortigate.Connector, *fortios.Server) {
 	m, ts, pin := newLab(t)
 	m.Now = func() time.Time { return now }

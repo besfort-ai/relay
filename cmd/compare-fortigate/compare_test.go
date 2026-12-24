@@ -279,6 +279,45 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// The key may not read one address, or the FortiGate leaves a part of it out. The rest is compared as
+// always, and the end names what was not.
+func TestOnePartUnread(t *testing.T) {
+	const sdwan = "/api/v2/cmdb/system/sdwan"
+	for _, x := range []struct{ path, answer, unread string }{
+		{fortigate.PathSystemStatus, "", "monitor/system/status"},
+		{fortigate.PathInterfaces, "", "cmdb/system/interface"},
+		{sdwan, "", "cmdb/system/sdwan"},
+		{sdwan, `{}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":null,"members":[]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[{"name":"virtual-wan-link"}]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[],"members":[]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[{"name":"virtual-wan-link"}],"members":[]}`, ""},
+	} {
+		m, d, ask := lab(t)
+		if x.answer == "" {
+			m.Hidden[x.path] = true
+		} else if err := m.SetResults(x.path, json.RawMessage(x.answer)); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		n, err := again(&out, false, func(w io.Writer) (seen, error) { return compare(t.Context(), w, d, ask, "") })
+		if n != 0 || (err == nil) != (x.unread == "") || x.unread != "" && !strings.Contains(out.String(), "left out these values: "+x.unread+"\n") {
+			t.Errorf("%s %s: %d, %v\n%s", x.path, x.answer, n, err, out.String())
+		}
+	}
+
+	// Refused only while the FortiGate is read for the second time: nobody can tell what the relay got.
+	m, d, ask := lab(t)
+	later := func(ctx context.Context, tool string) ([]string, string, error) {
+		pages, failed, err := ask(ctx, tool)
+		m.Hidden["/api/v2/cmdb/system/zone"] = tool == "list_vpn_tunnels" // the last one that is asked
+		return pages, failed, err
+	}
+	if _, err := compare(t.Context(), io.Discard, d, later, ""); !errors.Is(err, errChanged) || !strings.HasPrefix(err.Error(), "cmdb/system/zone: ") {
+		t.Errorf("refused in between: %v", err)
+	}
+}
+
 // When something can't be read, the tool has to say why, and the review has to name each check it
 // left out. Here a relay that does so is right, and one that leaves a part of it out is not.
 func TestMissingRight(t *testing.T) {
@@ -407,19 +446,21 @@ func TestMoving(t *testing.T) {
 		field              string
 		got, before, after any
 		different          int
+		unclear            int
 	}{
-		{"hit_count", 4, 5, 7, 1}, {"hit_count", 5, 5, 7, 0}, {"hit_count", 6, 5, 7, 0}, {"hit_count", 7, 5, 7, 0}, {"hit_count", 8, 5, 7, 1},
-		{"hit_count", nil, 5, 7, 1}, {"hit_count", 0, nil, nil, 1}, {"hit_count", nil, nil, 1, 0}, {"hit_count", 1, nil, 1, 0}, {"hit_count", 2, nil, 1, 1},
-		{"last_used", "1970-01-01T00:00:00Z", nil, nil, 1},
-		{"bytes_in", 900, 800, 10, 0}, {"bytes_in", 5, 800, 10, 0}, {"bytes_in", 500, 800, 10, 1}, // it started again
-		{"active_sessions", 9, 5, 4, 0}, {"active_sessions", nil, 5, 4, 1}, {"active_sessions", 9, 5, 5, 1},
-		{"up_selectors", 1, 0, 2, 0}, {"up_selectors", 1, 0, 0, 1}, {"status", "enable", "disable", "deny", 1},
-		{"name", "b", "a", "b", 0}, {"name", "c", "a", "b", 1},
+		{"hit_count", 4, 5, 7, 1, 0}, {"hit_count", 5, 5, 7, 0, 0}, {"hit_count", 6, 5, 7, 0, 0}, {"hit_count", 7, 5, 7, 0, 0}, {"hit_count", 8, 5, 7, 1, 0},
+		{"hit_count", nil, 5, 7, 1, 0}, {"hit_count", 0, nil, nil, 1, 0}, {"hit_count", nil, nil, 1, 0, 0}, {"hit_count", 1, nil, 1, 0, 0}, {"hit_count", 2, nil, 1, 1, 0},
+		{"last_used", "1970-01-01T00:00:00Z", nil, nil, 1, 0},
+		{"bytes_in", 900, 800, 10, 0, 1}, {"bytes_in", 5, 800, 10, 0, 1}, {"bytes_in", 500, 800, 10, 1, 0}, {"bytes_in", 800, 800, 10, 0, 0}, {"bytes_in", 10, 800, 10, 0, 0}, {"bytes_in", nil, 800, 10, 1, 0}, // it started again
+		{"bytes_in", 900, 800, nil, 1, 0}, {"bytes_in", 5, nil, -1, 1, 0}, {"mtu", 900, 800, 10, 1, 0}, // it is gone, it was not there, and it is no counter
+		{"active_sessions", 9, 5, 4, 0, 1}, {"active_sessions", nil, 5, 4, 1, 0}, {"active_sessions", 9, 5, 5, 1, 0},
+		{"up_selectors", 1, 0, 2, 0, 1}, {"up_selectors", 1, 0, 0, 1, 0}, {"status", "enable", "disable", "deny", 1, 0},
+		{"name", "b", "a", "b", 0, 0}, {"name", "c", "a", "b", 1, 0},
 	} {
 		r.seen, r.moved = seen{}, x.before != x.after
 		r.object("", object{x.field: x.got}, object{x.field: x.before}, object{x.field: x.after})
-		if len(r.different) != x.different {
-			t.Errorf("%+v: %v", x, r.different)
+		if len(r.different) != x.different || r.unclear != x.unclear {
+			t.Errorf("%+v: %v, %d unclear", x, r.different, r.unclear)
 		}
 	}
 }
@@ -472,8 +513,15 @@ func TestLooksAgain(t *testing.T) {
 		"one in every look, and a value moves":        {[]seen{places("a"), places("a"), {[]string{"a"}, 1, nil}}, 1, "<nil>"},
 		"refused":                                     {[]seen{{unread: []string{"x", "y"}}}, 0, "not everything was compared: x, y;"},
 		"refused, and one in every look":              {[]seen{{[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}}, 1, "<nil>"},
+		"refused, and a value moves in every look":    {[]seen{{unclear: 1, unread: []string{"x"}}, {unclear: 1, unread: []string{"x"}}, {unclear: 1, unread: []string{"x"}}}, 0, errMoves.Error()},
+		"refused in the first look only":              {[]seen{{unclear: 1, unread: []string{"x"}}, {}}, 0, "<nil>"},
 	} {
-		n, err := again(io.Discard, false, func(io.Writer) (seen, error) { p := x.looks[0]; x.looks = x.looks[1:]; return p, nil })
+		var out strings.Builder
+		refused := x.looks[len(x.looks)-1].unread
+		n, err := again(&out, false, func(io.Writer) (seen, error) { p := x.looks[0]; x.looks = x.looks[1:]; return p, nil })
+		if strings.Contains(out.String(), "Not compared") != (refused != nil) || !strings.Contains(out.String(), strings.Join(refused, ", ")) {
+			t.Errorf("%s, refused %v: %s", name, refused, out.String())
+		}
 		if n != x.n || !strings.Contains(fmt.Sprint(err), x.err) || len(x.looks) != 0 {
 			t.Errorf("%s: %d, %v, %d looks too few", name, n, err, len(x.looks))
 		}
@@ -708,6 +756,12 @@ func TestOtherVersion(t *testing.T) {
 		if n, out := check(t, d, ask, labFindings); n != 0 {
 			t.Errorf("%s: %d\n%s", version, n, out)
 		}
+	}
+	members := []object{{"name": "a"}, {"name": "b"}}
+	must("", m.SetResults(fortigate.PathAddrGroups, []object{{"name": "g", "member": members, "exclude": "enable", "exclude-member": members[1:]}, {"name": "h", "member": members, "exclude": "disable", "exclude-member": members[1:]},
+		{"name": "i", "member": members, "exclude": "enable"}, {"name": "j", "member": members, "exclude": "enable", "exclude-member": []object{{}}}, {"name": "k", "member": members}}))
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("groups that leave members out: %d\n%s", n, out)
 	}
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "", "logtraffic": ""}})) // sent, but empty: FortiOS means deny and utm
 	if n, out := check(t, d, ask, ""); n != 0 {
