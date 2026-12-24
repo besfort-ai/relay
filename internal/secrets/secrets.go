@@ -10,6 +10,7 @@
 //	keychain:fortigate-fw1      macOS Keychain, service "besfort"
 //	systemd:fortigate-fw1       systemd credential (LoadCredentialEncrypted=)
 //	dpapi:fortigate-fw1         file encrypted by Windows (DPAPI)
+//	openbao:fortigate-fw1       the customer's OpenBao (package openbao adds it)
 package secrets
 
 import (
@@ -86,14 +87,14 @@ func NewResolver() *Resolver {
 	}}
 }
 
-// With replaces or adds a backend. Used by tests.
+// With replaces or adds a backend.
 func (r *Resolver) With(name string, s Store) *Resolver {
 	r.stores[name] = s
 	return r
 }
 
 // ErrBackend means the reference names no place the relay knows.
-var ErrBackend = errors.New("the credential must begin with keychain:, dpapi:, systemd: or env:, for example keychain:fortigate-fw1. " +
+var ErrBackend = errors.New("the credential must begin with keychain:, dpapi:, systemd:, env: or openbao:, for example keychain:fortigate-fw1. " +
 	"It says where the secret is kept and is never the secret itself")
 
 // Parse splits "backend:key" and checks both parts. People also put the secret itself where the
