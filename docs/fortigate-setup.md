@@ -96,7 +96,8 @@ an old copy is still on the computer, the relay says where, and that an Administ
 On Linux the credential is only readable for a service with `LoadCredentialEncrypted=fortigate-fw1`
 in its unit ([example](../service/besfort.service)).
 
-If your company keeps its secrets in OpenBao, the relay can [read the key from there](openbao.md).
+If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the key from
+there.
 
 ## 3. Certificate
 

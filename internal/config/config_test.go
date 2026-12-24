@@ -52,6 +52,57 @@ func TestRejects(t *testing.T) {
 	}
 }
 
+func TestInfisical(t *testing.T) {
+	const (
+		device = `"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"infisical:fw1"}]`
+		place  = `"url":"https://keys","project_id":"6f1c-made-up","environment":"prod","client_id":"9a2b-made-up"`
+		rest   = place + `,"credential":"env:X"`
+	)
+	p := write(t, `{"infisical":{`+place+`,"path":"/network/firewalls/","credential":"systemd:infisical","ca_file":"ca.pem"},`+device+`}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Infisical.CAFile != filepath.Join(filepath.Dir(p), "ca.pem") {
+		t.Errorf("%+v", c.Infisical)
+	}
+	// The secret that opens Infisical must not go to a FortiGate, also beside an OpenBao.
+	mixed := `{"openbao":{"url":"https://bao","credential":"env:X"},"infisical":{` + place + `,"credential":"systemd:infisical"},"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"SYSTEMD:Infisical"}]}`
+	if _, err := Load(write(t, mixed)); err == nil || !strings.Contains(err.Error(), "the one that opens Infisical") {
+		t.Errorf("the same credential twice: %v", err)
+	}
+	// And neither to the other server.
+	if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"ENV:x"},"infisical":{`+rest+`},`+device+`}`)); err == nil || !strings.Contains(err.Error(), "the secret that opens the other") {
+		t.Errorf("one credential for both servers: %v", err)
+	}
+	for _, other := range []string{"", `"openbao":{"url":"https://bao","credential":"env:X"},`} {
+		if _, err := Load(write(t, `{`+other+device+`}`)); err == nil || !strings.Contains(err.Error(), `no part "infisical"`) {
+			t.Errorf("without the part: %v", err)
+		}
+	}
+	for part, want := range map[string]string{
+		`"credential":"env:X"`:                              "url must be",
+		strings.Replace(rest, "https", "http", 1):           "url must be",
+		strings.Replace(rest, "keys", "me:hunter2@keys", 1): "url must be",
+		strings.Replace(rest, "keys", "keys/api", 1):        "url must be",
+		place:                                                       "client secret for Infisical is kept",
+		place + `,"credential":"infisical:x"`:                       "can't be in Infisical itself",
+		place + `,"credential":"openbao:x"`:                         "can't be in OpenBao itself",
+		place + `,"credential":"dpapi:besfort-relay"`:               "for the relay's own key",
+		rest + `,"path":"../x"`:                                     "path may hold only",
+		rest + `,"path":"a//b"`:                                     "path may hold only",
+		rest + `,"pin_sha256":"x","ca_file":"y"`:                    "not both",
+		rest + `,"client_secret":"hunter2"`:                         "unknown field",
+		strings.Replace(rest, "6f1c-made-up", "", 1):                "project_id is missing",
+		strings.Replace(rest, "prod", "a b", 1):                     "environment is missing, or holds",
+		strings.Replace(rest, `"client_id":"9a2b-made-up",`, "", 1): "client_id is missing",
+	} {
+		if _, err := Load(write(t, `{"infisical":{`+part+`},`+device+`}`)); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: %v", part, err)
+		}
+	}
+}
+
 func TestOpenBao(t *testing.T) {
 	const device = `"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"openbao:fw1"}]`
 	p := write(t, `{"openbao":{"url":"https://bao.example.lan:8200/","folder":"network/firewalls","credential":"systemd:openbao","ca_file":"ca.pem"},`+device+`}`)

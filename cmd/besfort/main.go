@@ -35,6 +35,7 @@ import (
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/internal/infisical"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
@@ -248,8 +249,11 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if err := secrets.ForDevice(args[1]); err != nil {
 		return err
 	}
-	if backend == "openbao" {
+	switch backend {
+	case "openbao":
 		return errors.New("openbao: the relay only reads there. Store the key with OpenBao's own program or page, in the field \"token\"")
+	case "infisical":
+		return errors.New("infisical: the relay only reads there. Store the key with Infisical's own program or page")
 	}
 	store, ok := openStores().Store(backend)
 	if !ok {
@@ -303,6 +307,9 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigat
 		return nil, nil, err
 	}
 	res, err := openbao.Add(openStores(), cfg)
+	if err == nil {
+		res, err = infisical.Add(res, cfg)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("config %s: %w", cfgPath, err)
 	}
