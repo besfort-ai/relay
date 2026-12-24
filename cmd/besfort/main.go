@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -88,6 +89,12 @@ func (q quietLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// commands are the ones in the switch of run.
+var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "connect", "run", "status", "disconnect", "audit", "version", "help"}
+
+// alone are the commands that take nothing. The others look at what stands behind them by themselves.
+var alone = []string{"init", "check", "mcp", "status", "disconnect", "version"}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
 	log.SetOutput(quietLog{stderr})
@@ -96,7 +103,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfgPath := global.String("config", config.DefaultPath(), "config file")
 	showVersion := global.Bool("version", false, "print the version")
 	global.Usage = func() { fmt.Fprintf(stderr, usage, config.DefaultPath()) }
-	if err := global.Parse(args); err != nil {
+	if err := global.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
 		return 2
 	}
 	rest := global.Args()
@@ -105,6 +114,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if len(rest) == 0 {
 		global.Usage()
+		return 2
+	}
+	// Whoever asks a command for help wants nothing done. A command that doesn't exist stays an error.
+	if slices.Contains(commands, rest[0]) && slices.ContainsFunc(rest[1:], func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
+		rest = []string{"help"}
+	}
+	if len(rest) > 1 && slices.Contains(alone, rest[0]) {
+		fmt.Fprintf(stderr, "error: besfort %s takes nothing behind it, so nothing was done. --config belongs before the command: besfort --config FILE %[1]s\n", rest[0])
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
