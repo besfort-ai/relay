@@ -108,6 +108,12 @@ itself, before it leaves the relay.
   ordinary accounts, and a domain controller doesn't always know about sign-ins at another one. Then the answer has
   `sign_in_unknown` and says for how many accounts. Such an account may be in use every day.
 - Lists hold what the relay's account may see. What the domain hides from it completely is missing without a word.
+- `support_ended` is for Windows up to 10, Windows Server, and versions with long-term support (LTSB, LTSC). For
+  Windows 11 and other systems the relay can't tell, and the answer says so. For Windows 10 it is always the date of
+  its last version. Older versions of Windows 10 ended earlier.
+- The list of accounts with rights over the domain looks at eleven groups of Windows, and the answer names them.
+  Other groups can have far-reaching rights, too, such as DnsAdmins. When nobody is found in Domain Admins or
+  Administrators, a note says that the relay may not see the members.
 - Password rules for single groups (fine-grained password policies) are not read.
 - A description that may hold a password is left out. The relay can miss one, so don't write passwords there. Every
   account of the domain can read them.

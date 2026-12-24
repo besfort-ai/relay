@@ -182,5 +182,7 @@ func (c *Connector) lists() []*sdk.Tool {
 					return page(s.c.Name(), members, a.PageArgs, append([]string{noteSignIn}, unreadable(each)...)...)
 				})
 			}),
+		c.listAdmins(),
+		c.listComputers(),
 	}
 }

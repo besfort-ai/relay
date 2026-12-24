@@ -147,6 +147,25 @@ func (s *Server) fill(people int) {
 		outside = append(outside, dn)
 	}
 	s.Set("CN=Remote Desktop Users,"+builtin, "member", outside...)
+
+	systems := []string{"Windows 11 Enterprise", "Windows 11 Pro", "Windows Server 2022 Standard", "Windows 11 Pro", "Windows 7 Professional"}
+	for i := range 25 {
+		name := fmt.Sprintf("PC%02d", i)
+		dn, flags, primary := "CN="+name+",CN=Computers,"+Base, "4096", "515"
+		system := systems[i%len(systems)]
+		if i == 0 {
+			dn, name, flags, primary, system = "CN=DC1,OU=Domain Controllers,"+Base, "DC1", "532480", "516", "Windows Server 2025 Standard"
+		}
+		s.add(dn, 3000+uint32(i), "person organizationalPerson user computer", "computer", "805306369", name+"$")
+		s.Set(dn, "dNSHostName", strings.ToLower(name)+".birkholm.example")
+		s.Set(dn, "operatingSystem", system)
+		s.Set(dn, "operatingSystemVersion", "10.0 (26100)")
+		s.Set(dn, "userAccountControl", flags)
+		s.Set(dn, "primaryGroupID", primary)
+		s.Set(dn, "pwdLastSet", s.days(i))
+		s.Set(dn, "lastLogon", "0")
+		s.Set(dn, "lastLogonTimestamp", s.days(i*5))
+	}
 }
 
 // Now is a fixed moment for tests, so that every search stays the same.
