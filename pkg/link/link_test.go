@@ -436,9 +436,12 @@ func TestTheRelayWaitsLongerEachTime(t *testing.T) {
 		_ = w.send(t.Context(), message{Kind: kindChallenge, Protocol: 1, Challenge: make([]byte, challengeSize)})
 		_, _ = w.receive(t.Context(), time.Second)
 		_ = w.send(t.Context(), message{Kind: kindWelcome})
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
 	})
-	r.times.stable = 150 * time.Millisecond
+	// A failed try is over long before a second, also on a slow computer. And as in a real relay, the
+	// longest pause is longer than a connection has to last: a pause must not count as a good connection.
+	r.times.stable, r.times.silence = time.Second, time.Minute
+	r.times.pause, r.times.maxPause = 150*time.Millisecond, 1500*time.Millisecond
 	waits := make(chan time.Duration, 100)
 	r.Log = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 		if a.Key == "next_try_in" {
@@ -450,7 +453,7 @@ func TestTheRelayWaitsLongerEachTime(t *testing.T) {
 	defer cancel()
 	go func() { _ = r.Connect(ctx) }()
 	// Twice as long every time, up to the limit, and short again after a good connection.
-	for n, most := range []time.Duration{20, 40, 80, 160, 200, 200, 200, 200, 20, 40} {
+	for n, most := range []time.Duration{150, 300, 600, 1200, 1500, 1500, 1500, 1500, 150, 300} {
 		most *= time.Millisecond
 		if wait := soon(t, waits); wait < most/2 || wait > most {
 			t.Errorf("pause %d was %v, want %v to %v", n+1, wait, most/2, most)

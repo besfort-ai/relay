@@ -167,7 +167,7 @@ func (c slowConnector) Tools() []*sdk.Tool {
 			if c.started != nil {
 				c.started <- true
 			}
-			slow := strings.Repeat("a%3D", 8<<20)
+			slow := strings.Repeat("a%3D", 12<<20)
 			return map[string]string{"a": slow, "b": slow, "c": "x", "d": "y"}, nil
 		}
 		c.started <- true
@@ -275,7 +275,7 @@ func TestTheCheckHasALimit(t *testing.T) {
 func TestACanceledCheckEnds(t *testing.T) {
 	log := &memAudit{}
 	slow := slowConnector{started: make(chan bool, 1)}
-	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, slow)
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log, CheckTime: time.Hour}, slow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,14 +285,14 @@ func TestACanceledCheckEnds(t *testing.T) {
 		done <- tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(`{"do":"hard to check"}`)})
 	}()
 	<-slow.started
-	time.Sleep(time.Second)
+	time.Sleep(3 * time.Second) // the relay packs and unpacks the text first, and only then looks for secrets
 	cancel()
 	select {
 	case res := <-done:
 		if e := log.last(t, 1); !res.Failed || e.Outcome != audit.Canceled || e.ResultSHA256 != "" {
 			t.Errorf("%.300v, %+v", res, e)
 		}
-	case <-time.After(20 * time.Second): // the limit of the check itself is a minute
+	case <-time.After(45 * time.Second): // by itself this check takes minutes, also on a fast computer
 		t.Error("the check goes on")
 	}
 }
