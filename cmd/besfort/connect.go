@@ -50,6 +50,8 @@ type connection struct {
 	Relay  string `json:"relay"`
 	Name   string `json:"name"`
 	Key    string `json:"key"`
+	// CAFile comes from an older relay, which kept only the path of the authority's file.
+	CAFile string `json:"ca_file,omitempty"`
 }
 
 func connectionPath(cfgPath string) string {
@@ -98,6 +100,9 @@ func authority(file string) (string, error) {
 
 func (c connection) network() (n link.Network, err error) {
 	if c.CA == "" {
+		if c.CAFile != "" { // the file may be another one by now
+			return n, errors.New("an older version of the relay connected this computer and kept no copy of the server's certificate authority: run besfort disconnect and connect it with a new code and --ca-file")
+		}
 		return n, nil
 	}
 	n.RootCAs = x509.NewCertPool()
@@ -105,6 +110,21 @@ func (c connection) network() (n link.Network, err error) {
 		return n, errors.New("the certificate authority of the server is damaged in server.json: run besfort disconnect and connect it with a new code")
 	}
 	return n, nil
+}
+
+// explain adds the next step to a problem that comes from the kept copy of the authority. Without it
+// people look at the server, where everything is fine.
+func (c connection) explain(problem error) string {
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	if c.CA != "" && (errors.As(problem, &unknown) || errors.As(problem, &invalid) && c.keeps(invalid.Cert)) {
+		return problem.Error() + ". The relay checks this with its own copy of the server's certificate authority, made when it was connected. If the authority is a new one now, run besfort disconnect and connect it with a new code and --ca-file"
+	}
+	return problem.Error()
+}
+
+func (c connection) keeps(cert *x509.Certificate) bool {
+	return cert != nil && strings.Contains(c.CA, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})))
 }
 
 // replaceFile leaves either the old or the new content, also when the power goes.
@@ -353,7 +373,7 @@ func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
 			}
 			now.Problem = ""
 			if problem != nil {
-				now.Problem = problem.Error()
+				now.Problem = c.explain(problem)
 			}
 		case <-tick.C:
 			if after, err := os.ReadFile(connectionPath(cfgPath)); err != nil || !bytes.Equal(before, after) {
