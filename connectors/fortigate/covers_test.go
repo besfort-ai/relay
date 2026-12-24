@@ -4,9 +4,14 @@
 package fortigate
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // What the names say about two lists. "Can't tell" is no way out where the answer is clear.
@@ -188,5 +193,76 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 	}
 	if seen[no] < 1000 || seen[cantTell] < 100 || seen[yes] < 500 {
 		t.Errorf("too few of one kind: %v", seen)
+	}
+}
+
+// The lists of a policy can be very long. To compare two of them must not take minutes, because
+// nothing stops it in between.
+func TestLongLists(t *testing.T) {
+	list := func(from, n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("address %d", from+i)
+		}
+		return out
+	}
+	const many = 200_000
+	began := time.Now()
+	for name, x := range map[string]struct {
+		a, b side
+		want answer
+	}{
+		"the same":            {side{names: list(0, many)}, side{names: list(0, many)}, yes},
+		"one missing":         {side{names: list(0, many)}, side{names: list(1, many)}, no},
+		"nothing in common":   {side{names: list(0, many), negated: true}, side{names: list(many, many)}, cantTell},
+		"one in common":       {side{names: list(0, many), negated: true}, side{names: list(many-1, many)}, no},
+		"both negated":        {side{names: list(1, many-1), negated: true}, side{names: list(0, many), negated: true}, yes},
+		"both negated, other": {side{names: list(0, many), negated: true}, side{names: list(1, many), negated: true}, cantTell},
+	} {
+		if got := x.a.covers(x.b, "all"); got != x.want {
+			t.Errorf("%s: %d, want %d", name, got, x.want)
+		}
+	}
+	// Half of the services of a policy are harmless, the other half is unknown.
+	p := Policy{Sources: []string{"all"}, Destinations: []string{"server"}, Services: list(0, many)}
+	if open, _, _ := p.letsIn(list(many, many)); open != no {
+		t.Errorf("no such service: %d", open)
+	}
+	if open, _, _ := p.letsIn(list(many-1, many)); open != yes {
+		t.Errorf("one such service: %d", open)
+	}
+	if took := time.Since(began); took > 20*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}
+
+// endsAfter is over once somebody asked it that often.
+type endsAfter struct {
+	context.Context
+	left int
+}
+
+func (c *endsAfter) Err() error {
+	if c.left--; c.left < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// The review looks whether the call is over at each policy, and also while it compares one policy
+// with many earlier ones.
+func TestTheEndOfACallStopsTheComparison(t *testing.T) {
+	in := ReviewInput{Policies: make([]Policy, 2000)}
+	for i := range in.Policies {
+		name := []string{strconv.Itoa(i)}
+		in.Policies[i] = Policy{ID: i + 1, Enabled: true, Action: "deny", Schedule: "always", Logging: "all", From: name, To: name, Sources: name, Destinations: name, Services: name}
+	}
+	if _, err := review(&endsAfter{t.Context(), 1_000_000}, in); err != nil {
+		t.Fatal(err)
+	}
+	// Each policy asks once, and the few sentences of the report some hundred times. The comparison
+	// asks 20,000 times.
+	if _, err := review(&endsAfter{t.Context(), 10_000}, in); !errors.Is(err, context.Canceled) {
+		t.Errorf("the comparison goes on after the end of the call: %v", err)
 	}
 }

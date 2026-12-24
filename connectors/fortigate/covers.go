@@ -49,12 +49,29 @@ func (s side) open(word string) answer {
 	return no
 }
 
+// finder reports whether a name is in the list. For many questions about a long list it makes a map,
+// because two long lists would take minutes otherwise.
+func finder(list []string, questions int) func(name string) bool {
+	if len(list) < 10 || len(list)*questions < 1000 {
+		return func(name string) bool { return slices.Contains(list, name) }
+	}
+	all := make(map[string]bool, len(list))
+	for _, n := range list {
+		all[n] = true
+	}
+	return func(name string) bool { return all[name] }
+}
+
+// allIn reports whether every name of small is in big, and shared whether one is in both.
+func allIn(small, big []string) bool {
+	found := finder(big, len(small))
+	return !slices.ContainsFunc(small, func(n string) bool { return !found(n) })
+}
+
+func shared(a, b []string) bool { return slices.ContainsFunc(b, finder(a, len(b))) }
+
 // covers says whether a has everything that b has.
 func (a side) covers(b side, word string) answer {
-	shared := slices.ContainsFunc(b.names, func(n string) bool { return slices.Contains(a.names, n) })
-	allIn := func(small, big []string) bool {
-		return !slices.ContainsFunc(small, func(n string) bool { return !slices.Contains(big, n) })
-	}
 	switch {
 	case a.everything(word):
 		return yes
@@ -73,7 +90,7 @@ func (a side) covers(b side, word string) answer {
 		}
 		return cantTell
 	case a.negated:
-		if a.internet == b.internet && shared {
+		if a.internet == b.internet && shared(a.names, b.names) {
 			return no
 		}
 		return cantTell
@@ -141,7 +158,7 @@ func (p Policy) letsIn(services []string) (result answer, where []side, unclear 
 			one = no
 		case ports.internet, ports.negated: // nobody knows here which services these are
 			one = min(one, cantTell)
-		case !slices.ContainsFunc(ports.names, func(s string) bool { return slices.Contains(services, s) }):
+		case !shared(services, ports.names):
 			one = no
 		}
 		unclear = unclear || one == cantTell

@@ -419,6 +419,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			if !clear {
 				break
 			}
+			if k%100 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if over, _, _ := in.ending(earlier, now); over != "" {
 				continue
 			}
