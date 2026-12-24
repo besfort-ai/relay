@@ -84,6 +84,7 @@ Should your colleagues ask too, but without a key to the firewall on every compu
 
 This is an early version. It supports **FortiGate**, made for FortiOS 7.4 and
 [tested on 7.4.14](docs/real-device-tests.md). Other versions are untested.
+Yours is another device? [Add it](docs/add-a-device.md).
 
 More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat model](docs/threat-model.md)
 

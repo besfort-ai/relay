@@ -43,7 +43,8 @@ has none before it: look at every package in `go.mod` and every action.
 
 ## New connectors
 
-A connector implements `sdk.Connector` in `connectors/<name>`. Bring a mock of the
+[Add a device](docs/add-a-device.md) shows the way, with a small example. A connector
+implements `sdk.Connector` in `connectors/<name>`. Bring a mock of the
 device API with synthetic or scrubbed fixtures, and tests that prove the
 connector only reads. Each tool says with `sdk.Asks` which device a call is about, so that the
 audit log names it. A connector for devices also implements `sdk.DeviceLister`: `list_devices`
