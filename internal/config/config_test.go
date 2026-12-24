@@ -33,7 +33,7 @@ func TestLoad(t *testing.T) {
 	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
 		t.Errorf("active directory = %+v", ad)
 	}
-	if c.MaxResultBytes() != 256<<10 || c.Rate() != 60 {
+	if c.MaxResultBytes() != 256<<10 {
 		t.Error("defaults wrong")
 	}
 }

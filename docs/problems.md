@@ -70,7 +70,7 @@ same terminal. The client can read the key then too. [A better way](linux-ai-cli
 | `[removed by relay: secret]` | The text looked like a password or key | Nothing. If it was none, please [tell us](https://github.com/besfort-ai/relay/issues) what kind of text it was, without the text |
 | `[removed by relay: text looked like instructions to an AI]` | Somebody wrote a text into the FortiGate that an AI could take for an order | Read it on the FortiGate and find out who wrote it |
 | `could not set up this device when it started` | Its key or a password is missing, or a setting is wrong. The other devices work | Run `besfort check` on the computer of the relay. It says what is wrong. Correct it, then restart the relay |
-| `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once | Wait a minute. `calls_per_minute` in the config changes the number, for example with [many FortiGates](fortigate-setup.md#several-fortigates) |
+| `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once. With more than 10 devices it is more, not in v0.1.0 | Wait a minute. `calls_per_minute` in the config changes the number. More about [many FortiGates](fortigate-setup.md#several-fortigates) |
 | A check stands under "not checked" | The relay couldn't read what the check needs | The reason is behind it. Often it is the admin's profile |
 | Many policies "with no hits" | The FortiGate counts from its last start | Look again after some weeks |
 | The version "is untested" | The relay is made for FortiOS 7.4 | The answers can still be right. Compare the important ones with the FortiGate |

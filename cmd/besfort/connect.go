@@ -430,7 +430,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	}
 	defer log.Close() // after Connect has returned, so that stopped calls still get their line
 	tools, err := mcpserver.NewTools(mcpserver.Options{
-		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.Rate(), Logger: logger,
+		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.CallsPerMinute, Logger: logger,
 	}, loaded.all()...)
 	if err != nil {
 		return err
