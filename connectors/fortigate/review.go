@@ -4,6 +4,7 @@
 package fortigate
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -286,7 +287,7 @@ func Review(in ReviewInput) *Report {
 				unclear = append(unclear, label)
 			} else {
 				found(open, c, c.Found(object, title,
-					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(p.From, ","), strings.Join(p.To, ","))))
+					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","))))
 			}
 		}
 
@@ -304,7 +305,7 @@ func Review(in ReviewInput) *Report {
 			if len(risky) > 0 || others {
 				found(open, opensService, opensService.Found(object,
 					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(p.From, ","), strings.Join(append(p.Destinations, p.Destinations6...), ","), strings.Join(p.Services, ","))))
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(slices.Concat(p.Destinations, p.Destinations6)), ","), strings.Join(checks.Names(p.Services), ","))))
 			}
 		}
 
@@ -340,7 +341,7 @@ func Review(in ReviewInput) *Report {
 			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", in.policyLabel(k))
 			if earlier.Action != p.Action {
 				sev = High
-				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", earlier.Action, p.Action)
+				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", checks.Name(earlier.Action), checks.Name(p.Action))
 			}
 			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
 			f.Severity = sev
@@ -380,14 +381,14 @@ func Review(in ReviewInput) *Report {
 		members := in.Zones[zone]
 		for _, c := range []*checks.Check{allowsAllOutbound, opensService, notInspected} {
 			if zone == "" && nameless {
-				lacks(c, "name of zone", "with "+strings.Join(members, ", "))
+				lacks(c, "name of zone", "with "+strings.Join(checks.Names(members), ", "))
 			} else if slices.Contains(members, "") && maybe[zone] {
-				lacks(c, "name of a member of zone", zone)
+				lacks(c, "name of a member of zone", checks.Name(zone))
 			}
 		}
 	}
 	for i, ifc := range in.Interfaces {
-		label, unsent := ifc.Name, ""
+		label, unsent := checks.Name(ifc.Name), ""
 		if slices.Contains(ifc.NotSent, "name") {
 			label, unsent = fmt.Sprintf("at place %d of the list", i+1), "name of interface"
 		}
@@ -442,7 +443,7 @@ func Review(in ReviewInput) *Report {
 	}
 	if len(zones) > 0 {
 		slices.Sort(zones)
-		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(zones, ", ")+".")
+		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(checks.Names(zones), ", ")+".")
 	}
 	if len(in.Policies) == 0 {
 		r.gap("The FortiGate sent no policies at all.", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
@@ -531,6 +532,15 @@ func Review(in ReviewInput) *Report {
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")
 	}
+	for i, f := range r.Findings {
+		r.Findings[i].Object, r.Findings[i].Title, r.Findings[i].Detail = checks.Sentence(f.Object), checks.Sentence(f.Title), checks.Sentence(f.Detail)
+	}
+	for i, g := range r.NotChecked {
+		r.NotChecked[i].Reason = checks.Sentence(g.Reason)
+	}
+	for i, n := range r.Notes {
+		r.Notes[i] = checks.Sentence(n)
+	}
 	return r
 }
 
@@ -567,8 +577,7 @@ func these(what string, labels []string) string {
 	}
 	var numbers []string
 	for _, l := range labels {
-		n, _, _ := strings.Cut(l, " (")
-		numbers = append(numbers, n)
+		numbers = append(numbers, cmp.Or(checks.NoNames(l), l)) // an interface has nothing but its name
 	}
 	return what + " " + strings.Join(numbers, ", ")
 }
@@ -581,7 +590,7 @@ func (in ReviewInput) policyLabel(i int) string {
 		label = fmt.Sprintf("at place %d of the list", i+1)
 	}
 	if p.Name != "" {
-		label += " (" + p.Name + ")"
+		label += " " + checks.Name("("+p.Name+")")
 	}
 	return label
 }

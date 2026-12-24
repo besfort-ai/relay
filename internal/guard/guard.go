@@ -13,6 +13,7 @@ package guard
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -44,6 +45,29 @@ var injection = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)</?\s*(system|instructions?|assistant)\s*>`),
 	regexp.MustCompile(`\[/?INST\]`),
 	regexp.MustCompile(`(?i)\b(call|run|use|invoke)\s+the\s+[a-z0-9_]+\s+tool\b`),
+}
+
+// A sentence of the relay can hold a name from a device that must not be shown. LeftOut stands in
+// its place until the guard makes nameLeftOut and a warning out of it. It holds a random text that
+// never leaves the relay, so no device can write one.
+var (
+	mark    = rand.Text()
+	leftOut = regexp.MustCompile(`\[` + mark + `:([a-z]+)\]`)
+)
+
+const nameLeftOut = "(name not shown)"
+
+// LeftOut stands for a name that is left out of a sentence. reason is the one Text gave.
+func LeftOut(reason string) string { return "[" + mark + ":" + reason + "]" }
+
+// withoutMarks returns the text to show, and each reason why a name was left out of it.
+func withoutMarks(s string) (shown string, reasons []string) {
+	for _, m := range leftOut.FindAllStringSubmatch(s, -1) {
+		if !slices.Contains(reasons, m[1]) {
+			reasons = append(reasons, m[1])
+		}
+	}
+	return leftOut.ReplaceAllString(s, nameLeftOut), reasons
 }
 
 // Warning says what the guard changed in a result.
@@ -136,9 +160,13 @@ func walk(v any, path string, res *Result) any {
 		}
 		return t
 	case string:
-		clean, reason := Text(t)
+		shown, reasons := withoutMarks(t)
+		clean, reason := Text(shown)
 		if reason != "" {
-			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: reason})
+			reasons = []string{reason} // the whole text is gone
+		}
+		if reasons != nil { // a text counts once, however many names are left out of it
+			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: strings.Join(reasons, " and ")})
 		}
 		return clean
 	default:
@@ -180,12 +208,14 @@ var escape = regexp.MustCompile(`\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]
 // Text cleans and checks one text. It returns the text to pass on and an empty
 // reason, or a notice in its place and why: "secret" or "instruction".
 func Text(s string) (clean, reason string) {
+	s, _ = withoutMarks(s)
 	return check(s, Visible(s))
 }
 
 // Line is Text for places where a text has to stay on one line, such as an
 // error or a name in the terminal.
 func Line(s string) (clean, reason string) {
+	s, _ = withoutMarks(s)
 	return check(s, strings.Join(strings.Fields(Visible(s)), " "))
 }
 
