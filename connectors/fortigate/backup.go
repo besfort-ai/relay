@@ -78,9 +78,23 @@ func badBackup(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrBackup, fmt.Sprintf(format, args...))
 }
 
-// fieldName is how FortiOS writes the name of a setting. In other letters it could be taken for one
-// that the relay knows, because the reader of its own form ignores the case.
-var fieldName = regexp.MustCompile(`^[a-z0-9_.-]+$`)
+// fieldName is how FortiOS writes the name of a setting. A few have capital letters, such as
+// secondary-IP of an interface.
+var fieldName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// otherLetters reports whether this is a name that the relay knows, but with capital letters.
+// FortiOS writes none of them so. The reader of the relay's own form ignores the case, so such a
+// name could take the place of the real one.
+func otherLetters(name string, known func(string) bool) bool {
+	small := strings.ToLower(name)
+	return small != name && known(small)
+}
+
+// partName reports whether the relay looks into the part of a backup with this name.
+func partName(name string) bool {
+	_, ok := backupParts[name]
+	return ok || name == "system global" || name == "system sdwan"
+}
 
 var backupHead = regexp.MustCompile(`^#config-version=[A-Za-z0-9_-]{1,40}-(\d{1,3}\.\d{1,3}\.\d{1,3})-[A-Za-z0-9]{1,20}-build(\d{1,6})-\d{1,8}:opmode=\d:vdom=(\d):user=`)
 
@@ -206,12 +220,16 @@ func (b *backup) read(text []byte) error {
 			if len(open) == maxDepth {
 				return badBackup("its parts lie too deep in each other, at line %d", line)
 			}
+			switch {
+			case !inside && otherLetters(name, func(n string) bool { return n == "vdom" || partName(n) }),
+				inside && otherLetters(words[1], top.knows):
+				return wrong
+			}
 			if !inside {
 				if name == "vdom" {
 					return badBackup("it holds several virtual domains (VDOMs), and the relay reads one. Save the backup of a single VDOM")
 				}
-				_, wanted := backupParts[name]
-				wanted = wanted || name == "system global" || name == "system sdwan"
+				wanted := partName(name)
 				if wanted && b.seen[name] {
 					return badBackup("it holds a part twice, at line %d", line)
 				}
@@ -255,7 +273,7 @@ func (b *backup) read(text []byte) error {
 			open = append(open, next)
 		case verb == "next" && len(words) == 1 && inside && top.edit:
 			open = open[:len(open)-1]
-		case verb == "set" && len(words) > 2 && inside && fieldName.MatchString(words[1]):
+		case verb == "set" && len(words) > 2 && inside && fieldName.MatchString(words[1]) && !otherLetters(words[1], top.knows):
 			if top.name == "system global" && words[1] == "hostname" && !top.edit {
 				if b.hostname = words[2]; len(b.hostname) > maxValue {
 					return tooMuch(line, longText, maxValue, "bytes")
@@ -289,7 +307,7 @@ func (b *backup) read(text []byte) error {
 			if !top.set(words[1], words[2:]) {
 				return wrong
 			}
-		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]):
+		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]) && !otherLetters(words[1], top.knows):
 			top.unset(words[1], b.version)
 		default:
 			return wrong
@@ -381,6 +399,12 @@ func (l level) reads(field string) bool {
 	p := backupParts[l.name]
 	_, known := p.fields[field]
 	return known || slices.Contains(p.lists, field) || slices.Contains(backupValues[l.name], field)
+}
+
+// knows reports whether the name of a field, or of a part, means something to the relay here.
+func (l level) knows(name string) bool {
+	return l.reads(name) || l.apiOnly(name) || backupParts[l.name].allNames && KnownPolicyField(name) ||
+		l.name == "system global" && name == "hostname" || l.name == "system sdwan" && (name == "zone" || name == "members")
 }
 
 // apiOnly reports whether no backup has this field: the number behind "edit", and what only the

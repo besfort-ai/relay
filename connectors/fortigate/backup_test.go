@@ -465,6 +465,17 @@ func TestBackupRefused(t *testing.T) {
 		"next without edit":        {good + "config a\nnext\nend\n", "is not in the form"},
 		"a broken quote":           {good + "config a\nset b \"hun\"ter2\nend\n", "is not in the form"},
 		"a setting in odd letters": {strings.Replace(good, "set srcaddr ", "set srCAddr ", 1), "is not in the form"},
+		"another odd letter":       {strings.Replace(good, "set srcaddr ", "unset Srcaddr\nset srcaddr ", 1), "is not in the form"},
+		"a limit in odd letters":   {strings.Replace(good, "set srcaddr ", "set Vlan-Filter 7\nset srcaddr ", 1), "is not in the form"},
+		"a profile in odd case":    {strings.Replace(good, "set srcaddr ", "set Dnsfilter-Profile hunter2\nset srcaddr ", 1), "is not in the form"},
+		"a known one unset":        {strings.Replace(good, "set srcaddr ", "unset Anti-Replay\nset srcaddr ", 1), "is not in the form"},
+		"an ID in odd letters":     {strings.Replace(good, "set srcaddr ", "set PolicyID 2\nset srcaddr ", 1), "is not in the form"},
+		"a mark in odd letters":    {strings.Replace(good, "set srcaddr ", "set Q_limited_permission 2\nset srcaddr ", 1), "is not in the form"},
+		"a list in odd letters":    {strings.Replace(good, "set srcaddr ", "config Srcaddr\nend\nset srcaddr ", 1), "is not in the form"},
+		"a part in odd letters":    {good + "config firewall Policy\nend\n", "is not in the form"},
+		"VDOMs in odd letters":     {backupHead + "config VDOM\nedit root\nnext\nend\n", "is not in the form"},
+		"SD-WAN in odd letters":    {backupHead + "config system sdwan\nconfig Members\nend\nend\n", "is not in the form"},
+		"a name in odd letters":    {backupHead + "config system global\nset Hostname hunter2\nend\n", "is not in the form"},
 		"a part twice":             {good + "config firewall policy\nend\n", "a part twice"},
 		"a policy twice":           {strings.Replace(good, "edit \"2\"", "edit \"1\"", 1), "an entry twice"},
 		"a policy as a word":       {strings.Replace(good, "edit \"2\"", "edit \"hunter2\"", 1), "is not in the form"},
@@ -492,6 +503,28 @@ func TestBackupRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		case strings.Contains(err.Error(), "hun"):
 			t.Errorf("%s: the reason holds text of the file: %v", name, err)
+		}
+	}
+}
+
+// FortiOS writes a few settings with capital letters. The first two are from an interface with a
+// second address, the others are made up.
+func TestBackupCapitalLetters(t *testing.T) {
+	policy := "edit 1\nset srcintf \"lan\"\nset dstintf \"wan1\"\nset action accept\nset srcaddr \"all\"\nset dstaddr \"all\"\nset schedule \"always\"\nset service \"ALL\"\nset logtraffic all\nMORE\nnext\n"
+	file := func(more string) string {
+		return backupHead + "config system interface\nedit \"wan1\"\nset role wan\nset ip 192.0.2.1 255.255.255.0\nset secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nnext\nend\nnext\nedit \"lan\"\nset role lan\nnext\nend\n" +
+			"config system New-Part\nset Some-Thing 1\nend\nconfig firewall policy\n" + strings.Replace(policy, "MORE", more, 1) + "end\n"
+	}
+	for more, limited := range map[string]bool{"set comments x": false, "set Some-Thing 1": true, "config Some-Thing\nset A 1\nend": true, "set Some-Thing 1\nunset Some-Thing": false} {
+		rep, err := reviewBackup(t, file(more))
+		if err != nil {
+			t.Errorf("%q: %v", more, err)
+			continue
+		}
+		// A policy with a setting that the relay doesn't know is not judged, as with small letters.
+		found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-002" })
+		if judged := !slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-002" }); found == limited || judged == limited {
+			t.Errorf("%q: found %t, judged %t", more, found, judged)
 		}
 	}
 }
