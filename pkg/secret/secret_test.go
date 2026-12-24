@@ -38,6 +38,10 @@ func TestText(t *testing.T) {
 			}
 		}
 	}
+	// The quick look behind a name does not go this far.
+	if far := "password" + strings.Repeat(" ", 200) + "= canary1"; !secret.In(far) {
+		t.Errorf("a secret far behind its name stays: %q", far)
+	}
 	for _, s := range secrettest.Forms {
 		if !secret.In(s) || secret.In(secret.Hide(s, secret.RemovedByServer)) {
 			t.Errorf("%q stays: %q", s, secret.Hide(s, secret.RemovedByServer))
