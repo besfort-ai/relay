@@ -922,7 +922,7 @@ func TestLimitReached(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := deviceWith(t, m, c.path, func(w http.ResponseWriter) {
-			_, _ = io.WriteString(w, `{"status":"success",`+c.says+`,"results":[{"policyid":1}]}`)
+			_, _ = io.WriteString(w, `{"status":"success","vdom":"root",`+c.says+`,"results":[{"policyid":1}]}`)
 		})
 		if c.path == fortigate.PathPolicies {
 			_, err = d.Policies(context.Background())
@@ -948,6 +948,36 @@ func TestUnknownVDOMOrPath(t *testing.T) {
 	old := deviceWith(t, m, fortigate.PathPolicies, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) })
 	if _, err := old.Policies(context.Background()); err == nil || !strings.Contains(err.Error(), "not found on this FortiOS version") {
 		t.Errorf("unknown path: %v", err)
+	}
+}
+
+// A FortiGate that ignores the VDOM in the request must not pass for the right one.
+func TestAnswerForAnotherVDOM(t *testing.T) {
+	for _, c := range []struct {
+		answer string
+		right  bool
+	}{{`"vdom":"root",`, true}, {`"vdom":"other",`, false}, {`"vdom":"",`, false}, {``, false}} {
+		m, _, _ := newLab(t)
+		for _, path := range []string{fortigate.PathPolicies, fortigate.PathPolicyHits, fortigate.PathInterfaces} {
+			d := deviceWith(t, m, path, func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte(`{"status":"success",` + c.answer + `"version":"v7.4.14","results":[]}`))
+			})
+			var err error
+			switch path {
+			case fortigate.PathPolicies:
+				_, err = d.Policies(t.Context())
+			case fortigate.PathPolicyHits:
+				_, err = d.PolicyHits(t.Context())
+			default: // the interfaces belong to the whole device
+				if _, err = d.Interfaces(t.Context()); err != nil {
+					t.Errorf("%s, answer with %q: %v", path, c.answer, err)
+				}
+				continue
+			}
+			if c.right != (err == nil) || err != nil && (!strings.Contains(err.Error(), "check vdom") || strings.Contains(err.Error(), "other")) {
+				t.Errorf("%s, answer with %q: %v", path, c.answer, err)
+			}
+		}
 	}
 }
 
