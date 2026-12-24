@@ -14,6 +14,7 @@ besfort check
 | macOS or Windows warns you, or refuses to start it | The programs have no signature from Apple or Microsoft | [Check that it is the file we built](start.md#1-download). Then allow it. macOS: System Settings > Privacy & Security > [Open Anyway](https://support.apple.com/en-us/102445). Windows: right-click the downloaded zip, Properties, tick Unblock, and [unpack and copy it again](start.md#2-unpack) |
 | `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
+| `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
 | `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
 | `unexpected EOF` or `invalid character` behind the name of the config | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
 | `invalid escape sequence` | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
@@ -82,6 +83,11 @@ They work together, and a file can stand behind them, for example one that you p
 A refused call didn't get to a device, so `--device` leaves most of them out. Long texts are cut in this list, the file
 has all of them. What looks like a secret is left out. As a service, the relay keeps its record where only root or an
 administrator can read it, so open a terminal as one of them.
+
+`this user cannot write the audit file` in `besfort check` means that the relay wouldn't start for this user, because it
+answers nothing that it can't write down. The line above says why. Give the user the right to write there, or name another
+place with `audit_file` in the config. The check looks with the rights of whoever starts it. So on Linux, let
+[systemd start it](connect.md#linux), with the user of the service.
 
 `line 5: hash does not match its content` means that somebody or something changed the audit file. The relay then
 doesn't start, because the record would no longer prove anything.

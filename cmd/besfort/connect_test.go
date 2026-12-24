@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -592,6 +593,63 @@ func TestConnectSparesTheCode(t *testing.T) {
 		t.Errorf("the server got %d requests", n)
 	}
 	openStores = working
+
+	// Without a config that can be read, the relay could not start afterwards.
+	config, err := os.ReadFile(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := func(old, wrong string) []byte {
+		text := regexp.MustCompile(old).ReplaceAllString(string(config), wrong)
+		if text == string(config) {
+			t.Fatalf("%q is not in %s", old, config)
+		}
+		return []byte(text)
+	}
+	for want, content := range map[string][]byte{
+		`json: unknown field "fortigates"`: broken(`"fortigate"`, `"fortigates"`),
+		"pin_sha256 must be":               broken(`"pin_sha256":"[^"]*"`, `"pin_sha256":"zz"`),
+		"no-such.pem":                      broken(`"pin_sha256":"[^"]*"`, `"ca_file":"no-such.pem"`),
+		"url must start with https://":     broken(`"url":"[^"]*"`, `"url":"192.0.2.1"`),
+		"no-such-authority.pem":            broken(`^{`, `{"openbao":{"url":"https://192.0.2.1","role_id":"a","credential":"env:B","ca_file":"no-such-authority.pem"},`),
+		"no-such-list.pem":                 broken(`^{`, `{"infisical":{"url":"https://192.0.2.1","client_id":"a","project_id":"b","environment":"c","credential":"env:B","ca_file":"no-such-list.pem"},`),
+		"lab: the credential must begin":   broken(`"credential":"[^"]*"`, `"credential":"abcdef0123456789"`),
+		"the server with the keys: the cr": broken(`^{`, `{"openbao":{"url":"https://192.0.2.1","role_id":"a","credential":"vault:b"},`),
+		"with the keys: the credential":    broken(`^{`, `{"infisical":{"url":"https://192.0.2.1","client_id":"a","project_id":"b","environment":"c","credential":"vault:b"},`),
+	} {
+		if err := os.WriteFile(s.cfg, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code := runCLI(t, "--config", s.cfg, "connect", "--ca-file", s.ca, s.url, "good-code")
+		if code != 1 || !strings.Contains(errOut, "the code was not used: ") || !strings.Contains(errOut, want) {
+			t.Errorf("%d %s%s, want %q", code, out, errOut, want)
+		}
+	}
+	// The config of a computer with another system names a place that isn't there.
+	other := map[string]string{"linux": "dpapi", "darwin": "systemd", "windows": "keychain"}[runtime.GOOS]
+	openStores = func() *secrets.Resolver {
+		r, theirs := working(), secrets.NewResolver()
+		store, _ := theirs.Store(other)
+		return r.With(other, store)
+	}
+	if err := os.WriteFile(s.cfg, broken(`"credential":"[^"]*"`, `"credential":"`+other+`:fw1"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, "the code was not used: config "+s.cfg+": fortigate lab: credential in "+other+": "+secrets.ErrUnsupported.Error(), "connect", "--ca-file", s.ca, s.url, "good-code")
+	openStores = working
+	if err := os.Remove(s.cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, "there is no config at "+s.cfg+" yet: run besfort init", "connect", "--ca-file", s.ca, s.url, "good-code")
+	s.cli(0, "Wrote", "init") // the example still has to be filled in
+	s.cli(1, "the code was not used: ", "connect", "--ca-file", s.ca, s.url, "good-code")
+	if n := s.requests.Load(); n != 0 {
+		t.Errorf("without a config, the server got %d requests", n)
+	}
+	if err := os.WriteFile(s.cfg, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
 	s.cli(1, "not connected to a server", "status")
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")

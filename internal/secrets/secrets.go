@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -118,15 +119,35 @@ func Parse(ref string) (backend, key string, err error) {
 	return backend, key, nil
 }
 
-// Resolve returns the secret a reference points to.
-func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
-	backend, key, err := Parse(ref)
+// elsewhere is a store that can belong to another operating system.
+type elsewhere interface{ elsewhere() bool }
+
+// Check finds a mistake in a reference that shows without looking for the secret.
+func (r *Resolver) Check(ref string) error {
+	_, _, _, err := r.place(ref)
+	return err
+}
+
+func (r *Resolver) place(ref string) (s Store, backend, key string, err error) {
+	backend, key, err = Parse(ref)
 	if err != nil {
-		return "", err
+		return nil, "", "", err
 	}
 	s, ok := r.stores[backend]
 	if !ok {
-		return "", ErrBackend
+		return nil, "", "", ErrBackend
+	}
+	if other, ok := s.(elsewhere); ok && other.elsewhere() {
+		return nil, "", "", fmt.Errorf("credential in %s: %w", backend, ErrUnsupported)
+	}
+	return s, backend, key, nil
+}
+
+// Resolve returns the secret a reference points to.
+func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
+	s, backend, key, err := r.place(ref)
+	if err != nil {
+		return "", err
 	}
 	v, err := s.Get(ctx, key)
 	if err != nil {
@@ -213,6 +234,8 @@ func (envStore) Get(_ context.Context, key string) (string, error) {
 // systemdStore reads credentials systemd passes to the service, decrypted, in
 // $CREDENTIALS_DIRECTORY. Encrypt them with systemd-creds (TPM-bound where present).
 type systemdStore struct{}
+
+func (systemdStore) elsewhere() bool { return runtime.GOOS != "linux" }
 
 func (systemdStore) Get(_ context.Context, key string) (string, error) {
 	dir := os.Getenv("CREDENTIALS_DIRECTORY")

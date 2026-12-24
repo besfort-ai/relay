@@ -302,6 +302,38 @@ func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 
 // loadDevices reads the config and builds the FortiGate connector.
 func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigate.Connector, error) {
+	cfg, res, err := loadConfig(cfgPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	var clients []*fortigate.Client
+	for _, d := range cfg.FortiGate {
+		tok, err := res.Resolve(ctx, d.Credential)
+		if err != nil {
+			return nil, nil, fmt.Errorf("device %s: %w", d.Name, err)
+		}
+		cl, err := newClient(d, tok)
+		if err != nil {
+			return nil, nil, err
+		}
+		clients = append(clients, cl)
+	}
+	conn, err := fortigate.New(clients...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, conn, nil
+}
+
+func newClient(d config.FortiGate, token string) (*fortigate.Client, error) {
+	return fortigate.NewClient(fortigate.DeviceConfig{
+		Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: token,
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+	})
+}
+
+// loadConfig reads the config, and says where the keys of its devices are.
+func loadConfig(cfgPath string) (*config.Config, *secrets.Resolver, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return nil, nil, err
@@ -313,26 +345,44 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigat
 	if err != nil {
 		return nil, nil, fmt.Errorf("config %s: %w", cfgPath, err)
 	}
-	var clients []*fortigate.Client
-	for _, d := range cfg.FortiGate {
-		tok, err := res.Resolve(ctx, d.Credential)
-		if err != nil {
-			return nil, nil, fmt.Errorf("device %s: %w", d.Name, err)
-		}
-		cl, err := fortigate.NewClient(fortigate.DeviceConfig{
-			Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: tok,
-			CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		clients = append(clients, cl)
-	}
-	conn, err := fortigate.New(clients...)
+	return cfg, res, nil
+}
+
+// checkConfig finds the mistakes in the config for which nobody has to look for a key or ask a
+// device. The audit file is not among them: who may write it depends on who starts the relay.
+func checkConfig(cfgPath string) error {
+	cfg, res, err := loadConfig(cfgPath)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return cfg, conn, nil
+	for _, d := range cfg.FortiGate {
+		if _, err := newClient(d, "nobody has looked for the key"); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+		if err := res.Check(d.Credential); err != nil {
+			return fmt.Errorf("config %s: fortigate %s: %w", cfgPath, d.Name, err)
+		}
+	}
+	var signIn []string
+	if cfg.OpenBao != nil {
+		signIn = append(signIn, cfg.OpenBao.Credential)
+	}
+	if cfg.Infisical != nil {
+		signIn = append(signIn, cfg.Infisical.Credential)
+	}
+	for _, ref := range signIn {
+		if err := res.Check(ref); err != nil {
+			return fmt.Errorf("config %s: the server with the keys: %w", cfgPath, err)
+		}
+	}
+	return nil
+}
+
+// serviceState is the folder that systemd makes for the service at its first start.
+var serviceState = "/var/lib/besfort"
+
+func madeBySystemd(path string) bool {
+	return runtime.GOOS == "linux" && filepath.Dir(path) == serviceState
 }
 
 // oldKey is the age in days from which on the check advises a new key.
@@ -357,6 +407,13 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Config %s is valid. Audit file: %s\n", cfgPath, cfg.AuditFile)
+	unwritable := audit.Writable(cfg.AuditFile)
+	if errors.Is(unwritable, audit.ErrNoFolder) && madeBySystemd(cfg.AuditFile) {
+		fmt.Fprintf(stdout, "  The folder %s is not there yet. systemd makes it when the service starts for the first time.\n", serviceState)
+		unwritable = nil
+	} else if unwritable != nil {
+		fmt.Fprintf(stdout, "  The audit file: FAILED: %v\n", shownError(unwritable))
+	}
 	if len(cfg.FortiGate) == 0 {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
@@ -382,9 +439,12 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprint(stdout, keyAge(res.Stored(ctx, d.Credential), time.Now()))
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))
+		err = fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))
 	}
-	return nil
+	if unwritable != nil {
+		err = errors.Join(errors.New("this user cannot write the audit file, and without it the relay does not start"), err)
+	}
+	return err
 }
 
 func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stderr io.Writer) error {
