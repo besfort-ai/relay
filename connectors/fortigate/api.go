@@ -418,6 +418,7 @@ type Policy struct {
 	negatedLists []string // the fields behind negated
 
 	againstAttacks bool // IPS or a web application firewall is chosen
+	textLeftOut    bool // the FortiGate left out the name or the comment, which only a search needs
 
 	// What the review found in the address objects, see lookInside.
 	inside       string
@@ -493,8 +494,8 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 	for _, e := range raw {
 		r := e.raw
 		p := Policy{
-			NotSent: append(e.without(policyLists...), e.notSent(needed...)...),
-			ID:      r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
+			NotSent: append(e.without(policyLists...), e.notSent(needed...)...), textLeftOut: e.notSent("name", "comments") != nil,
+			ID: r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
 			From: names(r.SrcIntf), To: names(r.DstIntf),
 			Sources: names(r.SrcAddr), Destinations: names(r.DstAddr),
 			Sources6: names(r.SrcAddr6), Destinations6: names(r.DstAddr6),
@@ -608,6 +609,9 @@ type Address struct {
 	Interface string   `json:"interface,omitempty"`
 	Comment   string   `json:"comment,omitempty"`
 	NotSent   []string `json:"not_sent,omitempty"` // fields the FortiGate left out
+	Unsure    bool     `json:"unsure,omitempty"`   // nobody can tell whether the search fits it
+
+	textLeftOut bool // the FortiGate left out the comment or the interface, which only a search needs
 }
 
 // Addresses lists IPv4 address objects and address groups.
@@ -667,11 +671,11 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 			fields = append(fields, "wildcard")
 			a.Value = r.Wildcard
 		}
-		a.NotSent = e.notSent(fields...)
+		a.NotSent, a.textLeftOut = e.notSent(fields...), e.notSent("associated-interface", "comment") != nil
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)}
+		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...), textLeftOut: g.notSent("comment") != nil}
 		switch g.raw.Exclude {
 		case "disable":
 		case "enable":
