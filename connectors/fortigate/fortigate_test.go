@@ -15,7 +15,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +24,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,6 +31,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/connectortest"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
@@ -455,10 +453,7 @@ func TestRefusedCertificate(t *testing.T) {
 		}
 		cfg := fortigate.DeviceConfig{Name: "lab", Token: token}
 		if c.trusted {
-			cfg.CAFile = filepath.Join(t.TempDir(), "ca.pem")
-			if err := os.WriteFile(cfg.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			cfg.CAFile = connectortest.CAFile(t, der)
 		}
 		if c.spoil {
 			der = bytes.Replace(der, []byte{2, 1, 0x7f}, []byte{2, 1, 0xff}, 1) // a negative serial number

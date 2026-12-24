@@ -50,7 +50,7 @@ func Config(pin, caFile string) (*tls.Config, error) {
 	if caFile != "" {
 		pemFile, err := secrets.ReadTrusted(caFile)
 		if errors.Is(err, secrets.ErrForeign) {
-			return nil, fmt.Errorf("ca_file %s: %w, so the relay does not use it. Check what is in it. Then, in a terminal opened with \"Run as administrator\", copy it next to the config under a new name, and put the new path into ca_file", caFile, secrets.ErrForeign)
+			return nil, fmt.Errorf("ca_file %s: %w, so the relay does not use it. That also goes for a file that your own account can change, because the service doesn't know you. Check what is in it. Then, in a terminal opened with \"Run as administrator\", copy it into %%ProgramData%%\\Besfort\\relay under a new name, and put the new path into ca_file", caFile, secrets.ErrForeign)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read ca_file: %w", err)

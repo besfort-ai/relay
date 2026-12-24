@@ -126,7 +126,17 @@ This is not the record of the calls. That one is the audit file.
 - `besfort status` says that the relay is not running, but its service was started: its
   [log](#where-the-relay-writes-what-happens) says why it stops.
 - On Windows the relay does not use a config in `%ProgramData%\Besfort\relay` that belongs to somebody
-  else on the computer or that they can change. The message says what to do.
+  else on the computer or that they can change. The service, and a terminal opened with "Run as administrator",
+  hold to the same for a config, a `ca_file` and a `--ca-file` in any other folder. In a new folder right below `C:\`,
+  others can change your files. So keep what the service uses in `%ProgramData%\Besfort\relay`. The message says
+  what to do.
+- To look at the files in `%ProgramData%\Besfort`, use a terminal opened with "Run as administrator". When you
+  click "Continue" in Explorer, your own account gets the right to change them, and the relay refuses the folder. To
+  put a file there, copy it. A file that you move keeps the rights from its old folder.
+- The service doesn't know you. So it refuses a config in your own profile, and a `ca_file` that your own account
+  can change, also when the same config works in your terminal.
+- Keep the audit file of the service in `%ProgramData%\Besfort\relay`. In another folder the relay doesn't check who
+  can change it.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
 - Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
