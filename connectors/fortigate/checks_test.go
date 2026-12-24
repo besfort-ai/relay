@@ -175,6 +175,42 @@ func TestEveryCheck(t *testing.T) {
 	}
 }
 
+// People choose the names of address objects. One that sounds like a secret doesn't cost it its address.
+func TestAddressesKeepTheirAddress(t *testing.T) {
+	t.Parallel()
+	conn, m := lab(t, time.Now())
+	var all []map[string]any
+	want := map[string]string{"VPN Turkey": "TR", "srv-1password": "my.1password.com", "Vault-Secrets": "10.0.0.5/32", "Guest Community": "10.0.1.0/24", "Token": "10.0.2.0-10.0.2.9"}
+	for name, address := range want {
+		o := map[string]any{"name": name, "type": "ipmask", "subnet": strings.NewReplacer("/32", " 255.255.255.255", "/24", " 255.255.255.0").Replace(address), "associated-interface": "", "comment": ""}
+		switch name {
+		case "VPN Turkey":
+			o["type"], o["country"] = "geography", address
+		case "srv-1password":
+			o["type"], o["fqdn"] = "fqdn", address
+		case "Token":
+			o["type"], o["start-ip"], o["end-ip"] = "iprange", "10.0.2.0", "10.0.2.9"
+		}
+		all = append(all, o)
+	}
+	if err := m.SetResults(fortigate.PathAddresses, all); err != nil {
+		t.Fatal(err)
+	}
+	out, err := toolByName(t, conn, "list_address_objects").Call(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := guard.Check(out, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, address := range want {
+		if n, a := `"name":"`+name+`"`, `"address":"`+address+`"`; len(checked.Warnings) > 0 || !bytes.Contains(checked.JSON, []byte(n)) || !bytes.Contains(checked.JSON, []byte(a)) {
+			t.Errorf("%s with %s is missing in %s, with the notes %+v", name, address, checked.JSON, checked.Warnings)
+		}
+	}
+}
+
 // Reasons and fixes stand once in an answer, so that a full page stays small. And names from
 // the device pass the guard in the new fields too.
 func TestReviewPageStaysSmallAndSafe(t *testing.T) {

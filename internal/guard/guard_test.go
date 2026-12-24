@@ -107,16 +107,19 @@ func TestLongText(t *testing.T) {
 
 // The check ends with the call. One text can take longer than the call may.
 func TestCheckEndsInTime(t *testing.T) {
-	names := map[string]int{}
+	names, labels := map[string]int{}, map[string]string{}
 	for i := range 8000 {
 		names[strings.Repeat("a%3D", 1000)+strconv.Itoa(i)] = i
+		labels["name"+strings.Repeat(" ", i%100)+strings.Repeat("\t", i/100)] = strings.Repeat("a%3D", 1000)
 	}
 	for what, v := range map[string]any{
-		"one text":     strings.Repeat("a%3D", 4<<20),
-		"many texts":   slices.Repeat([]string{strings.Repeat("a%3D", 1000)}, 4000),
-		"many names":   names,
-		"some fields":  map[string]any{"a": strings.Repeat("a%3D", 4<<20), "b": 1, "c": 2, "d": 3},
-		"a field name": map[string]int{strings.Repeat("a%3D", 4<<20): 1},
+		"one text":                  strings.Repeat("a%3D", 4<<20),
+		"many texts":                slices.Repeat([]string{strings.Repeat("a%3D", 1000)}, 4000),
+		"many names":                names,
+		"some fields":               map[string]any{"a": strings.Repeat("a%3D", 4<<20), "b": 1, "c": 2, "d": 3},
+		"a field name":              map[string]int{strings.Repeat("a%3D", 4<<20): 1},
+		"a name beside a value":     map[string]string{"name": strings.Repeat("a%3D", 4<<20), "value": "x"},
+		"many names beside a value": labels,
 	} {
 		// A small part of it, checked to the end, says how fast this computer is.
 		some := part(t, v)
@@ -597,29 +600,30 @@ func TestChecksFieldNames(t *testing.T) {
 	}
 }
 
-// Many names that are not passed on take about as long as many that are.
+// Eight times as many names that are not passed on may take about eight times as long, and not 64 times. So a
+// busy computer doesn't matter. Counting from the start for each name would take minutes for 5,000 of them.
 func TestManyFieldNames(t *testing.T) {
-	const n = 5_000 // counting from the start for each name takes minutes for as many
-	in := make(map[string]any, n)
-	for i := range n {
-		in[fmt.Sprintf("ENC c2VjcmV0c2VjcmV0%08d", i)] = i
-	}
-	done := make(chan *Result, 1)
-	go func() {
-		res, err := Check(in, 100<<20)
-		if err != nil {
-			t.Error(err)
+	takes := func(n int) time.Duration {
+		in := make(map[string]any, n)
+		for i := range n {
+			in[fmt.Sprintf("ENC c2VjcmV0c2VjcmV0%08d", i)] = i
 		}
-		done <- res
-	}()
-	select {
-	case res := <-done:
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Minute)
+		defer stop()
+		begin := time.Now()
+		res, err := CheckContext(ctx, in, 100<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(begin)
 		var out map[string]any
 		if err := json.Unmarshal(res.JSON, &out); err != nil || len(out) != n || len(res.Warnings) != n {
 			t.Errorf("%d fields and %d warnings, want %d of each, %v", len(out), len(res.Warnings), n, err)
 		}
-	case <-time.After(15 * time.Second): // it takes well under a second
-		t.Fatal("still not done")
+		return took
+	}
+	if short, long := takes(625), takes(5_000); long > 24*short+time.Second {
+		t.Errorf("625 names take %s, 5,000 take %s", short, long)
 	}
 }
 
@@ -695,6 +699,95 @@ func TestArguments(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"device": text})
 		if got := string(Arguments(b)); got != `{"device":`+gone+`}` {
 			t.Errorf("%s still holds the secret", got)
+		}
+	}
+}
+
+// A device can put the name of a secret into one field and the secret into the next one.
+func TestNameBesideValue(t *testing.T) {
+	const gone = `"` + removedSecret + `"`
+	for in, path := range map[string]string{
+		`{"name":"password","value":"corpnet"}`:                   "$.value",
+		`{"Key":"snmp-community","value":"corpnet"}`:              "$.value",
+		`{"Name":"wifi_psk","Value":"corpnet"}`:                   "$.Value",
+		`{"enabled":true,"name":"api key","value":"corpnet"}`:     "$.value",
+		`{"name":"admin password 2","value":["corpnet"]}`:         "$.value",
+		`{"name":"password","value":{"text":"corpnet"}}`:          "$.value",
+		`{"name":"pass\u200bword","value":"corpnet"}`:             "$.value",
+		`{"name":"pi\u200bn","value":"corpnet"}`:                  "$.value",
+		`{"name":"wifi p\u200bw","value":"corpnet"}`:              "$.value",
+		`{"name":"community","value":"corpnet"}`:                  "$.value",
+		`{"items":[{"name":"a"},{"name":"psk","value":4711123}]}`: "$.items[1].value",
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(in), &v); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Check(v, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := string(res.JSON); !strings.Contains(out, gone) || strings.Contains(out, "corpnet") || strings.Contains(out, "4711") || !strings.Contains(out, `ame":"`) && !strings.Contains(out, `"Key":"snmp-community"`) {
+			t.Errorf("%s becomes %s", in, out)
+		}
+		if want := []Warning{{Path: path, Reason: "secret"}}; !slices.Equal(res.Warnings, want) {
+			t.Errorf("%s: %+v, want %+v", in, res.Warnings, want)
+		}
+		if out := string(Arguments(json.RawMessage(in))); !strings.Contains(out, gone) || strings.Contains(out, "corpnet") || strings.Contains(out, "4711") {
+			t.Errorf("the audit file gets %s", out)
+		}
+	}
+	// However the fields themselves are written, and whatever kind of secret it is.
+	odd := []string{
+		`{"na\u200bme":"password","value":"corpnet"}`,
+		`{"name":"password","val\u200bue":"corpnet"}`,
+		`{"name ":"password","value":"corpnet"}`,
+		`{"\u00a0Key":"password"," Value\t":"corpnet"}`,
+		`{"name":"password` + strings.Repeat(" ", maxName) + `","value":"corpnet"}`,
+	}
+	for _, name := range []string{
+		"community string", "snmp community string", "snmp_community_ro", "snmpCommunityRO", "community 1", "community_2", "token 2", "token value", "cookie value", "pin 1", "pass 2",
+		"sim pin", "admin pin", "user pin", "recovery code", "backup codes", "fortitoken code", "totp seed", "db userpass", "ldap bindpw", "service jwt", "nt hash", "admin nthash",
+		"private key pem", "connection string", "authorization header", "shared access signature", "key string", "password admin", "password for admin", "password (admin)",
+		"wifi password [5GHz]", "psk_5ghz", "psk site a", "vpn psk hq", "radius secret server1",
+	} {
+		odd = append(odd, `{"name":"`+name+`","value":"corpnet"}`)
+	}
+	for _, in := range odd {
+		var v any
+		if err := json.Unmarshal([]byte(in), &v); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Check(v, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := string(res.JSON); !strings.Contains(out, gone) || strings.Contains(out, "corpnet") || len(res.Warnings) == 0 {
+			t.Errorf("%.80s becomes %.200s, with the notes %+v", in, out, res.Warnings)
+		}
+		if out := string(Arguments(json.RawMessage(in))); !strings.Contains(out, gone) || strings.Contains(out, "corpnet") {
+			t.Errorf("%.80s: the audit file gets %.200s", in, out)
+		}
+	}
+	for _, in := range []string{
+		`{"name":"LAN","value":"10.0.0.0/8"}`,
+		`{"name":"VPN Turkey","value":"TR"}`,
+		`{"name":"key","value":"F5"}`,
+		`{"rename":"password","value":"up"}`,
+		`{"name":"password policy","value":"strict"}`,
+		`{"name":"allow web","value":"accept"}`,
+		`{"name":"password","value":""}`,
+		`{"name":"password","status":"enable"}`,
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(in), &v); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := Check(v, 0); err != nil || string(res.JSON) != in || res.Warnings != nil {
+			t.Errorf("%s holds no secret: %+v, %v", in, res, err)
+		}
+		if out := string(Arguments(json.RawMessage(in))); out != in {
+			t.Errorf("%s: the audit file gets %s", in, out)
 		}
 	}
 }
