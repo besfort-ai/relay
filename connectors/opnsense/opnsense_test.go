@@ -26,12 +26,12 @@ import (
 
 func TestConnector(t *testing.T) {
 	var paths []string
-	for p := range mock.New("").Answers {
+	for p := range mock.New("", 0).Answers {
 		paths = append(paths, "/api/"+p)
 	}
 	connectortest.Run(t, connectortest.Harness{
 		Simulate: func(credential string) (connectortest.Simulation, error) {
-			return connectortest.Simulation{Handler: mock.New(credential)}, nil
+			return connectortest.Simulation{Handler: mock.New(credential, 0)}, nil
 		},
 		Connect: func(d connectortest.Device) (sdk.Connector, error) {
 			c, err := opnsense.NewClient(opnsense.DeviceConfig{Name: d.Name, URL: d.URL, Key: mock.Key, Secret: d.Credential, PinSHA256: d.PinSHA256, Timeout: d.Timeout})
@@ -41,13 +41,14 @@ func TestConnector(t *testing.T) {
 			return opnsense.New(c)
 		},
 		ReadPaths: paths,
+		Query:     []string{"show_all"},
 	})
 }
 
 // start runs a simulated firewall. spoil may answer instead of it.
-func start(t *testing.T, spoil http.HandlerFunc) (*mock.Server, *opnsense.Connector, *opnsense.Client, string) {
+func start(t *testing.T, more int, spoil http.HandlerFunc) (*mock.Server, *opnsense.Connector, *opnsense.Client, string) {
 	t.Helper()
-	sim := mock.New("right")
+	sim := mock.New("right", more)
 	var h http.Handler = sim
 	if spoil != nil {
 		h = spoil
@@ -107,7 +108,7 @@ func expect(t *testing.T, sim *mock.Server, c *opnsense.Connector, all []questio
 }
 
 func TestAnswers(t *testing.T) {
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	expect(t, sim, c, []question{
 		{"get_device_status", `{}`, []string{
 			`{"device":"edge","name":"fw.example.lan","version":"26.7.11p3","gateways":[{"name":"WAN_GW","address":"203.0.113.1","status":"online","loss":"0.0 %","delay":"8.1 ms"},`,
@@ -124,7 +125,7 @@ func TestAnswers(t *testing.T) {
 // The key of the relay can load rules, routes and interfaces again, and "Deny config write" doesn't stop it.
 // So nothing but the fixed list leaves the relay.
 func TestGate(t *testing.T) {
-	sim, _, cl, url := start(t, nil)
+	sim, _, cl, url := start(t, 0, nil)
 	refused := func(method, path string, body io.Reader) {
 		t.Helper()
 		if err := cl.SendForTest(method, url+path, body); !errors.Is(err, opnsense.ErrNotReadOnly) {
@@ -132,7 +133,7 @@ func TestGate(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		"/api/firewall/filter/apply", "/api/firewall/filter/set_rule/1", "/api/firewall/filter/toggle_rule/1", "/api/firewall/filter/del_rule/1", "/api/firewall/filter/get_rule/1", "/api/firewall/filter/search_rule",
+		"/api/routing/settings/reconfigure", "/api/interfaces/overview/reload_interface/wan", "/api/firewall/filter/apply", "/api/firewall/filter/set_rule/1", "/api/firewall/filter/toggle_rule/1", "/api/firewall/filter/del_rule/1", "/api/firewall/filter/get_rule/1", "/api/firewall/filter/search_rule",
 		"/api/firewall/filter/search_rule?show_all=1&x=1", "/api/firewall/filter/../filter/apply", "/api/firewall/filter/search_rule/../apply?show_all=1", "/api/core/system/reboot", "/api/core/backup/download/this",
 		"/api/ipsec/sessions/disconnect/1", "/api/wireguard/service/reconfigure", "/api/firewall/alias/get", "/api/firewall/alias/search_item?x=1", "/api/firewall%2Falias/search_item", "/api/interfaces%2Foverview/interfaces_info", "/api/interfaces/overview/interfaces_info?x=1", "/diagnostics/system/system_information", "/", "",
 	} {
@@ -140,6 +141,9 @@ func TestGate(t *testing.T) {
 		refused(http.MethodPost, path, nil)
 	}
 	for path := range maps.Keys(sim.Answers) {
+		if path == "firewall/filter/search_rule" {
+			path += "?show_all=1"
+		}
 		if err := cl.SendForTest(http.MethodGet, url+"/api/"+path, nil); err != nil {
 			t.Errorf("reading %s: %v", path, err)
 		}
@@ -184,13 +188,13 @@ func TestGaps(t *testing.T) {
 		"more than one answer has":  {"list_interfaces", "9999 of 10000 entries", set("interfaces/overview/interfaces_info", make([]any, 10000))},
 		"an interface without name": {"list_interfaces", "an entry has no device", set("interfaces/overview/interfaces_info", []any{map[string]any{"status": "up"}})},
 	} {
-		sim, c, _, _ := start(t, nil)
+		sim, c, _, _ := start(t, 0, nil)
 		q.change(sim)
 		if got, err := call(t, c, q.tool, `{}`); err == nil || !strings.Contains(err.Error(), q.want) {
 			t.Errorf("%s: %v %.200s", name, err, got)
 		}
 	}
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	for v, want := range map[string]string{
 		"26.7": `"version":"26.7","gateways"`, "26.7.11p3": `"version":"26.7.11p3","gateways"`, "26.7.3_1": `"version":"26.7.3_1","gateways"`,
 		"26.10.1": `"note":"Made for OPNsense 26.7. Version 26.10.1 is untested."`, "27.1": `"note":"Made for OPNsense 26.7. Version 27.1 is untested."`,
@@ -204,7 +208,7 @@ func TestGaps(t *testing.T) {
 
 // Without a gateway nobody knows whether there is none.
 func TestNoGateway(t *testing.T) {
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	sim.Answers["routes/gateway/status"] = map[string]any{"status": "failed", "items": []any{}}
 	if got, err := call(t, c, "get_device_status", `{}`); err != nil || !strings.Contains(got, `"note":"OPNsense sent no gateway.`) {
 		t.Errorf("%v %s", err, got)
@@ -213,7 +217,7 @@ func TestNoGateway(t *testing.T) {
 
 // The notes about the version and about the gateways stand side by side.
 func TestBothNotes(t *testing.T) {
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense 27.1-amd64"}}
 	sim.Answers["routes/gateway/status"] = map[string]any{"status": "failed", "items": []any{}}
 	if got, err := call(t, c, "get_device_status", `{}`); err != nil || !strings.Contains(got, "Version 27.1 is untested. OPNsense sent no gateway.") {
@@ -222,7 +226,7 @@ func TestBothNotes(t *testing.T) {
 }
 
 func TestPages(t *testing.T) {
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	var many []any
 	for i := range 620 {
 		many = append(many, map[string]any{"device": fmt.Sprintf("vlan%03d", i), "status": "up"})
@@ -238,7 +242,9 @@ func TestPages(t *testing.T) {
 	} {
 		got, err := call(t, c, "list_interfaces", args)
 		var p opnsense.Page[opnsense.Network]
-		if err != nil || json.Unmarshal([]byte(got), &p) != nil || p.Total != 620 || len(p.Items) != want.items || p.More != want.more || want.items > 0 && p.Items[0].Device != want.first {
+		var asked struct{ Offset int }
+		_ = json.Unmarshal([]byte(args), &asked)
+		if err != nil || json.Unmarshal([]byte(got), &p) != nil || p.Total != 620 || p.Offset != asked.Offset || len(p.Items) != want.items || p.More != want.more || want.items > 0 && p.Items[0].Device != want.first {
 			t.Errorf("%s: %d of %d items, more is %t, %v", args, len(p.Items), p.Total, p.More, err)
 		}
 	}
@@ -246,7 +252,7 @@ func TestPages(t *testing.T) {
 
 // The relay asks this by itself, outside of a tool call.
 func TestCheck(t *testing.T) {
-	sim, c, _, _ := start(t, nil)
+	sim, c, _, _ := start(t, 0, nil)
 	d := c.Devices()[0]
 	if v, err := d.Check(t.Context()); d.Name != "edge" || d.Type != "OPNsense" || v != "26.7.11p3" || err != nil {
 		t.Errorf("%+v, %q, %v", d, v, err)
@@ -310,7 +316,7 @@ func TestVersionInEveryTool(t *testing.T) {
 		"26.1.11": "this is version 26.1.11: the relay reads OPNsense from version 26.7 on",
 		"27.1":    "Made for OPNsense 26.7. Version 27.1 is untested.",
 	} {
-		sim, c, _, _ := start(t, nil)
+		sim, c, _, _ := start(t, 0, nil)
 		sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense " + v + "-amd64"}}
 		for _, tool := range c.Tools() {
 			got, err := call(t, c, tool.Name, `{}`)
@@ -331,7 +337,7 @@ func TestMissingRight(t *testing.T) {
 		"routes/gateway/status":                 {"get_device_status", "System: Gateways"},
 		"interfaces/overview/interfaces_info":   {"list_interfaces", "Status: Interfaces"},
 	} {
-		sim, c, _, _ := start(t, nil)
+		sim, c, _, _ := start(t, 0, nil)
 		sim.Refused[path] = http.StatusForbidden
 		if _, err := call(t, c, q.tool, `{}`); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP 403: the user of the key needs the right %q", q.right)) {
 			t.Errorf("%s: %v", path, err)
@@ -342,7 +348,7 @@ func TestMissingRight(t *testing.T) {
 // The relay follows no redirect, and it doesn't read an answer without an end.
 func TestStrangeAnswers(t *testing.T) {
 	asked := 0
-	_, c, _, _ := start(t, func(w http.ResponseWriter, _ *http.Request) {
+	_, c, _, _ := start(t, 0, func(w http.ResponseWriter, _ *http.Request) {
 		asked++
 		w.Header().Set("Location", "/api/interfaces/overview/interfaces_info")
 		w.WriteHeader(http.StatusFound)
@@ -350,7 +356,7 @@ func TestStrangeAnswers(t *testing.T) {
 	if _, err := call(t, c, "list_interfaces", `{}`); err == nil || !strings.Contains(err.Error(), "HTTP 302") || asked != 1 {
 		t.Errorf("a redirect: %v, asked %d times", err, asked)
 	}
-	_, c, _, _ = start(t, func(w http.ResponseWriter, _ *http.Request) {
+	_, c, _, _ = start(t, 0, func(w http.ResponseWriter, _ *http.Request) {
 		part := []byte(strings.Repeat(" ", 1<<20))
 		for range 33 {
 			_, _ = w.Write(part)
