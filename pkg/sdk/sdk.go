@@ -140,7 +140,10 @@ func (e *ArgError) Unwrap() error { return e.Err }
 type Connector interface {
 	// Name is a short lowercase id, such as "fortigate".
 	Name() string
-	// Tools lists the connector's tools.
+	// Tools lists the connector's tools. Connectors for different kinds of devices may offer a
+	// tool with the same name, when they are a [DeviceLister] and the tool has the argument
+	// "device", a text. The relay then shows one tool and passes a call to the connector that has
+	// the device. An argument with the same name must have the same type and text in all of them.
 	Tools() []*Tool
 }
 
