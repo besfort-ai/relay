@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -165,7 +166,7 @@ func (ts *Tools) Server() *mcp.Server {
 			}
 			ctx, stop := context.WithTimeout(ctx, ts.opts.CallTime)
 			defer stop()
-			out := ts.call(ctx, t, args, audit.Event{Client: clientName(req)}, ts.opts.MaxResultBytes)
+			out := ts.call(ctx, t, args, nil, audit.Event{Client: clientName(req)}, ts.opts.MaxResultBytes)
 			res := &mcp.CallToolResult{IsError: out.Failed}
 			for _, text := range out.Texts {
 				res.Content = append(res.Content, &mcp.TextContent{Text: text})
@@ -219,8 +220,8 @@ var errTime = errors.New("the time limit of the call is over, so the relay stopp
 const maxArgs = 4096
 
 // call runs one tool with all steps and returns the texts for the caller. ev says who
-// asks; the rest of the audit line is filled in here.
-func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev audit.Event, maxBytes int) link.Result {
+// asks; the rest of the audit line is filled in here. only are the devices the call may be about.
+func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only only, ev audit.Event, maxBytes int) link.Result {
 	start := time.Now()
 	ev.RelayVersion, ev.Tool, ev.Access = ts.opts.Version, t.Name, t.Access.String()
 	clean := len(args) == 0 || audit.Fits(args)
@@ -232,7 +233,16 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 	}
 
 	var about asked
-	ctx = sdk.OnAsks(ctx, about.note)
+	var outside atomic.Bool
+	ctx, stop := context.WithCancel(context.WithValue(ctx, onlyKey{}, only))
+	defer stop()
+	ctx = sdk.OnAsks(ctx, func(device string) {
+		about.note(device)
+		if !only.has(device) { // before the connector asks it
+			outside.Store(true)
+			stop()
+		}
+	})
 
 	finish := func(isError bool, texts ...string) link.Result {
 		ev.Device = about.device()
@@ -267,6 +277,12 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments too long for the audit file", audit.Failed
 		return finish(true, fmt.Sprintf("The arguments are too long. At most %d bytes are possible.", maxArgs))
 	}
+	args, err := only.narrow(t, args)
+	if err != nil {
+		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "this AI client may read only some of the devices", audit.Failed
+		msg, _ := guard.Error(err)
+		return finish(true, msg)
+	}
 	ev.Decision = audit.Allowed
 
 	// failed notes an error in the audit line. Every error passes here, because
@@ -278,6 +294,11 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 	}
 
 	checked, withheld, err := ts.run(ctx, t, args, maxBytes)
+	if outside.Load() {
+		ts.opts.Logger.Error("a tool asked a device that the call was not allowed to read, so the relay withheld the result", "tool", t.Name)
+		ev.Outcome, ev.Reason = audit.Failed, "a device that this AI client may not read"
+		return finish(true, "The relay withheld this result: it is about a device that this AI client may not read.")
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		// Nobody waits for the result any more, whether there is one or not.
 		ev.Outcome = audit.Canceled

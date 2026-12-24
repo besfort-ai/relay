@@ -65,7 +65,7 @@ func linked(t *testing.T, opts mcpserver.Options, conns ...sdk.Connector) *link.
 	if err != nil {
 		t.Fatal(err)
 	}
-	relay := &link.Relay{Server: server.Address, Network: network, ID: id, Key: key, Version: "test", Tools: list, Run: tools.RunLink, Refused: tools.RefusedLink, Devices: tools.Devices}
+	relay := &link.Relay{Server: server.Address, Network: network, ID: id, Key: key, Version: "test", Tools: list, Run: tools.RunLink, Limits: true, Refused: tools.RefusedLink, Devices: tools.Devices}
 	go func() { _ = relay.Connect(t.Context()) }()
 	select {
 	case c := <-connected:

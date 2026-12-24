@@ -411,7 +411,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	changes := make(chan error)
 	relay := link.Relay{
 		Server: c.Server, Network: network, ID: c.Relay, Key: ed25519.NewKeyFromSeed(raw), Version: version,
-		Tools: offered, Run: tools.RunLink, Refused: tools.RefusedLink, Devices: tools.Devices, Log: logger,
+		Tools: offered, Run: tools.RunLink, Limits: true, Refused: tools.RefusedLink, Devices: tools.Devices, Log: logger,
 		Changed: func(problem error) {
 			select {
 			case changes <- problem:
