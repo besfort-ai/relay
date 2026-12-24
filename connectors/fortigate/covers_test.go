@@ -51,7 +51,7 @@ func TestSideCovers(t *testing.T) {
 type packet struct {
 	six              bool
 	from, to         string // LAN, DMZ, Tor, Mail or some other address
-	port             string // HTTPS, DNS or some other service
+	port             string // HTTPS, DNS, SMTP or some other service
 	user, tag        string
 	fromPort, toPort string // the interfaces
 }
@@ -62,8 +62,8 @@ func lets(p Policy, x packet) bool {
 		return (slices.Contains(names, word) || slices.Contains(names, name)) != negated
 	}
 	in := func(addresses, services []string, field, internet, name, port string) bool {
-		if len(services) > 0 { // an internet service is an address together with a port
-			return (slices.Contains(services, name) && port != "DNS") != p.negates(internet)
+		if len(services) > 0 { // an internet service is an address together with some ports
+			return (slices.Contains(services, name) && port != "DNS" && port != "other") != p.negates(internet)
 		}
 		return len(addresses) > 0 && has(addresses, "all", name, p.negates(field))
 	}
@@ -96,7 +96,7 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 	policy := func() Policy {
 		p := Policy{Enabled: true, From: []string{"any"}, To: []string{"any"}, Sources: addresses(), Destinations: addresses(), Sources6: addresses(), Destinations6: addresses(), Services: []string{"ALL"}}
 		if r.IntN(3) == 0 {
-			p.Services = []string{[]string{"HTTPS", "DNS"}[r.IntN(2)]}
+			p.Services = [][]string{{"HTTPS"}, {"DNS"}, {"HTTPS", "SMTP"}}[r.IntN(3)]
 		}
 		if r.IntN(4) == 0 {
 			p.From = []string{"port1"}
@@ -124,7 +124,7 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 	for _, six := range []bool{false, true} {
 		for _, from := range []string{"LAN", "DMZ", "Tor", "Mail", "other"} {
 			for _, to := range []string{"LAN", "DMZ", "Tor", "Mail", "other"} {
-				for _, port := range []string{"HTTPS", "DNS", "other"} {
+				for _, port := range []string{"HTTPS", "DNS", "SMTP", "other"} {
 					for i := range 8 {
 						world = append(world, packet{six, from, to, port, []string{"", "IT"}[i&1], []string{"", "managed"}[i>>1&1], []string{"port1", "port2"}[i>>2], "port3"})
 					}
@@ -145,8 +145,24 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 			}
 			all = all || family
 		}
-		if got := p.open(true); got == no && strangers || got == yes && !all || got != no && !strangers {
+		if got := p.open(); got == no && strangers || got == yes && !all || got != no && !strangers {
 			t.Fatalf("open to strangers is %t, to all %t, but the answer is %d\n%+v", strangers, all, got, p)
+		}
+		reached := slices.ContainsFunc(world, func(x packet) bool { return x.from == "other" && x.port == "HTTPS" && lets(p, x) })
+		unknown := slices.Contains(p.negatedLists, "service") || len(p.InternetServices)+len(p.to6) > 0
+		if got, where, _ := p.letsIn([]string{"HTTPS", "ALL"}); got == no && reached || got == yes && !reached || got == cantTell && !reached && !unknown || got != no && len(where) == 0 {
+			t.Fatalf("a service open to strangers is %t, but the answer is %d, to %v\n%+v", reached, got, where, p)
+		} else if got == yes {
+			for _, to := range where {
+				for _, name := range to.names {
+					open := slices.ContainsFunc(world, func(x packet) bool {
+						return x.from == "other" && x.port == "HTTPS" && x.to == name && lets(p, x)
+					})
+					if name != "all" && !to.negated && !open {
+						t.Fatalf("%s is named, but nobody reaches it\n%+v", name, p)
+					}
+				}
+			}
 		}
 	}
 	seen := map[answer]int{}
