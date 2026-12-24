@@ -2,8 +2,8 @@
 
 **Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
 
-If your company runs [Infisical](https://infisical.com), the relay can read the keys of the FortiGates from there. It
-asks once at each start, keeps the keys in memory and writes none of them to the disk. It only reads.
+If your company runs [Infisical](https://infisical.com), the relay can read the keys of its devices from there. It asks
+once at each start, keeps the keys in memory and writes none of them to the disk. It only reads.
 It needs Infisical 0.150.0 or newer.
 
 The relay needs one secret of its own to get into Infisical. That one stays on the relay's computer.
@@ -72,9 +72,10 @@ can only be read by a service, so there [let systemd start the check](connect.md
 
 ## Good to know
 
-- **A new key for a FortiGate** counts from the next start of the relay.
-- **When Infisical is away**, a relay that runs goes on. One that starts says what is wrong and ends. It has no copy of
-  the keys.
+- **A new key for a device** counts from the next start of the relay.
+- **When Infisical is away**, a relay that runs goes on. One that starts says what is wrong. When it can
+  reach none of its devices without Infisical, it ends. Otherwise it goes on with the others. Start the
+  relay again when Infisical is back, then it gets the keys of the rest. It has no copy of them.
 - **A wrong client secret locks the sign-in.** After three wrong tries, without other settings, Infisical refuses the
   right one too for five minutes. A service that starts again by itself gets there quickly. So stop it first, correct
   the client secret, and then wait.

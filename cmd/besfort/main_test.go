@@ -185,7 +185,7 @@ func TestKeyAge(t *testing.T) {
 		{now.Add(-oldKey * 24 * time.Hour), "    Key stored on 27 Jun 2026, 180 days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n"},
 		{now.AddDate(1, 0, 0), "    Key stored on 24 Dec 2027\n"}, // the clock of the computer was wrong once
 	} {
-		if got := keyAge(c.stored, now); got != c.want {
+		if got := keyAge("Key", c.stored, now); got != c.want {
 			t.Errorf("stored %v: %q, want %q", c.stored, got, c.want)
 		}
 	}

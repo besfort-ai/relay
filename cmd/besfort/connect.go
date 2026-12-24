@@ -413,6 +413,9 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if err := devices.serve(cfg, logger); err != nil {
+		return err
+	}
 	log, err := audit.Open(cfg.AuditFile)
 	if err != nil {
 		return err
@@ -420,7 +423,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	defer log.Close() // after Connect has returned, so that stopped calls still get their line
 	tools, err := mcpserver.NewTools(mcpserver.Options{
 		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.Rate(), Logger: logger,
-	}, devices)
+	}, devices.all()...)
 	if err != nil {
 		return err
 	}

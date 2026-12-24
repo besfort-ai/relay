@@ -57,3 +57,25 @@ func TestHalfAnswer(t *testing.T) {
 		})
 	}
 }
+
+// Only a server that is away counts for the keys after this one.
+func TestStart(t *testing.T) {
+	var s Start
+	signIns := 0
+	signIn := func() (string, error) { signIns++; return "token", nil }
+	for _, err := range []error{nil, ErrBusy, errTooLarge} {
+		if got := s.Failed(err); !errors.Is(got, err) {
+			t.Errorf("%v became %v", err, got)
+		}
+		if token, err := s.Token(signIn); token != "token" || err != nil || signIns != 1 {
+			t.Errorf("after %v: %q, %v, %d sign-ins", err, token, err, signIns)
+		}
+	}
+	gone := (&Server{Name: "OpenBao"}).named(io.ErrUnexpectedEOF)
+	if got := s.Failed(gone); !errors.Is(got, gone) {
+		t.Errorf("%v became %v", gone, got)
+	}
+	if token, err := s.Token(signIn); token != "" || !errors.Is(err, gone) || signIns != 1 {
+		t.Errorf("after the server went away: %q, %v, %d sign-ins", token, err, signIns)
+	}
+}

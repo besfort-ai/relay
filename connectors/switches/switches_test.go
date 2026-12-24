@@ -367,3 +367,28 @@ func TestTheSameRowsForEveryTime(t *testing.T) {
 		t.Errorf("%d requests", asked)
 	}
 }
+
+// The list of devices shows an address only when it can be one.
+func TestAddresses(t *testing.T) {
+	why := errors.New("it is not set up")
+	for address, right := range map[string]bool{
+		"192.0.2.1": true, "sw1.example.lan": true, "sw1.example.lan:1161": true, "[2001:db8::1]:161": true, "2001:db8::1": true, "fe80::1%eth0": true,
+		"": false, "https://192.0.2.1": false, "admin:hunter22@192.0.2.1": false, "192.0.2.1/x": false, "192.0.2.1?key=hunter22": false, "192.0.2.1#x": false, "192.0.2.1 hunter22": false,
+	} {
+		_, err := switches.NewClient(switches.DeviceConfig{Name: "sw1", SNMP: snmp.Config{Address: address, Community: "c"}})
+		if (err == nil) != right || err != nil && strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("%q: %v", address, err)
+		}
+		c, err := switches.New(switches.Unusable("sw1", address, why))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if right {
+			want = address
+		}
+		if d := c.Devices(); len(d) != 1 || d[0].Address != want {
+			t.Errorf("%q: the list shows %+v", address, d)
+		}
+	}
+}

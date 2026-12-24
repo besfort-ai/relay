@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"sync"
 
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/keyserver"
@@ -28,9 +27,7 @@ type store struct {
 	cfg    config.OpenBao
 	own    *secrets.Resolver // where the relay's own way into OpenBao is kept
 	server *keyserver.Server
-
-	mu    sync.Mutex
-	token string // of this start, after the first question
+	start  keyserver.Start
 }
 
 // Add lets res find what begins with "openbao:", if the config names an OpenBao.
@@ -49,7 +46,7 @@ func Add(res *secrets.Resolver, cfg *config.Config) (*secrets.Resolver, error) {
 // What the relay says never quotes OpenBao, because an answer can hold a secret.
 var (
 	errRefused  = errors.New("it refused the relay: the relay's own token there is old or wrong, or its policy does not allow to read this secret. Look at namespace, mount and folder in the config too")
-	errLogin    = errors.New("it refused role_id with the secret id of the relay: one of them is wrong, or the secret id is used up or too old, or namespace is missing or wrong in the config. Stop the relay until that is corrected, because OpenBao locks a role after a few wrong tries")
+	errLogin    = errors.New("it refused role_id with the secret id of the relay: one of them is wrong, or the secret id is used up or too old, or namespace is missing or wrong in the config. Correct that before the relay starts again, because OpenBao locks a role after a few wrong tries")
 	errLocked   = errors.New("it does not let this role in, for one of two reasons. After a few wrong secret ids the role is locked: stop the relay, correct the secret id, and wait 15 minutes or unlock the role. Or AppRole is not on at auth/approle there: look at that, and at namespace in the config")
 	errNoLogin  = errors.New("it has no way to sign in there: look at namespace in the config")
 	errSealed   = errors.New("it is sealed or not ready, or an administrator has locked the namespace: somebody has to unseal it or unlock the namespace")
@@ -59,7 +56,7 @@ var (
 
 // Get returns the field "token" of the secret.
 func (s *store) Get(ctx context.Context, key string) (string, error) {
-	token, err := s.signIn(ctx)
+	token, err := s.start.Token(func() (string, error) { return s.signIn(ctx) })
 	if err != nil {
 		return "", err
 	}
@@ -70,7 +67,7 @@ func (s *store) Get(ctx context.Context, key string) (string, error) {
 	}
 	switch status, err := s.ask(ctx, http.MethodGet, path.Join(s.cfg.MountOrDefault(), "data", s.cfg.Folder, key), token, nil, &got); {
 	case err != nil:
-		return "", err
+		return "", s.start.Failed(err)
 	case status == http.StatusNotFound:
 		return "", fmt.Errorf("%w: look at namespace, mount and folder in the config too, and whether the engine is version 2", secrets.ErrNotFound)
 	case status == http.StatusForbidden:
@@ -85,19 +82,13 @@ func (s *store) Get(ctx context.Context, key string) (string, error) {
 	return value, nil
 }
 
-// signIn returns the token for the questions of this start.
+// signIn gets the token for the questions of this start.
 func (s *store) signIn(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.token != "" {
-		return s.token, nil
-	}
 	own, err := s.own.Resolve(ctx, s.cfg.Credential)
 	if err != nil {
 		return "", fmt.Errorf("the relay's own %w", err)
 	}
 	if s.cfg.RoleID == "" {
-		s.token = own
 		return own, nil
 	}
 	var got struct {
@@ -118,8 +109,7 @@ func (s *store) signIn(ctx context.Context) (string, error) {
 	case status != http.StatusOK || got.Auth.Token == "":
 		return "", s.server.NotIt()
 	}
-	s.token = got.Auth.Token
-	return s.token, nil
+	return got.Auth.Token, nil
 }
 
 // ask sends one question. It reads the answer into out only when the status is 200.

@@ -31,12 +31,16 @@ type Client struct {
 	readable      bool // SNMPv2c: others on the network can read along
 	snmp          *snmp.Client
 	limit         time.Duration // for one question
+	unusable      error         // why nothing can be asked
 }
 
 // NewClient checks the config. It does not contact the switch.
 func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Name == "" {
 		return nil, errors.New("a switch needs a name")
+	}
+	if !isAddress(cfg.SNMP.Address) {
+		return nil, fmt.Errorf("switch %s: address must be just a name or an IP address, or host:port", cfg.Name)
 	}
 	c, err := snmp.NewClient(cfg.SNMP)
 	if err != nil {
@@ -47,6 +51,18 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 
 // Name is the switch's name in the relay.
 func (c *Client) Name() string { return c.name }
+
+// Unusable is a switch that can't be asked, for example because its password is missing. It stays
+// in the list of devices, and every question to it ends with this error.
+func Unusable(name, address string, why error) *Client {
+	if !isAddress(address) {
+		address = "" // the list shows no address that is not a right one
+	}
+	return &Client{name: name, address: address, unusable: why}
+}
+
+// isAddress says whether this can be a host with or without a port. A web address can't.
+func isAddress(s string) bool { return s != "" && !strings.ContainsAny(s, "/@?# ") }
 
 // reading is one tool call. It notes what the switch does not offer.
 type reading struct {

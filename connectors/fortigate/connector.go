@@ -45,17 +45,19 @@ func (c *Connector) Name() string { return "fortigate" }
 // ask is Device for a call, whose record then names the device.
 func (c *Connector) ask(ctx context.Context, name string) (*Client, error) {
 	d, err := c.Device(name)
-	if err == nil {
+	if d != nil {
 		sdk.Asks(ctx, d.Name())
 	}
 	return d, err
 }
 
-// Device picks a device by name. An empty name works when exactly one device is configured.
+// Device picks a device by name. An empty name works when exactly one device is configured. For an
+// [Unusable] one the error says why.
 func (c *Connector) Device(name string) (*Client, error) {
 	if name == "" {
 		if len(c.order) == 1 {
-			return c.devices[c.order[0]], nil
+			d := c.devices[c.order[0]]
+			return d, d.unusable
 		}
 		if len(c.order) == 0 {
 			return nil, errors.New("no device is configured")
@@ -66,7 +68,7 @@ func (c *Connector) Device(name string) (*Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(c.order, ", "))
 	}
-	return d, nil
+	return d, d.unusable
 }
 
 // DeviceArg is the argument every tool takes.

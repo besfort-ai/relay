@@ -11,6 +11,8 @@
   address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 passes over these policies
   without a word
 
+## FortiGate firewalls
+
 | Tool | Reads | Answers |
 |---|---|---|
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |
@@ -24,8 +26,30 @@
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
 
+## Network switches
+
+**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
+
+| Tool | Reads (standard tables over SNMP) | Answers |
+|---|---|---|
+| `get_device_status` | SNMPv2-MIB, ENTITY-MIB | Name, uptime, and model, software and serial number of each unit |
+| `list_interfaces` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB | Which ports are down, and for how long? Speed, traffic, errors, VLANs |
+| `list_vlans` | Q-BRIDGE-MIB | Which ports are in which VLAN, tagged or not? |
+| `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
+| `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | On which port is this device? |
+| `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
+
+`not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
+have it, or the relay's user may not read it. **Tested with simulated switches only**, see the
+[switch guide](switch-setup.md).
+
+## The names
+
 The names say what a tool does, not whose device it is. The first sentence of each tool's
-description says which kinds of devices it works for: today FortiGate firewalls.
+description says which kinds of devices it works for. A tool that several kinds have is there once,
+and `device` says which one is meant.
+
+## FortiGate answers
 
 If the FortiGate's version of FortiOS is not a tested one, `version_note` says so in each of these
 answers except the first. If the FortiGate leaves out a field that the relay counts on, `not_sent`
@@ -103,6 +127,8 @@ about. Why it matters and what to do stand once for each check in the answer.
 - **Credentials stay local.** Tokens live in the operating system's store
   (macOS Keychain, Windows DPAPI, systemd credentials). The config file only
   says where a token is; a token pasted into it is rejected.
+- **SNMP only reads.** The relay's own SNMP code refuses to build anything but Get, GetNext and
+  GetBulk. SNMPv3 signs and encrypts. SNMPv2c needs a setting for each switch.
 - **Pinned device certificate.** The relay checks the FortiGate's certificate
   against a SHA-256 pin or your own CA. No "ignore certificate errors" switch.
 - **Output guard.** Secrets (`ENC` values, keys, passwords) and text that looks

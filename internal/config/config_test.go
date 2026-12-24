@@ -118,6 +118,26 @@ func TestOpenBao(t *testing.T) {
 	if _, err := Load(write(t, mixed)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
 		t.Errorf("the same credential twice: %v", err)
 	}
+	// Nor to a switch, in any of its three settings.
+	const sw = `"switches":[{"name":"sw1","address":"10.0.0.2","user":"b","auth_credential":"openbao:a","priv_credential":"openbao:p"},{"name":"sw2","address":"10.0.0.3","allow_unencrypted_snmp_v2c":true,"community_credential":"openbao:c"}]`
+	const infisical = `"infisical":{"url":"https://keys","project_id":"6f1c-made-up","environment":"prod","client_id":"9a2b-made-up","credential":"systemd:infisical"},`
+	for _, name := range []string{"", "openbao:a", "openbao:p", "openbao:c"} {
+		for server, own := range map[string]string{"OpenBao": "systemd:openbao", "Infisical": "systemd:infisical"} {
+			body := `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},` + infisical + sw + `}`
+			if name != "" {
+				body = strings.Replace(body, name, own, 1)
+			}
+			if _, err := Load(write(t, body)); (err == nil) != (name == "") || name != "" && !strings.Contains(err.Error(), "the one that opens "+server) {
+				t.Errorf("switches, with the credential of %s for %q: %v", server, name, err)
+			}
+		}
+	}
+	if _, err := Load(write(t, `{`+strings.ReplaceAll(sw, "openbao:", "infisical:")+`}`)); err == nil || strings.Count(err.Error(), `no part "infisical"`) != 3 {
+		t.Errorf("switches without the part infisical: %v", err)
+	}
+	if _, err := Load(write(t, `{`+sw+`}`)); err == nil || strings.Count(err.Error(), `no part "openbao"`) != 3 {
+		t.Errorf("switches without the part: %v", err)
+	}
 	if _, err := Load(write(t, `{`+device+`}`)); err == nil || !strings.Contains(err.Error(), `no part "openbao"`) {
 		t.Errorf("without the part: %v", err)
 	}
@@ -139,5 +159,59 @@ func TestOpenBao(t *testing.T) {
 		if _, err := Load(write(t, `{"openbao":{`+part+`},`+device+`}`)); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%s: %v", part, err)
 		}
+	}
+}
+
+func TestSwitches(t *testing.T) {
+	const good = `"name":"sw1","address":"10.0.0.2","user":"besfort","auth_credential":"env:A","priv_credential":"env:P"`
+	c, err := Load(write(t, `{"switches":[{`+good+`},{"name":"sw2","address":"10.0.0.3","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}]}`))
+	if err != nil || c.Devices() != 2 {
+		t.Fatalf("%+v, %v", c, err)
+	}
+	for body, want := range map[string]string{
+		`{` + good + `},{` + good + `}`: `switches[1]: name "sw1" used twice`,
+		`{"name":"fw1","address":"10.0.0.2","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`: `switches[0]: name "fw1" used twice`,
+		`{"name":"a","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:                        "address is missing",
+		`{"name":"a","address":"1","user":"b","auth_credential":"env:A"}`:                                    "priv_credential is missing",
+		`{"name":"a","address":"1"}`: "user is missing",
+		`{"name":"A 1","address":"1","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:                 "switches[0]: name must be lowercase",
+		`{"name":"a","address":"https://10.0.0.2","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:    "address must be only",
+		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C","auth":"sha512"}`: "remove it",
+		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C","priv":"aes256"}`: "remove it",
+		`{"name":"a","address":"1","community_credential":"env:C"}`:                                                   "allow_unencrypted_snmp_v2c",
+		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true}`:                                                "community_credential is missing",
+		`{` + good + `,"community_credential":"env:C"}`:                                                               "allow_unencrypted_snmp_v2c",
+		`{` + good + `,"allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}`:                             "remove it",
+		`{` + good + `,"password":"a-long-password"}`:                                                                 "unknown field",
+		// The relay's own key is never sent to a switch.
+		`{"name":"a","address":"1","user":"b","auth_credential":"dpapi:besfort-relay","priv_credential":"env:P"}`:     "relay's own key",
+		`{"name":"a","address":"1","user":"b","auth_credential":"env:A","priv_credential":"systemd:besfort-relay-2"}`: "relay's own key",
+		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"dpapi:besfort-relay"}`:   "relay's own key",
+	} {
+		_, err := Load(write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X"}],"switches":[`+body+`]}`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\n got %v\nwant %s", body, err, want)
+		}
+	}
+}
+
+// Go fills the gaps of a second list from the first one: a switch would be read unencrypted with
+// the community of another, and the devices of the first list would be gone.
+func TestAFieldThatIsThereTwice(t *testing.T) {
+	const open = `{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}`
+	const fw = `{"name":"fw1","url":"https://10.0.0.1","credential":"env:X"}`
+	for body, want := range map[string]string{
+		`{"switches":[` + open + `],"switches":[{"name":"b","address":"2"}]}`:                       ": switches is there twice",
+		`{"switches":[` + open + `],"Switches":[{"name":"b","address":"2"}]}`:                       ": Switches is there twice",
+		`{"fortigate":[` + fw + `],"calls_per_minute":5,"fortigate":[]}`:                            ": fortigate is there twice",
+		`{"fortigate":[` + fw + `,{"name":"b","url":"https://1","name":"c","credential":"env:X"}]}`: ": fortigate[1].name is there twice",
+		`{"fortigate":[` + fw + `]}{"switches":[` + open + `]}`:                                     "more text after the last bracket",
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\n got %v\nwant %s", body, err, want)
+		}
+	}
+	if c, err := Load(write(t, `{"fortigate":[`+fw+`],"switches":[`+open+`]}`+"\n\n")); err != nil || c.Devices() != 2 {
+		t.Errorf("a good config: %+v, %v", c, err)
 	}
 }
