@@ -49,6 +49,7 @@ func TestRejects(t *testing.T) {
 		"pin and ca":                           `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
 		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X","password":"abc"}]}`,
 		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
+		"no key of an OPNsense":                `{"opnsense":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
 		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X"}]}`,
 		"one account for two domains":          `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"},{"name":"d","url":"ldaps://2","user":"B@c","credential":"env:X"}]}`,
 		"rate":                                 `{"calls_per_minute":100000,"fortigate":[]}`,
@@ -148,10 +149,12 @@ func TestOpenBao(t *testing.T) {
 	if _, err := Load(write(t, `{`+sw+`}`)); err == nil || strings.Count(err.Error(), `no part "openbao"`) != 3 {
 		t.Errorf("switches without the part: %v", err)
 	}
-	// Nor to a domain controller.
-	const domain = `"active_directory":[{"name":"ad1","url":"ldaps://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
-	if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+domain+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
-		t.Errorf("a domain with the credential of OpenBao: %v", err)
+	// Nor to a domain controller or another firewall.
+	for _, list := range []string{"active_directory", "opnsense"} {
+		entry := `"` + list + `":[{"name":"a","url":"https://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
+		if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+entry+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
+			t.Errorf("%s with the credential of OpenBao: %v", list, err)
+		}
 	}
 	if _, err := Load(write(t, `{`+device+`}`)); err == nil || !strings.Contains(err.Error(), `no part "openbao"`) {
 		t.Errorf("without the part: %v", err)

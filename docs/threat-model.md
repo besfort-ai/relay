@@ -1,13 +1,13 @@
 # Threat model
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
-Linux, and a server that lets an AI client read only some of the devices.
+switches, Active Directory and OPNsense, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI
+clients on Linux, and a server that lets an AI client read only some of the devices.
 
-Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
-a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
-[Its files](#the-relays-own-files) and the [connection to a server](#connection-to-a-besfort-server) have
-sections of their own.
+Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
+OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
+[backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
+[connection to a server](#connection-to-a-besfort-server) have sections of their own.
 
 ## What we protect
 
@@ -16,6 +16,7 @@ sections of their own.
 | FortiGate API token | Read access to the whole firewall config |
 | Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Password of the Active Directory account | Sign-in to the domain as an ordinary user |
+| OPNsense API key | Read access to gateways and to every setting of the interfaces, which can be the password of an internet line. It can also make the firewall load its saved rules, routes and interfaces again, because OPNsense has no key that can only read |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -28,6 +29,7 @@ flowchart LR
   R -->|GET only| F[FortiGate<br/>output treated as untrusted]
   R -->|SNMP, reads only| W[Switch<br/>output treated as untrusted]
   R -->|sign-in and search only| D[Domain controller<br/>output treated as untrusted]
+  R -->|GET only| P[OPNsense<br/>output treated as untrusted]
   R --- S[(OS credential store)]
   R -->|only at the start, reads| O[(OpenBao or Infisical, if used)]
   R --> A[(Audit file)]
@@ -42,6 +44,7 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | The same for Active Directory | A gate on the connection lets only sign-in, search and sign-out through; an ordinary account without admin rights | `TestGate`, `TestConnector` |
+| The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only three addresses. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
 | Passwords, hashes or recovery keys are read from Active Directory | Only attributes from a fixed list are asked for, the gate refuses others; descriptions that may hold a password are removed, but the relay can miss some | `TestGate`, `TestConnector`, `TestDescriptions` |
 | A name typed by a person or the model changes the search in Active Directory | Text goes into a search only in escaped form | `TestSearchTricks` |
 | Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |

@@ -39,6 +39,8 @@ type Config struct {
 	Switches []Switch `json:"switches,omitempty"`
 	// ActiveDirectory lists the domains the relay may read.
 	ActiveDirectory []ActiveDirectory `json:"active_directory,omitempty"`
+	// OPNsense lists the OPNsense firewalls the relay may read.
+	OPNsense []OPNsense `json:"opnsense,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -173,6 +175,12 @@ type ActiveDirectory struct {
 // Timeout returns the time to wait for one answer.
 func (a ActiveDirectory) Timeout() time.Duration { return timeout(a.TimeoutSeconds) }
 
+// OPNsense is one firewall. The user is the first part of an API key, and the credential its secret.
+type OPNsense ActiveDirectory
+
+// Timeout returns the time to wait for one answer.
+func (o OPNsense) Timeout() time.Duration { return timeout(o.TimeoutSeconds) }
+
 func timeout(seconds int) time.Duration {
 	if seconds <= 0 {
 		return 20 * time.Second
@@ -296,6 +304,11 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	for i := range c.OPNsense {
+		if err := caFile("opnsense", c.OPNsense[i].Name, i, &c.OPNsense[i].CAFile); err != nil {
+			return nil, err
+		}
+	}
 	if c.OpenBao != nil && hasControl(c.OpenBao.CAFile) || c.Infisical != nil && hasControl(c.Infisical.CAFile) {
 		return nil, fmt.Errorf("config %s: ca_file of the server with the keys: %w", path, errControl)
 	}
@@ -376,13 +389,17 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 	}
-	users := map[string]bool{}
-	for i, a := range c.ActiveDirectory {
-		where := which("active_directory", a.Name, i)
+	withUser := func(where string, a ActiveDirectory) {
 		check(where, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
 		if a.User == "" {
 			errs = append(errs, fmt.Errorf("%s: user is missing", where))
-		} else if hasControl(a.User) {
+		}
+	}
+	users := map[string]bool{}
+	for i, a := range c.ActiveDirectory {
+		where := which("active_directory", a.Name, i)
+		withUser(where, a)
+		if hasControl(a.User) {
 			errs = append(errs, fmt.Errorf(`%s: user: \ has to stand twice, as in "OFFICE\\besfort"`, where))
 		}
 		// The relay stops after a wrong password, but it counts for each entry.
@@ -391,6 +408,9 @@ func (c *Config) Validate() error {
 		} else {
 			users[user] = true
 		}
+	}
+	for i, o := range c.OPNsense {
+		withUser(which("opnsense", o.Name, i), ActiveDirectory(o))
 	}
 	return errors.Join(errs...)
 }
@@ -418,7 +438,9 @@ func (c *Config) forDevice(ref string) error {
 }
 
 // Devices returns how many devices the config has.
-func (c *Config) Devices() int { return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) }
+func (c *Config) Devices() int {
+	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense)
+}
 
 // MaxResultBytes returns the result cap in bytes.
 func (c *Config) MaxResultBytes() int {
