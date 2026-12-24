@@ -33,4 +33,5 @@ There is no contributor licence agreement.
 
 A connector implements `sdk.Connector` in `connectors/<name>`. Bring a mock of the
 device API with synthetic or scrubbed fixtures, and tests that prove the
-connector only reads.
+connector only reads. Each tool says with `sdk.Asks` which device a call is about, so that the
+audit log names it.

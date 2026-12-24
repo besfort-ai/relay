@@ -595,7 +595,8 @@ func TestBrokenAnswersEndTheCalls(t *testing.T) {
 	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	s.dir.set(id, key.Public().(ed25519.PublicKey))
 	for _, what := range []string{"huge", "null", `{"kind":"result","id":1}`, `{"kind":"error","id":1}`,
-		`{"kind":"result","id":1,"result":{"texts":["` + strings.Repeat("x", MaxResult) + `","x"]}}`} {
+		`{"kind":"result","id":1,"result":{"texts":["` + strings.Repeat("x", MaxResult) + `","x"]}}`,
+		`{"kind":"result","id":1,"result":{"texts":["x"],"device":"` + strings.Repeat("x", maxName+1) + `"}}`} {
 		w := s.connect(t, id, key)
 		go w.keepAlive(t.Context()) // so that only the message can end the connection
 		c := s.next(t)

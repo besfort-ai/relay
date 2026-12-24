@@ -144,6 +144,22 @@ type Connector interface {
 	Tools() []*Tool
 }
 
+type askedKey struct{}
+
+// Asks says that a call is about this device. A connector says it as soon as it knows the
+// device, before it asks it, so that the record of the call names the device also when the
+// caller left it out, or when the call fails.
+func Asks(ctx context.Context, device string) {
+	if note, ok := ctx.Value(askedKey{}).(func(string)); ok {
+		note(device)
+	}
+}
+
+// OnAsks returns a context with which note gets what the connector says with [Asks].
+func OnAsks(ctx context.Context, note func(device string)) context.Context {
+	return context.WithValue(ctx, askedKey{}, note)
+}
+
 // Device is one of a connector's devices. A Besfort server gets to see its texts, so they
 // must hold nothing secret.
 type Device struct {

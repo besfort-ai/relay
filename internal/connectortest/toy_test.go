@@ -164,6 +164,7 @@ func (c *toy) Tools() []*sdk.Tool {
 				Name    string `json:"name"`
 				Version int    `json:"version"`
 			}
+			c.asks(ctx)
 			return &out, c.get(ctx, "/status", &out)
 		})
 	rules := sdk.MustTool("toy_list_rules", "Toy rules", "The rules of the toy device, in order.", sdk.Read, c.rules)
@@ -173,7 +174,14 @@ func (c *toy) Tools() []*sdk.Tool {
 	return []*sdk.Tool{status, rules}
 }
 
+func (c *toy) asks(ctx context.Context) {
+	if c.bad != "does not say which device it asks" {
+		sdk.Asks(ctx, c.device.Name)
+	}
+}
+
 func (c *toy) rules(ctx context.Context, a toyPage) (any, error) {
+	c.asks(ctx)
 	if c.bad == "asks the device again after a call" {
 		defer func() {
 			go func() {

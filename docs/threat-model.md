@@ -70,6 +70,10 @@ The audit file keeps the arguments of a call without the secrets that somebody p
 same rules as for results (`TestArguments`). When a tool crashes, the log says what kind of crash it
 was and where, not its text, which could quote a device (`TestWhere`).
 
+The audit line and the result say which device was asked, also when the caller left it out because
+there is only one, and when the call fails (`TestTheRecordNamesTheDevice`). A call that concerns no
+single device names none, and so does one the relay refuses.
+
 The person and the connection in a call are what the server says, and so are they in the audit
 line. They are no proof: who controls the server can name anyone. The relay checks and cuts these
 texts like the name of a local AI client (`TestNamesFromAServerAreChecked`).

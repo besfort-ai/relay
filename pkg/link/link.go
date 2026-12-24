@@ -126,9 +126,19 @@ type Call struct {
 
 // Result is the answer of a tool: texts for the AI client. Failed says that the
 // texts explain an error.
+//
+// Device is the device the relay asked, for the server's record. The name comes from the
+// relay's own settings. This package checks how long it is, not which characters are in it.
+// It is empty when the relay asked no single device: the call concerns none or was refused,
+// its arguments don't fit, or they name no device that the relay has. It is also empty when
+// the relay could not write its own record, and from a relay that doesn't send it. A call
+// that ends with an error has no Result, and so no name. So an empty Device does not always
+// mean that no device was asked. Don't fill it with the name in the arguments: that one comes
+// from the AI client.
 type Result struct {
 	Texts  []string `json:"texts"`
 	Failed bool     `json:"failed,omitempty"`
+	Device string   `json:"device,omitempty"`
 }
 
 // The kinds of messages. The server sends challenge, welcome, refused, call and
@@ -173,7 +183,7 @@ func (r *Result) fits() bool {
 	for _, t := range r.Texts {
 		size += len(t)
 	}
-	return size <= MaxResult && len(r.Texts) <= MaxTexts
+	return size <= MaxResult && len(r.Texts) <= MaxTexts && utf8.RuneCountInString(r.Device) <= maxName
 }
 
 var toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,62}$`)
@@ -190,12 +200,13 @@ func (r *Result) UnmarshalJSON(data []byte) error {
 	var in struct {
 		Texts  json.RawMessage `json:"texts"`
 		Failed bool            `json:"failed"`
+		Device string          `json:"device"`
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
 	texts, err := readList[string](in.Texts, MaxTexts)
-	*r = Result{Texts: texts, Failed: in.Failed}
+	*r = Result{Texts: texts, Failed: in.Failed, Device: in.Device}
 	return err
 }
 

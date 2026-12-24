@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -476,6 +477,71 @@ func TestArgumentsAreCleanJSON(t *testing.T) {
 		}
 		if e := log.last(t, i+1); !res.Failed || e.Decision != audit.Denied || e.Args != nil {
 			t.Errorf("%q: %+v, %+v", args, res, e)
+		}
+	}
+}
+
+// The record of a call names the device, in the relay's own file and at the server.
+func TestTheRecordNamesTheDevice(t *testing.T) {
+	const status, list = "get_device_status", "list_devices"
+	for _, x := range []struct {
+		devices          []string
+		tool, args, want string
+		failed           bool
+	}{
+		{[]string{"office"}, status, "", "office", false},
+		{[]string{"office"}, status, `{"device":"office"}`, "office", false},
+		{[]string{"office"}, "list_firewall_rules", `{"rule_id":999}`, "office", true},
+		{[]string{"office"}, status, `{"device":"nowhere"}`, "", true},
+		{[]string{"office"}, list, "", "", false},
+		{[]string{"office", "branch"}, status, `{"device":"office"}`, "office", false},
+		{[]string{"office", "branch"}, status, `{"device":"branch"}`, "branch", false},
+		{[]string{"office", "branch"}, status, "", "", true},
+		{[]string{"office", "branch"}, list, "", "", false},
+	} {
+		log := &memAudit{}
+		c := linked(t, mcpserver.Options{Audit: log}, labConnectorWith(t, x.devices...))
+		res, err := ask(t.Context(), c, x.tool, x.args)
+		if err != nil || res.Failed != x.failed || res.Device != x.want {
+			t.Errorf("%v: %v, the server sees %+v", x, err, res)
+		}
+		if e := log.last(t, 1); e.Device != x.want {
+			t.Errorf("%v: the audit line says %q", x, e.Device)
+		}
+	}
+}
+
+// askingConnector says for which devices it works.
+type askingConnector struct{ devices []string }
+
+func (askingConnector) Name() string { return "asking" }
+
+func (c askingConnector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{sdk.MustTool("asking", "Asks", "Asks.", sdk.Read, func(ctx context.Context, _ struct{}) (any, error) {
+		var wg sync.WaitGroup
+		for _, d := range c.devices {
+			wg.Go(func() { sdk.Asks(ctx, d) })
+		}
+		wg.Wait()
+		return struct{}{}, nil
+	})}
+}
+
+func TestSeveralDevicesInOneCall(t *testing.T) {
+	sdk.Asks(t.Context(), "outside a call") // does nothing
+	for want, devices := range map[string][]string{
+		"":                           {"office", "branch"},
+		"office":                     {"office", "office"},
+		"[removed by relay: secret]": {"ENC c2VjcmV0c2VjcmV0c2VjcmV0"},
+	} {
+		log := &memAudit{}
+		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, askingConnector{devices})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := tools.RunLink(t.Context(), link.Call{Tool: "asking"})
+		if e := log.last(t, 1); e.Device != want || res.Device != want {
+			t.Errorf("%v: %q and %q, want %q", devices, e.Device, res.Device, want)
 		}
 	}
 }

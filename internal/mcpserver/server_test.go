@@ -44,6 +44,11 @@ func (m *memAudit) Append(e audit.Event) (audit.Event, error) {
 
 func labConnector(t *testing.T) *fortigate.Connector {
 	t.Helper()
+	return labConnectorWith(t, "lab")
+}
+
+func labConnectorWith(t *testing.T, devices ...string) *fortigate.Connector {
+	t.Helper()
 	m, err := fortios.New("tok")
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +56,15 @@ func labConnector(t *testing.T) *fortigate.Connector {
 	ts := httptest.NewTLSServer(m)
 	t.Cleanup(ts.Close)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: "tok", PinSHA256: devicetls.FormatPin(sum[:])})
-	if err != nil {
-		t.Fatal(err)
+	var clients []*fortigate.Client
+	for _, name := range devices {
+		c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: name, URL: ts.URL, Token: "tok", PinSHA256: devicetls.FormatPin(sum[:])})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients = append(clients, c)
 	}
-	conn, err := fortigate.New(c)
+	conn, err := fortigate.New(clients...)
 	if err != nil {
 		t.Fatal(err)
 	}

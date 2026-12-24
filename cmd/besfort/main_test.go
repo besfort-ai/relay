@@ -90,6 +90,9 @@ func TestCheckReviewVerify(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "# Firewall review: lab") || !strings.Contains(out, "RDP") {
 		t.Fatalf("review: %d %s %s", code, out, errOut)
 	}
+	if e := onlyEvent(t, filepath.Join(filepath.Dir(cfg), "audit.jsonl")); e.Device != "lab" {
+		t.Errorf("the audit line names the device %q", e.Device)
+	}
 	out, _, code = runCLI(t, "--config", cfg, "review", "--json")
 	if code != 0 || !strings.HasPrefix(out, "{") {
 		t.Fatalf("review --json: %d %s", code, out)
@@ -108,7 +111,7 @@ func TestFailedReview(t *testing.T) {
 		t.Errorf("review: %d %s", code, errOut)
 	}
 	e := onlyEvent(t, filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
-	if e.Outcome != audit.Failed || e.Removed != 0 || !strings.Contains(e.Error, "token refused") {
+	if e.Outcome != audit.Failed || e.Device != "lab" || e.Removed != 0 || !strings.Contains(e.Error, "token refused") {
 		t.Errorf("audit event = %+v", e)
 	}
 }

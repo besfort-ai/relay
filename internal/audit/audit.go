@@ -39,6 +39,7 @@ type Event struct {
 	Tool         string          `json:"tool"`
 	Access       string          `json:"access"`
 	Args         json.RawMessage `json:"args,omitempty"`
+	Device       string          `json:"device,omitempty"` // the one the relay asked, also when args names none
 	Decision     string          `json:"decision"`
 	Reason       string          `json:"reason,omitempty"`
 	Outcome      string          `json:"outcome"`

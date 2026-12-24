@@ -36,6 +36,7 @@ func TestBadConnectors(t *testing.T) {
 		{"passes on Go's own error", connectortest.CheckSecrets},
 		{"asks the device before any call", connectortest.CheckAudit},
 		{"asks the device again after a call", connectortest.CheckAudit},
+		{"does not say which device it asks", connectortest.CheckAudit},
 		{"sends a POST", connectortest.CheckReadOnly},
 		{"sends a POST after a later broken answer", connectortest.CheckReadOnly},
 		{"reads an address it does not name", connectortest.CheckReadOnly},
