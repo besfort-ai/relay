@@ -295,6 +295,6 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	return Review(ReviewInput{
 		Device: d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
-		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr != nil, SDWANUnread: serr != nil, Now: c.now(),
+		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, Now: c.now(),
 	}), nil
 }

@@ -112,9 +112,10 @@ type ReviewInput struct {
 	// InterfacesUnread is true when the key may not read them.
 	InterfacesUnread bool
 	Zones            map[string][]string // the interfaces in each zone
-	// ZonesUnread and SDWANUnread are true when the zones, or those of SD-WAN, could not be read.
-	ZonesUnread, SDWANUnread bool
-	Now                      time.Time
+	// ZonesUnread, SDWANUnread and HitsUnread say why the zones, those of SD-WAN or the hit
+	// counters could not be read.
+	ZonesUnread, SDWANUnread, HitsUnread error
+	Now                                  time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
 }
@@ -492,23 +493,27 @@ func Review(in ReviewInput) *Report {
 	if len(in.Policies) == 0 {
 		r.gap("The FortiGate sent no policies at all.", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
 	}
-	if in.ZonesUnread || in.SDWANUnread {
+	if in.ZonesUnread != nil || in.SDWANUnread != nil {
 		which := "zones"
-		if !in.ZonesUnread {
+		if in.ZonesUnread == nil {
 			which = "SD-WAN zones"
-		} else if !in.SDWANUnread {
+		} else if in.SDWANUnread == nil {
 			which = "zones outside SD-WAN"
 		}
 		if !noRole { // then these checks are not done at all, which is said below
 			r.gap("The "+which+" could not be read. Policies that name one are not covered.", allowsAllOutbound, opensService, notInspected)
 		}
 		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
-			"and an outbound policy that allows everything can be rated too high. Check that the API profile may read Network, and run the review again.")
+			"and an outbound policy that allows everything can be rated too high. The reason: "+zonesReason(in.ZonesUnread, in.SDWANUnread)+".")
 	}
 	switch {
 	case in.Hits == nil:
 		r.gap("The hit counters could not be read.", neverUsed, longUnused)
-		r.Notes = append(r.Notes, "Hit counters could not be read completely, so unused policies were not checked.")
+		note := "Hit counters could not be read completely, so unused policies were not checked."
+		if in.HitsUnread != nil {
+			note += " The reason: " + in.HitsUnread.Error() + "."
+		}
+		r.Notes = append(r.Notes, note)
 	case uncounted != nil:
 		r.HitCountersRead = false
 		which := these("policy", uncounted)
@@ -713,4 +718,16 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "- %s\n", n)
 	}
 	return b.String()
+}
+
+// zonesReason says why the zones could not be read. Those of SD-WAN are asked for separately, so
+// there can be two reasons. The same one is said once.
+func zonesReason(zones, sdwan error) string {
+	if zones == nil || sdwan == nil {
+		return cmp.Or(zones, sdwan).Error()
+	}
+	if strings.ReplaceAll(sdwan.Error(), PathSDWAN, PathZones) == zones.Error() {
+		return zones.Error()
+	}
+	return zones.Error() + ". The reason for those of SD-WAN: " + sdwan.Error()
 }

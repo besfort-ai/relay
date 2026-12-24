@@ -230,7 +230,7 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate left out the zones or their members", c.name, PathSDWAN)
 	}
 	if len(*sdwan.Zones) == 0 {
-		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read", c.name, PathSDWAN)
+		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read; check that the API admin's profile may read Network", c.name, PathSDWAN)
 	}
 	out := map[string][]string{}
 	for _, m := range *sdwan.Members {
