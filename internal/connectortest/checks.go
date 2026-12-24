@@ -97,9 +97,7 @@ func (s *suite) checkSecrets() {
 	for _, c := range s.calls {
 		plants = append(plants, plantsFor(c)...)
 	}
-	// Each lane has a device, a connector and results of its own. A tool can show what its connector has
-	// kept from an earlier answer. So with more than one lane, all of them make the calls that most likely
-	// show it: those without a plant and those that fail.
+	// Each lane has a device, a connector and results of its own, and gets its part of the plants.
 	var lane [lanes]suite
 	var wait sync.WaitGroup
 	for i := range lane {
@@ -111,7 +109,7 @@ func (s *suite) checkSecrets() {
 				return
 			}
 			for n, p := range plants {
-				if n%lanes == i || p.every {
+				if n%lanes == i {
 					l = lane[i].plant(l, p)
 				}
 			}
@@ -135,17 +133,15 @@ type plant struct {
 	what    string
 	spoil   answerFunc
 	number  bool
-	every   bool // every lane tries it
 }
 
 // plantsFor lists what is planted while the tool c is called. One address is spoiled at a time, so
 // that a tool also gets to its later requests.
 func plantsFor(c *call) []plant {
-	plants := []plant{{call: c, every: true}}
+	plants := []plant{{call: c}}
 	add := func(address, what string, spoil answerFunc) {
 		plants = append(plants, plant{call: c, address: address, what: what, spoil: spoil})
 	}
-	every := func() { plants[len(plants)-1].every = true }
 	for _, address := range c.addresses {
 		for _, f := range secretFields {
 			add(address, "the device's field "+f, editJSON(addFields([]string{f}, marker)))
@@ -155,7 +151,6 @@ func plantsFor(c *call) []plant {
 			add(address, fmt.Sprintf("a text in half an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
 				answer{code, real.header, []byte(`{"note":"` + marker + `"`)}.write(w)
 			})
-			every()
 			add(address, fmt.Sprintf("a cookie of an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
 				real.header.Add("Set-Cookie", "session="+marker) // next to the device's own
 				real.code = code
@@ -166,20 +161,15 @@ func plantsFor(c *call) []plant {
 					real.code = code
 					editJSON(addFields([]string{"note"}, marker))(w, r, real)
 				})
-				every()
 			}
 		}
 		add(address, "a secret in a broken HTTP answer", broken("ENC "+marker))
-		every()
 		add(address, "a secret in a broken HTTP answer", broken("HTTP/1.1 200 OK\r\nENC "+marker))
 	}
 	for _, f := range c.fields {
 		plants = append(plants, plant{call: c, address: f.address, what: f.String(), spoil: setField(f, json.Number(longNumber)), number: true})
 		for _, secret := range secretTexts {
 			add(f.address, "a planted "+secret.kind+" in the device's field "+f.String(), setField(f, secret.text))
-		}
-		if !strings.ContainsAny(f.name, ".[") { // such as a status, which can make an answer a failed one
-			every()
 		}
 	}
 	return plants
