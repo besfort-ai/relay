@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +48,11 @@ type lab struct {
 	slow atomic.Bool  // searches take five seconds
 	full atomic.Bool  // searches end with "too many", and with words of the server
 	open atomic.Int32 // connections
+
+	signIns atomic.Int32 // that reached the server
+	answer  atomic.Int32 // to a sign-in, as an HTTP status, if not the usual one
+	hold    sync.RWMutex // while it is locked, sign-ins get no answer
+	raw     []byte       // the answer to a sign-in, byte for byte, if not the usual one
 }
 
 // counted counts the connections that are open.
@@ -96,6 +102,20 @@ func newLab(t *testing.T, people int) *lab {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte("words of the server"))
 			return
+		}
+		if r.URL.Path == "/bind" {
+			b.signIns.Add(1)
+			b.hold.RLock()
+			defer b.hold.RUnlock()
+			if b.raw != nil {
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				_, _ = conn.Write(b.raw)
+				return
+			}
+			if code := b.answer.Load(); code != 0 {
+				w.WriteHeader(int(code))
+				return
+			}
 		}
 		b.dir.ServeHTTP(w, r)
 	}))
@@ -336,5 +356,200 @@ func TestConnection(t *testing.T) {
 	began := time.Now()
 	if _, err := l.conn.Overview(ctx, ""); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
 		t.Errorf("a canceled call: %v after %s", err, time.Since(began))
+	}
+}
+
+// signer signs in to a lab, with a clock of its own.
+type signer struct {
+	*lab
+	c     *activedirectory.Client
+	ahead atomic.Int64
+}
+
+func newSigner(t *testing.T, timeout time.Duration) *signer {
+	t.Helper()
+	s := &signer{lab: newLab(t, 3)}
+	var err error
+	s.c, err = activedirectory.NewClient(activedirectory.DeviceConfig{Name: "office", URL: s.url, User: directory.User, Password: password, PinSHA256: s.pin, Timeout: timeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now() // stands still, however slow this computer is
+	s.c.Clock(func() time.Time { return start.Add(time.Duration(s.ahead.Load())) })
+	return s
+}
+
+func (s *signer) wait(d time.Duration) { s.ahead.Add(int64(d)) }
+
+func (s *signer) try(ctx context.Context) error {
+	return s.c.Try(ctx, func(*ldap.Conn) error { return nil })
+}
+
+// ask makes some calls at once. want is a part of the error, or empty. signIns is how many
+// reached the server so far.
+func (s *signer) ask(what string, calls int, want string, signIns int32) {
+	s.t.Helper()
+	var all sync.WaitGroup
+	for range calls {
+		all.Go(func() {
+			if err := s.try(s.t.Context()); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				s.t.Errorf("%s: %v", what, err)
+			}
+		})
+	}
+	all.Wait()
+	if got := s.signIns.Load(); got != signIns {
+		s.t.Errorf("%s: %d sign-ins so far, want %d", what, got, signIns)
+	}
+}
+
+const refused, silent = "refuses the account", "did not answer in time; the domain may count that"
+
+// A domain counts the wrong passwords and locks the account, for everybody who uses it.
+func TestARefusedAccountIsNotTriedAgain(t *testing.T) {
+	s := newSigner(t, 20*time.Second)
+	s.answer.Store(http.StatusUnauthorized)
+	s.ask("ten calls at once", 10, refused, 1)
+	s.answer.Store(0)
+	s.wait(activedirectory.SecondTry - time.Second)
+	s.ask("unlocked, but too early", 10, refused, 1)
+	s.wait(time.Second)
+	s.ask("unlocked", 10, "", 11)
+	s.answer.Store(http.StatusUnauthorized)
+	s.ask("refused later", 10, refused, 12)
+	s.wait(activedirectory.SecondTry)
+	s.answer.Store(http.StatusServiceUnavailable)
+	s.ask("an answer, but not about the account", 1, "error 52", 13)
+	s.ask("right after it", 1, refused, 13)
+	s.wait(activedirectory.SecondTry)
+	s.answer.Store(http.StatusUnauthorized)
+	s.ask("the second try", 10, refused, 14)
+	s.answer.Store(0)
+	s.wait(100 * activedirectory.SecondTry)
+	s.ask("no third try", 10, refused, 14)
+}
+
+// Other errors are no reason to hold back.
+func TestABusyDomain(t *testing.T) {
+	s := newSigner(t, 20*time.Second)
+	for i, c := range []struct {
+		status int32
+		want   string
+	}{{http.StatusTooManyRequests, "error 51"}, {http.StatusServiceUnavailable, "error 52"}, {http.StatusForbidden, "error 50"}, {0, ""}} {
+		s.answer.Store(c.status)
+		s.ask(c.want, 1, c.want, int32(i+1))
+	}
+}
+
+// A sign-in without an answer may have counted.
+func TestASilentDomain(t *testing.T) {
+	s := newSigner(t, 500*time.Millisecond)
+	s.hold.Lock()
+	begin := time.Now()
+	s.ask("ten calls at once", 10, silent, 1)
+	if took := time.Since(begin); took > 4*time.Second { // one after the other they would take five
+		t.Errorf("ten calls at once took %s", took)
+	}
+	s.wait(activedirectory.SecondTry - time.Second)
+	s.ask("too early", 1, silent, 1)
+	for n := range int32(3) { // it never stops for good
+		s.wait(activedirectory.SecondTry)
+		s.ask("still silent", 1, silent, n+2)
+	}
+	s.hold.Unlock()
+	s.wait(activedirectory.SecondTry)
+	s.ask("back again", 10, "", 14)
+
+	s = newSigner(t, 500*time.Millisecond)
+	s.answer.Store(http.StatusUnauthorized)
+	s.ask("refused", 1, refused, 1)
+	s.hold.Lock()
+	defer s.hold.Unlock()
+	for range 3 {
+		s.wait(activedirectory.SecondTry)
+		s.ask("the second try, without an answer", 1, refused, 2)
+	}
+}
+
+// A call that ends takes nothing with it: the sign-in goes on, and its answer counts.
+func TestACanceledSignIn(t *testing.T) {
+	for _, c := range []struct {
+		answer    int32
+		want      string
+		signedIns int32
+	}{{http.StatusUnauthorized, refused, 1}, {0, "", 2}} {
+		s := newSigner(t, 20*time.Second)
+		s.answer.Store(c.answer)
+		s.hold.Lock()
+		first, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- s.try(first) }()
+		for s.signIns.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+		begin := time.Now()
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled while it signs in: %v", err)
+		}
+		for range 3 {
+			waiting, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			if err := s.try(waiting); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("canceled while it waits: %v", err)
+			}
+			stop()
+		}
+		if took := time.Since(begin); took > 10*time.Second {
+			t.Errorf("the calls ended after %s", took)
+		}
+		s.hold.Unlock()
+		s.ask("the next call", 1, c.want, c.signedIns)
+		for end := time.Now().Add(10 * time.Second); s.open.Load() > 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%d connections stay open", s.open.Load())
+			}
+		}
+	}
+}
+
+// Answers that no domain controller gives are refused.
+func TestStrangeAnswers(t *testing.T) {
+	nested := func(levels int) *ber.Packet {
+		p := ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "x", "")
+		for range levels {
+			outer := ber.NewSequence("")
+			outer.AppendChild(p)
+			p = outer
+		}
+		return p
+	}
+	signedIn := func(extra *ber.Packet) []byte { // right but for what comes behind
+		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationBindResponse, nil, "")
+		op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, 0, ""))
+		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+		op.AppendChild(extra)
+		m := ber.NewSequence("")
+		m.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, ""))
+		m.AppendChild(op)
+		return m.Bytes()
+	}
+	text := func(size int) *ber.Packet {
+		return ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, strings.Repeat("x", size), "")
+	}
+	for _, c := range []struct {
+		what, want string
+		answer     []byte
+	}{
+		{"as many levels as it reads", "", signedIn(nested(13))},
+		{"one level more", "not LDAP", signedIn(nested(14))},
+		{"a large part", "", signedIn(text(4<<20 - 100))},
+		{"a part that is too large", "larger than 4 MB", signedIn(text(4 << 20))},
+	} {
+		l := newLab(t, 3)
+		l.raw = c.answer
+		if err := l.client(l.pin, password).Try(t.Context(), func(*ldap.Conn) error { return nil }); c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", c.what, err)
+		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/devicetls"
 )
 
@@ -32,17 +33,19 @@ var (
 	// ErrNotReadOnly is returned when anything but a search for known attributes is tried.
 	ErrNotReadOnly = errors.New("only searches for known attributes are allowed (read-only connector)")
 
-	errTooLarge = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
+	errPartTooLarge = fmt.Errorf("%w: one part of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxPacketBytes>>20)
+	errTooLarge     = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
 )
 
 const (
 	pageSize       = 1000 // the most a domain controller sends at once by default
 	maxPages       = 5000
 	maxAnswerBytes = 512 << 20 // for one tool call
-	maxPacketBytes = 32 << 20
+	maxPacketBytes = 4 << 20   // for one object. A group with 5,000 members, the most at once, needs about 1 MB
+	maxNesting     = 16        // answers and the relay's own filters need less than ten levels
 )
 
-func init() { ber.MaxPacketLengthBytes = maxPacketBytes }
+func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxPacketBytes, maxNesting }
 
 // readable are all attributes the relay ever asks for. Passwords, their hashes, recovery keys
 // and the passwords of local administrators are not among them.
@@ -77,7 +80,20 @@ type Client struct {
 	host  string
 	tls   *tls.Config
 	limit int // bytes the relay reads for one tool call
+	now   func() time.Time
+
+	// Only one sign-in at a time: who holds the turn may use what stands below.
+	turn    chan struct{}
+	held    error     // why the relay holds back, or nil
+	since   time.Time // the end of the last sign-in
+	refused bool      // the account was refused, and no sign-in has worked since
+	stopped bool      // no more tries
 }
+
+// A domain can lock an account after a few wrong passwords, also for everybody else who uses it. So
+// the relay tries a refused one only once more by itself, because somebody may have unlocked it.
+// It waits as long after a sign-in without an answer, because the domain may have counted it.
+const secondTry = 5 * time.Minute
 
 // NewClient checks the config. It does not connect.
 func NewClient(cfg DeviceConfig) (*Client, error) {
@@ -105,7 +121,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
-	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes}, nil
+	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes, now: time.Now, turn: make(chan struct{}, 1)}, nil
 }
 
 // Name is the domain's name in the relay.
@@ -240,12 +256,11 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true)}
 	s.ldap.SetTimeout(c.cfg.Timeout)
 	s.ldap.Start()
+	if err := s.signIn(); err != nil {
+		return nil, nil, err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = g.Close() }) // ends a running search as well
 	close = func() { stop(); _ = s.ldap.Close() }
-	if err := s.ldap.Bind(c.cfg.User, c.cfg.Password); err != nil {
-		close()
-		return nil, nil, s.failed("sign in", err)
-	}
 	err = s.search("", ldap.ScopeBaseObject, "(objectClass=*)", []string{"defaultNamingContext", "dnsHostName", "domainFunctionality"},
 		func(e *ldap.Entry) error { s.root = e; return nil })
 	if err == nil && (s.root == nil || s.root.GetEqualFoldAttributeValue("defaultNamingContext") == "") {
@@ -259,27 +274,118 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	return s, close, nil
 }
 
+// signIn signs in, unless the relay holds back. With an error the connection gets closed.
+func (s *session) signIn() error {
+	c := s.c
+	select {
+	case c.turn <- struct{}{}:
+	case <-s.ctx.Done():
+		_ = s.ldap.Close()
+		return s.failed("sign in", nil)
+	}
+	hold := c.held != nil && (c.stopped || c.now().Sub(c.since) < secondTry)
+	if err := c.held; hold || s.ctx.Err() != nil {
+		<-c.turn
+		_ = s.ldap.Close()
+		if hold {
+			return err
+		}
+		return s.failed("sign in", nil)
+	}
+	// The domain counts this sign-in, so its answer is needed also when the call has ended.
+	done := make(chan error, 1)
+	go func() {
+		err := s.answer(s.bind())
+		<-c.turn
+		if err != nil {
+			_ = s.ldap.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-s.ctx.Done():
+		go func() {
+			if <-done == nil {
+				_ = s.ldap.Close()
+			}
+		}()
+		return s.failed("sign in", nil)
+	}
+}
+
+// bind runs outside of the call, where nothing else catches a crash. One here must not end the relay.
+func (s *session) bind() (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = errors.New("crash: " + crash.Where(v))
+		}
+	}()
+	// The library waits only for the answer. Sending has no end of its own.
+	if err := s.gate.SetWriteDeadline(time.Now().Add(s.c.cfg.Timeout)); err != nil {
+		return err
+	}
+	if err := s.ldap.Bind(s.c.cfg.User, s.c.cfg.Password); err != nil {
+		return err
+	}
+	return s.gate.SetWriteDeadline(time.Time{})
+}
+
+// answer remembers how a sign-in ended, and returns the error for the call.
+func (s *session) answer(err error) error {
+	c := s.c
+	c.since = c.now()
+	var code *ldap.Error
+	switch {
+	case err == nil:
+		c.held, c.refused = nil, false
+		return nil
+	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
+		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; check its name and password, and whether it is locked or expired, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name)
+		c.refused, c.stopped = true, c.refused
+		return c.held
+	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork: // an answer, but not about the account
+		if !c.refused {
+			c.held = nil
+		}
+		return fmt.Errorf("active directory %s: sign in: %w", c.cfg.Name, s.reason(err))
+	case c.refused: // this was the second try
+		c.stopped = true
+		return c.held
+	}
+	c.held = fmt.Errorf("active directory %s: sign in: %w; the domain may count that as a wrong password, so the relay signs in again after 5 minutes at the earliest", c.cfg.Name, s.reason(err))
+	return c.held
+}
+
 // failed says what went wrong. The library's own errors can quote the server, so only the
 // number of the error is used.
 func (s *session) failed(what string, err error) error {
+	if s.ctx.Err() != nil {
+		err = s.ctx.Err()
+	} else {
+		err = s.reason(err)
+	}
+	return fmt.Errorf("active directory %s: %s: %w", s.c.cfg.Name, what, err)
+}
+
+func (s *session) reason(err error) error {
 	reason := errors.New("the connection broke, or the answer was not LDAP")
 	var code *ldap.Error
 	switch {
-	case s.ctx.Err() != nil:
-		reason = s.ctx.Err()
 	case s.gate.why() != nil:
 		reason = s.gate.why()
 	case errors.As(err, &code) && code.Err != nil && code.Err.Error() == "ldap: connection timed out": // the library has no name for it
 		reason = errors.New("the domain controller did not answer in time")
-	case errors.As(err, &code) && code.ResultCode == ldap.LDAPResultInvalidCredentials:
-		reason = errors.New("the domain controller refuses the account; check its name and password, and whether it is locked or expired")
 	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork:
 		reason = fmt.Errorf("the domain controller answered with error %d (%s)", code.ResultCode, ldap.LDAPResultCodeMap[code.ResultCode])
 		if code.ResultCode == ldap.LDAPResultSizeLimitExceeded || code.ResultCode == ldap.LDAPResultTimeLimitExceeded {
 			reason = fmt.Errorf("%w: %w", ErrIncomplete, reason)
 		}
+	case strings.Contains(err.Error(), "greater than maximum"): // no name here either
+		reason = errPartTooLarge
 	}
-	return fmt.Errorf("active directory %s: %s: %w", s.c.cfg.Name, what, reason)
+	return reason
 }
 
 // search calls each for every object found, through all pages.
