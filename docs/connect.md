@@ -34,16 +34,75 @@ besfort connect https://besfort.example.com CODE
 | `--name NAME` | the name people see on the server, otherwise the name of this computer |
 | `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one. The relay keeps a copy, so when the authority changes, run `besfort disconnect` and connect it again |
 
-The certificate is always checked. Behind a proxy, set `HTTPS_PROXY` for this command
-and for the service. An address with `http://localhost` works only for a server on the same computer,
-and there is no certificate then. Use it only on a computer that nobody else uses, because another
-user could take the server's place while it is down.
+The certificate is always checked. Behind a company proxy, read [this](#behind-a-company-proxy) first. An address with
+`http://localhost` works only for a server on the same computer, and there is no certificate then. Use it only on a
+computer that nobody else uses, because another user could take the server's place while it is down.
 
 | System | Where the relay's key is kept | Run `connect` as |
 |---|---|---|
 | Linux | systemd credential, encrypted (`/etc/credstore.encrypted`) | root |
 | Windows | encrypted file (DPAPI) that only Administrators and the service can open | Administrator |
 | macOS | your keychain | yourself |
+
+### Behind a company proxy
+
+Best is a rule that lets this computer reach the address of your Besfort server directly, or at least a proxy that
+doesn't open this traffic. A proxy that opens it can read all questions and answers, and can ask questions itself.
+Your devices' tokens don't go this way, and the tools only read.
+
+**1. Name the proxy.** The relay takes it from `HTTPS_PROXY`, the command `connect` as well as the service. On Linux,
+put it into a file that only root can read, because it can hold a password. `besfort init` has made the folder:
+
+```sh
+install -m 600 /dev/null /etc/besfort/relay/proxy.env
+nano /etc/besfort/relay/proxy.env
+```
+
+Write this line, without `NAME:PASSWORD@` when the proxy wants no sign-in. The quotation marks are part of it:
+
+```sh
+HTTPS_PROXY='http://NAME:PASSWORD@proxy.example.com:8080'
+```
+
+In the name and in the password, only the letters a to z, digits and `-` `.` `_` `~` can stay as they are. Everything else
+has to be written with `%`, for example `%40` for `@` and `%5C` for the `\` in `DOMAIN\user`. This command asks for a text,
+shows nothing while you type, and prints it the right way:
+
+```sh
+python3 -c 'import getpass, urllib.parse as u; print(u.quote(getpass.getpass("Text: "), safe=""))'
+```
+
+Then connect like this:
+
+```sh
+( set -a; . /etc/besfort/relay/proxy.env; besfort connect https://besfort.example.com CODE )
+```
+
+For the service, add this line below `[Service]` when you run `systemctl edit besfort` in step 2:
+
+```ini
+EnvironmentFile=/etc/besfort/relay/proxy.env
+```
+
+On Windows and macOS, set `HTTPS_PROXY` in the terminal before `connect`. In PowerShell,
+`[uri]::EscapeDataString((Read-Host))` writes a text the right way. On Windows, the service needs `HTTPS_PROXY` as an
+environment variable of the system. Everybody on the computer can read that one, so don't put a password into it.
+
+The relay knows only the simple sign-in with a name and a password. For a proxy that wants a Windows sign-in (NTLM or
+Kerberos), ask for an exception for this computer.
+
+**2. Does the proxy open the traffic?** Then `connect` says `certificate signed by unknown authority` and names the
+authority. Ask the people who run the proxy whether this is theirs, and for its certificate as a PEM file. Pass it
+with `--ca-file`. From then on, the relay takes only certificates from this authority for the server. When the proxy
+stops opening the traffic, disconnect and connect again without it. If the computer already trusts the proxy's
+authority, you see no message at all.
+
+**3. WebSocket.** The relay keeps one connection open all the time. The proxy has to pass WebSocket connections to the
+address of the server, and shouldn't end them after a while. `besfort status` says when it doesn't.
+
+For your devices the relay never uses a proxy. If something between the relay and a device opens the traffic, the
+certificate no longer fits, and the relay says so. Then this path needs an exception. Don't change `pin_sha256` for
+it.
 
 ## 2. Keep it running
 
@@ -231,5 +290,7 @@ The calls you made before stay in the audit file of the relay. They are not copi
 On Ubuntu 26.04, with encrypted systemd credentials and a FortiGate virtual machine (7.4.14): the
 service, `connect`, `check`, `run` and `status`. Then all steps for Linux up to the removal, with another
 user name for the service, a simulated FortiGate and a small test server.
+Behind a company proxy: `connect`, `run` and `status` with simulated proxies on one computer. They opened the traffic,
+wanted a sign-in, blocked the address, passed no WebSocket or cut the connection. Not with a real proxy or the service.
 Not tried: everything on Windows and macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

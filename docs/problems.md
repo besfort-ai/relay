@@ -97,8 +97,13 @@ An [older version of the relay](connect.md#3-look-move-disconnect) can say the s
 
 | What you see | Why | What to do |
 |---|---|---|
-| `certificate signed by unknown authority` | The server's certificate comes from your own authority, or something else answers, for example a company proxy | Find out who made the certificate. Only when it is your own authority, name it with [`--ca-file`](connect.md#1-connect) |
-| `the server cannot be reached` | The address is wrong, or this computer needs a proxy | Open the address in a browser on this computer. For a proxy, set `HTTPS_PROXY` |
+| `certificate signed by unknown authority` | The server's certificate comes from your own authority, or something else answers, for example a company proxy. The message names the authority | Find out whose it is. Only when it is your own authority, name it with [`--ca-file`](connect.md#1-connect). For a proxy, [read this](connect.md#behind-a-company-proxy) |
+| `the server cannot be reached` | The address is wrong, the server is off, or this computer needs a proxy. The rest of the message says what the relay saw | Open the address in a browser on this computer. For a proxy, [name it](connect.md#behind-a-company-proxy) |
+| `the proxy wants a sign-in` | `HTTPS_PROXY` has no name and password, or wrong ones. Or the proxy wants a Windows sign-in, which the relay doesn't know | [Write both into it](connect.md#behind-a-company-proxy), or ask for an exception for this computer |
+| `HTTPS_PROXY is not written as` | A character in the name or the password would be read as something else | [Write it with `%`](connect.md#behind-a-company-proxy) |
+| `the proxy did not reach the server either` | The proxy works, but the server is off, or the proxy doesn't know its address | Look whether the server runs. Then ask the people who run the proxy whether it can find the address |
+| `the proxy does not let the relay through`, `does not pass WebSocket connections` | The proxy blocks the address or this kind of connection | Ask the people who run the proxy to allow WebSocket connections to the address of the server |
+| `something on the way cut the connection`, again and again after the same time | A proxy or firewall ends long connections | Ask for an exception for the address of the server |
 | `this code is wrong, was used already or has expired` | A code works once and only for a few minutes | Get a new one on the page "Relay" |
 | `this relay is not known to the server` | Somebody removed it there, or connected another computer. The server has one relay for each organization, and the new one takes the place | First find out whether another computer is connected now. Connecting this one again ends the other one. Then `besfort disconnect`, and connect it with a new code |
 | `another relay connected with the same key` | `besfort run` was started twice, for example by hand next to the service, or the computer was copied | Stop one of the two. Only one computer can be connected. A new code for a second one ends the first |

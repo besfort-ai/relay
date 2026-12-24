@@ -8,8 +8,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +15,6 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -26,36 +23,6 @@ import (
 
 	"github.com/besfort-ai/relay/internal/crash"
 )
-
-// Network says how a relay reaches the server.
-type Network struct {
-	// Proxy is the company proxy. Nil takes HTTPS_PROXY and NO_PROXY from the environment.
-	Proxy *url.URL
-	// RootCAs replaces the certificate authorities of the computer, for a company's own one.
-	RootCAs *x509.CertPool
-}
-
-func (n Network) client() *http.Client {
-	proxy := http.ProxyFromEnvironment
-	if n.Proxy != nil {
-		proxy = func(r *http.Request) (*url.URL, error) {
-			if r.URL.Scheme != "https" { // a server on this computer, and the code would be readable
-				return nil, nil
-			}
-			return n.Proxy, nil
-		}
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:               proxy,
-			TLSClientConfig:     &tls.Config{RootCAs: n.RootCAs, MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: 10 * time.Second,
-			DisableKeepAlives:   true,
-		},
-		// A redirect could lead the code or the relay to another server.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
 
 type enrollment struct {
 	Protocol  int    `json:"protocol"`
@@ -94,7 +61,7 @@ func Enroll(ctx context.Context, server string, network Network, code, name stri
 	req.Header.Set("Content-Type", "application/json")
 	res, err := network.client().Do(req)
 	if err != nil {
-		return "", nil, fmt.Errorf("the server cannot be reached: %w", err)
+		return "", nil, network.notReached(address, err)
 	}
 	defer res.Body.Close()
 	var answer enrollment
@@ -208,8 +175,14 @@ func (r *Relay) once(ctx context.Context, address string) error {
 	if res != nil && res.Body != nil {
 		defer res.Body.Close()
 	}
-	if err != nil {
-		return err
+	switch {
+	case err == nil:
+	case res != nil && res.StatusCode == http.StatusUpgradeRequired: // a Besfort server says that when the wish for a WebSocket got lost
+		return errors.New("something on the way to the server, for example a company proxy, does not pass WebSocket connections: they have to be allowed there for the server's address")
+	case res != nil && res.StatusCode != http.StatusSwitchingProtocols:
+		return fmt.Errorf("the server, or something on the way such as a company proxy, answered with status %d and did not connect", res.StatusCode)
+	default:
+		return r.Network.notReached(address, err)
 	}
 	defer ws.CloseNow() //nolint:errcheck // the connection is over
 	ws.SetReadLimit(toRelayBytes)

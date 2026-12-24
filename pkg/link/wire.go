@@ -85,6 +85,10 @@ func (w wire) sendRaw(ctx context.Context, data []byte) error {
 	err := w.ws.Write(ctx, websocket.MessageText, data)
 	if err != nil && ctx.Err() != nil {
 		w.stuck.Store(true)
+		return err
+	}
+	if ended(err) {
+		return errCut
 	}
 	return err
 }
@@ -110,6 +114,9 @@ func (w wire) receive(ctx context.Context, wait time.Duration) (message, error) 
 	}
 	if code := websocket.CloseStatus(err); code != -1 { // err quotes the farewell of the other end
 		return message{}, fmt.Errorf("the other end closed the connection (code %d)", code)
+	}
+	if ended(err) {
+		return message{}, errCut
 	}
 	if err != nil {
 		return message{}, err
