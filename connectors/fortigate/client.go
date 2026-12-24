@@ -94,13 +94,13 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 		return nil, errors.New("fortigate: device needs a name")
 	}
 	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return nil, fmt.Errorf("fortigate %s: bad url: %w", cfg.Name, err)
+	if err != nil { // the error of Go says it in words that only developers know
+		return nil, fmt.Errorf("fortigate %s: the url can't be read; it must be just https://host[:port]", cfg.Name)
 	}
 	if u.Scheme != "https" {
 		return nil, fmt.Errorf("fortigate %s: url must start with https://", cfg.Name)
 	}
-	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port]", cfg.Name)
 	}
 	if cfg.Token == "" {
