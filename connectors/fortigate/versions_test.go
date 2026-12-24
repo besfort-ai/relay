@@ -307,6 +307,7 @@ func TestMissingField(t *testing.T) {
 		{"list_interfaces", fortigate.PathInterfaces, "allowaccess", "admin_access"},
 		{"list_interfaces", fortigate.PathInterfaces, "type", `"type":`}, {"list_interfaces", fortigate.PathInterfaces, "status", `"status":`},
 		{"list_interfaces", fortigate.PathInterfaces, "mode", `"mode":`}, {"list_interfaces", fortigate.PathInterfaces, "ip", `"address":`},
+		{"list_interfaces", fortigate.PathInterfaces, "vdom", `"vdom":`},
 		{"get_firewall_rule_hits", fortigate.PathPolicyHits, "hit_count", `"hit_count":0`},
 		{"list_address_objects", fortigate.PathAddresses, "type", `"kind":"subnet"`},
 		{"list_address_objects", fortigate.PathAddrGroups, "member", `"members"`},

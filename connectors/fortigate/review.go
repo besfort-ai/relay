@@ -611,12 +611,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.gap(noPolicies+".", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
 	}
 	if in.ZonesUnread != nil || in.SDWANUnread != nil {
-		which := "zones"
-		if in.ZonesUnread == nil {
-			which = "SD-WAN zones"
-		} else if in.SDWANUnread == nil {
-			which = "zones outside SD-WAN"
-		}
+		which := unreadZones(in.ZonesUnread, in.SDWANUnread)
 		if !noRole { // then these checks are not done at all, which is said below
 			r.gap("The "+which+" could not be read. Policies that name one are not covered.", allowsAllOutbound, opensService, notInspected)
 		}

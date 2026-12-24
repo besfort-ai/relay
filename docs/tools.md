@@ -4,7 +4,7 @@
 |---|---|---|
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |
 | `get_device_status` | `monitor/system/status` | Model, hostname, firmware |
-| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface, also over IPv6 and on second addresses |
+| `list_interfaces` | `cmdb/system/interface`, `zone`, `sdwan` | Topology, roles, the zones an interface is in, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again |
@@ -20,6 +20,9 @@ answers except the first. If the FortiGate leaves out a field that the relay cou
 names it: what depends on it is unknown, not empty, off or 0. The review then skips the checks that
 need the field for that policy or interface, and names them under `not_checked`. Before FortiOS 7.4,
 `not_sent` does not name missing fields that limit a policy, because some may not exist there.
+
+`list_interfaces` can have a `zones_note`. It says for which interfaces nobody knows whether they
+are in a zone, for example those of another VDOM.
 
 A policy field that the relay doesn't know, for example from a newer FortiOS, stands in
 `other_limits`, because it may limit when the policy applies.

@@ -153,6 +153,7 @@ type Interface struct {
 	Alias       string   `json:"alias,omitempty"`
 	Type        string   `json:"type,omitempty"`
 	Role        string   `json:"role,omitempty"`
+	Zones       []string `json:"zones,omitempty"` // only list_interfaces fills it
 	Status      string   `json:"status,omitempty"`
 	Mode        string   `json:"mode,omitempty"`
 	Address     string   `json:"address,omitempty"`
@@ -195,7 +196,7 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 	for _, e := range raw {
 		r := e.raw
 		access, read := accessNames(ctx, r.AllowAccess)
-		left := e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess")
+		left := e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess", "vdom")
 		access6, read6, sent := accessIn(ctx, e.all["ipv6"], "ip6-allowaccess")
 		if !sent {
 			left = append(left, "ip6-allowaccess")
@@ -282,29 +283,41 @@ func (c *Client) ScheduleEnds(ctx context.Context) (map[string]time.Time, error)
 // Zones reads which interfaces are in which zone. A policy can name a zone in place of an
 // interface. A name that the FortiGate left out, of a zone or of a member, is "".
 func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
-	var zones []entry[struct {
+	zones, _, err := c.zonesIn(ctx)
+	return zones, err
+}
+
+// zonesIn is Zones, with the VDOM that they are from.
+func (c *Client) zonesIn(ctx context.Context) (zones map[string][]string, vdom string, err error) {
+	var raw []entry[struct {
 		Name       string `json:"name"`
 		Interfaces []struct {
 			Name string `json:"interface-name"`
 		} `json:"interface"`
 	}]
-	if _, err := c.get(ctx, PathZones, &zones); err != nil {
-		return nil, err
+	env, err := c.get(ctx, PathZones, &raw)
+	if err != nil {
+		return nil, "", err
 	}
-	out := map[string][]string{}
-	for _, z := range zones {
+	zones = map[string][]string{}
+	for _, z := range raw {
 		if z.notSent("interface") != nil {
-			out[z.raw.Name] = append(out[z.raw.Name], "")
+			zones[z.raw.Name] = append(zones[z.raw.Name], "")
 		}
 		for _, i := range z.raw.Interfaces {
-			out[z.raw.Name] = append(out[z.raw.Name], i.Name)
+			zones[z.raw.Name] = append(zones[z.raw.Name], i.Name)
 		}
 	}
-	return out, nil
+	return zones, env.VDOM, nil
 }
 
 // SDWANZones reads the same for the zones of SD-WAN, which have a place of their own.
 func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
+	zones, _, err := c.sdwanZonesIn(ctx)
+	return zones, err
+}
+
+func (c *Client) sdwanZonesIn(ctx context.Context) (zones map[string][]string, vdom string, err error) {
 	var sdwan struct {
 		// A key without the right for the network gets empty lists here, without a mark. The
 		// FortiGate always has at least its own zone virtual-wan-link.
@@ -314,20 +327,21 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 			Zone      string `json:"zone"`
 		} `json:"members"`
 	}
-	if _, err := c.get(ctx, PathSDWAN, &sdwan); err != nil {
-		return nil, err
+	env, err := c.get(ctx, PathSDWAN, &sdwan)
+	if err != nil {
+		return nil, "", err
 	}
 	if sdwan.Zones == nil || sdwan.Members == nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate left out the zones or their members", c.name, PathSDWAN)
+		return nil, "", fmt.Errorf("fortigate %s: GET %s: the FortiGate left out the zones or their members", c.name, PathSDWAN)
 	}
 	if len(*sdwan.Zones) == 0 {
-		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read; check that the API admin's profile may read Network", c.name, PathSDWAN)
+		return nil, "", fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read; check that the API admin's profile may read Network", c.name, PathSDWAN)
 	}
-	out := map[string][]string{}
+	zones = map[string][]string{}
 	for _, m := range *sdwan.Members {
-		out[m.Zone] = append(out[m.Zone], m.Interface)
+		zones[m.Zone] = append(zones[m.Zone], m.Interface)
 	}
-	return out, nil
+	return zones, env.VDOM, nil
 }
 
 // maxAccess is the longest list of admin access that the relay reads, in bytes. All that FortiOS has
