@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +125,16 @@ func TestForgedAnswers(t *testing.T) {
 	}
 }
 
+func device(t *testing.T) *engine {
+	t.Helper()
+	cfg := configV3()
+	e, err := newEngine(&cfg, []byte(engineID), 7, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
 // Answers made with the right keys, of which only one is the answer to the question.
 func TestSignedAnswersThatDontCount(t *testing.T) {
 	cfg := configV3()
@@ -132,13 +144,7 @@ func TestSignedAnswersThatDontCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Session{c: c}
-	device := func() *engine {
-		e, err := newEngine(&cfg, []byte(engineID), 7, 5000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return e
-	}
+	device := func() *engine { return device(t) }
 	pdu := func(kind byte, id int64) []byte {
 		row := wrap(tagSequence, MustOID("1.3.6").encode(), integer(1))
 		return wrap(kind, integer(id), integer(0), integer(0), wrap(tagSequence, row))
@@ -188,6 +194,8 @@ func TestSignedAnswersThatDontCount(t *testing.T) {
 		old.boots, old.time = clock[0], clock[1]
 		if rows, err := s.readV3(e, old.seal(&cfg, 7, pdu(tagResponse, 7)), 7, 7); (err == nil) != (name == "just now") {
 			t.Errorf("%s: %+v, %v", name, rows, err)
+		} else if err != nil && !errors.As(err, new(unproven)) {
+			t.Errorf("%s: ends the request, although the real answer can still come: %v", name, err)
 		}
 	}
 	for n := range good {
@@ -197,7 +205,7 @@ func TestSignedAnswersThatDontCount(t *testing.T) {
 	}
 }
 
-// A device that restarts counts its starts, and one that was replaced has another id.
+// A device that restarts counts its starts.
 // After a reset it can count from the start again and still have the same id. Its answers can also
 // arrive twice.
 func TestDeviceStartsAgain(t *testing.T) {
@@ -206,10 +214,18 @@ func TestDeviceStartsAgain(t *testing.T) {
 		a.Twice = twice
 		c := start(t, a, values().Handler(), configV3())
 		for n, change := range []func(){func() {}, func() { a.SetClock(8, 3) }, func() { a.SetClock(8, 9000) }, func() { a.SetClock(1, 10) },
-			func() { a.SetClock(1, 9000) }, func() { a.SetClock(1, 10) }, func() { a.Replace(engineID + "-new") }} {
+			func() { a.SetClock(1, 9000) }, func() { a.SetClock(1, 10) }} {
 			change()
 			if _, err := open(t, c).Get(MustOID("1.3.6.1.2.1.1.5.0")); err != nil {
 				t.Errorf("change %d, twice %v: %v", n, twice, err)
+			}
+		}
+		// Another device with the same user and passwords must not answer in its place, also not after
+		// the clock was wrong.
+		a.Replace(engineID + "-new")
+		for range 2 {
+			if _, err := open(t, c).Get(MustOID("1.3.6.1.2.1.1.5.0")); !errors.Is(err, errOtherDevice) {
+				t.Errorf("another device, twice %v: %v", twice, err)
 			}
 		}
 	}
@@ -234,7 +250,6 @@ func TestAsksOnlyOnceMore(t *testing.T) {
 		ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 		defer stop()
 		cfg := configV3()
-		cfg.Timeout = time.Minute // nothing is sent again, so that only new tries count
 		s, err := start(t, a, values().Handler(), cfg).Open(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -273,6 +288,131 @@ func TestFirstAnswer(t *testing.T) {
 	}
 }
 
+// between passes requests on to the device and the answers back. In front of each answer it sends more.
+func between(t *testing.T, device string, more func(answer []byte) [][]byte) string {
+	t.Helper()
+	return instead(t, device, func(_, answer []byte) [][]byte { return append(more(bytes.Clone(answer)), answer) })
+}
+
+// instead passes requests on to the device, and sends back what all returns.
+func instead(t *testing.T, device string, all func(request, answer []byte) [][]byte) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		in, b := make([]byte, maxMessage), make([]byte, maxMessage)
+		for {
+			n, from, err := conn.ReadFrom(in)
+			if err != nil {
+				return
+			}
+			to, err := net.Dial("udp", device)
+			if err != nil {
+				return
+			}
+			request := bytes.Clone(in[:n])
+			_, _ = to.Write(request)
+			_ = to.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if n, err = to.Read(b); err == nil {
+				for _, m := range all(request, bytes.Clone(b[:n])) {
+					_, _ = conn.WriteTo(m, from)
+				}
+			}
+			_ = to.Close()
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+// Messages that anybody could have sent don't end a request. The answer of the device still counts.
+func TestAnswerAfterOthers(t *testing.T) {
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	changed := func(b []byte) []byte { b[len(b)-3] ^= 1; return b }
+	report := func(b []byte, reason uint32) []byte {
+		m, err := readV3(b)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		row := wrap(tagSequence, append(slices.Clone(reports), reason, 0).encode(), integer(1))
+		pdu := wrap(tagReport, integer(0), integer(0), integer(0), wrap(tagSequence, row))
+		return v3Message(m.id, 0, security{engine: m.engine, boots: m.boots, time: m.time}, scoped(m.engine, pdu))
+	}
+	for what, more := range map[string]func(b []byte) [][]byte{
+		"nothing in it": func([]byte) [][]byte { return [][]byte{{}, []byte("no SNMP"), {0x30}} },
+		"a wrong sum":   func(b []byte) [][]byte { return [][]byte{changed(bytes.Clone(b))} },
+		"without a signature": func(b []byte) (all [][]byte) {
+			m, err := readV3(bytes.Clone(b))
+			if err != nil || m.flags&flagAuth == 0 { // the first answer has none anyway, but its id must be one
+				return [][]byte{v3Message(m.id, 0, security{engine: []byte("four")}, scoped(m.engine, nil))}
+			}
+			for _, reason := range []uint32{reportLevel, reportUser, reportSum, reportDecryption, reportEngine, reportTime, 99} {
+				all = append(all, report(bytes.Clone(b), reason))
+			}
+			return all
+		},
+	} {
+		cfg := configV3()
+		cfg.Timeout = 3 * time.Second
+		cfg.Address = between(t, start(t, agentV3(), values().Handler(), cfg).cfg.Address, more)
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := open(t, c)
+		for range 2 {
+			if rows, err := s.Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+				t.Errorf("%s: %+v, %v", what, rows, err)
+			}
+		}
+	}
+	// After a signed answer the id stays, also when the device counts its time anew and is asked for it again.
+	a, first := agentV3(), true
+	cfg := configV3()
+	cfg.Timeout = 3 * time.Second
+	cfg.Address = between(t, start(t, a, values().Handler(), cfg).cfg.Address, func(b []byte) [][]byte {
+		m, err := readV3(bytes.Clone(b))
+		if err != nil || m.flags&flagAuth != 0 || first {
+			first = false
+			return nil
+		}
+		return [][]byte{v3Message(m.id, 0, security{engine: []byte("another device"), boots: m.boots, time: m.time}, scoped(m.engine, nil))}
+	})
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+			t.Errorf("another id in between: %+v, %v", rows, err)
+		}
+		a.SetClock(1, 10)
+	}
+	// Then the device signs what it says about the time.
+	m, err := readV3(report(device(t).seal(&cfg, 7, nil), reportTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := refused(m, true); !errors.Is(err, errForged) {
+		t.Errorf("the time without a signature: %v", err)
+	}
+	// The same for SNMPv2c, where only the shape and the community can be wrong.
+	cfg = config()
+	cfg.Address = between(t, start(t, agent(), values().Handler(), cfg).cfg.Address, func(b []byte) [][]byte {
+		return [][]byte{{}, bytes.Replace(b, []byte("readable"), []byte("writable"), 1), b[:len(b)-1], append(bytes.Clone(b), 0),
+			bytes.Replace(b, []byte{2, 1, 1, tagOctets}, []byte{2, 1, 0, tagOctets}, 1), bytes.Replace(b, []byte{tagResponse}, []byte{getRequest}, 1)}
+	})
+	if c, err = NewClient(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+		t.Errorf("SNMPv2c: %+v, %v", rows, err)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"no protection":       func(c *Config) { c.Auth, c.Priv = "", "" },
@@ -308,4 +448,164 @@ func FuzzReadV3(f *testing.F) {
 			_, _ = e.open(m)
 		}
 	})
+}
+
+// The request has the signature that the device's answer needs. When it comes back, it proves nothing.
+func TestOwnRequestComesBack(t *testing.T) {
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	for _, wrongID := range []bool{false, true} {
+		cfg, first := configV3(), true
+		cfg.Timeout = 3 * time.Second
+		cfg.Address = instead(t, start(t, agentV3(), values().Handler(), cfg).cfg.Address, func(request, answer []byte) [][]byte {
+			m, err := readV3(bytes.Clone(request))
+			if err != nil {
+				t.Error(err)
+				return nil
+			}
+			if wrongID && first && m.flags&flagAuth == 0 {
+				first = false
+				return [][]byte{v3Message(m.id, 0, security{engine: []byte("made up"), boots: 1, time: 1}, scoped(nil, nil)), answer}
+			}
+			return [][]byte{request, answer}
+		})
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n := range 3 {
+			if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+				t.Errorf("a wrong id first %v, call %d: %+v, %v", wrongID, n, rows, err)
+			}
+		}
+		if string(c.id) != engineID {
+			t.Errorf("a wrong id first %v: %q counts as proven", wrongID, c.id)
+		}
+	}
+}
+
+// Two sessions can ask for the id at the same time, and one of them can get a wrong one.
+func TestWrongIDInOneOfTwoSessions(t *testing.T) {
+	cfg := configV3()
+	cfg.Address = "192.0.2.1"
+	answer := func(e *engine) []byte {
+		row := wrap(tagSequence, MustOID("1.3.6").encode(), integer(1))
+		return e.seal(&cfg, 7, wrap(tagResponse, integer(7), integer(0), integer(0), wrap(tagSequence, row)))
+	}
+	right, wrong := device(t), device(t)
+	wrong.id = []byte("another device")
+	for _, first := range []*engine{right, wrong} { // whose id is noted first, without a proof
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, r := &Session{c: c}, *right
+		if first == right {
+			first = &r
+		}
+		if c.keep(first) != first || c.keep(wrong) != first {
+			t.Error("the first one counts until an id is proven")
+		}
+		if rows, err := s.readV3(&r, answer(&r), 7, 7); err != nil || len(rows) != 1 {
+			t.Fatalf("the device's answer: %+v, %v", rows, err)
+		}
+		if c.engine != &r || !bytes.Equal(c.id, r.id) {
+			t.Errorf("after the proof the relay goes on with %q", c.engine.id)
+		}
+		if rows, err := s.readV3(wrong, answer(wrong), 7, 7); !errors.Is(err, errOutOfStep) || c.engine != &r || wrong.confirmed {
+			t.Errorf("the answer of another device: %+v, %v", rows, err)
+		}
+		c.engine = nil // as after a restart of the device
+		if c.keep(wrong) != nil || c.engine != nil {
+			t.Error("the wrong id is noted again")
+		}
+	}
+}
+
+// The same with real requests, at any moment.
+func TestTwoSessionsAtOnce(t *testing.T) {
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	for round := range 12 {
+		var asked atomic.Int32
+		cfg := configV3()
+		cfg.Timeout = 3 * time.Second
+		device := start(t, agentV3(), values().Handler(), cfg).cfg.Address
+		cfg.Address = instead(t, device, func(request, answer []byte) [][]byte {
+			m, err := readV3(bytes.Clone(request))
+			if err != nil || m.flags&flagAuth != 0 || asked.Add(1) != 2 {
+				return [][]byte{answer}
+			}
+			time.Sleep(time.Duration(round) * time.Millisecond / 2)
+			return [][]byte{v3Message(m.id, 0, security{engine: []byte("made up"), boots: 1, time: 1}, scoped(nil, nil))}
+		})
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all sync.WaitGroup
+		for range 2 {
+			s := open(t, c)
+			all.Go(func() {
+				if rows, err := s.Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+					t.Errorf("round %d: %+v, %v", round, rows, err)
+				}
+			})
+		}
+		all.Wait()
+		if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+			t.Errorf("round %d, a later call: %+v, %v", round, rows, err)
+		}
+	}
+}
+
+// A message that says nothing doesn't keep the relay from asking again when the answer is lost.
+func TestLostAnswerAndOthers(t *testing.T) {
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	for what, a := range map[string]*mock.Agent{"SNMPv2c": agent(), "SNMPv3": agentV3()} {
+		cfg := config()
+		if what == "SNMPv3" {
+			cfg = configV3()
+		}
+		n := 0
+		a.SetChange(func(b []byte) []byte {
+			if n++; n%2 == 0 {
+				return b
+			}
+			if m, err := readV3(bytes.Clone(b)); err == nil && m.flags&flagAuth != 0 {
+				return v3Message(m.id, 0, security{engine: m.engine}, scoped(m.engine, nil)) // no signature and no reason
+			}
+			return []byte{}
+		})
+		cfg.Timeout = 3 * time.Second
+		if rows, err := open(t, start(t, a, values().Handler(), cfg)).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" {
+			t.Errorf("%s: %+v, %v", what, rows, err)
+		}
+	}
+	// What the device says about the request counts more than a message that can't be read, and is said early.
+	cfg := configV3()
+	cfg.AuthPassword, cfg.Timeout = "another password", 6*time.Second
+	cfg.Address = instead(t, start(t, agentV3(), values().Handler(), cfg).cfg.Address, func(_, answer []byte) [][]byte {
+		return [][]byte{{}, answer, {}}
+	})
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	if _, err := open(t, c).Get(name); err == nil || !strings.Contains(err.Error(), "check the first password") || time.Since(begin) > 5*time.Second {
+		t.Errorf("a wrong password: %v after %s", err, time.Since(begin))
+	}
+}
+
+// Messages of others don't count for the most that the relay reads.
+func TestSizeOfOthers(t *testing.T) {
+	cfg := config()
+	cfg.Address = between(t, start(t, agent(), values().Handler(), cfg).cfg.Address, func([]byte) [][]byte { return [][]byte{make([]byte, 4000)} })
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.maxBytes = 2000
+	if rows, err := open(t, c).Get(MustOID("1.3.6.1.2.1.1.5.0")); err != nil || len(rows) != 1 {
+		t.Errorf("%+v, %v", rows, err)
+	}
 }
