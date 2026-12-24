@@ -301,5 +301,8 @@ service, `connect`, `check`, `run` and `status`. Then all steps for Linux up to 
 user name for the service, a simulated FortiGate and a small test server.
 Behind a company proxy: `connect`, `run` and `status` with simulated proxies on one computer. They opened the traffic,
 wanted a sign-in, blocked the address, passed no WebSocket or cut the connection. Not with a real proxy or the service.
-Not tried: everything on Windows and macOS. If a step doesn't work, please
+On Windows Server 2025, a test runs the commands for PowerShell from this guide: `connect`, the service, a relay that ends and
+starts again, what another user of the computer can open, and the removal. The FortiGate and the server are simulated. It
+doesn't try a sleeping computer, a restart of Windows or a proxy there.
+Not tried: everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
