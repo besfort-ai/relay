@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,7 +46,7 @@ var errNotConnected = errors.New("this relay is not connected to a server: get a
 // the reference to it.
 type connection struct {
 	Server string `json:"server"`
-	CAFile string `json:"ca_file,omitempty"`
+	CA     string `json:"ca,omitempty"` // certificates of its own authority in PEM form
 	Relay  string `json:"relay"`
 	Name   string `json:"name"`
 	Key    string `json:"key"`
@@ -72,17 +73,36 @@ func loadConnection(cfgPath string) (c connection, err error) {
 	return c, nil
 }
 
+// authority reads the certificates of a PEM file. The relay keeps them itself, because whoever can
+// change the file later could pretend to be the server. A private key in the file stays there.
+func authority(file string) (string, error) {
+	rest, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	var certs []byte
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err == nil && block.Type == "CERTIFICATE" {
+			certs = append(certs, pem.EncodeToMemory(&pem.Block{Type: block.Type, Bytes: block.Bytes})...)
+		}
+	}
+	if certs == nil {
+		return "", fmt.Errorf("%s holds no certificate in PEM form", file)
+	}
+	return string(certs), nil
+}
+
 func (c connection) network() (n link.Network, err error) {
-	if c.CAFile == "" {
+	if c.CA == "" {
 		return n, nil
 	}
-	pem, err := os.ReadFile(c.CAFile)
-	if err != nil {
-		return n, err
-	}
 	n.RootCAs = x509.NewCertPool()
-	if !n.RootCAs.AppendCertsFromPEM(pem) {
-		return n, fmt.Errorf("%s holds no certificate in PEM form", c.CAFile)
+	if !n.RootCAs.AppendCertsFromPEM([]byte(c.CA)) {
+		return n, errors.New("the certificate authority of the server is damaged in server.json: run besfort disconnect and connect it with a new code")
 	}
 	return n, nil
 }
@@ -139,7 +159,7 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	}
 	c := connection{Server: address, Name: *name}
 	if *caFile != "" {
-		if c.CAFile, err = filepath.Abs(*caFile); err != nil {
+		if c.CA, err = authority(*caFile); err != nil {
 			return err
 		}
 	}
@@ -237,7 +257,7 @@ func cmdStatus(cfgPath string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q (%s)\n", c.Server, c.Name, c.Relay)
+	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q (%q)\n", c.Server, c.Name, c.Relay)
 	var s state
 	b, err := os.ReadFile(statePath(cfg, c.Relay))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

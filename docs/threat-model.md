@@ -47,7 +47,7 @@ not trusted either: a comment field can carry text written for the model.
 
 | Threat | Control in code | Test |
 |---|---|---|
-| Someone pretends to be the server | HTTPS with a checked certificate, TLS 1.2 or newer, no option to skip it, no redirects. Plain HTTP works only with a server on the same computer | `TestEnroll` |
+| Someone pretends to be the server | HTTPS with a checked certificate, TLS 1.2 or newer, no option to skip it, no redirects. Plain HTTP works only with a server on the same computer. The relay keeps its own copy of the certificate authority you name, so nobody can change it in your file later | `TestEnroll`, `TestConnectRunDisconnect` |
 | Someone pretends to be the relay | Ed25519 key made on the relay; the private half never leaves it. The relay signs a fresh random challenge for every connection | `TestOnlyTheRightRelayGetsIn` |
 | The relay's key leaks | It is kept where the device credentials are and never written to the config, the log or the terminal. No device gets it: a credential of a device can't have its name. `besfort disconnect` deletes it | `TestConnectRunDisconnect`, `TestDeviceDoesNotGetTheRelaysKey` |
 | A one-time code is lost or shown to somebody else | The code goes out only after the certificate was checked, and only when this computer can keep the key | `TestConnectSparesTheCode` |
