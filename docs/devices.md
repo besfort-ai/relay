@@ -3,7 +3,7 @@
 What the relay reads, and on what it was really tried. "Simulated" means a program of ours that answers
 like the device. It can have the same mistake as the relay, so it proves less than a real device.
 
-**Not in v0.2.0:** the port of a device over all switches, and the port forwards of an OPNsense.
+**Not in v0.2.0:** the port of a device over all switches, the port forwards of an OPNsense, and the reviews of a switch and an OPNsense.
 
 <!-- Made from the code by: make docs -->
 
@@ -36,7 +36,7 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | List address translation | yes | | | yes |
 | Where is an object used? | yes | | | |
 | List VPN tunnels | yes | | | yes |
-| Review a firewall | yes | | | |
+| Review a firewall | yes | | | yes |
 | List VLANs | | yes | | |
 | List neighbors | | yes | | |
 | List hardware addresses | | yes | | |

@@ -961,6 +961,16 @@ func (d devices) review(name string) (*review, error) {
 			return r, 0, err
 		}, &fortigate.Report{}})
 	}
+	for _, o := range d.opnsense.Devices() {
+		names = append(names, o.Name)
+		all = append(all, &review{o.Name, "review_firewall", func(ctx context.Context) (report, int, error) {
+			r, err := d.opnsense.Review(ctx, o.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &opnsense.Report{}})
+	}
 	for _, s := range d.switches.Devices() {
 		names = append(names, s.Name)
 		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
@@ -988,7 +998,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, a switch and an Active Directory")
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, an OPNsense, a switch and an Active Directory")
 	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
@@ -1015,7 +1025,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, opnsense.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)

@@ -25,6 +25,8 @@ type Alias struct {
 	// Now is how many addresses are in it now, for one that is filled from a name or a web address.
 	Now     text   `json:"addresses_now,omitempty"`
 	Updated string `json:"updated,omitempty"`
+
+	all []string // the content, also what is not shown
 }
 
 // shownContent is how many entries of an alias one answer has. A list from the internet can be long.
@@ -56,6 +58,7 @@ func (c *Client) aliases(ctx context.Context) ([]Alias, error) {
 			signs = "," // here OPNsense writes the names of the groups in one line
 		}
 		content := entries(r.Content, signs)
+		a.all = content
 		a.Content = append(a.Content, shownEntries(r.Type, content)...)
 		a.More = len(content) - len(a.Content)
 		all = append(all, a)

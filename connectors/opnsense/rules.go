@@ -45,6 +45,8 @@ type Rule struct {
 	OtherLimits     []string `json:"other_limits,omitempty"`
 	Packets         *int64   `json:"packets,omitempty"` // missing means not known
 	Bytes           *int64   `json:"bytes,omitempty"`
+	midway          bool     // it also takes TCP packets that don't begin a connection
+	marks           bool     // it sets a tag, and another rule can ask for that
 }
 
 // row is a rule as OPNsense sends it. Rules in the old form and its own ones lack some fields.
@@ -82,6 +84,7 @@ type row struct {
 	ICMP6Type      text `json:"icmp6type"`
 	ICMP6TypeOwn   text `json:"icmp6-type"` // the spelling of OPNsense's own rules
 	System         text `json:"os"`         // only in the old form
+	Tag            text `json:"tag"`
 	Tagged         text `json:"tagged"`
 	TOS            text `json:"tos"`
 	FlagsSet       text `json:"tcpflags1"`
@@ -169,8 +172,19 @@ func (r *row) rule(place int) Rule {
 	case "inet6", "ipv6":
 		out.IPVersion = "6"
 	}
-	out.OtherLimits = r.limits()
+	out.OtherLimits, out.midway, out.marks = r.limits(), r.midway(), r.Tag != ""
 	return out
+}
+
+// midway reports whether a rule that lets traffic through also takes TCP packets in the middle of a
+// connection. Usually it takes only the first one, and the firewall remembers the connection.
+func (r *row) midway() bool {
+	protocol := strings.ToLower(string(r.Protocol))
+	if !strings.EqualFold(string(r.Action), "pass") || protocol != "" && protocol != "any" && !strings.Contains(protocol, "tcp") {
+		return false
+	}
+	first := strings.EqualFold(string(r.FlagsSet), "syn") && slices.Contains([]string{"", "syn,ack", "ack,syn"}, strings.ToLower(string(r.FlagsOf)))
+	return r.States == "none" || protocol == "tcp" && (bool(r.FlagsAny) || r.FlagsOf != "" && !first)
 }
 
 // limits is what else has to fit. What the firewall itself pays no attention to is left out.

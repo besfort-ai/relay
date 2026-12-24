@@ -4,6 +4,7 @@
 package opnsense
 
 import (
+	"context"
 	"io"
 	"net/http"
 )
@@ -19,4 +20,13 @@ func (c *Client) SendForTest(method, url string, body io.Reader) error {
 		_ = res.Body.Close()
 	}
 	return err
+}
+
+// LookForTest runs the checks over rules that no firewall sent.
+func LookForTest(ctx context.Context, all []Rule, networks []Network, aliases []Alias, contents map[string][]string) (*Report, error) {
+	for i := range aliases {
+		aliases[i].all = contents[aliases[i].Name]
+	}
+	r := &Report{}
+	return r, r.look(ctx, all, networks, aliases)
 }

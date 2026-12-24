@@ -119,7 +119,15 @@ type Network struct {
 	Gateways    []string `json:"gateways,omitempty"`
 	DefaultWay  bool     `json:"default_route"`
 	NotAssigned bool     `json:"not_assigned,omitempty"`
+	outside     bool     // it gets its address from another network, such as that of a provider, or has none, as in a bridge
 }
+
+// own reports whether an interface has a fixed address, one it made itself or none, or a part of the network of another one.
+func own(link text) bool {
+	return slices.Contains([]text{"", "none", "static", "linklocal", "track6", "idassoc6"}, link)
+}
+
+func none(link text) bool { return link == "" || link == "none" }
 
 // networks reads the interfaces. The answer also holds every setting of an interface, which can be a
 // secret for the internet line. Only the fields named here are taken out of it.
@@ -141,6 +149,8 @@ func (c *Client) networks(ctx context.Context) ([]Network, error) {
 		VLAN        text      `json:"vlan_tag"`
 		Gateways    []string  `json:"gateways"`
 		Routes      []string  `json:"routes"`
+		Link        text      `json:"link_type"`
+		Link6       text      `json:"link_typev6"`
 	}](ctx, c, networksPath)
 	if err != nil {
 		return nil, err
@@ -154,6 +164,7 @@ func (c *Client) networks(ctx context.Context) ([]Network, error) {
 			Name: r.Description, ID: r.Identifier, Device: r.Device, Enabled: r.Enabled, Status: r.Status,
 			Address: string(r.Address), Address6: string(r.Address6), VLAN: r.VLAN, Gateways: r.Gateways,
 			DefaultWay: slices.Contains(r.Routes, "default"), NotAssigned: r.Identifier == "",
+			outside: !own(r.Link) || !own(r.Link6),
 		}
 		for _, a := range slices.Concat(r.All4, r.All6) {
 			one := string(a.Address)
@@ -163,6 +174,10 @@ func (c *Client) networks(ctx context.Context) ([]Network, error) {
 			if one != "" && one != n.Address && one != n.Address6 {
 				n.Others = append(n.Others, one)
 			}
+		}
+		// The sides of a bridge have no address, and one of them can be the internet.
+		if !n.NotAssigned && n.Address == "" && n.Address6 == "" && len(n.Others) == 0 && none(r.Link) && none(r.Link6) {
+			n.outside = true
 		}
 		all = append(all, n)
 	}
