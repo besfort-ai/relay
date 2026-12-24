@@ -51,7 +51,21 @@ func contains(got, want any, path string) string {
 
 // The answer from before the checks had IDs is still in the answer, field by field.
 func TestReviewKeepsItsOldFields(t *testing.T) {
-	conn, _ := lab(t, time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
+	conn, m := lab(t, time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
+	// The review finds more in these policies today, so they get what they lack.
+	fixture, err := os.ReadFile("../../mock/fortios/fixtures/7.4/firewall_policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policies []map[string]any
+	if err := json.Unmarshal(fixture, &policies); err != nil {
+		t.Fatal(err)
+	}
+	policies[0]["ssl-ssh-profile"], policies[4]["ssl-ssh-profile"] = "deep-inspection", "deep-inspection"
+	policies[3]["logtraffic"], policies[8]["logtraffic"] = "all", "all"
+	if err := m.SetResults(fortigate.PathPolicies, policies); err != nil {
+		t.Fatal(err)
+	}
 	out, err := toolByName(t, conn, "fortigate_review_policies").Call(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +89,7 @@ func TestEveryCheck(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	const in, out = "lan", "wan1"
 	fine := fortigate.Policy{ID: 7, Name: "web", Enabled: true, Action: "accept", From: []string{in}, To: []string{out}, Sources: []string{"office"},
-		Destinations: []string{"all"}, Services: []string{"HTTPS"}, Logging: "all", SecurityProfiles: []string{"ips"}}
+		Destinations: []string{"all"}, Services: []string{"HTTPS"}, Logging: "all", SecurityProfiles: []string{"ips"}, SSLInspection: "deep-inspection"}
 	number := func(n int64) *int64 { return &n }
 	day := func(n int) *time.Time { d := now.AddDate(0, 0, -n); return &d }
 	type change = func(*fortigate.ReviewInput)

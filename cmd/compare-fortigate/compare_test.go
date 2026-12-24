@@ -86,7 +86,7 @@ func check(t *testing.T, d *device, ask asker, findings string) (int, string) {
 	return len(n), out.String()
 }
 
-const labFindings = "FGT-001 high policy 9, FGT-002 medium policy 1, FGT-003 high policy 3, FGT-004 medium policy 2, FGT-005 low policy 2, FGT-006 high policy 6, " +
+const labFindings = "FGT-001 high policy 9, FGT-002 medium policy 1, FGT-003 high policy 3, FGT-004 medium policy 2, FGT-004 medium policy 4, FGT-004 medium policy 9, FGT-005 low policy 2, FGT-005 low policy 5, FGT-006 high policy 6, " +
 	"FGT-006 medium policy 5, FGT-007 low policy 4, FGT-008 low policy 7, FGT-009 info policy 8, FGT-010 medium interface port1"
 
 func TestSame(t *testing.T) {

@@ -32,14 +32,14 @@ An ID never gets another meaning.
 
 - Severity: medium
 - Why it matters: After an incident nobody can see who reached what.
-- What to do: Set Log allowed traffic to Security events or All sessions.
+- What to do: Set Log allowed traffic to All sessions. Security events is enough only when the policy has security profiles, and then logs only what they find.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.8/administration-guide/656084/firewall-policy)
 
 ### FGT-005: Internet traffic is not inspected
 
 - Severity: low
 - Why it matters: Without a security profile the firewall looks at addresses and ports only, so it lets known malware and attacks through. And with a profile it sees what is inside encrypted traffic, such as HTTPS, only when the policy also has an SSL inspection profile that decrypts it, such as deep-inspection.
-- What to do: Apply at least IPS and web filtering if the license includes them.
+- What to do: Apply at least IPS and web filtering if the license includes them, together with an SSL inspection profile.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/889496/security-profiles)
 
 ### FGT-006: A policy is hidden by an earlier one

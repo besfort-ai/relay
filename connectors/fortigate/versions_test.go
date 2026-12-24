@@ -86,7 +86,7 @@ func TestMissingField(t *testing.T) {
 		{fortigate.PathPolicies, "dstintf", who + " FGT-005"},
 		{fortigate.PathPolicies, "schedule", "FGT-006"},
 		{fortigate.PathPolicies, "logtraffic", "FGT-004"},
-		{fortigate.PathPolicies, "utm-status", "FGT-005"},
+		{fortigate.PathPolicies, "utm-status", "FGT-004 FGT-005"},
 		{fortigate.PathPolicyHits, "policyid", "FGT-007 FGT-008"},
 		{fortigate.PathPolicyHits, "hit_count", "FGT-007 FGT-008"},
 		{fortigate.PathPolicyHits, "last_used", "FGT-008"},
@@ -148,7 +148,11 @@ func TestMissingField(t *testing.T) {
 			case c.path == fortigate.PathInterfaces && id == "FGT-001":
 				names = "left out the role of an interface"
 			}
-			if len(of(found)) > 0 || i < 0 || !strings.Contains(rep.NotChecked[i].Reason, names) {
+			left := 0
+			if c.field == "utm-status" && id == "FGT-004" {
+				names, left = "security profiles of policies 4", 1 // policy 2 logs nothing in any case
+			}
+			if len(of(found)) != left || i < 0 || !strings.Contains(rep.NotChecked[i].Reason, names) {
 				t.Errorf("without %s: %s found %q, not checked %v", c.field, id, of(found), rep.NotChecked)
 			}
 		}
@@ -163,7 +167,7 @@ func TestMissingField(t *testing.T) {
 
 	// One interface without its role is enough to doubt where a policy leads, but only there.
 	open := func(id int, from, to string) fortigate.Policy {
-		return fortigate.Policy{ID: id, Enabled: true, Action: "accept", From: []string{from}, To: []string{to}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Logging: "all", SecurityProfiles: []string{"x"}}
+		return fortigate.Policy{ID: id, Enabled: true, Action: "accept", From: []string{from}, To: []string{to}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Logging: "all", SecurityProfiles: []string{"x"}, SSLInspection: "deep-inspection"}
 	}
 	for _, x := range []struct {
 		from, to, want string
