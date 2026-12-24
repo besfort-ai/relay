@@ -752,7 +752,7 @@ func TestOtherVersion(t *testing.T) {
 		{fortigate.PathInterfaces: {"role", "allowaccess"}}, {fortigate.PathVPNIPsec: {"proxyid"}}, {fortigate.PathAddresses: {"type"}, fortigate.PathAddrGroups: {"member"}},
 		{fortigate.PathAddresses: {"subnet", "fqdn"}, fortigate.PathServices: {"protocol-number", "icmptype", "udp-portrange"}}, {fortigate.PathServices: {"protocol"}},
 		{fortigate.PathPolicies: {"policyid", "nat", "service"}, fortigate.PathPolicyHits: {"bytes", "active_sessions"}}, {fortigate.PathPolicies: {"match-vip", "tos-mask", "policy-expiry", "ips-sensor"}},
-		{fortigate.PathInterfaces: {"name"}, fortigate.PathVPNIPsec: {"incoming_bytes", "outgoing_bytes"}},
+		{fortigate.PathInterfaces: {"name", "vdom"}, fortigate.PathVPNIPsec: {"incoming_bytes", "outgoing_bytes"}},
 	} {
 		m.LeaveOut = leaveOut
 		if n, out := check(t, d, ask, ""); n != 0 {
@@ -811,6 +811,68 @@ func TestUnknownPolicyField(t *testing.T) {
 		})
 		if n, out := check(t, d, quiet, ""); n != 1 {
 			t.Errorf("%s, which the relay doesn't name: %d\n%s", field, n, out)
+		}
+	}
+}
+
+// The zones of an interface come from two lists. The comparison reads both by itself.
+func TestZonesOfInterfaces(t *testing.T) {
+	m, d, ask := lab(t)
+	set := func(half string) {
+		t.Helper()
+		if err := errors.Join(m.SetResults(fortigate.PathZones, []object{
+			{"name": "Office", "interface": []object{{"interface-name": "port2"}, {"interface-name": "to_branch"}}},
+			{"name": "Also", "interface": []object{{"interface-name": "port2"}, {"interface-name": half}}},
+		}), m.SetResults(fortigate.PathSDWAN, object{"zone": []object{{"name": "Uplinks"}}, "members": []object{{"interface": "port1", "zone": "Uplinks"}}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relay := func(old, other string) asker {
+		return changed(ask, "list_interfaces", func(pages []string) ([]string, string) {
+			page := strings.ReplaceAll(quote(plain(json.RawMessage(pages[0]))), old, other)
+			if old != "" && page == quote(plain(json.RawMessage(pages[0]))) {
+				t.Fatalf("no %s in %s", old, page)
+			}
+			return []string{page}, ""
+		})
+	}
+	set("port3")
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("both kinds of zones: %s", out)
+	}
+	for _, wrong := range [][2]string{{`["Uplinks"]`, `[]`}, {`["Also","Office"]`, `["Office"]`}, {`["Also","Office"]`, `["Office","Uplinks"]`}, {`"total"`, `"zones_note":"unknown","total"`}} {
+		if n, _ := check(t, d, relay(wrong[0], wrong[1]), ""); n == 0 {
+			t.Errorf("not noticed: %s in place of %s", wrong[1], wrong[0])
+		}
+	}
+	set("")
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("a name is missing: %s", out)
+	}
+	if n, _ := check(t, d, relay(`"zones_note"`, `"other"`), ""); n == 0 {
+		t.Error("not noticed: no word about the missing name")
+	}
+
+	// A zone without its list, a list that the key may not read, and an interface of another VDOM.
+	for name, change := range map[string]func() error{
+		"no list": func() error { return m.SetResults(fortigate.PathZones, []object{{"name": "Office"}}) },
+		"no right": func() error {
+			return m.SetResults(fortigate.PathZones, []object{{"name": "Office", "interface": []object{{"interface-name": "port2"}}, "q_limited_permission": true}})
+		},
+		"another VDOM": func() error {
+			return m.SetResults(fortigate.PathInterfaces, []object{{"name": "port1", "vdom": "root", "role": "wan"}, {"name": "port2", "vdom": "dmz", "role": "lan"}})
+		},
+	} {
+		m, d, ask = lab(t)
+		set("port3")
+		if err := change(); err != nil {
+			t.Fatal(err)
+		}
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("%s: %s", name, out)
+		}
+		if n, _ := check(t, d, relay(`"zones_note"`, `"other"`), ""); n == 0 {
+			t.Errorf("not noticed: no word about it, %s", name)
 		}
 	}
 }

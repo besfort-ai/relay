@@ -156,17 +156,13 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return d.SystemStatus(ctx)
 			}),
 		sdk.MustTool("list_interfaces", "List interfaces",
-			forFortiGates+"Interfaces with role (lan, wan, dmz), address, status and which admin access (https, ssh, ping) is allowed on them. "+readNotes,
+			forFortiGates+"Interfaces with role (lan, wan, dmz), zones, address, status and which admin access (https, ssh, ping) is allowed on them. A rule that names a zone counts for each interface in it. If zones_note is there, it says for which interfaces the zones are not known. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
-				all, err := d.Interfaces(ctx)
-				if err != nil {
-					return nil, err
-				}
-				return notedPage(d, all, a.Offset, a.Limit)
+				return d.interfacesInZones(ctx, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_firewall_rules", "List firewall rules",
 			forFortiGates+"Firewall rules (policies) in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,

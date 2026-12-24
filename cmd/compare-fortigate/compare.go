@@ -153,7 +153,7 @@ var lists = []struct {
 		if ip == "0.0.0.0/0" { // it has none
 			ip = ""
 		}
-		left := e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess")
+		left := e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess", "vdom")
 		words := func(part any, field string) (list []any, sent bool) {
 			o, _ := part.(object)
 			text, sent := o[field].(string)
@@ -486,13 +486,14 @@ type seen struct {
 
 type report struct {
 	seen
-	out       io.Writer
-	fields    int    // that were compared
-	onPurpose int    // changed by the check of the relay that removes secrets
-	moved     bool   // the list changed while the relay was asked, or minutes went by
-	missing   bool   // the FortiGate left out a field that the relay needs
-	version   string // what the answers have to say about its version of FortiOS
-	refused   int    // tools whose addresses the key may not read
+	out        io.Writer
+	fields     int    // that were compared
+	onPurpose  int    // changed by the check of the relay that removes secrets
+	moved      bool   // the list changed while the relay was asked, or minutes went by
+	missing    bool   // the FortiGate left out a field that the relay needs
+	version    string // what the answers have to say about its version of FortiOS
+	zonesNoted bool   // list_interfaces has to say that some zones are not known
+	refused    int    // tools whose addresses the key may not read
 }
 
 func (r *report) differ(format string, args ...any) {
@@ -593,7 +594,7 @@ func between(v, a, b any) bool {
 // everything reads each address once.
 func everything(ctx context.Context, d *device) (map[string]*reading, error) {
 	all := map[string]*reading{}
-	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan", "cmdb/firewall/address6", "cmdb/firewall/addrgrp6"} // no tool lists the last four, but the review reads them
+	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan", "cmdb/firewall/address6", "cmdb/firewall/addrgrp6"} // no source of a tool below, but the review reads the last four, and list_interfaces the zones
 	for _, l := range lists {
 		for _, s := range l.sources {
 			paths = append(paths, s.path)
@@ -812,6 +813,10 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 			slices.SortStableFunc(want, by)
 			slices.SortStableFunc(second, by)
 		}
+		if l.tool == "list_interfaces" {
+			r.zonesNoted = inZones(want, before)
+			inZones(second, after)
+		}
 		got := r.items(l.tool, d.Name, "items", len(want), answers[l.tool].pages)
 		if len(second) != len(want) {
 			return seen{}, fmt.Errorf("%s: %w", l.tool, errChanged)
@@ -911,11 +916,61 @@ func (r *report) items(tool, name, field string, total int, pages []string) (all
 			o, _ := x.(object)
 			all = append(all, o)
 		}
-		own := object{"device": p["device"], "total": p["total"], "offset": p["offset"], "more": p["more"], "version_note": p["version_note"]}
-		want := object{"device": name, "total": total, "offset": start, "more": len(all) < total, "version_note": r.version}
+		own := object{"device": p["device"], "total": p["total"], "offset": p["offset"], "more": p["more"], "version_note": p["version_note"], "zones_note": p["zones_note"] != nil}
+		want := object{"device": name, "total": total, "offset": start, "more": len(all) < total, "version_note": r.version, "zones_note": tool == "list_interfaces" && r.zonesNoted}
 		r.object(tool, own, want, want)
 	}
 	return all
+}
+
+// inZones adds to each interface the zones it is in, those outside SD-WAN first. It reports
+// whether the relay has to say that some of them are not known.
+func inZones(interfaces []object, all map[string]*reading) (unknown bool) {
+	const zone, sdwan = "cmdb/system/zone", "cmdb/system/sdwan"
+	unknown = refusedList(all, zone) || refusedList(all, sdwan)
+	in := map[string][]any{}
+	add := func(kind map[string][]string) {
+		for _, z := range slices.Sorted(maps.Keys(kind)) {
+			for _, i := range kind[z] {
+				if z == "" || i == "" {
+					unknown = true
+				} else if !slices.Contains(in[i], any(z)) {
+					in[i] = append(in[i], z)
+				}
+			}
+		}
+	}
+	text := func(o object, field string) string { s, _ := o[field].(string); return s }
+	outside, inside := map[string][]string{}, map[string][]string{}
+	if !refusedList(all, zone) {
+		for _, z := range all[zone].entries {
+			members, sent := z["interface"].([]any)
+			if !sent {
+				unknown = true
+			}
+			for _, m := range members {
+				o, _ := m.(object)
+				outside[text(z, "name")] = append(outside[text(z, "name")], text(o, "interface-name"))
+			}
+		}
+	}
+	if !refusedList(all, sdwan) {
+		for _, s := range all[sdwan].entries {
+			members, _ := s["members"].([]any)
+			for _, m := range members {
+				o, _ := m.(object)
+				inside[text(o, "zone")] = append(inside[text(o, "zone")], text(o, "interface"))
+			}
+		}
+	}
+	add(outside)
+	add(inside)
+	read := text(all[zone].whole, "vdom") // the zones are from this VDOM, the interfaces can be from others
+	for _, i := range interfaces {
+		i["zones"] = in[text(i, "name")]
+		unknown = unknown || i["vdom"] != "" && i["vdom"] != read
+	}
+	return unknown
 }
 
 // review checks what the review says about the device and about itself. What it has to find
