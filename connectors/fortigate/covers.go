@@ -50,9 +50,9 @@ func (s side) open(word string) answer {
 }
 
 // finder reports whether a name is in the list. For many questions about a long list it makes a map,
-// because two long lists would take minutes otherwise.
+// because two long lists would take minutes otherwise. For a few questions the map takes longer.
 func finder(list []string, questions int) func(name string) bool {
-	if len(list) < 10 || len(list)*questions < 1000 {
+	if questions < 10 || len(list) < 10 || len(list)*questions < 1000 {
 		return func(name string) bool { return slices.Contains(list, name) }
 	}
 	all := make(map[string]bool, len(list))
@@ -72,6 +72,14 @@ func shared(a, b []string) bool { return slices.ContainsFunc(b, finder(a, len(b)
 
 // covers says whether a has everything that b has.
 func (a side) covers(b side, word string) answer {
+	result := a.coversByName(b, word)
+	if result == no && a.unclear && !a.negated {
+		return cantTell // a may have everything
+	}
+	return result
+}
+
+func (a side) coversByName(b side, word string) answer {
 	switch {
 	case a.everything(word):
 		return yes

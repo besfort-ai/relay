@@ -264,7 +264,7 @@ func TestRefused(t *testing.T) {
 // When something can't be read, the tool has to say why, and the review has to name each check it
 // left out. Here a relay that does so is right, and one that leaves a part of it out is not.
 func TestMissingRight(t *testing.T) {
-	_, d, ask := lab(t)
+	_, _, ask := lab(t)
 	interfaces, _, err := ask(t.Context(), "list_interfaces")
 	if err != nil {
 		t.Fatal(err)
@@ -285,9 +285,22 @@ func TestMissingRight(t *testing.T) {
 		"SD-WAN, no zone": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathSDWAN, object{"zone": []any{}, "members": []any{}})
 		}, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
-		"no policies":            {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009", ""},
-		"counters, 403":          {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
-		"counters, wrong values": {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
+		"addresses, 403":      {func(m *fortios.Server) { m.Hidden[fortigate.PathAddresses] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		"address groups, 403": {func(m *fortios.Server) { m.Hidden[fortigate.PathAddrGroups] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/addrgrp"},
+		"addresses, none":     {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathAddresses, []object{}) }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		"addresses, 403, only a destination": {func(m *fortios.Server) {
+			_ = m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "server"}}}})
+			m.Hidden[fortigate.PathAddresses] = true
+		}, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		"IPv6 addresses, none": {func(m *fortios.Server) {
+			over6(t, m, "srv6")
+			_ = m.SetResults(fortigate.PathAddresses6, []object{})
+		}, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address6"},
+		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address6"},
+		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/addrgrp6"},
+		"no policies":              {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009", ""},
+		"counters, 403":            {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
+		"counters, wrong values":   {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 	} {
 		m, d, ask := lab(t)
 		c.change(m)
@@ -320,12 +333,45 @@ func TestMissingRight(t *testing.T) {
 			}
 		}
 	}
+	// Many a FortiGate has no address groups.
+	m, d, ask := lab(t)
+	if err := errors.Join(m.SetResults(fortigate.PathAddrGroups, []object{}), m.SetResults(fortigate.PathAddrGroups6, []object{})); err != nil {
+		t.Fatal(err)
+	}
+	if n, out := check(t, d, ask, ""); n != 0 || strings.Contains(out, "FGT-001, The address") {
+		t.Errorf("no groups: %d\n%s", n, out)
+	}
+	// No policy names an IPv6 object of its own, so the review doesn't need them.
+	for _, source := range []string{"", "all", "none"} {
+		m, d, ask := lab(t)
+		over6(t, m, source)
+		m.Hidden[fortigate.PathAddresses6] = true
+		if n, out := check(t, d, ask, ""); n != 0 || strings.Contains(out, "not checked: ") {
+			t.Errorf("IPv6 sources %q: %d\n%s", source, n, out)
+		}
+	}
 	// Everything could be read, but the review says that it left something out.
 	extra := changed(ask, review, func(pages []string) ([]string, string) {
 		return []string{strings.Replace(pages[0], `"not_checked":[]`, `"not_checked":[{"id":"FGT-004"}]`, 1)}, ""
 	})
 	if n, out := check(t, d, extra, ""); n != 1 {
 		t.Errorf("a check too many: %d\n%s", n, out)
+	}
+}
+
+// over6 gives the first policy this source in IPv6.
+func over6(t *testing.T, m *fortios.Server, source string) {
+	t.Helper()
+	fixture := must(os.ReadFile("../../mock/fortios/fixtures/7.4/firewall_policy.json"))
+	var policies []object
+	if err := json.Unmarshal(fixture, &policies); err != nil {
+		t.Fatal(err)
+	}
+	if source != "" {
+		policies[0]["srcaddr6"], policies[0]["dstaddr6"] = []object{{"name": source}}, []object{{"name": "all"}}
+	}
+	if err := m.SetResults(fortigate.PathPolicies, policies); err != nil {
+		t.Fatal(err)
 	}
 }
 

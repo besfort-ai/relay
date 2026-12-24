@@ -1155,18 +1155,18 @@ func TestReviewSaysWhyItCouldNotRead(t *testing.T) {
 		status map[string]int // 0 is an empty list, as a key without the right for Network gets it
 		want   counts
 	}{
-		// The relay asks a FortiGate that blocks it nothing more, so the address objects are
-		// missing too, and the counters.
-		"zones blocked":        {map[string]int{zones: 429}, counts{blocked: 3}},
-		"SD-WAN blocked":       {map[string]int{sdwan: 429}, counts{blocked: 3}},
-		"counters blocked":     {map[string]int{hits: 429}, counts{blocked: 2}},
+		// The relay asks a FortiGate that blocks it nothing more, so the services, the address
+		// objects and the counters are missing too.
+		"zones blocked":        {map[string]int{zones: 429}, counts{blocked: 4}},
+		"SD-WAN blocked":       {map[string]int{sdwan: 429}, counts{blocked: 4}},
+		"counters blocked":     {map[string]int{hits: 429}, counts{blocked: 3}},
 		"zones, no right":      {map[string]int{zones: 403}, counts{right: 1}},
 		"SD-WAN, no right":     {map[string]int{sdwan: 403}, counts{right: 1}},
 		"counters, no right":   {map[string]int{hits: 403}, counts{right: 1}},
 		"the same twice":       {map[string]int{zones: 403, sdwan: 403}, counts{right: 1}},
 		"SD-WAN empty":         {map[string]int{sdwan: 0}, counts{network: 1}},
 		"two reasons":          {map[string]int{zones: 500, sdwan: 0}, counts{own: 1, network: 1}},
-		"two reasons, refused": {map[string]int{zones: 403, sdwan: 429}, counts{right: 1, blocked: 3}},
+		"two reasons, refused": {map[string]int{zones: 403, sdwan: 429}, counts{right: 1, blocked: 4}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _, _ := newLab(t)

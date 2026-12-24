@@ -140,6 +140,34 @@ func TestAddressObjectsThatHoldEverything(t *testing.T) {
 	}
 }
 
+// A policy whose sources may be everything may hide each later one with the same or fewer services.
+func TestUnclearSourcesMayHideLaterPolicies(t *testing.T) {
+	policy := func(id int, source string) string {
+		return fmt.Sprintf(`{"policyid":%d,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"srcaddr":[{"name":%q}],"dstaddr":[{"name":"server"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all"}`, id, source)
+	}
+	address := func(name, subnet string) string {
+		return fmt.Sprintf(`{"name":%q,"type":"ipmask","subnet":%q}`, name, subnet)
+	}
+	for first, want := range map[string]bool{"half": true, "LAN": false} {
+		conn, m := lab(t, time.Now())
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, raw(policy(1, first), policy(2, "web"))),
+			m.SetResults(fortigate.PathAddrGroups, raw()),
+			m.SetResults(fortigate.PathAddresses, raw(address("half", "0.0.0.0 128.0.0.0"), address("LAN", "10.0.0.0 255.0.0.0"), address("web", "192.0.2.0 255.255.255.0"), address("server", "10.0.0.5 255.255.255.255")))); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool {
+			return g.ID == "FGT-006" && strings.Contains(g.Reason, "whether policy 1 hides later ones") && strings.Contains(g.Reason, "and the address objects")
+		}); got != want {
+			t.Errorf("the first policy is for %s: %+v", first, rep.NotChecked)
+		}
+	}
+}
+
 // Such an object counts in every place where "all" does, on the device and in a backup file.
 func TestEverythingUnderAnotherName(t *testing.T) {
 	const everywhere = `"srcaddr":[{"name":"net0"}],"dstaddr":[{"name":"net0"}],"service":[{"name":"ALL"}]`

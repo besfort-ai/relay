@@ -529,7 +529,7 @@ func between(v, a, b any) bool {
 // everything reads each address once.
 func everything(ctx context.Context, d *device) (map[string]*reading, error) {
 	all := map[string]*reading{}
-	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan"} // the review reads the zones too
+	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan", "cmdb/firewall/address6", "cmdb/firewall/addrgrp6"} // no tool lists the last four, but the review reads them
 	for _, l := range lists {
 		for _, s := range l.sources {
 			paths = append(paths, s.path)
@@ -622,7 +622,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	}
 	r := &report{out: out}
 	for _, path := range slices.Sorted(maps.Keys(before)) {
-		if !before[path].read() || path == "cmdb/system/sdwan" && noSDWAN(before) {
+		if refusedList(before, path) {
 			r.unread = append(r.unread, path)
 		}
 	}
@@ -789,6 +789,19 @@ func nothing(v any) bool {
 		return true
 	}
 	return unset(v) || strings.Trim(strings.TrimPrefix(fmt.Sprint(v), "0x"), "0") == ""
+}
+
+// refusedList reports whether the FortiGate refused what is at this path, with an error or in its
+// other way: every FortiGate has address objects of its own, so none at all means the same.
+func refusedList(before map[string]*reading, path string) bool {
+	switch r := before[path]; path {
+	case "cmdb/system/sdwan":
+		return !r.read() || noSDWAN(before)
+	case "cmdb/firewall/address", "cmdb/firewall/address6":
+		return !r.read() || len(r.entries) == 0
+	default:
+		return !r.read()
+	}
 }
 
 // unset reports whether a field has no value of its own.
@@ -975,8 +988,18 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" || o["role"] == nil }) {
 		add("FGT-002", "FGT-003", "FGT-005", "FGT-010")
 	}
-	if !before["cmdb/system/zone"].read() || !before["cmdb/system/sdwan"].read() || noSDWAN(before) {
+	if refusedList(before, "cmdb/system/zone") || refusedList(before, "cmdb/system/sdwan") {
 		add("FGT-002", "FGT-003", "FGT-005")
+	}
+	// The review looks inside the address objects that a policy names, for each version of IP.
+	for _, ip := range []string{"", "6"} {
+		named := slices.ContainsFunc(before["cmdb/firewall/policy"].entries, func(p object) bool {
+			e := entry{raw: p, used: map[string]bool{}}
+			return slices.ContainsFunc(append(e.names("srcaddr"+ip), e.names("dstaddr"+ip)...), func(n any) bool { return n != "all" && n != "none" })
+		})
+		if named && (refusedList(before, "cmdb/firewall/address"+ip) || refusedList(before, "cmdb/firewall/addrgrp"+ip)) {
+			add("FGT-001", "FGT-002", "FGT-003")
+		}
 	}
 	if !allCounted {
 		add("FGT-007", "FGT-008")
