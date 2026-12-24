@@ -25,7 +25,7 @@ import (
 	"github.com/besfort-ai/relay/internal/guard"
 )
 
-const listDevices, review = "fortigate_list_devices", "fortigate_review_policies"
+const listDevices, review = "list_devices", "review_firewall"
 
 // object is an entry of the relay's answer.
 type object = map[string]any
@@ -147,7 +147,7 @@ var lists = []struct {
 	sources []source
 	key     string // the entries are sorted by it, or in the order of the FortiGate
 }{
-	{"fortigate_list_interfaces", []source{{"cmdb/system/interface", func(e entry) object {
+	{"list_interfaces", []source{{"cmdb/system/interface", func(e entry) object {
 		var access []any
 		for _, a := range strings.Fields(e.text("allowaccess")) {
 			access = append(access, a)
@@ -156,8 +156,8 @@ var lists = []struct {
 			"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
 			"address": e.prefix("ip"), "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
 	}}}, ""},
-	{"fortigate_list_policies", []source{{"cmdb/firewall/policy", policy}}, ""},
-	{"fortigate_get_policy_hits", []source{{"monitor/firewall/policy", func(e entry) object {
+	{"list_firewall_rules", []source{{"cmdb/firewall/policy", policy}}, ""},
+	{"get_firewall_rule_hits", []source{{"monitor/firewall/policy", func(e entry) object {
 		needed := []string{"policyid", "hit_count", "bytes", "active_sessions"}
 		if e.count("hit_count") > 0 {
 			needed = append(needed, "first_used", "last_used")
@@ -165,9 +165,9 @@ var lists = []struct {
 		return object{"not_sent": e.missing(needed...), "id": e.number("policyid"), "hit_count": e.number("hit_count"), "bytes": e.number("bytes"), "active_sessions": e.number("active_sessions"),
 			"first_used": e.time("first_used"), "last_used": e.time("last_used")}
 	}}}, "id"},
-	{"fortigate_list_addresses", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", group}}, ""},
-	{"fortigate_list_services", []source{{"cmdb/firewall.service/custom", service}, {"cmdb/firewall.service/group", group}}, ""},
-	{"fortigate_list_vpn_tunnels", []source{{"monitor/vpn/ipsec", tunnel}}, ""},
+	{"list_address_objects", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", group}}, ""},
+	{"list_service_objects", []source{{"cmdb/firewall.service/custom", service}, {"cmdb/firewall.service/group", group}}, ""},
+	{"list_vpn_tunnels", []source{{"monitor/vpn/ipsec", tunnel}}, ""},
 }
 
 func policy(e entry) object {
@@ -562,7 +562,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 		failed string
 	}
 	answers := map[string]answer{}
-	tools := []string{listDevices, "fortigate_get_system_status", review}
+	tools := []string{listDevices, "get_device_status", review}
 	for _, l := range lists {
 		tools = append(tools, l.tool)
 	}
@@ -633,7 +633,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 				return nil, err
 			}
 			got, _ := list[i].(object)
-			want := object{"name": f.Name, "url": u.Scheme + "://" + u.Host, "vdom": f.VDOM}
+			want := object{"name": f.Name, "type": "FortiGate", "url": u.Scheme + "://" + u.Host, "vdom": f.VDOM}
 			r.object(fmt.Sprintf("%s, entry %d", listDevices, i+1), got, want, want)
 		}
 		fmt.Fprintf(out, "%s: %d entries compared\n", listDevices, len(d.all))
@@ -641,7 +641,7 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	const status = "monitor/system/status"
 	version, _ := before[status].whole["version"].(string)
 	r.version = fortigate.VersionNote(version)
-	if t := "fortigate_get_system_status"; !refused(t, status) {
+	if t := "get_device_status"; !refused(t, status) {
 		w, e := entry{raw: before[status].whole, used: map[string]bool{}}, entry{raw: before[status].entries[0], used: map[string]bool{}}
 		want := object{"device": d.Name, "hostname": e.text("hostname"), "model": cmp.Or(strings.TrimSpace(e.text("model_name")+" "+e.text("model_number")), e.text("model")),
 			"version_note": r.version, "firmware": w.text("version"), "build": w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}

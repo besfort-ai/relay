@@ -111,7 +111,7 @@ func TestSame(t *testing.T) {
 	if err := m.SetResults("/api/v2/cmdb/firewall/address", many); err != nil {
 		t.Fatal(err)
 	}
-	if n, out := check(t, d, ask, ""); n != 0 || !strings.Contains(out, "removed on purpose: fortigate_list_addresses, entry 8, comment") {
+	if n, out := check(t, d, ask, ""); n != 0 || !strings.Contains(out, "removed on purpose: list_address_objects, entry 8, comment") {
 		t.Errorf("three pages and a secret: %d\n%s", n, out)
 	}
 	if err := m.SetResults(fortigate.PathPolicies, json.RawMessage(`[{"policyid":1,"utm-status":"enable","profile-type":"group","profile-group":"office","ssl-ssh-profile":"no-inspection","av-profile":"old"}]`)); err != nil {
@@ -142,7 +142,7 @@ func TestSame(t *testing.T) {
 // Each value in an answer that is wrong or missing is noticed, and so is another order.
 func TestDifferences(t *testing.T) {
 	_, d, ask := lab(t)
-	tools := []string{listDevices, "fortigate_get_system_status", review}
+	tools := []string{listDevices, "get_device_status", review}
 	for _, l := range lists {
 		tools = append(tools, l.tool)
 	}
@@ -176,7 +176,7 @@ func TestDifferences(t *testing.T) {
 			}
 		}
 	}
-	for tool, list := range map[string]string{"fortigate_list_services": "items", review: "findings"} {
+	for tool, list := range map[string]string{"list_service_objects": "items", review: "findings"} {
 		turned := changed(all, tool, func(pages []string) ([]string, string) {
 			o := plain(json.RawMessage(pages[0])).(object)
 			slices.Reverse(o[list].([]any))
@@ -238,15 +238,15 @@ func places(v any) (all []place) {
 // The key may not read the policies: the tools have to say so.
 func TestRefused(t *testing.T) {
 	m, d, ask := lab(t)
-	pages, _, err := ask(t.Context(), "fortigate_list_policies")
+	pages, _, err := ask(t.Context(), "list_firewall_rules")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Hidden["/api/v2/cmdb/firewall/policy"] = true
-	if n, out := check(t, d, ask, ""); n != 0 || !strings.Contains(out, "fortigate_list_policies: refused by the FortiGate with HTTP 403") {
+	if n, out := check(t, d, ask, ""); n != 0 || !strings.Contains(out, "list_firewall_rules: refused by the FortiGate with HTTP 403") {
 		t.Errorf("%d\n%s", n, out)
 	}
-	answers := changed(ask, "fortigate_list_policies", func([]string) ([]string, string) { return pages, "" })
+	answers := changed(ask, "list_firewall_rules", func([]string) ([]string, string) { return pages, "" })
 	if n, out := check(t, d, answers, ""); n != 1 {
 		t.Errorf("an answer in spite of it: %d\n%s", n, out)
 	}
@@ -263,7 +263,7 @@ func TestRefused(t *testing.T) {
 // left out. Here a relay that does so is right, and one that leaves a part of it out is not.
 func TestMissingRight(t *testing.T) {
 	_, d, ask := lab(t)
-	interfaces, _, err := ask(t.Context(), "fortigate_list_interfaces")
+	interfaces, _, err := ask(t.Context(), "list_interfaces")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestMissingRight(t *testing.T) {
 		// The tool passes the values on, or gives another reason.
 		if strings.HasPrefix(name, "interfaces") {
 			for _, failed := range []string{"", "HTTP 500"} {
-				other := changed(ask, "fortigate_list_interfaces", func([]string) ([]string, string) { return interfaces, failed })
+				other := changed(ask, "list_interfaces", func([]string) ([]string, string) { return interfaces, failed })
 				if n, out := check(t, d, other, ""); n != 1 {
 					t.Errorf("%s, but the tool says %q: %d\n%s", name, failed, n, out)
 				}
@@ -368,13 +368,13 @@ func TestLooksAgain(t *testing.T) {
 					defer sessions(5)
 				}
 				pages, failed, err := ask(ctx, tool)
-				if tool == "fortigate_list_policies" && x.wrong {
+				if tool == "list_firewall_rules" && x.wrong {
 					pages[0] = strings.Replace(pages[0], `"accept"`, `"deny"`, 1)
 				}
 				return pages, failed, err
 			}, "")
 		})
-		if err != nil || n != x.n || looks != x.looks || x.wrong && !strings.Contains(out.String(), "every time counts: fortigate_list_policies, entry 1, action\n") {
+		if err != nil || n != x.n || looks != x.looks || x.wrong && !strings.Contains(out.String(), "every time counts: list_firewall_rules, entry 1, action\n") {
 			t.Errorf("%+v: %d after %d looks, %v\n%s", x, n, looks, err, out.String())
 		}
 	}
@@ -403,7 +403,7 @@ func TestSessions(t *testing.T) {
 		}
 		hits(1)
 		d.late = x.late
-		wrong := changed(ask, "fortigate_get_policy_hits", func(pages []string) ([]string, string) {
+		wrong := changed(ask, "get_firewall_rule_hits", func(pages []string) ([]string, string) {
 			if x.traffic {
 				hits(2)
 			}
@@ -455,7 +455,7 @@ func TestEmptyAnswer(t *testing.T) {
 	if err := m.SetResults(fortigate.PathVPNIPsec, []object{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{listDevices, "fortigate_list_vpn_tunnels", review} {
+	for _, tool := range []string{listDevices, "list_vpn_tunnels", review} {
 		for _, pages := range [][]string{nil, {""}, {`{"truncated":true}`}} {
 			empty := changed(ask, tool, func([]string) ([]string, string) { return pages, "" })
 			if n, err := compare(t.Context(), io.Discard, d, empty, ""); err == nil {
@@ -464,7 +464,7 @@ func TestEmptyAnswer(t *testing.T) {
 		}
 	}
 	more := changed(ask, listDevices, func(pages []string) ([]string, string) {
-		return []string{strings.TrimSuffix(pages[0], "]") + `,{"name":"ghost","url":"https://192.0.2.9"}]`}, ""
+		return []string{strings.TrimSuffix(pages[0], "]") + `,{"name":"ghost","type":"FortiGate","url":"https://192.0.2.9"}]`}, ""
 	})
 	if n, out := check(t, d, more, ""); n != 1 {
 		t.Errorf("a device too many: %d\n%s", n, out)
@@ -547,13 +547,13 @@ func TestFiles(t *testing.T) {
 		t.Errorf("%d\n%s", n, out)
 	}
 	for _, odd := range []string{`null`, `"text"`, `[{"type":"text"}]`, `{"items":[null]}`} {
-		for _, tool := range []string{"fortigate_get_system_status", "fortigate_list_interfaces", review, listDevices} {
+		for _, tool := range []string{"get_device_status", "list_interfaces", review, listDevices} {
 			if n, _ := check(t, d, changed(folder, tool, func([]string) ([]string, string) { return []string{odd}, "" }), ""); n == 0 {
 				t.Errorf("%s: %s is no difference", tool, odd)
 			}
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "fortigate_list_policies-0.json"), []byte("The device did not answer."), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "list_firewall_rules-0.json"), []byte("The device did not answer."), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if n, out := check(t, d, folder, ""); n != 1 || !strings.Contains(out, "The device did not answer.") {
@@ -583,13 +583,13 @@ func TestOtherVersion(t *testing.T) {
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("empty fields: %d\n%s", n, out)
 	}
-	quiet := changed(ask, "fortigate_get_system_status", func(pages []string) ([]string, string) {
+	quiet := changed(ask, "get_device_status", func(pages []string) ([]string, string) {
 		return []string{strings.Replace(pages[0], "is untested", "is fine", 1)}, ""
 	})
 	if n, out := check(t, d, quiet, ""); n != 1 {
 		t.Errorf("a wrong note: %d\n%s", n, out)
 	}
-	quiet = changed(ask, "fortigate_list_services", func(pages []string) ([]string, string) {
+	quiet = changed(ask, "list_service_objects", func(pages []string) ([]string, string) {
 		pages[0] = strings.Replace(pages[0], "is untested", "is fine", 1)
 		return pages, ""
 	})
@@ -608,7 +608,7 @@ func TestUnknownPolicyField(t *testing.T) {
 		t.Errorf("unknown fields: %d\n%s", n, out)
 	}
 	for _, field := range []string{"new-match", "nat46", "nat64"} {
-		quiet := changed(ask, "fortigate_list_policies", func(pages []string) ([]string, string) {
+		quiet := changed(ask, "list_firewall_rules", func(pages []string) ([]string, string) {
 			return []string{strings.Replace(pages[0], `"`+field+`",`, "", 1)}, ""
 		})
 		if n, out := check(t, d, quiet, ""); n != 1 {

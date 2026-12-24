@@ -42,7 +42,7 @@ func TestNameLikeASecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range conn.Tools() {
-		if tool.Name == "fortigate_list_devices" {
+		if tool.Name == "list_devices" {
 			list, err := tool.Call(t.Context(), []byte("{}"))
 			if err != nil {
 				t.Fatal(err)

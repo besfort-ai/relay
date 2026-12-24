@@ -52,7 +52,7 @@ func main() {
 	path := flag.String("config", config.DefaultPath(), "config file of the relay")
 	name := flag.String("device", "", "name of the FortiGate in it; needed when there are several")
 	relay := flag.String("relay", "besfort", "the relay's program")
-	answers := flag.String("answers", "", "compare the answers in this folder, one file for each tool, such as fortigate_list_policies.json")
+	answers := flag.String("answers", "", "compare the answers in this folder, one file for each tool, such as list_firewall_rules.json")
 	findings := flag.String("findings", "", `what the review has to find, no more and no less, such as "FGT-001 high policy 1, FGT-010 medium interface port2"; "none" for nothing`)
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -224,7 +224,7 @@ func session(s *mcp.ClientSession, name string, pause time.Duration) asker {
 	}
 }
 
-// files reads answers from a folder. Further pages have names such as fortigate_list_services-2.json.
+// files reads answers from a folder. Further pages have names such as list_service_objects-2.json.
 func files(folder string, in io.Reader) asker {
 	ready := false
 	return func(_ context.Context, tool string) (pages []string, failed string, err error) {

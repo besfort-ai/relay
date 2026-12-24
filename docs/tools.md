@@ -2,15 +2,18 @@
 
 | Tool | Reads | Answers |
 |---|---|---|
-| `fortigate_list_devices` | relay config | Which FortiGates can I ask about? |
-| `fortigate_get_system_status` | `monitor/system/status` | Model, hostname, firmware |
-| `fortigate_list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
-| `fortigate_list_policies` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
-| `fortigate_get_policy_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
-| `fortigate_list_addresses` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
-| `fortigate_list_services` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
-| `fortigate_list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `fortigate_review_policies` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
+| `list_devices` | relay config | Which devices can I ask about, and what are they? |
+| `get_device_status` | `monitor/system/status` | Model, hostname, firmware |
+| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
+| `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
+| `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
+| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
+| `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
+| `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
+| `review_firewall` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
+
+The names say what a tool does, not whose device it is. The first sentence of each tool's
+description says which kinds of devices it works for: today FortiGate firewalls.
 
 If the FortiGate's version of FortiOS is not a tested one, `version_note` says so in each of these
 answers except the first. If the FortiGate leaves out a field that the relay counts on, `not_sent`

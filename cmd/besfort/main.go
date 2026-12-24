@@ -351,7 +351,7 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	}
 	start := time.Now()
 	argJSON, _ := json.Marshal(map[string]string{"device": d.Name()})
-	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: "fortigate_review_policies", Access: "read", Args: argJSON, Decision: audit.Allowed}
+	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: "review_firewall", Access: "read", Args: argJSON, Decision: audit.Allowed}
 	rep, err := conn.Review(ctx, d)
 	if err != nil {
 		return failReview(log, ev, start, err)

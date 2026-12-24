@@ -66,7 +66,7 @@ func TestReviewKeepsItsOldFields(t *testing.T) {
 	if err := m.SetResults(fortigate.PathPolicies, policies); err != nil {
 		t.Fatal(err)
 	}
-	out, err := toolByName(t, conn, "fortigate_review_policies").Call(context.Background(), nil)
+	out, err := toolByName(t, conn, "review_firewall").Call(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestReviewPageStaysSmallAndSafe(t *testing.T) {
 		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {
 		t.Fatal(err)
 	}
-	out, err := toolByName(t, conn, "fortigate_review_policies").Call(context.Background(), json.RawMessage(`{"limit":200}`))
+	out, err := toolByName(t, conn, "review_firewall").Call(context.Background(), json.RawMessage(`{"limit":200}`))
 	if err != nil {
 		t.Fatal(err)
 	}

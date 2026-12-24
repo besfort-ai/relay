@@ -692,7 +692,7 @@ func TestToolsLargeConfigPaging(t *testing.T) {
 	if err := m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(2000)); err != nil {
 		t.Fatal(err)
 	}
-	var list = toolByName(t, conn, "fortigate_list_policies")
+	var list = toolByName(t, conn, "list_firewall_rules")
 	out, err := list.Call(context.Background(), json.RawMessage(`{"offset":1990,"limit":50}`))
 	if err != nil {
 		t.Fatal(err)
@@ -744,7 +744,7 @@ func TestReviewPages(t *testing.T) {
 	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != 1234 {
 		t.Errorf("counts by rule = %v for %d findings", whole.CountsByRule, len(whole.Findings))
 	}
-	review := toolByName(t, conn, "fortigate_review_policies")
+	review := toolByName(t, conn, "review_firewall")
 	for args, most := range map[string]int{`{"offset":%d}`: 100, `{"offset":%d,"limit":7000}`: 200} {
 		var got []fortigate.Finding
 		for more := true; more; {
@@ -886,7 +886,7 @@ func TestHitCountersOfTheTool(t *testing.T) {
 	if err := m.SetResults(fortigate.PathPolicyHits, json.RawMessage(`[{"policyid":1,"hit_count":0},{"policyid":2},{"policyid":3,"hit_count":""},{"policyid":4,"hit_count":"5"}]`)); err != nil {
 		t.Fatal(err)
 	}
-	out, err := toolByName(t, conn, "fortigate_get_policy_hits").Call(context.Background(), nil)
+	out, err := toolByName(t, conn, "get_firewall_rule_hits").Call(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1158,7 +1158,7 @@ func TestMissingRight(t *testing.T) {
 			if err != nil && !strings.Contains(err.Error(), "may not read "+right+".") {
 				t.Errorf("%s with %s: %v", tool.Name, path, err)
 			}
-			if err == nil && (tool.Name == "fortigate_list_policies" && right == "Firewall" || tool.Name == "fortigate_list_vpn_tunnels" && right == "VPN" || tool.Name == "fortigate_get_system_status" && right == "System") {
+			if err == nil && (tool.Name == "list_firewall_rules" && right == "Firewall" || tool.Name == "list_vpn_tunnels" && right == "VPN" || tool.Name == "get_device_status" && right == "System") {
 				t.Errorf("%s passes on a limited answer of %s", tool.Name, path)
 			}
 		}
@@ -1175,7 +1175,7 @@ func TestEveryToolRuns(t *testing.T) {
 			t.Errorf("%s: %v", tool.Name, err)
 		}
 	}
-	if _, err := toolByName(t, conn, "fortigate_get_system_status").Call(context.Background(), json.RawMessage(`{"device":"nope"}`)); err == nil {
+	if _, err := toolByName(t, conn, "get_device_status").Call(context.Background(), json.RawMessage(`{"device":"nope"}`)); err == nil {
 		t.Error("unknown device accepted")
 	}
 }

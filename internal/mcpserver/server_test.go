@@ -107,7 +107,7 @@ func TestVersionNoteStandsOnTop(t *testing.T) {
 	cs := connect(t, mcpserver.Options{Audit: &memAudit{}}, conn)
 	for _, tool := range conn.Tools() {
 		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
-		asked := tool.Name != "fortigate_list_devices" // it asks no device
+		asked := tool.Name != "list_devices" // it asks no device
 		if err != nil || strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) != asked {
 			t.Errorf("%s: %v, %v", tool.Name, res, err)
 		}
@@ -132,7 +132,7 @@ func TestListAndCall(t *testing.T) {
 		}
 	}
 
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_review_policies"})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "review_firewall"})
 	if err != nil || res.IsError {
 		t.Fatalf("review: %v %s", err, text(res))
 	}
@@ -141,7 +141,7 @@ func TestListAndCall(t *testing.T) {
 	}
 
 	// The comment on policy 7 tries to instruct the model; the relay removes it and says so.
-	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_list_policies", Arguments: map[string]any{"policy_id": 7}})
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_firewall_rules", Arguments: map[string]any{"rule_id": 7}})
 	if err != nil || res.IsError {
 		t.Fatalf("list: %v %s", err, text(res))
 	}
@@ -150,7 +150,7 @@ func TestListAndCall(t *testing.T) {
 		t.Errorf("injection not removed: %s", out)
 	}
 
-	res, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "fortigate_list_policies", Arguments: map[string]any{"bogus": true}})
+	res, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_firewall_rules", Arguments: map[string]any{"bogus": true}})
 	if !res.IsError {
 		t.Error("bad arguments accepted")
 	}
@@ -161,7 +161,7 @@ func TestListAndCall(t *testing.T) {
 		t.Fatalf("audit events = %d, want 3", len(log.events))
 	}
 	e := log.events[1]
-	if e.Tool != "fortigate_list_policies" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || e.Client != "test-client 1.0" {
+	if e.Tool != "list_firewall_rules" || e.Decision != audit.Allowed || e.Outcome != audit.OK || e.Removed != 1 || e.ResultSHA256 == "" || e.Client != "test-client 1.0" {
 		t.Errorf("audit event = %+v", e)
 	}
 	if log.events[2].Outcome != audit.Failed {
@@ -278,7 +278,7 @@ func TestClientNameIsChecked(t *testing.T) {
 	} {
 		log := &memAudit{}
 		cs := connectAs(t, name, mcpserver.Options{Audit: log}, labConnector(t))
-		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fortigate_list_devices"}); err != nil {
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_devices"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := log.events[0].Client; got != want {
@@ -341,7 +341,7 @@ func TestManyRemovedTexts(t *testing.T) {
 func TestNoAuditNoResult(t *testing.T) {
 	log := &memAudit{fail: true}
 	cs := connect(t, mcpserver.Options{Audit: log}, labConnector(t))
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fortigate_get_system_status"})
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_device_status"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestRateLimit(t *testing.T) {
 	cs := connect(t, mcpserver.Options{Audit: log, CallsPerMinute: 6}, labConnector(t))
 	limited := false
 	for i := 0; i < 5; i++ {
-		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fortigate_list_devices"})
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_devices"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -375,7 +375,7 @@ func TestRealAuditFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := connect(t, mcpserver.Options{Audit: log}, labConnector(t))
-	for _, name := range []string{"fortigate_get_system_status", "fortigate_list_vpn_tunnels"} {
+	for _, name := range []string{"get_device_status", "list_vpn_tunnels"} {
 		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name}); err != nil {
 			t.Fatal(err)
 		}
