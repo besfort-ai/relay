@@ -1,3 +1,3 @@
 [
-  {"name": "Tor-Exit-Nodes", "member": [{"name": "Tor-Exit-1"}, {"name": "Tor-Exit-2"}], "exclude": "disable", "exclude-member": [], "comment": ""}
+  {"name": "Tor-Exit-Nodes", "member": [{"name": "Tor-Exit-1"}, {"name": "Tor-Exit-2"}], "comment": ""}
 ]
