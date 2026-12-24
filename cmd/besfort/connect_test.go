@@ -458,12 +458,15 @@ func TestRunAfterConnectingAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Relay = "relay-2\nConnected" // the server chooses it
+	c.Relay, c.Name = "relay-2", "office\nConnected"
 	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
 		t.Fatal(err)
 	}
 	s.wantEnd(r, 1, "connected anew")
-	s.cli(1, `("relay-2\nConnected")`, "status")
+	s.cli(1, `Relay:  "office\nConnected"`+"\n", "status") // the name on one line, and nothing behind it
+	if out, errOut, _ := runCLI(t, "--config", s.cfg, "status"); strings.Contains(out+errOut, c.Relay) {
+		t.Errorf("besfort status shows the id: %s%s", out, errOut)
+	}
 
 	c.CA = "damaged"
 	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
