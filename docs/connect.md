@@ -12,7 +12,8 @@ their name, address, firmware version, whether they answer, and if not, why. The
 ## 1. Connect
 
 On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. With the
-[start guide](start.md) the program is where root and the service find it. If you built it with Go, copy it there first:
+[start guide](start.md) or a [Linux package](linux-packages.md) the program is where root and the service find it. If you
+built it with Go, copy it there first:
 
 ```sh
 install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
@@ -158,8 +159,9 @@ Then start the relay:
 ```sh
 systemctl daemon-reload
 systemctl enable --now besfort
-besfort status
 ```
+
+After some seconds, `besfort status` says `Connected since`.
 
 ### Windows
 
@@ -212,7 +214,8 @@ This is not the record of the calls. That one is the audit file.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
 - To move the relay to another computer, follow [this guide](move.md).
-- To take a newer version of the relay, follow [this guide](update.md).
+- To take a newer version of the relay, follow [this guide](update.md), or
+  [this one](linux-packages.md#3-update) when you installed a Linux package.
 - Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
   version can write something into a line that the older one doesn't know. The older one then takes the file for
   changed and doesn't start. Keep the file: the newer version can still check it.

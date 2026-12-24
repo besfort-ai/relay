@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the files of a release into dist/: one archive for each system and
-# SHA256SUMS. The same commit and number always give the same files. It uploads
+# Builds the files of a release into dist/: one archive for each system, a .deb and an
+# .rpm for Linux, and SHA256SUMS. The same commit and number always give the same files. It uploads
 # nothing and sets no tag.
 # Usage: scripts/release.sh v0.1.0
 # It runs all checks first. With "without-checks" behind the number it only builds: release.yml runs

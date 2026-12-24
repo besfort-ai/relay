@@ -6,6 +6,10 @@ The relay doesn't update itself, and it doesn't look for new versions. To hear o
 The order here: first you try the new version beside the old one, which goes on. Then you swap them, which takes seconds.
 The old one stays on the computer until you are sure.
 
+**From a Linux package?** Look with `ls /usr/bin/besfort`. If it is there, update the package, with
+[step 3 of its page](linux-packages.md#3-update), and don't follow this page. The commands here would put a second program
+into `/usr/local/bin`. Your terminal would then show the new version, but the service would go on with the old one.
+
 ## 1. Get the new version
 
 1. Read the text of the [release](https://github.com/besfort-ai/relay/releases/latest). It says what changed, and whether
@@ -103,8 +107,9 @@ On Windows, stop the task, move the audit file and `besfort-old.exe` in the same
 `besfort check` says where the audit file is. Without a server, close the AI client first, move both files, and open it again.
 
 **Keep the moved file.** It is the record of your calls. Its name has the date and the time, and `mv -n` replaces no file,
-so it never takes the place of one from before. Give it such a name on Windows and macOS too. The newer version, in the
-folder where you unpacked it, can still check it: `besfort audit verify FILE`, with the name of the moved file.
+so it never takes the place of one from before. Give it such a name on Windows and macOS too. The newer version can
+still check it. In the folder where you unpacked it, run `./besfort audit verify FILE` with the name of the moved file, on
+Windows `.\besfort.exe audit verify FILE`. The older one can call the same file changed.
 
 If you added a setting to `config.json` that only the new version knows, take it out: the old one names it and doesn't start.
 
