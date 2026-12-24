@@ -126,6 +126,15 @@ func (a Account) inactive(days int, now time.Time) bool {
 // lists are the tools that answer with a list.
 func (c *Connector) lists() []*sdk.Tool {
 	return []*sdk.Tool{
+		sdk.MustTool("review_directory", "Review an Active Directory domain",
+			"Checks a domain for common mistakes with accounts and administrators: passwords that never expire or are not needed, weak sign-in options, unused accounts, descriptions that may hold a password, too many or old admin accounts. Returns findings sorted by severity, in pages: total, counts and counts_by_id are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. Always tell the user what stands in not_checked: these checks have no answer or one with gaps. Explain the findings and suggest fixes, but do not claim anything was changed.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				r, err := c.Review(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return r.Page(a)
+			}),
 		sdk.MustTool("list_directory_users", "List Active Directory users",
 			forDirectories+"Lists users with their state, last sign-in and password age, sorted by name, in pages: total counts all matches and more says whether another page follows. Filters: text, disabled, locked, never signed in, inactive for some days, password never expires.",
 			sdk.Read, func(ctx context.Context, a UserArgs) (any, error) {

@@ -44,6 +44,10 @@ type Account struct {
 	SupportUnsure bool       `json:"support_unknown,omitempty"` // nobody knows here whether it still gets updates
 	DomainControl bool       `json:"domain_controller,omitempty"`
 	sid           []byte
+	flags         int64 // userAccountControl
+	service       bool  // has a service principal name
+	// The description looks very much like one with a password. More than these are left out.
+	passwordInText bool
 }
 
 // Group is one group, without its members.
@@ -62,12 +66,13 @@ const (
 	kindGroup    = "group"
 	kindService  = "service account"
 	kindForeign  = "account of another domain"
+	kindBuiltin  = "built-in identity"
 )
 
 // builtinNames are identities that stand for many people at once. A group holds only their number.
 var builtinNames = map[string]string{
-	"S-1-1-0": "Everyone", "S-1-5-4": "Interactive", "S-1-5-7": "Anonymous Logon", "S-1-5-9": "Enterprise Domain Controllers",
-	"S-1-5-11": "Authenticated Users", "S-1-5-17": "IUSR", "S-1-5-18": "System",
+	"S-1-1-0": "Everyone", "S-1-5-2": "Network", "S-1-5-4": "Interactive", "S-1-5-7": "Anonymous Logon", "S-1-5-9": "Enterprise Domain Controllers",
+	"S-1-5-11": "Authenticated Users", "S-1-5-14": "Remote Interactive Logon", "S-1-5-15": "This Organization", "S-1-5-17": "IUSR", "S-1-5-18": "System",
 }
 
 // fileTime reads a time in steps of 100 nanoseconds since 1601. It is nil for never.
@@ -83,7 +88,7 @@ func fileTime(e *ldap.Entry, attribute string) (*time.Time, error) {
 var accountAttributes = []string{
 	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
-	"dNSHostName", "operatingSystem", "operatingSystemVersion",
+	"dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 }
 
 func account(e *ldap.Entry) (Account, error) {
@@ -92,6 +97,7 @@ func account(e *ldap.Entry) (Account, error) {
 		Name: strings.TrimSuffix(text("sAMAccountName"), "$"), DisplayName: text("displayName"), SignInName: text("userPrincipalName"), DN: e.DN,
 		Description: description(text("description")), DNSName: text("dNSHostName"), System: text("operatingSystem"),
 		SystemVersion: text("operatingSystemVersion"), sid: e.GetEqualFoldRawAttributeValue("objectSid"),
+		service: text("servicePrincipalName") != "",
 	}
 	if a.Name == "" {
 		a.Name = firstName(e.DN)
@@ -107,7 +113,7 @@ func account(e *ldap.Entry) (Account, error) {
 		}
 	}
 	if a.Kind == kindForeign && !strings.HasPrefix(a.Name, "S-1-5-21-") { // not from a domain at all
-		a.Kind = "built-in identity"
+		a.Kind = kindBuiltin
 		if name, ok := builtinNames[a.Name]; ok {
 			a.Name = name
 		}
@@ -120,6 +126,8 @@ func account(e *ldap.Entry) (Account, error) {
 	if err != nil {
 		return a, err
 	}
+	a.flags = flags
+	a.passwordInText = tellsPassword(text("description"))
 	a.StateUnknown = !known && a.signsIn()
 	if known {
 		disabled := flags&0x2 != 0
@@ -160,6 +168,8 @@ func account(e *ldap.Entry) (Account, error) {
 	return a, nil
 }
 
+func (a Account) disabled() bool { return a.Disabled != nil && *a.Disabled }
+
 // signsIn reports whether this is somebody or something that signs in to this domain.
 func (a Account) signsIn() bool {
 	return a.Kind == kindUser || a.Kind == kindComputer || a.Kind == kindService
@@ -188,6 +198,17 @@ func description(s string) string {
 		return "[removed by relay: may hold a password]"
 	}
 	return s
+}
+
+// tellsPassword is for a finding, so a room or a phone number must not be enough: only words around a
+// password, and words such as Winter2026! or x7Kp9wQz.
+func tellsPassword(s string) bool {
+	clean := guard.Visible(s)
+	return aboutPassword.MatchString(clean) || slices.ContainsFunc(strings.Fields(clean), func(word string) bool {
+		has := func(is func(rune) bool) bool { return strings.ContainsFunc(word, is) }
+		lower, upper := has(unicode.IsLower), has(unicode.IsUpper)
+		return looksLikePassword(word) && (lower && upper || strings.ContainsAny(word, special))
+	})
 }
 
 const special = "!@#$%^&*?+=~§€"

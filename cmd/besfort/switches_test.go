@@ -149,7 +149,7 @@ func TestADeviceThatIsNotSetUp(t *testing.T) {
 		t.Errorf("a switch next to it: %s", got)
 	}
 	// Each call stands in the audit file with its device, also when the device is not set up. For lab
-	// there are the first review and the two calls.
+	// there are both reviews and the two calls.
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func TestADeviceThatIsNotSetUp(t *testing.T) {
 		}
 		asked[r.Device]++
 	}
-	if asked["sw1"] != 2 || asked["sw2"] != 2 || asked["lab"] != 3 {
+	if asked["sw1"] != 2 || asked["sw2"] != 2 || asked["lab"] != 4 {
 		t.Errorf("calls by device in the audit file: %v\n%s", asked, b)
 	}
 
@@ -376,5 +376,17 @@ func TestSwitchesWithInfisical(t *testing.T) {
 	edit(t, cfg, `,"switches":`, fmt.Sprintf(`,"infisical":{"url":%q,"project_id":"network","environment":"prod","client_id":"relay","credential":"env:KEYS","pin_sha256":"%x"},"switches":`, keys.URL, sha256.Sum256(keys.Certificate().Raw)))
 	if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, "sw2: ok, switch sw-floor-1") {
 		t.Errorf("check: %d %s %s", code, out, errOut)
+	}
+}
+
+// There is no review of a switch. The command says what it can review.
+func TestReviewNextToSwitches(t *testing.T) {
+	cfg := labConfig(t)
+	addSwitches(t, cfg)
+	if out, errOut, code := runCLI(t, "--config", cfg, "review"); code != 0 || !strings.Contains(out, "# Firewall review: lab") {
+		t.Errorf("review: %d %.300s %s", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code == 0 || !strings.Contains(errOut, "can be reviewed: lab") {
+		t.Errorf("review of a switch: %d %s", code, errOut)
 	}
 }

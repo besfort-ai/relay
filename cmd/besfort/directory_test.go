@@ -97,6 +97,13 @@ func TestDomainOnly(t *testing.T) {
 	if !strings.Contains(out, "answered by dc1.birkholm.example\n    Password stored on 2 Jan 2020, ") {
 		t.Errorf("the age of the password: %s", out)
 	}
+	// An admin group here has a member of another domain, so the report has gaps and says so.
+	out, errOut, code = runCLI(t, "--config", cfg, "review")
+	first, _, _ := strings.Cut(out, "## [")
+	if code != 3 || !strings.Contains(out, "# Active Directory review: office") || !strings.Contains(first, "AD-012, An administrator has a service name: Members of admin groups whose state") ||
+		!strings.Contains(out, "(AD-001)") || !strings.Contains(errOut, "the report says which and why") {
+		t.Errorf("review: %d %s %s", code, out, errOut)
+	}
 	dir.Set(directory.Base, "name", "birk\x1b[31mholm\nother: ok")
 	dir.Set("", "dnsHostName", "dc1\x1b[2J.example\nthird: ok")
 	if out, errOut, _ := runCLI(t, "--config", cfg, "check"); strings.Contains(out+errOut, "\x1b") || strings.Contains(out, "\nother") || strings.Contains(out, "\nthird") || !strings.Contains(out, "office: ok, domain birk") {
@@ -119,7 +126,7 @@ func TestDomainOnly(t *testing.T) {
 		t.Errorf("call: %v %+v", err, res)
 	}
 	_ = cs.Close()
-	if n, _, err := audit.VerifyFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl")); err != nil || n != 1 {
+	if n, _, err := audit.VerifyFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl")); err != nil || n != 2 {
 		t.Errorf("audit: %d lines, %v", n, err)
 	}
 }

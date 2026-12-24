@@ -68,6 +68,7 @@ func Used[F any](all []*Check, findings []F, id func(F) string) []*Check {
 // System is one kind of device or service with its checks.
 type System struct {
 	Name   string
+	Note   string // for the documentation, such as where the ideas come from
 	Checks []*Check
 	// NotLookedAt is what somebody could expect from the review, and it doesn't look at.
 	NotLookedAt []string
@@ -87,6 +88,9 @@ func Page(systems []System) string {
 		newer + "<!-- Made from the code by: make docs -->\n")
 	for _, s := range systems {
 		fmt.Fprintf(&b, "\n## %s\n", s.Name)
+		if s.Note != "" {
+			fmt.Fprintf(&b, "\n%s\n", s.Note)
+		}
 		for _, c := range s.Checks {
 			severity := string(c.Severity)
 			if c.Unless != "" {
@@ -103,4 +107,11 @@ func Page(systems []System) string {
 		}
 	}
 	return b.String()
+}
+
+// Gap says what a check could not look at, and why.
+type Gap struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
 }

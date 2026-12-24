@@ -16,7 +16,8 @@ import (
 )
 
 // adminGroups have rights over the whole domain or its servers. Their numbers are the same
-// everywhere, their names depend on the language.
+// everywhere, their names depend on the language. Some are only in the first domain of a forest, or
+// only there since Windows Server 2016. All others are in every domain, and nobody can delete them.
 var adminGroups = []struct {
 	rid     uint32
 	builtin bool
@@ -37,6 +38,8 @@ type Privileged struct {
 type Right struct {
 	Group   string   `json:"group"`
 	Through []string `json:"through,omitempty"`
+
+	domainAdmins bool // Group is Domain Admins, whatever its name is here
 }
 
 // privileged also says which groups are not there, and in which of the two most important nobody was found.
@@ -97,10 +100,22 @@ func (s *session) privileged() (all []Privileged, missing, empty []string, err e
 				place[m.DN] = i
 				all = append(all, Privileged{Account: m.Account})
 			}
-			all[i].Groups = append(all[i].Groups, Right{found[0].Name, m.Through})
+			all[i].Groups = append(all[i].Groups, Right{found[0].Name, m.Through, g.rid == 512})
 		}
 	}
 	return all, missing, empty, nil
+}
+
+// notEverywhere are the groups of [adminGroups] that a domain can be without.
+var notEverywhere = []string{"Schema Admins", "Enterprise Admins", "Key Admins", "Enterprise Key Admins"}
+
+// hiddenGroups says which of the missing groups must be there. It is empty when none is.
+func hiddenGroups(missing []string) string {
+	hidden := slices.DeleteFunc(slices.Clone(missing), func(name string) bool { return slices.Contains(notEverywhere, name) })
+	if len(hidden) == 0 {
+		return ""
+	}
+	return "The relay's account can't see " + strings.Join(hidden, ", ") + ". Every domain has these groups, so administrators can be missing here."
 }
 
 // whichAdmins says which groups the relay looked at, and what is not in the list.
@@ -112,8 +127,8 @@ func whichAdmins(missing []string) (notes []string) {
 		}
 	}
 	notes = []string{"Who has rights over the domain: the relay looked at " + strings.Join(looked, ", ") + ". It doesn't show members of other groups with far-reaching rights, such as DnsAdmins, or rights given to somebody directly. A member from another domain can be a whole group; the relay can't look into it."}
-	if len(missing) > 0 {
-		notes = append(notes, "Not found in this domain: "+strings.Join(missing, ", ")+". Groups for a whole forest are in its first domain.")
+	if gone := slices.DeleteFunc(slices.Clone(missing), func(name string) bool { return !slices.Contains(notEverywhere, name) }); len(gone) > 0 {
+		notes = append(notes, "Not found in this domain: "+strings.Join(gone, ", ")+". Groups for a whole forest are in its first domain, and Key Admins came with Windows Server 2016.")
 	}
 	return notes
 }
@@ -137,6 +152,9 @@ func (c *Connector) listAdmins() *sdk.Tool {
 					each[i] = p.Account
 				}
 				notes := whichAdmins(missing)
+				if hidden := hiddenGroups(missing); hidden != "" {
+					notes = append(notes, hidden)
+				}
 				if len(empty) > 0 {
 					notes = append(notes, nobodyIn(empty))
 				}

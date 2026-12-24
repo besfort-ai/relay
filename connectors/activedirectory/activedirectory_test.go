@@ -56,6 +56,9 @@ type lab struct {
 	answer  atomic.Int32 // to a sign-in, as an HTTP status, if not the usual one
 	hold    sync.RWMutex // while it is locked, sign-ins get no answer
 	raw     []byte       // the answer to a sign-in, byte for byte, if not the usual one
+
+	stopAt atomic.Value // searches with this in the filter end with stop
+	stop   atomic.Pointer[func(http.ResponseWriter)]
 }
 
 // counted counts the connections that are open.
@@ -131,6 +134,10 @@ func newLab(t *testing.T, people int) *lab {
 				}
 				return
 			}
+		}
+		if at, _ := b.stopAt.Load().(string); at != "" && strings.Contains(r.URL.Query().Get("filter"), at) && r.URL.Query().Get("base") != "" {
+			(*b.stop.Load())(w)
+			return
 		}
 		b.dir.ServeHTTP(w, r)
 	}))

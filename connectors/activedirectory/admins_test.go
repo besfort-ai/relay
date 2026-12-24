@@ -39,8 +39,14 @@ func TestPrivileged(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("privileged accounts:\n%v, want\n%v", got, want)
 	}
-	if notes := strings.Join(p.Notes, " "); !strings.Contains(notes, "the relay looked at Domain Admins, Schema Admins, Enterprise Admins, Administrators, Account Operators, Backup Operators. ") || !strings.Contains(notes, "Not found in this domain: Group Policy Creator Owners, Key Admins,") {
+	if notes := strings.Join(p.Notes, " "); !strings.Contains(notes, "the relay looked at Domain Admins, Schema Admins, Enterprise Admins, Group Policy Creator Owners, Administrators, Account Operators, Server Operators, Print Operators, Backup Operators. ") || !strings.Contains(notes, "Not found in this domain: Key Admins,") || strings.Contains(notes, "can't see") {
 		t.Errorf("the notes do not say which groups were not found: %v", p.Notes)
+	}
+	l.dir.Set("CN=Print Operators,CN=Builtin,"+directory.Base, "objectSid")
+	l.dir.Set("CN=Schema Admins,CN=Users,"+directory.Base, "objectSid")
+	p = must(call[admins](l, l.conn, "list_privileged_accounts", `{}`))
+	if notes := strings.Join(p.Notes, " "); !strings.Contains(notes, "Not found in this domain: Schema Admins, Key Admins,") || !strings.Contains(notes, "The relay's account can't see Print Operators. Every domain has") {
+		t.Errorf("the notes do not say which group is hidden: %v", p.Notes)
 	}
 	for _, name := range []string{"Domain Admins,CN=Users", "Administrators,CN=Builtin"} {
 		l := newLab(t, 30)
@@ -56,7 +62,8 @@ func TestEveryAdminGroup(t *testing.T) {
 	numbers := map[uint32]string{512: "Domain Admins", 518: "Schema Admins", 519: "Enterprise Admins", 520: "Group Policy Creator Owners", 526: "Key Admins", 527: "Enterprise Key Admins",
 		544: "Administrators", 548: "Account Operators", 549: "Server Operators", 550: "Print Operators", 551: "Backup Operators"}
 	l := newLab(t, 30)
-	for _, dn := range []string{"Domain Admins,CN=Users", "Schema Admins,CN=Users", "Enterprise Admins,CN=Users", "Administrators,CN=Builtin", "Account Operators,CN=Builtin", "Backup Operators,CN=Builtin"} {
+	for _, dn := range []string{"Domain Admins,CN=Users", "Schema Admins,CN=Users", "Enterprise Admins,CN=Users", "Administrators,CN=Builtin", "Account Operators,CN=Builtin", "Backup Operators,CN=Builtin",
+		"Group Policy Creator Owners,CN=Users", "Server Operators,CN=Builtin", "Print Operators,CN=Builtin"} {
 		l.dir.Set("CN="+dn+","+directory.Base, "objectSid", directory.SID(9999))
 	}
 	l.dir.Set(directory.UserDN(14), "primaryGroupID", "513")

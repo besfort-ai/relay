@@ -3,7 +3,7 @@
 
 // Command besfort runs the Besfort relay: read-only tools for FortiGate and Active Directory,
 // for AI clients, as a local MCP server (stdio) or over a connection to a Besfort server, plus
-// a command-line firewall review.
+// a review on the command line.
 package main
 
 import (
@@ -57,7 +57,7 @@ Commands:
   secret set REF       store a device credential (REF like keychain:fortigate-fw1)
   check                check the config and connect to every device
   review [--device N] [--json]
-                       run the read-only firewall review and print it
+                       look for common mistakes in a firewall or an Active Directory
   review --backup FILE [--json]
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
@@ -702,17 +702,16 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		return err
 	}
 	defer log.Close()
-	conn := loaded.fortigate
-	d, err := conn.Device(*device)
+	chosen, err := loaded.review(*device)
 	if err != nil {
 		return reason(err)
 	}
 	start := time.Now()
-	argJSON, _ := json.Marshal(map[string]string{"device": d.Name()})
-	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: "review_firewall", Access: "read", Args: argJSON, Device: d.Name(), Decision: audit.Allowed}
-	rep, err := conn.Review(ctx, d)
+	argJSON, _ := json.Marshal(map[string]string{"device": chosen.device})
+	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: chosen.tool, Access: "read", Args: argJSON, Device: chosen.device, Decision: audit.Allowed}
+	rep, gaps, err := chosen.run(ctx)
 	if err != nil {
-		return failReview(log, ev, start, err)
+		return failReview(log, ev, start, reason(err))
 	}
 	// The size limit is there for an AI. A person gets all findings.
 	checked, err := guard.CheckContext(ctx, rep, math.MaxInt)
@@ -724,7 +723,13 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if _, err := log.Append(ev); err != nil {
 		return err
 	}
-	return printReview(checked.JSON, *asJSON, stdout)
+	if err := printReview(checked.JSON, chosen.empty, *asJSON, stdout); err != nil {
+		return err
+	}
+	if gaps > 0 {
+		return incompleteError{errors.New("some checks have no answer or one with gaps; the report says which and why")}
+	}
+	return nil
 }
 
 // reviewBackup asks no device, so it needs no settings and writes no audit line.
@@ -764,22 +769,69 @@ func reviewBackup(ctx context.Context, path string, asJSON bool, stdout io.Write
 	if err != nil {
 		return err
 	}
-	return printReview(checked.JSON, asJSON, stdout)
+	return printReview(checked.JSON, &fortigate.Report{}, asJSON, stdout)
 }
 
-func printReview(report []byte, asJSON bool, stdout io.Writer) error {
-	text := append(report, '\n')
+func printReview(checked []byte, empty report, asJSON bool, stdout io.Writer) error {
+	text := append(checked, '\n')
 	if !asJSON {
-		var clean fortigate.Report
-		if err := json.Unmarshal(report, &clean); err != nil {
+		if err := json.Unmarshal(checked, empty); err != nil {
 			return err
 		}
-		text = []byte(clean.Markdown())
+		text = []byte(empty.Markdown())
 	}
 	if _, err := stdout.Write(text); err != nil {
 		return incompleteError{fmt.Errorf("the report could not be written completely: %w", err)}
 	}
 	return nil
+}
+
+// report is what a review gives, whatever kind of device it is about.
+type report interface{ Markdown() string }
+
+// review is one device with the review that fits it.
+type review struct {
+	device, tool string
+	run          func(context.Context) (rep report, gaps int, err error)
+	empty        report // to read the checked report into
+}
+
+// review finds the device. Names are unique in the config. Without a name there must be only
+// one device.
+func (d devices) review(name string) (*review, error) {
+	var names []string
+	var all []*review
+	for _, f := range d.fortigate.Devices() {
+		names = append(names, f.Name)
+		all = append(all, &review{f.Name, "review_firewall", func(ctx context.Context) (report, int, error) {
+			c, err := d.fortigate.Device(f.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			r, err := d.fortigate.Review(ctx, c)
+			return r, 0, err
+		}, &fortigate.Report{}})
+	}
+	for _, a := range d.directory.Devices() {
+		names = append(names, a.Name)
+		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
+			r, err := d.directory.Review(ctx, a.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &activedirectory.Report{}})
+	}
+	if name == "" && len(all) == 1 {
+		return all[0], nil
+	}
+	if i := slices.Index(names, name); i >= 0 {
+		return all[i], nil
+	}
+	if len(all) == 0 {
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate and an Active Directory")
+	}
+	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
 
 // incompleteError is an error of a review that would have gaps.
@@ -804,7 +856,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)
