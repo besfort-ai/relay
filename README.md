@@ -2,8 +2,6 @@
 
 **Ask an AI assistant about your network. It can look, but it can't touch.**
 
-![An AI assistant asks what to fix on a FortiGate and gets an answer. When it should change something, the relay refuses. Both calls are in the audit file, and a command checks it.](docs/how-it-works.svg)
-
 The relay is a small program on your own computer or network. It reads your device, hands the answer
 to the assistant and keeps the credentials to itself. There is no tool in it that changes anything.
 
