@@ -101,14 +101,16 @@ If the server removed the relay, `besfort run` ends and says so. Connect it with
 ## From the relay alone to a server
 
 You used the relay [alone](claude-desktop.md) and now want a server for your team. The read-only profile on the
-device and the config stay as they are.
+device stays.
 
 1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
    better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
    for each device, with this computer's address under Trusted Hosts.
-2. On Linux and Windows, store the token again even on the same computer: the service has a place of its own
-   ([FortiGate](fortigate-setup.md#2-rest-api-admin)). On Linux the config goes to `/etc/besfort/relay/` and
-   names the token as `systemd:fortigate-fw1` instead of `env:FGT_KEY`.
+2. On Linux, first copy the program to `/usr/local/bin/besfort`, copy the config to `/etc/besfort/relay/`, and do the
+   rest as root. On Linux and Windows, store the token again even on the same computer: the service has a
+   place of its own ([FortiGate](fortigate-setup.md#2-rest-api-admin)). In the config, `credential` names the
+   place on this computer: `systemd:fortigate-fw1` on Linux, `dpapi:fortigate-fw1` on Windows,
+   `keychain:fortigate-fw1` on macOS.
 3. [Connect](#1-connect) the relay and [keep it running](#2-keep-it-running).
 4. In your AI client, take out the relay and add the server's address. In Claude Code:
 
@@ -118,7 +120,7 @@ device and the config stay as they are.
    claude mcp login besfort
    ```
 
-The calls you made before stay in the audit file of the relay. The server's list starts empty.
+The calls you made before stay in the audit file of the relay. They are not copied to the server.
 
 ## What was tried
 
