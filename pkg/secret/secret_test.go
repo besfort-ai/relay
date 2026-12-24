@@ -6,6 +6,7 @@ package secret_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/besfort-ai/relay/pkg/secret"
 	"github.com/besfort-ai/relay/pkg/secret/secrettest"
@@ -41,6 +42,13 @@ func TestText(t *testing.T) {
 	// The quick look behind a name does not go this far.
 	if far := "password" + strings.Repeat(" ", 200) + "= canary1"; !secret.In(far) {
 		t.Errorf("a secret far behind its name stays: %q", far)
+	}
+	// Signs of an address, or brackets, over and over: each could be the start of a name.
+	for _, s := range []string{"%5D", "%255D", "%2525252525255D", "a%5D", "a]", `a\`} {
+		begin := time.Now()
+		if secret.In(strings.Repeat(s, 256<<10/len(s))); time.Since(begin) > 30*time.Second {
+			t.Errorf("%q over and over takes %s", s, time.Since(begin))
+		}
 	}
 	for _, s := range secrettest.Forms {
 		if !secret.In(s) || secret.In(secret.Hide(s, secret.RemovedByServer)) {

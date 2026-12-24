@@ -24,43 +24,79 @@ const (
 // Names are compared as words in lower case, so "adminPassword", "admin-password" and
 // "ADMIN_PASSWORD" are the same.
 var (
-	separators = regexp.MustCompile(`[^\pL\pN]+`)
-	fortiToken = regexp.MustCompile(`(?i)forti[ _-]?tokens?`) // a product, however it is written. It has a serial number
-	camelCase  = regexp.MustCompile(`([\p{Ll}\pN])(\p{Lu})|(\p{Lu})(\p{Lu}\p{Ll})`)
+	fortiToken  = regexp.MustCompile(`(?i)forti[ _-]?token(\pL*)`) // a product, however it is written. It has a serial number
+	fortiTokens = regexp.MustCompile(`(?i)forti[ _-]?tokens`)
+	manyOf      = regexp.MustCompile(`(\p{Lu}{2})s(\P{Ll}|$)`) // "PSKs" is "PSK"
+	camelCase   = regexp.MustCompile(`([\p{Ll}\pN])(\p{Lu})|(\p{Lu})(\p{Lu}\p{Ll})`)
 	// word is one word of a name. The first group also ends longer words, as in "dbpass".
-	word = regexp.MustCompile(`^(?:.*(?:pass|passe|pwd|pw|psk)|pin|otp|totp|jwt|creds?)[0-9]*$`)
+	word = regexp.MustCompile(`^(?:.*(?:pass|passe|pwd|pw|psk)|pin|otp|totp|jwt|creds?|seeds?)[0-9]*$`)
 	// password is what a name of a password holds. Nothing else is called like this.
 	password = []string{"passw", "passphrase", "passcode", "kennwort", "secret", "psk", "pwd"}
 	// others can hold a secret, but the words are also used for other things.
 	others = []string{"token", "credential", "community", "authorization", "cookie", "keymaterial",
-		"apikey", "privatekey", "privkey", "sharedkey", "authkey", "accesskey", "encryptionkey"}
+		"apikey", "privatekey", "privkey", "sharedkey", "authkey", "accesskey", "encryptionkey", "activationcode", "keystring", "gitlabsession"}
 	// Words and names that only sound like it.
 	otherWord = regexp.MustCompile(`(?:com|by|sur|over|under|tres|im)passe?$|^secretar(?:y|ies|iat)$|^passwor(?:dless|t(?:richtlinien?|regeln?|länge|alter))$|^fortitoken$`)
 	otherKey  = regexp.MustCompile(`^(?:mon|tur|don|hoc|joc|whis|hot|m)?keys?$`)
-	otherName = regexp.MustCompile(`(?:primary|foreign|public|sort|group|partition|cache|origin|registry|object)keys?$|(?:key|certificate|cert|tls|ssl|server)pins?$|pin(?:sha[0-9]+|spki)$|^loadcredential(?:encrypted)?$`)
+	otherName = regexp.MustCompile(`(?:primary|foreign|public|sort|group|partition|cache)keys?[0-9]*$|^qoriginkeys?$|(?:publickey|certificate|cert|tls|ssl)pins?$|pin(?:sha[0-9]+|spki)$|^loadcredential(?:encrypted)?$`)
 	// about is what a name says when it is about passwords and holds none, as in "pwd_min_length".
-	about = regexp.MustCompile(`^(?:policy|policies|min|minimum|max|maximum|len|length|age|days|must|required|complex|complexity|stored|reversibly|expires?|expired|expiry|expiration|never|last|changed?|renewal|count|set|at|attr|attribute|domain|status|enabled|disabled|allowed)$`)
+	about = regexp.MustCompile(`^(?:policy|policies|min|minimum|max|maximum|len|length|age|days|must|required|complex|complexity|stored|reversibly|expires?|expired|expiry|expiration|never|last|changed|renewal|count|at|attr|attribute|domain|status|enabled|disabled|allowed)$`)
+	// In "password_last_set" these are about a password too, but "password_set" can hold a new one.
+	aboutLater = regexp.MustCompile(`^(?:set|change)$`)
+	codes      = regexp.MustCompile(`^codes?$`)
 )
 
 var placeholders = strings.NewReplacer(RemovedByRelay, " ", RemovedByServer, " ")
 
 // words are the words of a name, in lower case. A placeholder in it says nothing about the field.
 func words(name string) []string {
-	name = fortiToken.ReplaceAllString(placeholders.Replace(name), " fortitoken ")
-	return strings.FieldsFunc(strings.ToLower(camelCase.ReplaceAllString(name, "$1$3 $2$4")), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return split(fortiToken.ReplaceAllString(placeholders.Replace(name), " fortitoken $1"))
 }
 
-// Field reports whether a field with this name holds a secret.
-func Field(name string) bool {
-	all := words(name)
+// readings are the words of a name in every way to read it. The "s" in "fortitokenspin" can belong
+// to either side.
+func readings(name string) [][]string {
+	all := [][]string{words(name)}
+	if fortiTokens.MatchString(name) {
+		all = append(all, split(fortiTokens.ReplaceAllString(placeholders.Replace(name), " fortitoken ")))
+	}
+	return all
+}
+
+func split(name string) []string {
+	if strings.ContainsFunc(name, unicode.IsUpper) { // saves time in long texts
+		name = camelCase.ReplaceAllString(manyOf.ReplaceAllString(name, "$1 $2"), "$1$3 $2$4")
+	}
+	return strings.FieldsFunc(strings.ToLower(name), isSeparator)
+}
+
+func isSeparator(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+
+// Field reports whether a field with this name holds a secret. A word for a secret wins over the
+// rest of the name, and in doubt the answer is yes.
+func Field(name string) bool { return slices.ContainsFunc(readings(name), isSecret) }
+
+// isSecret is Field for one way to read a name.
+func isSecret(all []string) bool {
 	joined := strings.Join(all, "")
 	for len(all) > 1 && strings.Trim(all[len(all)-1], "0123456789") == "" { // "password_2"
 		all = all[:len(all)-1]
 	}
-	if len(all) == 0 || len(all) > 1 && about.MatchString(all[len(all)-1]) || otherName.MatchString(joined) {
+	many := len(all)
+	if many == 0 || many > 1 && about.MatchString(all[many-1]) || many > 2 && aboutLater.MatchString(all[many-1]) && about.MatchString(all[many-2]) {
 		return false
 	}
-	last := all[len(all)-1]
+	if at := otherName.FindStringIndex(joined); at != nil {
+		rest, end := joined[:at[0]], 0 // as "psk" in "psk_group_key"
+		return holds(rest, password) || holds(rest, others) || slices.ContainsFunc(all, func(w string) bool {
+			end += len(w)
+			return end <= at[0] && word.MatchString(w) && !otherWord.MatchString(w)
+		})
+	}
+	last := strings.TrimRight(all[many-1], "0123456789") // "wep_key1"
+	if codes.MatchString(last) && slices.Contains(all, "fortitoken") {
+		return true
+	}
 	all = slices.DeleteFunc(all, otherWord.MatchString)
 	if slices.ContainsFunc(all, word.MatchString) {
 		return true
@@ -68,7 +104,7 @@ func Field(name string) bool {
 	joined = strings.Join(all, "")
 	// Any other kind of key counts, as in "consumer_key", but not "key" on its own.
 	key := strings.HasSuffix(last, "key") || strings.HasSuffix(last, "keys")
-	return key && (len(all) > 1 || !otherKey.MatchString(last)) || holds(joined, password) || holds(joined, others)
+	return key && (many > 1 || !otherKey.MatchString(last)) || holds(joined, password) || holds(joined, others)
 }
 
 func holds(s string, parts []string) bool {
@@ -106,17 +142,19 @@ var forms = []form{
 	{[]string{"bearer"}, true, like(`(?i)`+start+`(bearer\s+[a-z0-9._~+/=-]{20,})`, nil)},                       // bearer token
 	{[]string{"bearer"}, true, like(`(?i)^(\s*)(bearer\s+[a-z0-9._~+/=-]{16,}\s*)$`, nil)},                      // the same alone
 	{[]string{"bearer"}, true, like(`(?i)`+start+`(bearer\s+[a-z0-9._~+/=-]{8,})`, func(s string) bool { return random(s[len("bearer"):], 16) })},
-	{[]string{"token"}, true, like(`(?i)`+start+`(token\s+[a-z0-9_]{20,})`, func(s string) bool { return strings.ContainsFunc(s, unicode.IsDigit) })}, // the same, as GitHub writes it
-	{[]string{"basic"}, true, like(`(?i)`+start+`(basic\s+[a-z0-9+/=_-]{4,})`, basic)},                                                                // name and password of a web request
-	{[]string{"gh", "github_pat_", "glpat-", "xox"}, false, like(start+`((?:gh[a-z]_|github_pat_|glpat-|xox[a-z]-)[A-Za-z0-9_-]{16,})`, nil)},         // GitHub, GitLab, Slack
-	{[]string{"AKIA", "ASIA"}, false, like(start+`((?:AKIA|ASIA)[A-Z0-9]{16,})`, nil)},                                                                // AWS
-	{[]string{"sk-"}, false, like(start+`(sk-[A-Za-z0-9_-]{16,})`, func(s string) bool { return random(s[3:], 16) })},                                 // OpenAI, Anthropic and others
-	{[]string{"eyJ"}, false, like(start+`(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){1,3})`, nil)},                                      // a signed or encrypted token (JWT)
+	{[]string{"token"}, true, like(`(?i)`+start+`(token\s+[a-z0-9_]{20,})`, func(s string) bool { return strings.ContainsFunc(s, unicode.IsDigit) })},                                                                // the same, as GitHub writes it
+	{[]string{"basic"}, true, like(`(?i)`+start+`(basic\s+[a-z0-9+/=_-]{4,})`, basic)},                                                                                                                               // name and password of a web request
+	{[]string{"gh", "github_pat_", "gl", "xox", "xapp-"}, false, like(start+`((?:gh[a-z]_|github_pat_|gl(?:pat|oas|dt|rtr?|cbt|ptt|ft|imt|agent|wt|soat|ffct|jsrt|hcat)-|xox[a-z]-|xapp-)[A-Za-z0-9_-]{16,})`, nil)}, // GitHub, GitLab, Slack
+	{[]string{"AKIA", "ASIA"}, false, like(start+`((?:AKIA|ASIA)[A-Z0-9]{16}[A-Za-z0-9_-]*)`, nil)},                                                                                                                  // AWS
+	{[]string{"sk-"}, false, like(start+`(sk-[A-Za-z0-9_-]{16,})`, func(s string) bool { return random(s[3:], 16) })},                                                                                                // OpenAI, Anthropic and others
+	{[]string{"eyJ"}, false, like(start+`(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){1,3})`, nil)},                                                                                                     // a signed or encrypted token (JWT)
+	{[]string{"token"}, true, like(`(?i)(forti[ _-]?token(?:[ _-]?codes?)?["']?[\s:=]+["']?)([0-9]{6,8})(?:$|[^0-9a-z])`, nil)},                                                                                      // a code that a FortiToken shows
 	{[]string{"://"}, false, inAddress}, // https://user:password@host
 }
 
 var (
-	userName = regexp.MustCompile(`^[^\s/?#:"'<>,\[\]]*:`)
+	// Also in brackets or quotes, as in "https://<admin>:password@host".
+	userName = regexp.MustCompile(`^(?:[^\s/?#:"'<>,\[\]]*|<[^\s<>:]*>|\[[^\s\[\]:]*\]|"[^\s":]*"|'[^\s':]*'):`)
 	// Digits right before the "@" are a password, not a port.
 	port = regexp.MustCompile(`^[0-9]{1,5}[/?#,;"'<>()\[\]{}&|\\]`)
 )
@@ -135,7 +173,7 @@ func inAddress(text string) (found [][2]int) {
 			end = at + n
 		}
 		if user := len(userName.FindString(text[at:end])); user > 0 {
-			if last := strings.LastIndexByte(text[at+user:end], '@'); last > 0 && !port.MatchString(text[at+user:at+user+last]) {
+			if last := strings.LastIndexByte(text[at+user:end], '@'); last > 0 && (user == 1 || !port.MatchString(text[at+user:at+user+last])) { // "://:1/x@" has no computer before a port
 				found = append(found, [2]int{at + user, at + user + last})
 			}
 		}
@@ -155,11 +193,19 @@ func (f form) possible(text, lower string) bool {
 // random reports whether a text looks made by a machine: one long piece, or digits next to
 // letters of both kinds. "sk-bratislava-office-1" is a name.
 func random(s string, long int) bool {
-	s = strings.TrimSpace(s)
-	if slices.ContainsFunc(separators.Split(s, -1), func(p string) bool { return len(p) >= long }) {
-		return true
+	var digit, upper, lower bool
+	piece := 0 // its length
+	for _, r := range s {
+		if isSeparator(r) {
+			piece = 0
+			continue
+		}
+		if piece += utf8.RuneLen(r); piece >= long {
+			return true
+		}
+		digit, upper, lower = digit || unicode.IsDigit(r), upper || unicode.IsUpper(r), lower || unicode.IsLower(r)
 	}
-	return strings.ContainsFunc(s, unicode.IsDigit) && strings.ContainsFunc(s, unicode.IsUpper) && strings.ContainsFunc(s, unicode.IsLower)
+	return digit && upper && lower
 }
 
 // basic reports whether this is a name and a password, and not a word that can be read as one.
@@ -173,18 +219,24 @@ func basic(s string) bool {
 var (
 	nameInText = regexp.MustCompile(`[\pL\pN_.-]+`)
 	// "api key" and "community string" are one name in two words. "room key" is not.
-	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community)$`)
+	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community|key)$`)
 	// These two words together are never anything else.
 	sureWords  = regexp.MustCompile(`(?i)^(?:(?:pre-?)?shared keys?|snmp community)$`)
-	secondWord = regexp.MustCompile(`(?i)^(?:keys?|material|string)$`)
+	secondWord = regexp.MustCompile(`(?i)^(?:keys?|materials?|string)(?:[_-]?(?:value|data|string|text|hex|material)s?)?$`) // also "api keyValue", but not "encryption key_length"
 	// What stands between a name and its value. The quotes can be escaped, as in JSON inside a text.
-	equals = regexp.MustCompile(`^\\*["']?\s*=\s*\\*["']?`)
+	// The name can stand in brackets, as in "user[password]=", and signs can be written as in an address: "%3D".
+	equals = regexp.MustCompile(`^(?:\\*["']?(?:\]|%(?:25)*5[dD]))*(?:%(?:25)*2[27]|\\*["']?)(?:\s*(?:=|%(?:25)*3[dD])\s*|%(?:25)*2[27]%(?:25)*3[aA])(?:%(?:25)*2[27]|\\*["']?)`)
+	// A sign in front of a name, written as in an address, looks like a part of it: "%3Fpassword".
+	inName = regexp.MustCompile(`^(?:25)*[0-9A-Fa-f]{2}`)
+	// The start of a tag, and what follows its name, as in "<x:password type=\"plain\">".
+	tag    = regexp.MustCompile(`<(?:[\pL\pN_.-]+:)?$`)
+	tagEnd = regexp.MustCompile(`^(?:\s(?:[^<>]*[^<>/])?)?>`)
 	colon  = regexp.MustCompile(`^\\*["']?\s*:\s*\\*["']?`)
 	spaces = regexp.MustCompile(`^\s+`)
 	scheme = regexp.MustCompile(`(?i)^(?:bearer|token|basic|digest|apikey)\s+`)
 	// Values that are no secrets.
 	harmless = regexp.MustCompile(`(?i)^(?:yes|no|none|null|true|false|on|off|enabled?|disabled?|required|optional|expired|unknown|not set)?$`)
-	numbers  = regexp.MustCompile(`^[0-9]{3,12}$`)
+	numbers  = regexp.MustCompile(`^[0-9]{3,12}(?:$|[^\pL\pN])`)
 	routes   = regexp.MustCompile(`^[0-9]{1,5}:[0-9]{1,5}$`) // a community of BGP
 	serial   = regexp.MustCompile(`^FTK[A-Z0-9]{8,16}$`)     // of a FortiToken
 )
@@ -252,13 +304,26 @@ func named(s string) int {
 // the word before the name and ends at from.
 func valueOf(s, before string, from, begin, end int) int {
 	name, rest := s[begin:end], s[end:]
+	escaped := begin > 0 && s[begin-1] == '%'
+	if escaped && inName.FindString(name) == name {
+		return -1 // only the sign itself. Looking behind each one takes hours when a text is full of them
+	}
 	follows := strings.TrimSpace(s[from:begin]) == "" // on the word before
 	set := follows && strings.EqualFold(before, "set")
 	// Most words have no value behind them, and looking at a name takes a while.
 	const near = 100
 	next := strings.TrimLeftFunc(rest[:min(len(rest), near)], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\`, r) })
-	if !set && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:>", rune(next[0]))) {
+	inTag := tag.MatchString(s[max(0, begin-60):begin]) && tagEnd.MatchString(rest)
+	if !set && !inTag && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:]%", rune(next[0]))) {
 		return -1
+	}
+	gap := equals.FindString(rest)
+	isEqual, isSet := gap != "", false
+	if !isEqual && !set && !inTag && next != "" && next[0] != ':' {
+		return -1
+	}
+	if escaped && !Field(name) && Field(inName.ReplaceAllString(name, "")) {
+		name = inName.ReplaceAllString(name, "")
 	}
 	// sure says that nothing but a secret stands behind this name. The other names are also
 	// ordinary words: "Community: Guests".
@@ -268,7 +333,7 @@ func valueOf(s, before string, from, begin, end int) int {
 		if computerOrFile(s, before, begin, end) {
 			return -1
 		}
-		sure = endsLikeField(parts) && (len(parts) == 1 || !follows || !thing.MatchString(before))
+		sure = slices.ContainsFunc(readings(name), endsLikeField) && (len(parts) == 1 || !follows || !thing.MatchString(before))
 	}
 	if !Field(name) {
 		if !follows || !firstWord.MatchString(before) || !secondWord.MatchString(name) {
@@ -277,14 +342,13 @@ func valueOf(s, before string, from, begin, end int) int {
 		sure = false
 	}
 	sure = sure || follows && sureWords.MatchString(before+" "+name)
-	gap, isSet := equals.FindString(rest), false
 	switch {
-	case gap != "":
+	case isEqual:
 		sure = true
 	case colon.MatchString(rest):
 		gap, sure = colon.FindString(rest), sure || quoted
-	case begin > 0 && s[begin-1] == '<' && strings.HasPrefix(rest, ">"):
-		gap, sure = ">", true
+	case inTag:
+		gap, sure = tagEnd.FindString(rest), true
 	case set:
 		gap, isSet = spaces.FindString(rest), true
 	}
@@ -292,18 +356,22 @@ func valueOf(s, before string, from, begin, end int) int {
 		return -1
 	}
 	value := rest[len(gap):]
-	if value == "" || value[0] == '<' && gap == ">" || strings.HasPrefix(value, RemovedByRelay) || strings.HasPrefix(value, RemovedByServer) {
+	if value == "" || value[0] == '<' && strings.HasSuffix(gap, ">") || strings.HasPrefix(value, RemovedByRelay) || strings.HasPrefix(value, RemovedByServer) {
 		return -1
 	}
 	const enough = 300 // no ordinary word is that long
 	line, _, _ := strings.Cut(value[:min(len(value), enough)], "\n")
 	word := firstOf(line)
 	pin := len(parts) > 0 && parts[len(parts)-1] == "pin"
+	// "adminPin=x" holds one, "PIN pad" and "Pin: SHA256:3f9a11" don't.
+	isPIN := func() bool {
+		return numbers.MatchString(word) || len(parts) > 1 && isEqual || (len(parts) > 1 || isEqual) && mixed(word)
+	}
 	alone := len(strings.TrimSpace(line)) <= len(word)+2 // but for quotes
 	switch {
 	case harmless.MatchString(word) && (alone || !isSet) || harmless.MatchString(strings.Trim(strings.TrimSpace(line), `"'.,;`)):
 		return -1
-	case pin && !numbers.MatchString(word), strings.HasSuffix(strings.ToLower(name), "community") && routes.MatchString(word), serial.MatchString(word) && holds(strings.Join(parts, ""), others[:1]):
+	case pin && !isPIN(), strings.HasSuffix(strings.ToLower(name), "community") && routes.MatchString(word), serial.MatchString(word) && holds(strings.Join(parts, ""), others[:1]):
 		return -1
 	case isSet && !quotedValue(line) && (!alone || about.MatchString(strings.ToLower(word))) && !mixed(word):
 		return -1
