@@ -1,5 +1,8 @@
 # Connect the relay to a Besfort server
 
+The relay runs on a computer in your network. The server is the other part: you
+[host it yourself](https://github.com/besfort-ai/besfort/blob/main/docs/setup.md), for example in the cloud.
+
 The relay opens one outgoing HTTPS connection to your Besfort server and keeps it.
 You open no port. The relay's key is made on this computer and never leaves it.
 
@@ -11,7 +14,8 @@ their name, address, firmware version and whether they answer. Their credentials
 Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
 `besfort check` must work; on Linux you run it in step 2. On Windows, do everything on this page
 in a terminal opened with "Run as administrator", also storing the device tokens.
-On the server, add a relay. It shows a command with a code that works once:
+In Besfort, open the page "Relay" and click "Connect a relay". It shows a command with a code that works
+once. Run it on the computer with the relay:
 
 ```sh
 besfort connect https://besfort.example.com CODE
@@ -128,6 +132,30 @@ rm /etc/credstore.encrypted/NAME
 ```
 
 Remove the relay on the server too, and delete the API admin on each FortiGate.
+
+## From the relay alone to a server
+
+You used the relay [alone](claude-desktop.md) and now want a server for your team. The read-only profile on the
+device stays.
+
+1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
+   better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
+   for each device, with this computer's address under Trusted Hosts.
+2. On Linux, first copy the program to `/usr/local/bin/besfort`, copy the config to `/etc/besfort/relay/`, and do
+   steps 2 and 3 as root. On Linux and Windows, store the token again even on the same computer: the service has a
+   place of its own ([FortiGate](fortigate-setup.md#2-rest-api-admin)). In the config, `credential` names the
+   place on this computer: `systemd:fortigate-fw1` on Linux, `dpapi:fortigate-fw1` on Windows,
+   `keychain:fortigate-fw1` on macOS.
+3. [Connect](#1-connect) the relay and [keep it running](#2-keep-it-running).
+4. In your AI client, take out the relay and add the server's address. In Claude Code:
+
+   ```sh
+   claude mcp remove besfort
+   claude mcp add --transport http besfort https://besfort.example.com/mcp
+   claude mcp login besfort
+   ```
+
+The calls you made before stay in the audit file of the relay. They are not copied to the server.
 
 ## What was tried
 

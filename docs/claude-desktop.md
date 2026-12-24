@@ -3,6 +3,14 @@
 The relay speaks MCP over stdin and stdout. Any MCP client that starts local
 servers can use it.
 
+This page is for the relay alone: it runs on the same computer as your AI client, and the client starts it. With a
+Besfort server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md)
+instead.
+
+The computer has to reach your firewall, in the office or over your VPN. The firewall only answers the
+address you entered under [Trusted Hosts](fortigate-setup.md#2-rest-api-admin). When your computer comes
+with another address, for example over the VPN, enter that one too.
+
 ## Claude Desktop
 
 Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
@@ -53,6 +61,9 @@ calls from Claude Desktop show the client as `claude-ai` with its version.
 ```sh
 claude mcp add besfort -- /Users/you/go/bin/besfort mcp
 ```
+
+`claude mcp list` should say "Connected". On Linux, with the token in `FGT_KEY`, start `claude` in the
+terminal where you entered it. In another one the relay has no token and does not start.
 
 ## Local models
 
