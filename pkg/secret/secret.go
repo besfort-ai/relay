@@ -255,8 +255,9 @@ func valueOf(s, before string, from, begin, end int) int {
 	follows := strings.TrimSpace(s[from:begin]) == "" // on the word before
 	set := follows && strings.EqualFold(before, "set")
 	// Most words have no value behind them, and looking at a name takes a while.
-	next := strings.TrimLeftFunc(rest[:min(len(rest), 100)], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\`, r) })
-	if !set && next != "" && !strings.ContainsRune("=:>", rune(next[0])) {
+	const near = 100
+	next := strings.TrimLeftFunc(rest[:min(len(rest), near)], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\`, r) })
+	if !set && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:>", rune(next[0]))) {
 		return -1
 	}
 	// sure says that nothing but a secret stands behind this name. The other names are also
