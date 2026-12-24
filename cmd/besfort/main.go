@@ -585,6 +585,76 @@ func keyAge(what string, stored, now time.Time) string {
 	return line + "\n"
 }
 
+// checked is what besfort check shows of a device: a line, a note if there is one, or an error.
+type checked struct {
+	what, note string
+	err        error
+}
+
+// askAll runs the questions to the devices, up to 50 at the same time, so that a device that hangs takes no
+// time of the others. next returns one answer after the other, in the order of the questions.
+func askAll(questions []func() checked) (next func() checked) {
+	answers := make([]chan checked, len(questions))
+	for i := range answers {
+		answers[i] = make(chan checked, 1)
+	}
+	places := make(chan struct{}, 50)
+	go func() {
+		for i, ask := range questions {
+			places <- struct{}{}
+			go func() {
+				defer func() { <-places }()
+				answers[i] <- ask()
+			}()
+		}
+	}()
+	i := -1
+	return func() checked {
+		i++
+		return <-answers[i]
+	}
+}
+
+func checkFortiGate(ctx context.Context, conn *fortigate.Connector, name string) checked {
+	cl, err := conn.Device(name)
+	if err != nil {
+		return checked{err: err}
+	}
+	st, err := cl.SystemStatus(ctx)
+	if err != nil {
+		return checked{err: err}
+	}
+	what := shown(shown(st.Hostname) + " " + shown(st.Model) + ", firmware " + cmp.Or(shown(st.Firmware), "unknown"))
+	if st.Build != 0 {
+		what += fmt.Sprintf(" build %d", st.Build)
+	}
+	return checked{what: what, note: st.VersionNote}
+}
+
+func checkSwitch(ctx context.Context, conn *switches.Connector, name string) checked {
+	cl, err := conn.Device(name)
+	if err != nil {
+		return checked{err: err}
+	}
+	st, err := cl.Status(ctx)
+	if err != nil {
+		return checked{err: err}
+	}
+	what := "switch without a name"
+	if st.Name != nil && *st.Name != "" {
+		what = "switch " + shown(*st.Name)
+	}
+	return checked{what: what, note: st.Connection}
+}
+
+func checkDomain(ctx context.Context, conn *activedirectory.Connector, name string) checked {
+	d, err := conn.Overview(ctx, name)
+	if err != nil {
+		return checked{err: err}
+	}
+	return checked{what: shown("domain " + shown(d.Domain) + ", answered by " + shown(d.Controller))}
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -602,19 +672,6 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
 	res := openStores()
-	failed := 0
-	report := func(name, what, note, key string, err error) {
-		if err != nil {
-			failed++
-			fmt.Fprintf(stdout, "  %s: FAILED: %v\n%s", name, shownError(reason(err)), key)
-			return
-		}
-		fmt.Fprintf(stdout, "  %s: ok, %s\n", name, what)
-		if note != "" {
-			fmt.Fprintf(stdout, "    %s\n", shown(note))
-		}
-		fmt.Fprint(stdout, key)
-	}
 	// age is the line for what the relay signs in with. Of several passwords the oldest counts.
 	age := func(what string, refs ...string) string {
 		var oldest time.Time
@@ -625,51 +682,42 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		}
 		return keyAge(what, oldest, time.Now())
 	}
+	var questions []func() checked
 	for _, d := range cfg.FortiGate {
-		key := age("Key", d.Credential)
-		cl, err := conn.fortigate.Device(d.Name)
-		var st *fortigate.SystemStatus
-		if err == nil {
-			st, err = cl.SystemStatus(ctx)
-		}
-		if err != nil {
-			report(d.Name, "", "", key, err)
-			continue
-		}
-		what := shown(shown(st.Hostname) + " " + shown(st.Model) + ", firmware " + cmp.Or(shown(st.Firmware), "unknown"))
-		if st.Build != 0 {
-			what += fmt.Sprintf(" build %d", st.Build)
-		}
-		report(d.Name, what, st.VersionNote, key, nil)
+		questions = append(questions, func() checked { return checkFortiGate(ctx, conn.fortigate, d.Name) })
 	}
 	for _, d := range cfg.Switches {
-		key := age("Password", d.AuthCredential, d.PrivCredential, d.CommunityCredential)
-		cl, err := conn.switches.Device(d.Name)
-		var st *switches.Status
-		if err == nil {
-			st, err = cl.Status(ctx)
-		}
-		if err != nil {
-			report(d.Name, "", "", key, err)
-			continue
-		}
-		what := "switch without a name"
-		if st.Name != nil && *st.Name != "" {
-			what = "switch " + shown(*st.Name)
-		}
-		report(d.Name, what, st.Connection, key, nil)
+		questions = append(questions, func() checked { return checkSwitch(ctx, conn.switches, d.Name) })
 	}
 	for _, d := range cfg.ActiveDirectory {
-		key := age("Password", d.Credential)
-		dom, err := conn.directory.Overview(ctx, d.Name)
-		if err != nil {
-			report(d.Name, "", "", key, err)
-			continue
-		}
-		report(d.Name, shown("domain "+shown(dom.Domain)+", answered by "+shown(dom.Controller)), "", key, nil)
+		questions = append(questions, func() checked { return checkDomain(ctx, conn.directory, d.Name) })
 	}
-	if failed > 0 {
-		err = fmt.Errorf("%d of %d devices failed", failed, cfg.Devices())
+	next := askAll(questions)
+	var failed []string
+	report := func(name, key string) {
+		a := next()
+		if a.err != nil {
+			failed = append(failed, name)
+			fmt.Fprintf(stdout, "  %s: FAILED: %v\n%s", name, shownError(reason(a.err)), key)
+			return
+		}
+		fmt.Fprintf(stdout, "  %s: ok, %s\n", name, a.what)
+		if a.note != "" {
+			fmt.Fprintf(stdout, "    %s\n", shown(a.note))
+		}
+		fmt.Fprint(stdout, key)
+	}
+	for _, d := range cfg.FortiGate {
+		report(d.Name, age("Key", d.Credential))
+	}
+	for _, d := range cfg.Switches {
+		report(d.Name, age("Password", d.AuthCredential, d.PrivCredential, d.CommunityCredential))
+	}
+	for _, d := range cfg.ActiveDirectory {
+		report(d.Name, age("Password", d.Credential))
+	}
+	if len(failed) > 0 {
+		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
 	}
 	if unwritable != nil {
 		err = errors.Join(errors.New("this user cannot write the audit file, and without it the relay does not start"), err)
