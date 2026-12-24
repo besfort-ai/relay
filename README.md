@@ -46,19 +46,29 @@ Needs Go 1.27.5 or newer.
 go install github.com/besfort-ai/relay/cmd/besfort@latest
 ```
 
+This puts `besfort` into `$(go env GOPATH)/bin`, usually `~/go/bin`. If your terminal doesn't find it,
+add that folder to your `PATH`.
+
 ## Connect your FortiGate
 
 ```sh
 besfort init                                  # writes an example config
 besfort fingerprint https://192.168.1.99      # compare with the FortiGate GUI
 # edit the config: url and pin_sha256
-besfort secret set keychain:fortigate-fw1     # paste the API token
+besfort secret set keychain:fortigate-fw1     # paste the API token (macOS; init shows the line for your system)
 besfort check
 besfort review
 ```
 
-The [FortiGate guide](docs/fortigate-setup.md) has every step. No FortiGate at hand? Run the simulated
-one: `go run ./cmd/mock-fortios`
+The [FortiGate guide](docs/fortigate-setup.md) has every step.
+
+No FortiGate at hand? Run the simulated one, and leave it running:
+
+```sh
+go run github.com/besfort-ai/relay/cmd/mock-fortios@latest
+```
+
+It prints an address, a token and `pin_sha256`. Use them in a second terminal in the same way.
 
 ## Ask your assistant
 
