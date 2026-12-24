@@ -21,7 +21,7 @@ func (s systemdStore) Set(ctx context.Context, key, value string) error {
 		return errors.New("systemd: empty secret")
 	}
 	if !keyRE.MatchString(key) {
-		return fmt.Errorf("bad credential key %q", key)
+		return errBadKey
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("systemd: only root can store credentials, so run this with sudo")
@@ -35,21 +35,22 @@ func (s systemdStore) Set(ctx context.Context, key, value string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("systemd: systemd-creds did not store the secret (it needs systemd 251 or newer): %w", err)
 	}
-	return os.Chmod(path, 0o600)
+	return hideName(os.Chmod(path, 0o600), key)
 }
 
 // Has looks at the stored file, because Get only works inside the service.
 func (s systemdStore) Has(_ context.Context, key string) (bool, error) {
-	return exists(filepath.Join(credstore, key))
+	there, err := exists(filepath.Join(credstore, key))
+	return there, hideName(err, key)
 }
 
 func (s systemdStore) Delete(_ context.Context, key string) error {
 	if !keyRE.MatchString(key) {
-		return fmt.Errorf("bad credential key %q", key)
+		return errBadKey
 	}
 	err := os.Remove(filepath.Join(credstore, key))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return err
+	return hideName(err, key)
 }

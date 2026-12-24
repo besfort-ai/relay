@@ -223,7 +223,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	}
 	store, ok := openStores().Store(backend)
 	if !ok {
-		return fmt.Errorf("unknown backend %q", backend)
+		return secrets.ErrBackend
 	}
 	setter, ok := store.(secrets.Setter)
 	if !ok {
@@ -231,7 +231,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		case "env":
 			return errors.New("env: set the environment variable in the MCP client's config instead")
 		case "systemd":
-			return fmt.Errorf("systemd: run  systemd-creds encrypt --name=%s - /etc/credstore.encrypted/%s  and add  LoadCredentialEncrypted=%s  to the unit", key, key, key)
+			return errors.New("systemd: run  systemd-creds encrypt --name=NAME - /etc/credstore.encrypted/NAME  and add  LoadCredentialEncrypted=NAME  to the unit, with your name for NAME")
 		}
 		return fmt.Errorf("%s: cannot store secrets on %s", backend, runtime.GOOS)
 	}

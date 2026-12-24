@@ -31,7 +31,7 @@ func (keychainStore) Get(ctx context.Context, key string) (string, error) {
 		if strings.Contains(errb.String(), "could not be found") {
 			return "", ErrNotFound
 		}
-		return "", fmt.Errorf("keychain: %s", strings.TrimSpace(errb.String()))
+		return "", fmt.Errorf("keychain: %s", strings.ReplaceAll(strings.TrimSpace(errb.String()), key, "NAME"))
 	}
 	return out.String(), nil
 }

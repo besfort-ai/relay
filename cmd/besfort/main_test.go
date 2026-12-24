@@ -431,6 +431,23 @@ type toldStore struct{ folderStore }
 
 func (toldStore) ReadableBy() string { return "nobody but you" }
 
+// Somebody typed the token instead of the place for it.
+func TestSecretSetDoesNotRepeatTheToken(t *testing.T) {
+	old := openStores
+	t.Cleanup(func() { openStores = old })
+	// On macOS and Windows the relay can't store anything for systemd.
+	openStores = func() *secrets.Resolver {
+		return secrets.NewResolver().With("systemd", struct{ secrets.Store }{})
+	}
+	const token = "Qh7dkq93nzmp05tbx4"
+	for _, ref := range []string{token, token + ":x", "env:" + token, "systemd:" + token} {
+		var out, errOut bytes.Buffer
+		if code := run([]string{"secret", "set", ref}, strings.NewReader(""), &out, &errOut); code == 0 || strings.Contains(out.String()+errOut.String(), token) {
+			t.Errorf("%s: %d %s%s", ref, code, out.String(), errOut.String())
+		}
+	}
+}
+
 func TestSecretSetSaysWhoCanReadIt(t *testing.T) {
 	old := openStores
 	t.Cleanup(func() { openStores = old })

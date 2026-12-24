@@ -44,10 +44,12 @@ type Keeper interface {
 }
 
 // ErrNotFound means the backend has no secret under that key.
-var ErrNotFound = errors.New("secret not found")
+var ErrNotFound = errors.New("there is no secret under this name")
 
 // ErrUnsupported means the backend does not exist on this operating system.
 var ErrUnsupported = errors.New("secret backend not available on this system")
+
+var errBadKey = errors.New("this name can't be used for a credential")
 
 var keyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
@@ -72,14 +74,19 @@ func (r *Resolver) With(name string, s Store) *Resolver {
 	return r
 }
 
-// Parse splits "backend:key" and checks both parts.
+// ErrBackend means the reference names no place the relay knows.
+var ErrBackend = errors.New("the credential must begin with keychain:, dpapi:, systemd: or env:, for example keychain:fortigate-fw1. " +
+	"It says where the secret is kept and is never the secret itself")
+
+// Parse splits "backend:key" and checks both parts. People also put the secret itself where the
+// reference belongs, so no error of this package repeats the reference.
 func Parse(ref string) (backend, key string, err error) {
 	backend, key, ok := strings.Cut(ref, ":")
 	if !ok || backend == "" || key == "" {
-		return "", "", fmt.Errorf("credential %q must look like backend:key, for example keychain:fortigate-fw1", ref)
+		return "", "", ErrBackend
 	}
 	if !keyRE.MatchString(key) {
-		return "", "", fmt.Errorf("credential key %q may hold only letters, digits, dot, dash and underscore", key)
+		return "", "", errors.New("the name behind the colon in the credential may hold only letters, digits, dot, dash and underscore")
 	}
 	return backend, key, nil
 }
@@ -92,15 +99,15 @@ func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 	}
 	s, ok := r.stores[backend]
 	if !ok {
-		return "", fmt.Errorf("credential %q: unknown backend %q", ref, backend)
+		return "", ErrBackend
 	}
 	v, err := s.Get(ctx, key)
 	if err != nil {
-		return "", fmt.Errorf("credential %q: %w", ref, err)
+		return "", fmt.Errorf("credential in %s: %w", backend, err)
 	}
 	v = strings.TrimRight(v, "\r\n")
 	if v == "" {
-		return "", fmt.Errorf("credential %q is empty", ref)
+		return "", fmt.Errorf("credential in %s: the secret is empty", backend)
 	}
 	return v, nil
 }
@@ -119,6 +126,34 @@ func exists(path string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// hideName writes NAME for the key in the paths of a system error, because the stores name their
+// files after it. Every method that returns such an error passes it through here.
+func hideName(err error, key string) error {
+	var paths []string
+	if e := (*os.PathError)(nil); errors.As(err, &e) {
+		paths = append(paths, e.Path)
+	}
+	if e := (*os.LinkError)(nil); errors.As(err, &e) {
+		paths = append(paths, e.Old, e.New)
+	}
+	if len(paths) == 0 {
+		return err
+	}
+	text := err.Error()
+	for _, p := range paths {
+		text = strings.ReplaceAll(text, p, filepath.Join(filepath.Dir(p), strings.ReplaceAll(filepath.Base(p), key, "NAME")))
+	}
+	return hiddenName{text, err}
+}
+
+type hiddenName struct {
+	text string
+	err  error
+}
+
+func (e hiddenName) Error() string { return e.text }
+func (e hiddenName) Unwrap() error { return e.err }
 
 type envStore struct{}
 
@@ -140,12 +175,12 @@ func (systemdStore) Get(_ context.Context, key string) (string, error) {
 		return "", errors.New("CREDENTIALS_DIRECTORY is not set; run the relay as a systemd service with LoadCredentialEncrypted=")
 	}
 	if !keyRE.MatchString(key) || !filepath.IsLocal(key) {
-		return "", fmt.Errorf("bad credential key %q", key)
+		return "", errBadKey
 	}
 	b, err := os.ReadFile(filepath.Join(dir, key)) //nolint:gosec // key is checked above: one plain file name
 
 	if errors.Is(err, os.ErrNotExist) {
 		return "", ErrNotFound
 	}
-	return string(b), err
+	return string(b), hideName(err, key)
 }
