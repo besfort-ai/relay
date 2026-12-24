@@ -602,6 +602,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
 		}
+		if len(in.Policies) > 1 {
+			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet. A policy that names such a one can hide later ones.", neverApplies)
+		}
 		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
 	}
 	if others := decidedElsewhere; others.names != nil {
