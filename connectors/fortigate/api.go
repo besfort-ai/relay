@@ -566,6 +566,7 @@ type Address struct {
 	Kind      string   `json:"kind"`
 	Value     string   `json:"value,omitempty"`
 	Members   []string `json:"members,omitempty"`
+	Excluded  []string `json:"excluded_members,omitempty"` // what the group leaves out again
 	Interface string   `json:"interface,omitempty"`
 	Comment   string   `json:"comment,omitempty"`
 	NotSent   []string `json:"not_sent,omitempty"` // fields the FortiGate left out
@@ -589,9 +590,11 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		return nil, err
 	}
 	var groups []entry[struct {
-		Name    string    `json:"name"`
-		Member  []nameRef `json:"member"`
-		Comment string    `json:"comment"`
+		Name          string    `json:"name"`
+		Member        []nameRef `json:"member"`
+		Exclude       string    `json:"exclude"`
+		ExcludeMember []nameRef `json:"exclude-member"`
+		Comment       string    `json:"comment"`
 	}]
 	if _, err := c.get(ctx, PathAddrGroups, &groups); err != nil {
 		return nil, err
@@ -630,7 +633,12 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		out = append(out, Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)})
+		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(append(g.notSent("name"), g.without("member")...), g.notSent("exclude")...)}
+		if g.raw.Exclude == "enable" {
+			a.Excluded = names(g.raw.ExcludeMember)
+			a.NotSent = append(a.NotSent, g.without("exclude-member")...)
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }

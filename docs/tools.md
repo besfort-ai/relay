@@ -7,7 +7,7 @@
 | `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
-| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
+| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |

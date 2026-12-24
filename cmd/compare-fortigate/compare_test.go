@@ -698,6 +698,12 @@ func TestOtherVersion(t *testing.T) {
 		}
 	}
 	m.LeaveOut = nil
+	members := []object{{"name": "a"}, {"name": "b"}}
+	must("", m.SetResults(fortigate.PathAddrGroups, []object{{"name": "g", "member": members, "exclude": "enable", "exclude-member": members[1:]}, {"name": "h", "member": members, "exclude": "disable", "exclude-member": members[1:]},
+		{"name": "i", "member": members, "exclude": "enable"}, {"name": "j", "member": members, "exclude": "enable", "exclude-member": []object{{}}}, {"name": "k", "member": members}}))
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("groups that leave members out: %d\n%s", n, out)
+	}
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "", "logtraffic": ""}})) // sent, but empty: FortiOS means deny and utm
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("empty fields: %d\n%s", n, out)
