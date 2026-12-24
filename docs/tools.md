@@ -56,6 +56,7 @@ The review also looks into address objects and groups. If those in a list of a p
 the list counts like `all`, whatever they are called. If they hold half of all IPv4 addresses or more, or about half
 of the IPv6 addresses in use, or the relay can't tell, `not_checked` names the policy. For some sources something else
 decides which addresses they hold, such as a list from the internet or the addresses of a country. They count as a few addresses, and a note names them.
+If the groups hold so many names that this would take long, the review doesn't look into all of them. `not_checked` then names the policies that it can't judge because of that.
 
 A policy can apply under a further condition, such as a group of users, a tag or an end date. If it would be a finding
 without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.

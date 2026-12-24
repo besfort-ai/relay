@@ -21,11 +21,18 @@ func SetClientNowForTest(c *Client, now func() time.Time) { c.now = now }
 // ReviewIn is Review for a caller who can stop it.
 var ReviewIn = review
 
+// LimitForTest makes the review stop after so many names in groups.
+func LimitForTest(in ReviewInput, steps int) ReviewInput {
+	in.maxSteps = steps
+	return in
+}
+
 // LookInsideForTest looks into the lists of the policies and returns how many names it went through.
-func LookInsideForTest(ctx context.Context, policies []Policy, objects map[string]AddressObject) int {
-	b := newAddressBook(objects, false)
+// Limit is the most names, and zero means the usual limit.
+func LookInsideForTest(ctx context.Context, policies []Policy, objects map[string]AddressObject, limit int) int {
+	b := newAddressBook(objects, false, limit)
 	for _, p := range policies {
-		p.lookInside(ctx, b, newAddressBook(nil, true))
+		p.lookInside(ctx, b, newAddressBook(nil, true, 0))
 	}
 	return b.steps
 }

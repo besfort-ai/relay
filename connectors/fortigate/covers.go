@@ -168,6 +168,8 @@ func (p Policy) letsIn(services []string) (result answer, where []side, unclear 
 			one = min(one, cantTell)
 		case !shared(services, ports.names):
 			one = no
+		case to.negated && to.unclear: // what is kept out may be everything
+			one = min(one, cantTell)
 		}
 		unclear = unclear || one == cantTell
 		if one > result {

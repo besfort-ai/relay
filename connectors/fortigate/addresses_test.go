@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -353,6 +354,43 @@ func TestSourcesDecidedElsewhere(t *testing.T) {
 	}
 }
 
+// A policy for "everything but" some addresses is open, unless these may be all there are.
+func TestEverythingBut(t *testing.T) {
+	low, high := `{"name":"low","type":"ipmask","subnet":"0.0.0.0 128.0.0.0"}`, `{"name":"high","type":"ipmask","subnet":"128.0.0.0 128.0.0.0"}`
+	group := func(more string, members ...string) string {
+		return `{"name":"g","member":` + refList(members) + more + `}`
+	}
+	const excluding = `,"exclude":"enable","exclude-member":[{"name":"LAN"}]`
+	for name, x := range map[string]struct {
+		objects, groups []string
+		but             []string
+		open, unclear   bool
+	}{
+		"a small network":                 {[]string{`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`}, nil, []string{"LAN"}, true, false},
+		"half":                            {[]string{low}, nil, []string{"low"}, true, false},
+		"more than half":                  {[]string{low, `{"name":"r","type":"iprange","start-ip":"100.0.0.0","end-ip":"255.255.255.254"}`}, nil, []string{"low", "r"}, true, false},
+		"half, and a country":             {[]string{low, `{"name":"CH","type":"geography","country":"CH"}`}, nil, []string{"low", "CH"}, true, false},
+		"a group with half, without some": {[]string{low}, []string{group(excluding, "low")}, []string{"g"}, true, false},
+		"everything":                      {[]string{low, high}, nil, []string{"low", "high"}, false, false},
+		"everything, without some":        {[]string{low, high}, []string{group(excluding, "low", "high")}, []string{"g"}, false, true},
+		"half, and half without some":     {[]string{low, high}, []string{group(excluding, "high")}, []string{"low", "g"}, false, true},
+		"a member that is no object":      {[]string{low}, []string{group("", "gone")}, []string{"g"}, false, true},
+		"half, and such a member":         {[]string{low}, []string{group("", "low", "gone")}, []string{"g"}, false, true},
+		"half, and a small wildcard":      {[]string{low, `{"name":"w","type":"wildcard","wildcard":"10.0.0.5 255.0.0.255"}`}, nil, []string{"low", "w"}, true, false},
+		"a wildcard that holds half":      {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.1 0.0.0.1"}`}, nil, []string{"w"}, true, false},
+		"half, and a wildcard with holes": {[]string{low, `{"name":"w","type":"wildcard","wildcard":"0.0.0.1 0.0.0.1"}`}, nil, []string{"low", "w"}, false, true},
+	} {
+		rep := reviewSources(t, x.objects, x.groups, nil, nil, `"srcaddr":[{"name":"all"}],"dstaddr":`+refList(x.but)+`,"dstaddr-negate":"enable"`)
+		if open, unclear := opensRDP(rep) != "", notJudged(rep); open != x.open || unclear != x.unclear {
+			t.Errorf("%s: open %t, want %t; not judged %t, want %t: %v", name, open, x.open, unclear, x.unclear, rep.NotChecked)
+		}
+	}
+	rep := reviewSources(t, nil, nil, []string{`{"name":"internet","type":"ipprefix","ip6":"2000::/3"}`}, nil, `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"internet"}],"dstaddr6-negate":"enable"`)
+	if opensRDP(rep) == "" || notJudged(rep) {
+		t.Errorf("IPv6: %v", rep.NotChecked)
+	}
+}
+
 // Groups in groups, and many policies with the same large group, take no long time. Whoever ends the
 // call ends the work too.
 func TestLongChainsOfGroups(t *testing.T) {
@@ -378,13 +416,109 @@ func TestLongChainsOfGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	if steps := fortigate.LookInsideForTest(t.Context(), list, objects); steps > 2*many+2*len(list) || time.Since(began) > 20*time.Second {
+	if steps := fortigate.LookInsideForTest(t.Context(), list, objects, 0); steps < many || steps > 2*many+2*len(list) || time.Since(began) > 20*time.Second {
 		t.Errorf("%d steps in %s", steps, time.Since(began))
 	}
 	stopped, cancel := context.WithCancel(t.Context())
 	cancel()
-	if steps := fortigate.LookInsideForTest(stopped, list, objects); steps != 0 {
+	if steps := fortigate.LookInsideForTest(stopped, list, objects, 0); steps != 0 {
 		t.Errorf("%d steps after the end of the call", steps)
+	}
+
+	// The limit holds with many different groups too.
+	for i := range list {
+		list[i].Sources = []string{fmt.Sprintf("g%d", i)}
+	}
+	if steps := fortigate.LookInsideForTest(t.Context(), list, objects, 100_000); steps != 100_000 {
+		t.Errorf("%d steps, the limit is 100000", steps)
+	}
+}
+
+// With too much in the groups the review still says what it knows, and that it didn't look at all.
+func TestTooMuchInGroups(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	groups := raw(`{"name":"first","member":[{"name":"half"},{"name":"net0"}]}`, `{"name":"second","member":[{"name":"half"},{"name":"net0"}]}`)
+	objects := raw(`{"name":"net0","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`, `{"name":"half","type":"ipmask","subnet":"0.0.0.0 128.0.0.0"}`)
+	if err := errors.Join(m.SetResults(fortigate.PathAddrGroups, groups), m.SetResults(fortigate.PathAddresses, objects)); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	book, err := d.AddressObjects(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := func(id int, group string) fortigate.Policy {
+		return fortigate.Policy{ID: id, Enabled: true, Action: "accept", From: []string{"wan"}, To: []string{"lan"}, Sources: []string{group}, Destinations: []string{"server"}, Services: []string{"RDP"}, Schedule: "always"}
+	}
+	in := fortigate.ReviewInput{Now: time.Now(), Policies: []fortigate.Policy{policy(1, "first"), policy(2, "second"), policy(3, "first")}, Addresses: book,
+		Interfaces: []fortigate.Interface{{Name: "wan", Role: "wan"}, {Name: "lan"}}}
+	needed := fortigate.LookInsideForTest(t.Context(), in.Policies, book, 0)
+	for _, x := range []struct {
+		limit   int
+		found   string // policies of FGT-003
+		all     bool
+		unclear string
+	}{{0, "123", true, ""}, {needed, "123", true, ""}, {needed - 1, "13", false, "policy 2"}, {needed / 2, "13", false, "policy 2"}, {1, "", false, "policies 1, 2, 3"}} {
+		rep := fortigate.Review(fortigate.LimitForTest(in, x.limit))
+		var found string
+		for _, f := range rep.Findings {
+			if f.ID == "FGT-003" {
+				found += strconv.Itoa(f.PolicyID)
+			}
+		}
+		var gaps []string
+		for _, g := range rep.NotChecked {
+			if g.ID == "FGT-003" && !strings.Contains(g.Reason, "Not judged: "+x.unclear+". How open") {
+				t.Errorf("limit %d of %d: %s", x.limit, needed, g.Reason)
+			}
+			if strings.Contains(g.Reason, "too many names in the address groups") {
+				gaps = append(gaps, g.ID)
+			}
+		}
+		slices.Sort(gaps)
+		want := []string{"FGT-001", "FGT-002", "FGT-003", "FGT-006"}
+		if x.all {
+			want = nil
+		}
+		if found != x.found || !slices.Equal(gaps, want) || strings.Contains(strings.Join(rep.Notes, " "), "did not look into all of them") == x.all {
+			t.Errorf("limit %d of %d: found in %q, want %q, not checked %v\n%v", x.limit, needed, found, x.found, gaps, rep.Notes)
+		}
+	}
+	// What a policy keeps out can be everything, so without a look into the group nobody knows whether it opens anything.
+	if err := m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"first"}],"dstaddr-negate":"enable","service":[{"name":"RDP"}]}`,
+		`{"policyid":2,"status":"enable","action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"first"}],"dstaddr-negate":"enable","service":[{"name":"HTTPS"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if in.Policies, err = d.Policies(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range in.Policies {
+		in.Policies[i].From, in.Policies[i].To, in.Policies[i].Schedule = []string{"wan"}, []string{"lan"}, "always"
+	}
+	for limit, want := range map[int]string{0: "", 1: "Not judged: policy 1. How open"} {
+		rep := fortigate.Review(fortigate.LimitForTest(in, limit))
+		var gaps string
+		for _, g := range rep.NotChecked {
+			if g.ID == "FGT-003" {
+				gaps += g.Reason
+			}
+		}
+		if opensRDP(rep) != "" || !strings.Contains(gaps, want) || strings.Contains(gaps, "Not judged: polic") != (want != "") {
+			t.Errorf("limit %d: found %q, not judged %q", limit, opensRDP(rep), gaps)
+		}
+	}
+	// A name counts each time it is looked at, also when it was seen before.
+	in.Policies = []fortigate.Policy{policy(1, "first")}
+	in.Policies[0].Sources = []string{"first", "second"}
+	if steps := fortigate.LookInsideForTest(t.Context(), in.Policies, book, 0); steps != 13 { // each group alone 3, both together 6, and the destination
+		t.Errorf("%d steps, want 13", steps)
+	}
+	// One policy can't hide another, and the limit counts for IPv6 too.
+	in.Policies = []fortigate.Policy{policy(1, "server")}
+	in.Policies[0].Sources6, in.Addresses6 = []string{"first"}, book
+	rep := fortigate.Review(fortigate.LimitForTest(in, 2))
+	if s := fmt.Sprint(rep.NotChecked); !strings.Contains(s, "too many names") || strings.Contains(s, "can hide later ones") {
+		t.Error(s)
 	}
 }
 
