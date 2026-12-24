@@ -298,8 +298,9 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if slices.ContainsFunc(policies, func(p Policy) bool { return p.Schedule != "" && p.Schedule != "always" }) {
 		ends, eerr = d.ScheduleEnds(ctx)
 	}
-	return Review(ReviewInput{
-		Device: d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
+	return review(ctx, ReviewInput{
+		FromBackup: d.backup != nil,
+		Device:     d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, Now: c.now(),
-	}), nil
+	})
 }

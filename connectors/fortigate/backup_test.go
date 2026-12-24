@@ -1,0 +1,514 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/besfort-ai/relay/connectors/fortigate"
+)
+
+const backupHead = "#config-version=FGVMXX-7.4.14-FW-build2829-251201:opmode=0:vdom=0:user=admin\n#conf_file_ver=1\n#buildno=2829\n#global_vdom=1\n"
+
+// quoted writes a value as FortiOS does.
+func quoted(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `'`, `\'`).Replace(s) + `"`
+}
+
+// part writes the answer of the simulated FortiGate for one list as a part of a backup.
+func part(t *testing.T, config, file, key string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../mock/fortios/fixtures/7.4/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(b, &entries); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	out.WriteString("config " + config + "\n")
+	for _, e := range entries {
+		out.WriteString("    edit " + quoted(fmt.Sprint(e[key])) + "\n")
+		for _, f := range slices.Sorted(maps.Keys(e)) {
+			var words []string
+			switch v := e[f].(type) {
+			case []any:
+				for _, x := range v {
+					o := x.(map[string]any)
+					if o["name"] == nil {
+						o["name"] = o["interface-name"]
+					}
+					words = append(words, quoted(fmt.Sprint(o["name"])))
+				}
+			case string:
+				if words = []string{quoted(v)}; f == "ip" || f == "subnet" || f == "allowaccess" {
+					words = strings.Fields(v)
+				}
+			default:
+				words = []string{fmt.Sprint(v)}
+			}
+			if f != key && f != "q_origin_key" && len(words) > 0 && words[0] != `""` {
+				out.WriteString("        set " + f + " " + strings.Join(words, " ") + "\n")
+			}
+		}
+		out.WriteString("    next\n")
+	}
+	return out.String() + "end\n"
+}
+
+// labBackup is the simulated FortiGate as a backup, with secrets in the places where FortiOS has them.
+func labBackup(t *testing.T) string {
+	return backupHead + `config system global
+    set hostname "backup-lab"
+    set admin-sport 8443
+end
+config system admin
+    edit "admin"
+        set accprofile "super_admin"
+        set password ENC SH2hunter2hunter2
+    next
+end
+config system snmp community
+    edit 1
+        set name "hunter2-community"
+    next
+end
+` + part(t, "system interface", "system_interface.json", "name") + part(t, "system zone", "system_zone.json", "name") + `config vpn certificate local
+    edit "own"
+        set certificate "-----BEGIN CERTIFICATE-----
+hunter2-cert
+end
+config firewall policy
+    edit 99
+-----END CERTIFICATE-----"
+    next
+end
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+end
+` + part(t, "firewall service custom", "firewall.service_custom.json", "name") + part(t, "firewall service group", "firewall.service_group.json", "name") +
+		"config vpn ipsec phase1-interface\n    edit \"branch\"\n        set psksecret ENC hunter2-psk\n    next\nend\n" +
+		part(t, "firewall schedule onetime", "firewall.schedule_onetime.json", "name") + part(t, "firewall schedule group", "firewall.schedule_group.json", "name") + part(t, "firewall policy", "firewall_policy.json", "policyid")
+}
+
+func reviewBackup(t *testing.T, text string) (*fortigate.Report, error) {
+	t.Helper()
+	c, err := fortigate.ReadBackup("backup", strings.NewReader(text))
+	if err != nil {
+		return nil, err
+	}
+	conn, err := fortigate.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn.Review(t.Context(), c)
+}
+
+// A backup gives the same findings as the device with the same settings. Only what depends on hit
+// counters is missing, and the report says so.
+func TestBackupLikeTheDevice(t *testing.T) {
+	conn, _ := lab(t, time.Now())
+	d, _ := conn.Device("")
+	live, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := reviewBackup(t, labBackup(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []fortigate.Finding
+	for _, f := range live.Findings {
+		if f.ID != "FGT-007" && f.ID != "FGT-008" {
+			want = append(want, f)
+		}
+	}
+	a, _ := json.MarshalIndent(rep.Findings, "", " ")
+	b, _ := json.MarshalIndent(want, "", " ")
+	if string(a) != string(b) || len(want) < 8 {
+		t.Errorf("from the backup:\n%s\nfrom the device:\n%s", a, b)
+	}
+	if rep.Hostname != "backup-lab" || rep.Firmware != "v7.4.14" || rep.VersionNote != "" || rep.HitCountersRead {
+		t.Errorf("%q %q %q %v", rep.Hostname, rep.Firmware, rep.VersionNote, rep.HitCountersRead)
+	}
+	all, _ := json.Marshal(rep)
+	if n := strings.Count(string(all), "A backup file has no hit counters."); n != 2 {
+		t.Errorf("the two checks for unused policies are not both under not_checked: %s", all)
+	}
+	if strings.Contains(string(all), "hunter2") {
+		t.Errorf("a secret of the file is in the report: %s", all)
+	}
+	if text := rep.Markdown(); !strings.Contains(text, "Review of a backup file: ") || strings.Contains(text, "nothing on the FortiGate was changed") || !strings.Contains(text, "Device backup-lab, firmware v7.4.14. ") {
+		t.Errorf("the report doesn't say what it is about: %s", text)
+	}
+	if rep.Hostname = ""; !strings.Contains(rep.Markdown(), "\nFirmware v7.4.14. ") {
+		t.Errorf("without a host name: %s", rep.Markdown())
+	}
+}
+
+// Only names in lists count for the limit of all names, so a large file with every default written
+// out is read.
+func TestBackupWithEveryDefault(t *testing.T) {
+	text := backupHead + "config system interface\nend\nconfig firewall policy\nedit 1\n" + strings.Repeat("set status enable\n", 500_001) + "next\nend\n"
+	if _, err := fortigate.ReadBackup("backup", strings.NewReader(text)); err != nil {
+		t.Error(err)
+	}
+}
+
+// What a policy doesn't say has FortiOS's default. What the relay doesn't know is named without its value.
+func TestBackupPolicies(t *testing.T) {
+	const ifaces = "config system interface\n    edit \"wan1\"\n        set role wan\n    next\n    edit \"lan\"\n        set role lan\n    next\nend\n"
+	const sdwan = "config system sdwan\n    config zone\n        edit \"virtual-wan-link\"\n        next\n        edit \"lines\"\n        next\n    end\n" +
+		"    config members\n        edit 1\n            set interface \"wan1\"\n            set zone \"lines\"\n        next\n    end\nend\n"
+	open := "        set srcintf \"lan\"\n        set dstintf \"wan1\"\n        set action accept\n        set srcaddr \"all\"\n        set dstaddr \"all\"\n        set schedule \"always\"\n        set service \"ALL\"\n"
+	for name, c := range map[string]struct {
+		policy string
+		found  []string
+		gap    string
+	}{
+		"open to the internet":      {open, []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"open through SD-WAN":       {strings.Replace(open, "\"wan1\"", "\"lines\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"no action is deny":         {strings.Replace(open, "        set action accept\n", "", 1), nil, ""},
+		"switched off":              {open + "        set status disable\n", []string{"FGT-009"}, ""},
+		"a limit the relay knows":   {open + "        set reputation-minimum 3\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a field nobody knows":      {open + "        set new-in-this-version hunter2\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a part nobody knows":       {open + "        config new-part\n            edit 1\n                set value hunter2\n            next\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"log set":                   {open + "        set logtraffic all\n", []string{"FGT-002", "FGT-005"}, ""},
+		"log back to its default":   {open + "        set logtraffic all\n        unset logtraffic\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a field nobody knows, off": {open + "        set new-in-this-version disable\n        set new-too ''\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a limit taken back":        {open + "        set vlan-filter 1-5\n        unset vlan-filter\n        set new hunter2\n        unset new\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"inspected":                 {open + "        set utm-status enable\n        set ssl-ssh-profile \"deep-inspection\"\n        set dnsfilter-profile \"d\"\n", []string{"FGT-002"}, ""},
+		"from FortiGuard's list":    {strings.Replace(open, "set srcaddr \"all\"", "set internet-service-src enable\n        set internet-service-src-fortiguard \"Botnet\"", 1), []string{"FGT-004", "FGT-005"}, ""},
+		"end date is over":          {open + "        set policy-expiry enable\n        set policy-expiry-date-utc 1578679200\n", []string{"FGT-009"}, ""},
+		"a name over several lines": {open + "        set comments \"first\nend\nconfig firewall policy\n    edit 7\"\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+	} {
+		rep, err := reviewBackup(t, backupHead+ifaces+sdwan+"config firewall policy\n    edit 4\n"+c.policy+"    next\nend\n")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got, gaps []string
+		for _, f := range rep.Findings {
+			got = append(got, f.ID)
+		}
+		for _, g := range rep.NotChecked {
+			if g.ID != "FGT-007" && g.ID != "FGT-008" {
+				gaps = append(gaps, g.ID)
+			}
+		}
+		slices.Sort(got)
+		all, _ := json.Marshal(rep)
+		if !slices.Equal(got, c.found) || strings.Join(gaps, " ") != c.gap || rep.PoliciesReviewed != 1 || strings.Contains(string(all), "hunter2") {
+			t.Errorf("%s: found %v, not checked %v, want %v and %q: %s", name, got, gaps, c.found, c.gap, all)
+		}
+	}
+}
+
+// The names of internet services count in each of their lists, so that two different ones are not
+// taken for the same.
+func TestBackupInternetServices(t *testing.T) {
+	for _, list := range []string{"internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
+		for _, end := range []string{"-name", "-group", "-custom", "-custom-group", "-fortiguard"} {
+			for second, want := range map[string]bool{"Tor": false, "Botnet": true} { // the same name twice may be the same
+				policies := ""
+				for i, name := range []string{"Botnet", second} {
+					policies += fmt.Sprintf("edit %d\nset srcintf a\nset dstintf b\nset action accept\nset schedule always\nset service ALL\n", i+1)
+					for _, side := range []string{"srcaddr", "dstaddr", "srcaddr6", "dstaddr6"} {
+						if strings.HasSuffix(side, "6") == strings.Contains(list, "6") {
+							policies += "set " + side + " all\n"
+						}
+					}
+					policies += "set " + list + " enable\nset " + list + end + " " + name + "\nnext\n"
+				}
+				rep, err := reviewBackup(t, backupHead+"config system interface\nend\nconfig firewall policy\n"+policies+"end\n")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-006" }); got != want {
+					t.Errorf("%s%s, %s: not judged %t, want %t: %+v", list, end, second, got, want, rep.NotChecked)
+				}
+			}
+		}
+	}
+}
+
+// A backup holds only what differs from FortiOS's defaults. Written out in full, with empty values as
+// two quotes, it means the same. Each line that is missing here has a default that a finding depends on.
+func TestBackupDefaults(t *testing.T) {
+	const file = `config system interface
+edit "wan1"
+set role wan
+set allowaccess ping https
+next
+edit "lan"
+set role lan
+next
+edit "dmz"
+next
+end
+config system sdwan
+config members
+edit 1
+set interface "wan1"
+next
+end
+end
+config firewall service custom
+edit "own"
+set tcp-portrange 3389
+next
+end
+config firewall service group
+edit "remote"
+set member "own"
+next
+end
+config firewall policy
+edit 1
+set name "say \"hi\" \\o/"
+set srcintf "lan"
+set dstintf "virtual-wan-link"
+set action accept
+set srcaddr "all"
+set dstaddr "all"
+set schedule "always"
+set service "ALL"
+FULL
+next
+edit 2
+set srcintf "virtual-wan-link"
+set dstintf "lan"
+set action accept
+set srcaddr "all"
+set dstaddr "web"
+set schedule "always"
+set service "remote"
+set logtraffic all
+FULL
+next
+edit 3
+set srcintf "lan"
+set dstintf "dmz"
+set srcaddr "all"
+set dstaddr "all"
+set schedule "always"
+set service "ALL"
+FULL
+next
+edit 4
+set srcintf "lan"
+set dstintf "dmz"
+set action accept
+set srcaddr "all"
+set dstaddr "web"
+set schedule "always"
+set service "HTTPS"
+set logtraffic all
+FULL
+next
+edit 5
+set srcintf "dmz"
+set dstintf "lan"
+set action accept
+set srcaddr "all"
+set dstaddr "web"
+set schedule "always"
+set service "own"
+set logtraffic all
+FULL
+next
+end
+`
+	const full = `set status enable
+set comments ''
+set utm-status disable
+set av-profile ''
+set ips-sensor ''
+set webfilter-profile ''
+set dlp-profile ''
+set profile-type single
+set profile-group ''
+set users ''
+set groups ''
+set srcaddr-negate disable
+set internet-service disable
+set vlan-filter ''
+set tos-mask 0x00
+set reputation-minimum 0
+set policy-expiry disable
+set ztna-ems-tag ''
+set new-in-this-version ''
+unset match-vip`
+	short := strings.ReplaceAll(file, "FULL\n", "")
+	const found = "FGT-002 1, FGT-003 2, FGT-004 1, FGT-005 1, FGT-010 0"
+	for name, c := range map[string]struct{ text, found, says string }{
+		"defaults left out":     {backupHead + short, found + ", FGT-006 4", "Policy 1 (say \"hi\" \\o/)"},
+		"defaults written out":  {backupHead + strings.ReplaceAll(file, "FULL", full), found + ", FGT-006 4", "opens remote (RDP)"},
+		"from Windows":          {"\ufeff" + strings.ReplaceAll(backupHead+short, "\n", "\r\n"), found + ", FGT-006 4", "opens remote (RDP)"},
+		"before 7.2.4":          {strings.Replace(backupHead, "7.4.14", "7.2.3", 1) + short, found, "whether policy 3 hides later ones"},
+		"long before 7.2.4":     {strings.Replace(backupHead, "7.4.14", "7.0.12", 1) + short, found, "whether policy 3 hides later ones"},
+		"since 7.2.4":           {strings.Replace(backupHead, "7.4.14", "7.2.4", 1) + short, found + ", FGT-006 4", "application control profile is applied.\n"},
+		"one VDOM of several":   {strings.NewReplacer("vdom=0", "vdom=1", "#global_vdom=1", "#global_vdom=0:vd_name=office/office").Replace(backupHead) + short, found + ", FGT-006 4", ""},
+		"SD-WAN without a zone": {backupHead + strings.Replace(short, "config system sdwan\n", "config system sdwan\nconfig zone\nend\n", 1), found + ", FGT-006 4", ""},
+	} {
+		rep, err := reviewBackup(t, c.text)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []string
+		for _, f := range rep.Findings {
+			got = append(got, fmt.Sprintf("%s %d", f.ID, f.PolicyID))
+		}
+		slices.Sort(got)
+		want := strings.Split(c.found, ", ")
+		slices.Sort(want)
+		// SD-WAN always has its own zone, so there is nothing to say about zones.
+		if text := rep.Markdown(); !slices.Equal(got, want) || !strings.Contains(text, c.says) || strings.Contains(text, "could not be read") || strings.Contains(text, "count too") {
+			t.Errorf("%s: found %v, want %v and %q in\n%s", name, got, want, c.says, text)
+		}
+	}
+}
+
+// Somebody can end the review of a large file.
+func TestBackupReviewStops(t *testing.T) {
+	c, err := fortigate.ReadBackup("backup", strings.NewReader(labBackup(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := fortigate.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if rep, err := conn.Review(ctx, c); !errors.Is(err, context.Canceled) || rep != nil {
+		t.Errorf("%v %v", rep, err)
+	}
+}
+
+// The end of a schedule counts when the file has it in UTC. Otherwise the report says so.
+func TestBackupSchedule(t *testing.T) {
+	const group = "config firewall schedule group\nedit \"weeks\"\nset member \"once\"\nnext\nend\n"
+	for end, want := range map[string]string{
+		"set end 18:00 2020/01/10\nset end-utc 1578679200\n": "Policy 1 has run out | Policy 2 has run out",
+		"set end 18:00 2020/01/10\n":                         "Not judged: whether policies 1, 2 ran out",
+	} {
+		policies := "config firewall policy\n"
+		for i, schedule := range []string{"once", "weeks"} {
+			policies += fmt.Sprintf("edit %d\nset action accept\nset schedule %q\nset logtraffic disable\nnext\n", i+1, schedule)
+		}
+		rep, err := reviewBackup(t, backupHead+"config firewall schedule onetime\nedit \"once\"\n"+end+"next\nend\n"+group+"config system interface\nend\n"+policies+"end\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, _ := json.Marshal(rep)
+		for part := range strings.SplitSeq(want, " | ") {
+			if !strings.Contains(string(all), part) {
+				t.Errorf("%s: %q is missing in %s", end, part, all)
+			}
+		}
+	}
+}
+
+// A file that can't be read completely gives no report at all, and the reason holds nothing of it.
+func TestBackupRefused(t *testing.T) {
+	good := labBackup(t)
+	if _, err := reviewBackup(t, strings.ReplaceAll(good, "\n", "\r\n")); err != nil {
+		t.Errorf("a file with the line ends of Windows: %v", err)
+	}
+	policy := strings.Index(good, "config firewall policy\n    edit \"1\"")
+	if policy < 0 {
+		t.Fatal("the test file has no policy 1")
+	}
+	for name, c := range map[string]struct{ text, want string }{
+		"empty":                    {"", "doesn't begin like a backup"},
+		"another file":             {"hunter2\n" + good, "doesn't begin like a backup"},
+		"several VDOMs":            {strings.Replace(good, "vdom=0", "vdom=1", 1), "virtual domains"},
+		"a VDOM inside":            {backupHead + "config vdom\nedit root\nnext\nend\n", "virtual domains"},
+		"YAML":                     {backupHead + "system_global:\n  hostname: hunter2\n", "line 5 is not in the form"},
+		"only a part":              {good[:policy], "config firewall policy"},
+		"cut in a policy":          {good[:policy+60], "cut off"},
+		"cut in a text":            {good[:strings.Index(good, "hunter2-cert")], "has no end"},
+		"a word too much":          {good + "delete hunter2\n", "is not in the form"},
+		"an end too much":          {good + "end\n", "is not in the form"},
+		"next without edit":        {good + "config a\nnext\nend\n", "is not in the form"},
+		"a broken quote":           {good + "config a\nset b \"hun\"ter2\nend\n", "is not in the form"},
+		"a setting in odd letters": {strings.Replace(good, "set srcaddr ", "set srCAddr ", 1), "is not in the form"},
+		"a part twice":             {good + "config firewall policy\nend\n", "a part twice"},
+		"a policy twice":           {strings.Replace(good, "edit \"2\"", "edit \"1\"", 1), "an entry twice"},
+		"a policy as a word":       {strings.Replace(good, "edit \"2\"", "edit \"hunter2\"", 1), "is not in the form"},
+		"too deep":                 {backupHead + strings.Repeat("config a\nedit 1\n", 1000), "too deep"},
+		"a policy with two IDs":    {strings.Replace(good, "set srcaddr ", "set policyid 2\nset srcaddr ", 1), "is not in the form"},
+		"a mark of the API":        {strings.Replace(good, "set srcaddr ", "set q_limited_permission hunter2\nset srcaddr ", 1), "is not in the form"},
+		"a value as a part":        {strings.Replace(good, "set srcaddr ", "config srcaddr\nend\nset srcaddr ", 1), "is not in the form"},
+		"several VDOMs in full":    {strings.Replace(good, "vdom=0", "vdom=1", 1) + "#global_vdom=0:vd_name=hunter2/hunter2\n", "virtual domains"},
+		"an ID as a part":          {strings.Replace(good, "set srcaddr ", "config policyid\nend\nset srcaddr ", 1), "is not in the form"},
+		"an ID as a longer part":   {strings.Replace(good, "set srcaddr ", "config policyid x\nend\nset srcaddr ", 1), "is not in the form"},
+		"too long a host name":     {backupHead + "config system global\nset hostname " + strings.Repeat("a", 4_097) + "\nend\n", "more than 4096 bytes"},
+		"a mark as a part":         {strings.Replace(good, "set srcaddr ", "config q_limited_permission\nend\nset srcaddr ", 1), "is not in the form"},
+		"too many policies":        {backupHead + "config firewall policy\n" + numbered("edit %d\nnext\n", 20_001) + "end\n", "one part has more than 20000 entries"},
+		"too many names":           {strings.Replace(good, "set srcaddr ", "set srcaddr"+strings.Repeat(" a", 5_001)+"\nset srcaddr ", 1), "one line has more than 5000 names"},
+		"too many names in all":    {backupHead + "config firewall policy\n" + numbered("edit %d\nset srcaddr"+strings.Repeat(" a", 5_000)+"\nnext\n", 101) + "end\n", "its lists have more than 500000 names"},
+		"too long a name":          {strings.Replace(good, "set srcaddr ", "set name "+strings.Repeat("a", 4_097)+"\nset srcaddr ", 1), "more than 4096 bytes"},
+		"too long an entry":        {backupHead + "config system zone\nedit " + strings.Repeat("a", 4_097) + "\n", "more than 4096 bytes"},
+		"too large":                {good + strings.Repeat("#", 33<<20), "larger than"},
+	} {
+		rep, err := reviewBackup(t, c.text)
+		switch {
+		case err == nil || rep != nil:
+			t.Errorf("%s: there is a report", name)
+		case !errors.Is(err, fortigate.ErrBackup) || !strings.Contains(err.Error(), c.want):
+			t.Errorf("%s: %v", name, err)
+		case strings.Contains(err.Error(), "hun"):
+			t.Errorf("%s: the reason holds text of the file: %v", name, err)
+		}
+	}
+}
+
+// numbered repeats a text with the numbers from 1 on.
+func numbered(format string, n int) string {
+	var out strings.Builder
+	for i := range n {
+		fmt.Fprintf(&out, format, i+1)
+	}
+	return out.String()
+}
+
+func FuzzBackup(f *testing.F) {
+	f.Add("config system interface\nedit \"a\"\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr \"all\" \"b\\\"c\"\nunset status\nnext\nend\n")
+	f.Add("config firewall policy\nedit 1\nset comments \"a\nend\n\"\nnext\nend\n")
+	f.Add("config firewall policy\nedit 1\nset policyid 2\nset q_limited_permission x\nconfig srcaddr\nend\nset vlan-filter ''\nnext\nend\n")
+	f.Add("config system interface\nend\nconfig firewall policy\nedit 1\nconfig policyid\nend\nconfig q_limited_permission\nend\nnext\nend\n")
+	f.Fuzz(func(t *testing.T, text string) {
+		c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+text))
+		if err != nil {
+			if !errors.Is(err, fortigate.ErrBackup) {
+				t.Fatal(err)
+			}
+			return
+		}
+		conn, err := fortigate.New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Review(t.Context(), c); err != nil {
+			t.Fatalf("read, but not reviewed: %v", err)
+		}
+	})
+}

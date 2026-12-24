@@ -115,6 +115,57 @@ func TestCheckWithoutADevice(t *testing.T) {
 	}
 }
 
+// A backup file needs no settings, and a file that can't be read gives no report.
+func TestReviewBackup(t *testing.T) {
+	dir := t.TempDir()
+	file, none := filepath.Join(dir, "backup.conf"), filepath.Join(dir, "no-settings.json")
+	good := "#config-version=FGVMXX-7.4.14-FW-build2829-251201:opmode=0:vdom=0:user=admin\n" +
+		"config system global\nset hostname \"fw\x1b[31m\"\nend\nconfig system interface\nedit \"wan1\"\nset role wan\nset allowaccess ping telnet\nset password ENC hunter2\nnext\nend\nconfig firewall policy\nend\n"
+	for name, c := range map[string]struct {
+		text string
+		code int
+		want string
+	}{
+		"good":    {good, 0, "Admin access on internet interface wan1: telnet"},
+		"empty":   {good, 0, "The backup holds no policies, so there was nothing to review.\n"},
+		"cut off": {good[:len(good)-5], 3, "cut off"},
+	} {
+		if err := os.WriteFile(file, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code := runCLI(t, "--config", none, "review", "--backup", file)
+		if code != c.code || !strings.Contains(out+errOut, c.want) || strings.Contains(out+errOut, "hunter2") || strings.Contains(out, "\x1b") || (code != 0) != (out == "") {
+			t.Errorf("%s: %d %s %s", name, code, out, errOut)
+		}
+	}
+	if err := os.WriteFile(file, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, code := runCLI(t, "review", "--backup", file, "--json"); code != 0 || !strings.Contains(out, `"hostname":"fw`) || strings.Contains(out, `\u001b`) {
+		t.Errorf("a terminal code in a name: %d %s", code, out)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var out bytes.Buffer
+	if err := reviewBackup(ctx, file, false, &out); err == nil || err.Error() != "the review was stopped. There is no report" || out.Len() > 0 {
+		t.Errorf("stopped: %v %s", err, &out)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
+		t.Errorf("the review left files behind: %v %v", left, err)
+	}
+	if _, errOut, code := runCLI(t, "review", "--backup", file, "--device", "lab"); code == 0 || !strings.Contains(errOut, "don't go together") {
+		t.Errorf("--backup with --device: %d %s", code, errOut)
+	}
+	for _, args := range [][]string{{"--backup", ""}, {"--backup", file, file}} {
+		if out, errOut, code := runCLI(t, append([]string{"review"}, args...)...); code == 0 || out != "" || !strings.Contains(errOut, "takes the name of one file") {
+			t.Errorf("%q: %d %s %s", args, code, out, errOut)
+		}
+	}
+	if out, errOut, code := runCLI(t, "review", "--backup", dir); code != 3 || out != "" || !strings.Contains(errOut, "no ordinary file") {
+		t.Errorf("a folder: %d %s %s", code, out, errOut)
+	}
+}
+
 // A review that fails leaves one line in the audit file.
 func TestFailedReview(t *testing.T) {
 	cfg := labConfig(t)

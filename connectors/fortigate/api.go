@@ -542,7 +542,7 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 	if _, err := c.get(ctx, PathAddrGroups, &groups); err != nil {
 		return nil, err
 	}
-	out := make([]Address, 0, len(raw)+len(groups))
+	out := make([]Address, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
 		a := Address{Name: r.Name, Kind: r.Type, Interface: r.AssociatedInterface, Comment: r.Comment}
@@ -623,7 +623,7 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	if _, err := c.get(ctx, PathServiceGroups, &groups); err != nil {
 		return nil, err
 	}
-	out := make([]Service, 0, len(raw)+len(groups))
+	out := make([]Service, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
 		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
