@@ -1,0 +1,419 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package fortigate_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/besfort-ai/relay/connectors/fortigate"
+)
+
+// An address object can hold the whole internet under any name, alone, in a group or together with
+// others. A policy that uses it is as open as one with "all".
+func TestAddressObjectsThatHoldEverything(t *testing.T) {
+	subnet := func(name, value string) string {
+		return fmt.Sprintf(`{"name":%q,"type":"ipmask","subnet":%q}`, name, value)
+	}
+	prefix := func(name, value string) string {
+		return fmt.Sprintf(`{"name":%q,"type":"ipprefix","ip6":%q}`, name, value)
+	}
+	span := func(name, from, to string) string {
+		return fmt.Sprintf(`{"name":%q,"type":"iprange","start-ip":%q,"end-ip":%q}`, name, from, to)
+	}
+	group := func(name, more string, members ...string) string {
+		list, _ := json.Marshal(refs(members...))
+		return fmt.Sprintf(`{"name":%q,"member":%s%s}`, name, list, more)
+	}
+	const excluding = `,"exclude":"enable","exclude-member":[{"name":"LAN"}]`
+	lan, web := subnet("LAN", "10.0.0.0 255.0.0.0"), subnet("web", "192.0.2.10 255.255.255.255")
+	low, high := subnet("low", "0.0.0.0 128.0.0.0"), subnet("high", "128.0.0.0 128.0.0.0")
+	quarters := []string{subnet("q1", "0.0.0.0 192.0.0.0"), subnet("q2", "64.0.0.0 192.0.0.0"), subnet("q3", "128.0.0.0 192.0.0.0"), subnet("q4", "192.0.0.0 192.0.0.0")}
+	three := []string{group("x", excluding, "q1"), group("y", excluding, "q2"), group("z", excluding, "q3"), group("w", excluding, "q4")}
+	private := []string{span("a", "0.0.0.0", "9.255.255.255"), span("b", "11.0.0.0", "172.15.255.255"), span("c", "172.32.0.0", "192.167.255.255"), span("d", "192.169.0.0", "255.255.255.255")}
+	for name, x := range map[string]struct {
+		objects []string
+		groups  []string
+		sources []string
+		want    string // in the finding
+		unclear bool
+	}{
+		"all":                          {nil, nil, []string{"all"}, "", false},
+		"another name":                 {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"net0"}, "Its sources (net0) hold every address.", false},
+		"next to a small one":          {[]string{lan, subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"LAN", "net0"}, "Its sources (LAN, net0) hold every address.", false},
+		"any address with that mask":   {[]string{subnet("net0", "10.1.2.3 0.0.0.0")}, nil, []string{"net0"}, "(net0)", false},
+		"a range":                      {[]string{span("r", "0.0.0.0", "255.255.255.255")}, nil, []string{"r"}, "(r)", false},
+		"a wildcard":                   {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.0 0.0.0.0"}`}, nil, []string{"w"}, "(w)", false},
+		"two halves":                   {[]string{high, low}, nil, []string{"high", "low"}, "(high, low)", false},
+		"two halves that overlap":      {[]string{high, span("r", "0.0.0.0", "200.0.0.0")}, nil, []string{"high", "r"}, "(high, r)", false},
+		"a group with all":             {[]string{subnet("all", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "all")}, []string{"g"}, "(g)", false},
+		"halves in groups in a group":  {[]string{low, high}, []string{group("g", "", "l", "h"), group("l", "", "low"), group("h", "", "high", "g")}, []string{"g"}, "(g)", false},
+		"six names":                    {[]string{low, high, lan}, nil, []string{"LAN", "1", "2", "3", "low", "high"}, "(LAN, 1, 2, 3, low, …)", false},
+		"small":                        {[]string{lan}, nil, []string{"LAN"}, "", false},
+		"a group of small ones":        {[]string{lan, web}, []string{group("g", "", "LAN", "web")}, []string{"g"}, "", false},
+		"a group in itself":            {nil, []string{group("g", "", "g")}, []string{"g"}, "", false},
+		"a name that is no object":     {nil, nil, []string{"feed"}, "", false},
+		"a country":                    {[]string{`{"name":"CH","type":"geography","country":"CH"}`}, nil, []string{"CH"}, "", false},
+		"a name":                       {[]string{`{"name":"n","type":"fqdn","fqdn":"example.com","subnet":"0.0.0.0 0.0.0.0"}`}, nil, []string{"n"}, "", false},
+		"a quarter twice":              {[]string{subnet("q", "0.0.0.0 192.0.0.0"), subnet("same", "0.0.0.0 192.0.0.0")}, nil, []string{"q", "same"}, "", false},
+		"the devices of the Fabric":    {[]string{subnet("FABRIC_DEVICE", "0.0.0.0 0.0.0.0")}, nil, []string{"FABRIC_DEVICE"}, "", true},
+		"the login page":               {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", true},
+		"the login page in a group":    {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "FIREWALL_AUTH_PORTAL_ADDRESS")}, []string{"g"}, "", true},
+		"the login page, and all":      {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0"), subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS", "net0"}, "net0) hold every", false},
+		"the login page with a value":  {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "192.0.2.10 255.255.255.255")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", false},
+		"one half":                     {[]string{low}, nil, []string{"low"}, "", true},
+		"all but private":              {private, nil, []string{"a", "b", "c", "d"}, "", true},
+		"all without some":             {[]string{subnet("net0", "0.0.0.0 0.0.0.0"), lan}, []string{group("g", excluding, "net0")}, []string{"g"}, "", true},
+		"small without some":           {[]string{lan, web}, []string{group("g", excluding, "LAN", "web")}, []string{"g"}, "", false},
+		"two that leave out the other": {nil, []string{group("g", excluding, "h"), group("h", excluding, "g")}, []string{"g"}, "", false},
+		"an object without a value":    {[]string{`{"name":"o","type":"ipmask"}`}, nil, []string{"o"}, "", true},
+		"an object without a type":     {[]string{`{"name":"o","subnet":"10.0.0.0 255.0.0.0"}`}, nil, []string{"o"}, "", true},
+		"a mask with holes":            {[]string{subnet("o", "0.0.0.0 0.0.0.1")}, nil, []string{"o"}, "", true},
+		"a group without its members":  {nil, []string{`{"name":"g"}`}, []string{"g"}, "", true},
+		"unclear next to everything":   {[]string{low, high}, []string{`{"name":"g"}`}, []string{"g", "low", "high"}, "(g, low, high)", false},
+
+		"quarters, first in groups that leave something out": {quarters, three, []string{"x", "y", "z", "w", "q1", "q2", "q3", "q4"}, "(x, y, z, w, q1, …)", false},
+		"quarters, then in such groups":                      {quarters, three, []string{"q1", "q2", "q3", "q4", "x", "y", "z"}, "(q1, q2, q3, q4, x, …)", false},
+		"quarters in such groups, and deeper for sure":       {quarters, append([]string{group("g", "", "h"), group("h", "", "q1", "q2", "q3", "q4")}, three...), []string{"x", "y", "z", "g"}, "(x, y, z, g)", false},
+		"quarters only in such groups":                       {quarters, three, []string{"x", "y", "z", "w"}, "", true},
+		"such groups in a group":                             {quarters, append([]string{group("g", "", "x", "y", "z", "w")}, three...), []string{"g"}, "", true},
+		"a quarter for sure and one in such a group":         {quarters, three, []string{"q1", "y"}, "", true},
+		"all without some, then all":                         {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, []string{group("g", excluding, "net0")}, []string{"g", "net0"}, "(g, net0)", false},
+		"all, then all without some":                         {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, []string{group("g", excluding, "net0")}, []string{"net0", "g"}, "(net0, g)", false},
+		"a member that is no object":                         {[]string{lan}, []string{group("g", "", "LAN", "gone")}, []string{"g"}, "", true},
+		"an object without its name":                         {[]string{`{"type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`}, nil, []string{"net0"}, "", true},
+		"a group without its name":                           {nil, []string{`{"member":[{"name":"all"}]}`}, []string{"net0"}, "", true},
+		"another one without its name":                       {[]string{lan, `{"type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`}, nil, []string{"LAN"}, "", false},
+		"a kind that nobody knows":                           {[]string{`{"name":"o","type":"brand-new"}`}, nil, []string{"o"}, "", true},
+		"a range from high to low":                           {[]string{span("r", "255.255.255.255", "0.0.0.0")}, nil, []string{"r"}, "", true},
+		"a wildcard with holes":                              {[]string{`{"name":"w","type":"wildcard","wildcard":"10.0.0.5 255.0.0.255"}`}, nil, []string{"w"}, "", false},
+		"a wildcard for each odd address":                    {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.1 0.0.0.1"}`}, nil, []string{"w"}, "", true},
+		"a wildcard that can't be read":                      {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.1"}`}, nil, []string{"w"}, "", true},
+	} {
+		open := x.want != "" || name == "all"
+		rep := reviewSources(t, x.objects, x.groups, nil, nil, `"srcaddr":`+refList(x.sources)+`,"dstaddr":[{"name":"server"}]`)
+		if got := opensRDP(rep); (got != "") != open || !strings.Contains(got, x.want) {
+			t.Errorf("%s: %q, want %q", name, got, x.want)
+		}
+		if got := notJudged(rep); got != x.unclear {
+			t.Errorf("%s: not judged is %t, want %t: %+v", name, got, x.unclear, rep.NotChecked)
+		}
+	}
+
+	over6 := func(source string) string {
+		return `"srcaddr":[{"name":"LAN"}],"dstaddr":[{"name":"server"}],"srcaddr6":[{"name":"` + source + `"}],"dstaddr6":[{"name":"srv6"}]`
+	}
+	for name, x := range map[string]struct {
+		objects []string
+		source  string
+		open    bool
+		unclear bool
+	}{
+		"everything":            {[]string{prefix("net0", "::/0")}, "net0", true, false},
+		"two halves":            {[]string{prefix("low", "::/1"), prefix("high", "8000::/1")}, "g", true, false},
+		"the internet":          {[]string{prefix("i", "2000::/3")}, "i", false, true},
+		"all that is in use":    {[]string{prefix("i", "2000::/4")}, "i", false, true},
+		"half of that":          {[]string{prefix("low", "2400::/11"), prefix("high", "2600::/11")}, "g", false, true},
+		"less than half of it":  {[]string{prefix("low", "2400::/11"), prefix("high", "2600::/12")}, "g", false, false},
+		"most of the internet":  {[]string{span("i", "2001::", "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")}, "i", false, true},
+		"what is not internet":  {[]string{prefix("i", "4000::/2")}, "i", false, false},
+		"a range":               {[]string{span("r", "::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")}, "r", true, false},
+		"a small one":           {[]string{prefix("s", "2001:db8::/32")}, "s", false, false},
+		"an object of IPv4":     {[]string{span("r", "0.0.0.0", "255.255.255.255")}, "r", false, true},
+		"an object with no use": {[]string{prefix("o", "")}, "o", false, true},
+	} {
+		rep := reviewSources(t, []string{lan}, nil, x.objects, []string{group("g", "", "low", "high")}, over6(x.source))
+		if got := opensRDP(rep); (got != "") != x.open || x.open && !strings.Contains(got, "Its IPv6 sources ("+x.source+") hold every address.") {
+			t.Errorf("IPv6, %s: %q", name, got)
+		}
+		if got := notJudged(rep); got != x.unclear {
+			t.Errorf("IPv6, %s: not judged is %t, want %t: %+v", name, got, x.unclear, rep.NotChecked)
+		}
+	}
+}
+
+// Such an object counts in every place where "all" does, on the device and in a backup file.
+func TestEverythingUnderAnotherName(t *testing.T) {
+	const everywhere = `"srcaddr":[{"name":"net0"}],"dstaddr":[{"name":"net0"}],"service":[{"name":"ALL"}]`
+	object := []string{`{"name":"net0","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`, `{"name":"low","type":"ipmask","subnet":"0.0.0.0 128.0.0.0"}`, `{"name":"FABRIC_DEVICE","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`}
+	for name, x := range map[string]struct {
+		lists     string
+		found     string
+		notJudged string
+	}{
+		"from and to everywhere": {everywhere, "FGT-001", ""},
+		"in IPv6":                {`"srcaddr":[{"name":"low"}],"dstaddr":[{"name":"server"}],"srcaddr6":[{"name":"group6"}],"dstaddr6":[{"name":"net6"}],"service":[{"name":"ALL"}]`, "FGT-001", ""},
+		"negated":                {everywhere + `,"srcaddr-negate":"enable"`, "", ""},
+		"to half of it":          {`"srcaddr":[{"name":"net0"}],"dstaddr":[{"name":"low"}],"service":[{"name":"ALL"}]`, "", "FGT-001"},
+		"to a small part":        {`"srcaddr":[{"name":"net0"}],"dstaddr":[{"name":"server"}],"service":[{"name":"ALL"}]`, "", ""},
+		"to the Fabric":          {`"srcaddr":[{"name":"net0"}],"dstaddr":[{"name":"FABRIC_DEVICE"}],"service":[{"name":"ALL"}]`, "", "FGT-001"},
+		"switched off":           {everywhere + `,"status":"disable"`, "FGT-009", ""},
+	} {
+		first := `{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port2"}],"dstintf":[{"name":"port3"}],"schedule":"always","logtraffic":"all",` + x.lists + `}`
+		second := `{"policyid":2,"status":"enable","action":"deny","srcintf":[{"name":"port2"}],"dstintf":[{"name":"port3"}],"schedule":"always","logtraffic":"all","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}]}`
+		conn, m := lab(t, time.Now())
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, raw(first, second)), m.SetResults(fortigate.PathAddresses, raw(object...)),
+			m.SetResults(fortigate.PathAddresses6, raw(`{"name":"net6","type":"ipprefix","ip6":"::/0"}`)), m.SetResults(fortigate.PathAddrGroups6, raw(`{"name":"group6","member":[{"name":"net6"}]}`))); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		live, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := backupHead + "config system interface\nedit port2\nset role lan\nnext\nedit port3\nset role dmz\nnext\nend\n" +
+			"config firewall address\nedit net0\nnext\nedit FABRIC_DEVICE\nnext\nedit low\nset subnet 0.0.0.0 128.0.0.0\nnext\nend\n" +
+			"config firewall address6\nedit net6\nnext\nend\nconfig firewall addrgrp6\nedit group6\nset member net6\nnext\nend\nconfig firewall policy\n" + backupPolicy(t, first) + backupPolicy(t, second) + "end\n"
+		saved, err := reviewBackup(t, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for from, rep := range map[string]*fortigate.Report{"device": live, "backup": saved} {
+			found, gaps := "", ""
+			for _, f := range rep.Findings {
+				if f.PolicyID == 1 && f.ID != "FGT-007" {
+					found += f.ID
+				}
+				if f.ID == "FGT-006" && f.PolicyID == 2 && x.found != "FGT-001" || f.ID == "FGT-001" && !strings.Contains(f.Detail, "Its sources (net0) hold every address. Its destinations (net0) hold every address.") &&
+					!strings.Contains(f.Detail, "Its IPv6 sources (group6) hold every address. Its IPv6 destinations (net6) hold every address.") {
+					t.Errorf("%s, %s: %+v", name, from, f)
+				}
+			}
+			for _, g := range rep.NotChecked {
+				if g.ID < "FGT-004" && strings.Contains(g.Reason, "policy 1.") {
+					gaps += g.ID
+				}
+			}
+			// The second policy is for IPv4, so one that is open in IPv6 doesn't hide it.
+			hidden := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-006" })
+			if found != x.found || gaps != x.notJudged || hidden != (x.found == "FGT-001" && name != "in IPv6") {
+				t.Errorf("%s, %s: found %q, not judged %q, hides the next %t", name, from, found, gaps, hidden)
+			}
+		}
+	}
+
+	// Without the right to read them, nobody knows what the names stand for.
+	conn, m := lab(t, time.Now())
+	m.Hidden[fortigate.PathAddresses] = true
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addressesUnread(t, rep, "HTTP 403")
+
+	// FortiOS always has objects of its own, so without any they could not be read.
+	m.Hidden[fortigate.PathAddresses] = false
+	if err := m.SetResults(fortigate.PathAddresses, raw()); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err = conn.Review(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	addressesUnread(t, rep, "sent no address object at all")
+}
+
+func addressesUnread(t *testing.T, rep *fortigate.Report, reason string) {
+	t.Helper()
+	notes := strings.Join(rep.Notes, " ")
+	_, why, _ := strings.Cut(notes, "The address objects could not be read. The reason: ")
+	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name"); n != 3 || !strings.Contains(why, reason) {
+		t.Errorf("%d of 3 checks say that the address objects are missing, want %q: %+v %q", n, reason, rep.NotChecked, notes)
+	}
+}
+
+// A file without address objects, or with more than the relay reads, still gets a review.
+func TestBackupWithoutAddresses(t *testing.T) {
+	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nend\n"
+	const net0 = "config firewall address\nedit net0\nnext\nend\n"
+	names := strings.Repeat(" a", 5_001)
+	for name, x := range map[string]struct{ parts, reason string }{
+		"no part":               {"", `the backup file has nothing in a part "config firewall address"`},
+		"an empty part":         {"config firewall address\nend\n", `the backup file has nothing in a part "config firewall address"`},
+		"too many":              {"config firewall address\n" + numbered("edit a%d\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 50_001) + "end\n", `the part "config firewall address" is larger than the relay reads`},
+		"a group with too many": {net0 + "config firewall addrgrp\nedit g\nset member" + names + "\nset exclude enable\nnext\nedit h\nset member" + names + "\nnext\nend\n", `the part "config firewall addrgrp" is larger than the relay reads`},
+		"too many in all":       {net0 + "config firewall addrgrp\n" + numbered("edit g%d\nset member"+names[2:]+"\nnext\n", 101) + "end\n", `the part "config firewall addrgrp" is larger than the relay reads`},
+	} {
+		rep, err := reviewBackup(t, backupHead+x.parts+policy)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		addressesUnread(t, rep, x.reason)
+	}
+}
+
+// What the review says about names whose addresses are decided somewhere else, and about lists that
+// a policy is not for.
+func TestSourcesDecidedElsewhere(t *testing.T) {
+	objects := []string{`{"name":"tag","type":"dynamic"}`, `{"name":"net0","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`}
+	groups := []string{`{"name":"g","member":[{"name":"tag"}]}`, `{"name":"many","member":` + refList([]string{"c1", "c2", "c3", "c4", "c5", "c6"}) + `}`}
+	for name, kind := range map[string]string{"c1": "geography", "c2": "geography", "c3": "geography", "c4": "geography", "c5": "geography", "c6": "geography", "CH": "geography",
+		"route": "route-tag", "connector": "sdn", "mold": "template", "name": "fqdn", "names": "wildcard-fqdn", "mac": "mac", "net": "interface-subnet"} {
+		objects = append(objects, fmt.Sprintf(`{"name":%q,"type":%q}`, name, kind))
+	}
+	for lists, want := range map[string]string{
+		`"srcaddr":[{"name":"g"},{"name":"feed"}],"dstaddr":[{"name":"a virtual IP"}]`:                                          "Policies let these sources in: tag, feed. Which",
+		`"srcaddr":[{"name":"1"},{"name":"2"},{"name":"3"},{"name":"4"},{"name":"5"},{"name":"6"}],"dstaddr":[{"name":"all"}]`:  "in: 1, 2, 3, 4, 5, and others. Which",
+		`"srcaddr":[{"name":"LAN"}],"dstaddr":[{"name":"a virtual IP"}]`:                                                        "",
+		`"srcaddr":[{"name":"many"}],"dstaddr":[{"name":"all"}]`:                                                                "in: c1, c2, c3, c4, c5, and others. Which",
+		`"srcaddr":[{"name":"CH"}],"dstaddr":[{"name":"all"}]`:                                                                  "in: CH. Which",
+		`"srcaddr":[{"name":"route"}],"dstaddr":[{"name":"all"}]`:                                                               "in: route. Which",
+		`"srcaddr":[{"name":"connector"}],"dstaddr":[{"name":"all"}]`:                                                           "in: connector. Which",
+		`"srcaddr":[{"name":"mold"}],"dstaddr":[{"name":"all"}]`:                                                                "in: mold. Which",
+		`"srcaddr":[{"name":"name"},{"name":"names"},{"name":"mac"},{"name":"net"}],"dstaddr":[{"name":"all"}]`:                 "",
+		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"srcaddr-negate":"enable"`:                                      "",
+		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"policy-expiry":"enable","policy-expiry-date-utc":"1577836800"`: "",
+		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"action":"deny"`:                                                "",
+	} {
+		rep := reviewSources(t, append([]string{`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`}, objects...), groups, nil, nil, lists)
+		notes := strings.Join(rep.Notes, " ")
+		if negated := strings.Contains(lists, "negate"); notJudged(rep) != negated { // everybody but them
+			t.Errorf("%s: not judged is %t: %+v", lists, !negated, rep.NotChecked)
+		}
+		if strings.Contains(notes, "Policies let these sources in") != (want != "") || !strings.Contains(notes, want) {
+			t.Errorf("%s: %q, want %q", lists, notes, want)
+		}
+	}
+	// The objects for IPv6 are asked for only when a policy names one.
+	asked := map[string]int{}
+	for _, source := range []string{"all", "net6"} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcaddr6":`+refList([]string{source})+`,"dstaddr6":[{"name":"none"}]}`)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		if _, err := conn.Review(t.Context(), d); err != nil {
+			t.Fatal(err)
+		}
+		asked[source] = m.Requests["GET"]
+	}
+	if asked["net6"] != asked["all"]+2 {
+		t.Errorf("requests: %v, want two more for net6", asked)
+	}
+	rep := reviewSources(t, objects, nil, nil, nil, `"srcaddr":[{"name":"net0"}],"srcaddr-negate":"enable","dstaddr":[{"name":"all"}],"logtraffic":"disable"`)
+	if s := fmt.Sprint(rep.Findings); strings.Contains(s, "hold every address") || !strings.Contains(s, "FGT-004") {
+		t.Errorf("a list that the policy is not for: %s", s)
+	}
+}
+
+// Groups in groups, and many policies with the same large group, take no long time. Whoever ends the
+// call ends the work too.
+func TestLongChainsOfGroups(t *testing.T) {
+	const many = 40_000
+	groups, policies := make([]string, many), make([]string, 0, 2000)
+	for i := range groups {
+		groups[i] = fmt.Sprintf(`{"name":"g%d","member":[{"name":"g%d"},{"name":"LAN"}]}`, i, (i+1)%many)
+	}
+	for i := range cap(policies) {
+		policies = append(policies, fmt.Sprintf(`{"policyid":%d,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all","srcaddr":[{"name":"g0"},{"name":"own%d"}],"dstaddr":[{"name":"server"}]}`, i+1, i))
+	}
+	conn, m := lab(t, time.Now())
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, raw(policies...)), m.SetResults(fortigate.PathAddrGroups, raw(groups...)), m.SetResults(fortigate.PathAddresses, raw(`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`))); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	objects, err := d.AddressObjects(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := d.Policies(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if steps := fortigate.LookInsideForTest(t.Context(), list, objects); steps > 2*many+2*len(list) || time.Since(began) > 20*time.Second {
+		t.Errorf("%d steps in %s", steps, time.Since(began))
+	}
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if steps := fortigate.LookInsideForTest(stopped, list, objects); steps != 0 {
+		t.Errorf("%d steps after the end of the call", steps)
+	}
+}
+
+// backupPolicy writes a policy the way a backup file does.
+func backupPolicy(t *testing.T, text string) string {
+	t.Helper()
+	var p map[string]any
+	if err := json.Unmarshal([]byte(text), &p); err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprintf("edit %v\n", p["policyid"])
+	for _, f := range slices.Sorted(maps.Keys(p)) {
+		switch v := p[f].(type) {
+		case string:
+			out += "set " + f + " " + v + "\n"
+		case []any:
+			out += "set " + f
+			for _, n := range v {
+				out += fmt.Sprintf(" %q", n.(map[string]any)["name"])
+			}
+			out += "\n"
+		}
+	}
+	return out + "next\n"
+}
+
+func raw(list ...string) []json.RawMessage {
+	out := []json.RawMessage{}
+	for _, x := range list {
+		out = append(out, json.RawMessage(x))
+	}
+	return out
+}
+
+func refList(names []string) string {
+	list, _ := json.Marshal(refs(names...))
+	return string(list)
+}
+
+func refs(names ...string) []map[string]string {
+	out := []map[string]string{}
+	for _, n := range names {
+		out = append(out, map[string]string{"name": n})
+	}
+	return out
+}
+
+func opensRDP(rep *fortigate.Report) (detail string) {
+	for _, f := range rep.Findings {
+		if f.ID == "FGT-003" {
+			detail += f.Detail
+		}
+	}
+	return detail
+}
+
+func notJudged(rep *fortigate.Report) bool {
+	return slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-003" })
+}
+
+// reviewSources reviews one policy for RDP from the internet, with these address objects and groups.
+func reviewSources(t *testing.T, objects, groups, objects6, groups6 []string, lists string) *fortigate.Report {
+	t.Helper()
+	conn, m := lab(t, time.Now())
+	// Two that FortiOS always has.
+	objects = append([]string{`{"name":"none","type":"ipmask","subnet":"0.0.0.0 255.255.255.255"}`}, objects...)
+	objects6 = append([]string{`{"name":"none","type":"ipprefix","ip6":"::/128"}`}, objects6...)
+	policy := `{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all",` + lists + `}`
+	for path, list := range map[string][]string{fortigate.PathPolicies: {policy}, fortigate.PathAddresses: objects, fortigate.PathAddrGroups: groups, fortigate.PathAddresses6: objects6, fortigate.PathAddrGroups6: groups6} {
+		if err := m.SetResults(path, raw(list...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}

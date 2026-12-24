@@ -48,7 +48,7 @@ func TestIPMaskToPrefix(t *testing.T) {
 	cases := map[string]string{
 		"192.168.1.99 255.255.255.0": "192.168.1.99/24",
 		"10.0.0.0 255.0.0.0":         "10.0.0.0/8",
-		"0.0.0.0 0.0.0.0":            "",
+		"0.0.0.0 0.0.0.0":            "0.0.0.0/0",
 		"10.0.0.1 255.0.255.0":       "10.0.0.1 255.0.255.0",
 		"garbage":                    "garbage",
 		"":                           "",
@@ -66,4 +66,15 @@ func FuzzIPMaskToPrefix(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		_ = ipMaskToPrefix(s)
 	})
+}
+
+// An interface without an address has 0.0.0.0/0, and only that one is left out.
+func TestInterfaceAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"0.0.0.0 0.0.0.0": "", "10.0.0.0 0.0.0.0": "10.0.0.0/0", "100.0.0.0 0.0.0.0": "100.0.0.0/0", "192.0.2.1 255.255.255.0": "192.0.2.1/24", "": "",
+	} {
+		if got := interfaceAddress(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
 }

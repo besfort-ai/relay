@@ -32,6 +32,7 @@ type backupPart struct {
 	key      string            // the field that holds the name behind "edit"
 	fields   map[string]string // what the relay reads, with FortiOS's default. A backup leaves defaults out.
 	lists    []string          // fields that hold names
+	optional bool              // the review goes on without it when it is too large
 	allNames bool              // the names of all other fields count too, never their values
 }
 
@@ -42,6 +43,10 @@ var backupParts = map[string]backupPart{
 	"system interface": {path: PathInterfaces, key: "name", fields: map[string]string{
 		"vdom": "", "alias": "", "description": "", "type": "vlan", "role": "undefined", "status": "up", "mode": "static", "ip": "0.0.0.0 0.0.0.0", "allowaccess": ""}},
 	"system zone":               {path: PathZones, key: "name", lists: []string{"interface"}},
+	"firewall address":          {path: PathAddresses, key: "name", optional: true, fields: map[string]string{"type": "ipmask", "subnet": "0.0.0.0 0.0.0.0", "start-ip": "0.0.0.0", "end-ip": "0.0.0.0", "wildcard": "0.0.0.0 0.0.0.0"}},
+	"firewall address6":         {path: PathAddresses6, key: "name", optional: true, fields: map[string]string{"type": "ipprefix", "ip6": "::/0", "start-ip": "::", "end-ip": "::", "wildcard": ""}},
+	"firewall addrgrp":          {path: PathAddrGroups, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
+	"firewall addrgrp6":         {path: PathAddrGroups6, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
 	"firewall service custom":   {path: PathServices, key: "name", fields: map[string]string{"protocol": "TCP/UDP/SCTP", "protocol-number": "0", "icmptype": "", "icmpcode": "", "tcp-portrange": "", "udp-portrange": "", "sctp-portrange": ""}},
 	"firewall service group":    {path: PathServiceGroups, key: "name", lists: []string{"member"}},
 	"firewall schedule onetime": {path: PathSchedules, key: "name", fields: map[string]string{"end-utc": "0"}},
@@ -124,6 +129,15 @@ func ReadBackup(name string, file io.Reader) (*Client, error) {
 		}
 		results[part.path] = list
 	}
+	unread := map[string]error{PathPolicyHits: errors.New("a backup file has no hit counters")}
+	for name, part := range backupParts {
+		switch {
+		case b.tooLarge[name]:
+			unread[part.path] = fmt.Errorf("the part \"config %s\" is larger than the relay reads", name)
+		case len(b.answers[part.path]) == 0 && (part.path == PathAddresses || part.path == PathAddresses6): // FortiOS always has objects of its own
+			unread[part.path] = fmt.Errorf("the backup file has nothing in a part \"config %s\"", name)
+		}
+	}
 	number, _ := strconv.Atoi(build)
 	answers := map[string][]byte{}
 	for path, r := range results {
@@ -131,7 +145,6 @@ func ReadBackup(name string, file io.Reader) (*Client, error) {
 			return nil, badBackup("its content can't be put into the relay's own form")
 		}
 	}
-	unread := map[string]error{PathPolicyHits: errors.New("a backup file has no hit counters")}
 	return &Client{name: name, now: time.Now, backup: answers, unread: unread}, nil
 }
 
@@ -151,7 +164,9 @@ func comments(text []byte) []byte {
 // backup is what the relay keeps of a file. Everything else is dropped while reading.
 type backup struct {
 	version                  string
-	names                    int // in all lists
+	names                    int             // in all lists
+	members                  int             // in those of address groups
+	tooLarge                 map[string]bool // parts that the review goes on without
 	answers                  map[string][]map[string]any
 	seen                     map[string]bool
 	hostname                 string
@@ -167,7 +182,7 @@ type level struct {
 }
 
 func (b *backup) read(text []byte) error {
-	b.seen = map[string]bool{}
+	b.seen, b.tooLarge = map[string]bool{}, map[string]bool{}
 	b.sdwanZones, b.sdwanMembers = []map[string]any{}, []map[string]any{}
 	r := backupLines{text: text, line: 1}
 	var open []level
@@ -223,7 +238,11 @@ func (b *backup) read(text []byte) error {
 				if top.names[words[1]] {
 					return badBackup("it holds an entry twice, at line %d", line)
 				}
-				if top.names[words[1]] = true; len(top.names) > maxEntries {
+				top.names[words[1]] = true
+				if part := backupParts[top.name]; part.optional && len(top.names) > mostEntries {
+					b.leaveOut(open)
+					top.name, next.name = "", ""
+				} else if !part.optional && len(top.names) > maxEntries {
 					return tooMuch(line, "one part has", maxEntries, "entries")
 				}
 				if len(words[1]) > maxValue {
@@ -247,10 +266,18 @@ func (b *backup) read(text []byte) error {
 				for _, w := range words[2:] {
 					size = max(size, len(w))
 				}
-				if slices.Contains(backupParts[top.name].lists, words[1]) {
-					b.names += len(words) - 2
+				part := backupParts[top.name]
+				if slices.Contains(part.lists, words[1]) {
+					if part.optional {
+						b.members += len(words) - 2
+					} else {
+						b.names += len(words) - 2
+					}
 				}
 				switch {
+				case part.optional && (len(words)-2 > maxWords || b.members > maxNames):
+					b.leaveOut(open)
+					continue
 				case size > maxValue:
 					return tooMuch(line, longText, maxValue, "bytes")
 				case len(words)-2 > maxWords:
@@ -272,6 +299,16 @@ func (b *backup) read(text []byte) error {
 		return badBackup("it is cut off: the last part has no end")
 	}
 	return nil
+}
+
+// leaveOut drops the open part. The review then says that it could not read it.
+func (b *backup) leaveOut(open []level) {
+	part := open[0].name
+	b.tooLarge[part] = true
+	delete(b.answers, backupParts[part].path)
+	for i := range open {
+		open[i].name, open[i].entry = "", nil
+	}
 }
 
 const longText = "a name or value has"

@@ -29,6 +29,8 @@ const (
 	PathPolicyHits     = "/api/v2/monitor/firewall/policy"
 	PathAddresses      = "/api/v2/cmdb/firewall/address"
 	PathAddrGroups     = "/api/v2/cmdb/firewall/addrgrp"
+	PathAddresses6     = "/api/v2/cmdb/firewall/address6"
+	PathAddrGroups6    = "/api/v2/cmdb/firewall/addrgrp6"
 	PathServices       = "/api/v2/cmdb/firewall.service/custom"
 	PathServiceGroups  = "/api/v2/cmdb/firewall.service/group"
 	PathSchedules      = "/api/v2/cmdb/firewall.schedule/onetime"
@@ -39,7 +41,7 @@ const (
 // AllPaths lists every path the connector reads, for docs and the mock API.
 var AllPaths = []string{
 	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathPolicies, PathPolicyHits,
-	PathAddresses, PathAddrGroups, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
+	PathAddresses, PathAddrGroups, PathAddresses6, PathAddrGroups6, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
 }
 
 type nameRef struct {
@@ -183,7 +185,7 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 		out = append(out, Interface{
 			NotSent: e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess"),
 			Name:    r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
-			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(ctx, r.AllowAccess),
+			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: accessNames(ctx, r.AllowAccess),
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
@@ -331,9 +333,14 @@ type Policy struct {
 
 	// Internet services for IPv6, which stand in other_limits, take the place of its addresses.
 	from6, to6   []string
-	negatedLists []string  // the fields behind negated
-	ends         time.Time // the moment behind expires
-	Comment      string    `json:"comment,omitempty"`
+	negatedLists []string // the fields behind negated
+
+	// What the review found in the address objects, see lookInside.
+	inside       string
+	unclearLists []string
+
+	ends    time.Time // the moment behind expires
+	Comment string    `json:"comment,omitempty"`
 }
 
 // MarshalJSON leaves out what the FortiGate didn't send, where the zero value would say something.
@@ -716,6 +723,14 @@ func (c *Client) VPNTunnels(ctx context.Context) ([]Tunnel, error) {
 	return out, nil
 }
 
+// interfaceAddress is ipMaskToPrefix, and empty for an interface without an address.
+func interfaceAddress(s string) string {
+	if a := ipMaskToPrefix(s); a != "0.0.0.0/0" {
+		return a
+	}
+	return ""
+}
+
 // ipMaskToPrefix turns FortiOS "10.0.0.1 255.255.255.0" into "10.0.0.1/24".
 // Anything it cannot parse is returned unchanged.
 func ipMaskToPrefix(s string) string {
@@ -742,9 +757,6 @@ func ipMaskToPrefix(s string) string {
 				seenZero = true
 			}
 		}
-	}
-	if ip.IsUnspecified() && bits == 0 {
-		return ""
 	}
 	return netip.PrefixFrom(ip, bits).String()
 }
