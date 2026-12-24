@@ -123,6 +123,11 @@ does that after three refused tries, then refuses the right key too, and
 So the relay tries a refused key only once more by itself, after 5 minutes. When the key is
 right again, restart the relay. Too many requests also lead to `HTTP 429`.
 
+A question that gets no answer can also have been a try with a wrong key. When the FortiGate
+is too slow, or you stop a question, the relay waits a minute before it asks again, and 5
+minutes when that goes on. Until then the error says what happened last. A key that worked
+before gets one more try first.
+
 Without the right for Network the FortiGate answers, but with wrong values, for example no
 admin access on any interface. The relay passes none of them on and names the missing right.
 The review still runs without the interfaces, the zones, the services or the hit counters, and

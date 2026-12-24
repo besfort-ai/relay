@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"reflect"
 	"sync"
@@ -68,61 +69,11 @@ type Client struct {
 	backup map[string][]byte // the answers of a backup file, in place of a device
 	unread map[string]error  // what the backup file doesn't tell
 
-	mu      sync.Mutex
-	version string    // of FortiOS, from the last answer
-	refused *APIError // why the relay holds back: a refused key (401) or a blocked address (429)
-	since   time.Time
-	second  bool // the second try of a refused key was made
-	stopped bool // no more tries
+	mu       sync.Mutex
+	version  string // of FortiOS, from the last answer
+	key      keyState
+	checking *statusCheck // the one under way
 }
-
-// A FortiGate that refused a few keys, 3 by default, blocks the address they came from. Each further
-// block takes twice as long. So the relay tries a refused key only once more by itself, because a
-// FortiGate that is just starting can refuse a right one.
-const (
-	secondTry   = 5 * time.Minute // after a refused key
-	whenBlocked = time.Minute     // after an answer 429
-)
-
-// holdBack returns the answer to give without a new request, or nil.
-func (c *Client) holdBack() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.refused == nil {
-		return nil
-	}
-	key, wait := c.refused.Status == http.StatusUnauthorized, whenBlocked
-	if key {
-		wait = secondTry
-	}
-	if c.stopped || c.now().Sub(c.since) < wait {
-		return c.refused
-	}
-	c.since, c.second = c.now(), key // this question tries it, the others wait for what it finds out
-	return nil
-}
-
-// failed keeps what an answer says about the key. Of many questions at once, all can come back
-// with a 401. Together they are the first try.
-func (c *Client) failed(e *APIError) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	switch {
-	case e.Status == http.StatusUnauthorized:
-		c.refused, c.since = e, c.now()
-		c.stopped = c.stopped || c.second
-	case e.Status == http.StatusTooManyRequests && c.refused != nil && c.refused.Status == http.StatusUnauthorized:
-		c.stopped = true // blocked because of the key, so the key stays the reason
-	case e.Status == http.StatusTooManyRequests:
-		c.refused, c.since = e, c.now()
-	case e.Status >= 400 && e.Status < 500:
-		c.accepted() // it knows the key, and refuses something else
-	}
-	return e
-}
-
-// accepted forgets what was wrong with the key. The caller holds mu.
-func (c *Client) accepted() { c.refused, c.second, c.stopped = nil, false, false }
 
 // ErrNotReadOnly is returned when anything tries a request that is not GET.
 var ErrNotReadOnly = errors.New("fortigate: only GET requests are allowed (read-only connector)")
@@ -266,22 +217,29 @@ func jsonError(err error) error {
 
 // get calls one API path and decodes the envelope. results receives the
 // "results" member when non-nil.
-func (c *Client) get(ctx context.Context, path string, results any) (*envelope, error) {
+func (c *Client) get(ctx context.Context, path string, results any) (_ *envelope, err error) {
 	if c.backup != nil {
 		if err := c.unread[path]; err != nil {
 			return nil, err
 		}
 		body, status := c.fromBackup(path)
-		return c.decode(path, status, body, results)
+		return c.decode(&try{}, path, status, body, results)
 	}
-	if err := c.holdBack(); err != nil {
+	if err := ctx.Err(); err != nil { // so that a stopped question doesn't count as a try
+		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, devicetls.Error(err, ErrNotReadOnly))
+	}
+	t, err := c.holdBack()
+	if err != nil {
 		return nil, err
 	}
+	answered := false
+	defer func() { c.ended(t, err, answered) }()
 	u := *c.base
 	u.Path = path
 	if c.vdom != "" {
 		u.RawQuery = url.Values{"vdom": {c.vdom}}.Encode()
 	}
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { t.sent.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
@@ -290,23 +248,31 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if broken := (*net.OpError)(nil); errors.As(err, &broken) && broken.Op == "remote error" {
+			t.sent.Store(false) // it refused the connection, so nobody there read the key
+		}
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, devicetls.Error(err, ErrNotReadOnly))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { // it says enough, also when the rest never comes
+		answered = true
+		return c.decode(t, path, resp.StatusCode, nil, results)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, devicetls.Error(err, ErrNotReadOnly))
 	}
+	answered = true
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
 	}
-	return c.decode(path, resp.StatusCode, body, results)
+	return c.decode(t, path, resp.StatusCode, body, results)
 }
 
 // decode reads the answer to one question.
-func (c *Client) decode(path string, status int, body []byte, results any) (*envelope, error) {
+func (c *Client) decode(t *try, path string, status int, body []byte, results any) (*envelope, error) {
 	if status != http.StatusOK {
-		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: status})
+		return nil, c.failed(t, &APIError{Device: c.name, Path: path, Status: status})
 	}
 	if c.backup == nil { // a backup file has its own limits
 		if err := tooMany(body); err != nil {
@@ -325,10 +291,11 @@ func (c *Client) decode(path string, status int, body []byte, results any) (*env
 		if st == 0 {
 			st = status
 		}
-		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: st})
+		return nil, c.failed(t, &APIError{Device: c.name, Path: path, Status: st})
 	}
 	c.mu.Lock()
-	c.accepted()
+	c.key.accepted()
+	t.settled = true
 	c.version = env.Version
 	c.mu.Unlock()
 	if limited(body) {

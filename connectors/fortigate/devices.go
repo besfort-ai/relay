@@ -4,8 +4,6 @@
 package fortigate
 
 import (
-	"context"
-
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -14,13 +12,7 @@ func (c *Connector) Devices() []sdk.Device {
 	var out []sdk.Device
 	for _, name := range c.order {
 		d := c.devices[name]
-		out = append(out, sdk.Device{Name: name, Type: deviceType, Address: d.base.Host, URL: d.base.String(), VDOM: d.vdom, Note: VersionNote, Check: func(ctx context.Context) (string, error) {
-			st, err := d.SystemStatus(ctx)
-			if err != nil {
-				return "", err
-			}
-			return st.Firmware, nil
-		}})
+		out = append(out, sdk.Device{Name: name, Type: deviceType, Address: d.base.Host, URL: d.base.String(), VDOM: d.vdom, Note: VersionNote, Check: d.check})
 	}
 	return out
 }

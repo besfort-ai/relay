@@ -385,7 +385,6 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
 	r := s.start()
 	c := s.next()
-	s.slow.Store(true)
 	for i, end := range []struct {
 		how string
 		do  func(cancel func())
@@ -400,6 +399,13 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 			}
 			c = s.next() // the one after the cut line
 		}
+		// An answer first: after too many questions without one, the relay waits before it asks again.
+		s.slow.Store(false)
+		if res, err := ask(c, t.Context(), "list_vpn_tunnels", `{}`); err != nil || res.Failed {
+			t.Fatalf("before %s: %v %+v", end.how, err, res)
+		}
+		s.lines(2*i + 1)
+		s.slow.Store(true)
 		ctx, cancel := context.WithCancel(t.Context())
 		go func() { _, _ = ask(c, ctx, "list_vpn_tunnels", `{}`) }()
 		select {
@@ -417,7 +423,7 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("after %s the request to the device goes on", end.how)
 		}
-		if e := s.lines(i + 1); e.Outcome != audit.Canceled {
+		if e := s.lines(2*i + 2); e.Outcome != audit.Canceled {
 			t.Errorf("after %s: %+v", end.how, e)
 		}
 		cancel()
