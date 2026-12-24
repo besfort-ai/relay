@@ -1030,6 +1030,9 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 		})
 		if named && (refusedList(before, "cmdb/firewall/address"+ip) || refusedList(before, "cmdb/firewall/addrgrp"+ip)) {
 			add("FGT-001", "FGT-002", "FGT-003")
+			if len(before["cmdb/firewall/policy"].entries) > 1 {
+				add("FGT-006") // the only one that compares policies with each other
+			}
 		}
 	}
 	if !allCounted {
