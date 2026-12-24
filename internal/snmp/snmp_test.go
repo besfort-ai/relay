@@ -188,6 +188,29 @@ func TestErrorInsteadOfFewerRows(t *testing.T) {
 	}
 }
 
+// Some devices give an error when they are asked for too many columns at once.
+func TestErrorForManyColumns(t *testing.T) {
+	all, asked := values().Handler(), 0
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if len(r.URL.Query()["oid"]) > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		all.ServeHTTP(w, r)
+	})
+	rows := map[int]int{}
+	if err := open(t, start(t, agent(), h, config())).WalkAll([]OID{MustOID("1.3.6.1.2.1.2"), MustOID("1.3.6.1.2.1.1"), MustOID("1.3.6.1.2.1.2")}, func(table int, _ OID, _ Value) error {
+		rows[table]++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0] != 300 || rows[1] == 0 || rows[2] != 300 {
+		t.Errorf("rows of each table: %v", rows)
+	}
+}
+
 // Rows with long texts don't fit into one message together, so the device sends fewer of them than
 // it was asked for. And an answer can get lost.
 func TestLongAndLostAnswers(t *testing.T) {

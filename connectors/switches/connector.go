@@ -1,0 +1,161 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package switches
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Connector holds the configured switches and offers their tools.
+type Connector struct {
+	devices map[string]*Client
+	order   []string
+}
+
+// New builds a connector for the given switches.
+func New(clients ...*Client) (*Connector, error) {
+	c := &Connector{devices: map[string]*Client{}}
+	for _, cl := range clients {
+		if c.devices[cl.name] != nil {
+			return nil, fmt.Errorf("switch name %q used twice", cl.name)
+		}
+		c.devices[cl.name] = cl
+		c.order = append(c.order, cl.name)
+	}
+	sort.Strings(c.order)
+	return c, nil
+}
+
+// Name implements sdk.Connector.
+func (c *Connector) Name() string { return "switches" }
+
+// Devices implements [sdk.DeviceLister]. The check reads what the switch is.
+func (c *Connector) Devices() []sdk.Device {
+	var out []sdk.Device
+	for _, name := range c.order {
+		d := c.devices[name]
+		out = append(out, sdk.Device{Name: name, Type: "Switch", Address: d.address, Check: func(ctx context.Context) (string, error) {
+			st, err := d.Status(ctx)
+			if err != nil || len(st.Units) == 0 || st.Units[0].Software == nil {
+				return "", err
+			}
+			return *st.Units[0].Software, nil
+		}})
+	}
+	return out
+}
+
+// ask is Device for a call, whose record then names the device.
+func (c *Connector) ask(ctx context.Context, name string) (*Client, error) {
+	d, err := c.Device(name)
+	if err == nil {
+		sdk.Asks(ctx, d.Name())
+	}
+	return d, err
+}
+
+// Device returns the switch with this name. The name may be empty when there is only one.
+func (c *Connector) Device(name string) (*Client, error) {
+	switch {
+	case name == "" && len(c.order) == 1:
+		return c.devices[c.order[0]], nil
+	case len(c.order) == 0:
+		return nil, errors.New("no switch is configured")
+	case name == "":
+		return nil, fmt.Errorf("several switches are configured; pass device, one of: %s", strings.Join(c.order, ", "))
+	case c.devices[name] == nil:
+		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(c.order, ", "))
+	}
+	return c.devices[name], nil
+}
+
+type deviceArg struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+}
+
+type pageArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
+type portArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	Port   string `json:"port,omitempty" jsonschema:"Only this port, by its name as list_interfaces shows it, such as 1/1/12."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
+// Page is a part of a list. not_offered stands on every one, because each is read alone.
+type Page[T any] struct {
+	Device     string   `json:"device"`
+	Total      int      `json:"total"`
+	Offset     int      `json:"offset"`
+	Items      []T      `json:"items"`
+	More       bool     `json:"more"`
+	NotOffered []string `json:"not_offered,omitempty"`
+}
+
+// take puts the rows from offset on into the page.
+func (p *Page[T]) take(all []T, offset, limit int) {
+	if limit == 0 {
+		limit = 100
+	}
+	start := min(offset, len(all))
+	end := min(start+min(limit, 500), len(all))
+	p.Total, p.Offset, p.Items, p.More = len(all), offset, append([]T{}, all[start:end]...), end < len(all)
+}
+
+// checked finds the device and looks at the page, before the switch is asked.
+func (c *Connector) checked(ctx context.Context, device string, offset, limit int) (*Client, error) {
+	if offset < 0 || limit < 0 {
+		return nil, &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
+	}
+	return c.ask(ctx, device)
+}
+
+// notes stands in the text of the tools, because an answer is read by an AI.
+const notes = "not_offered names what the switch has no data for: it doesn't offer it, or the relay's user may not read it. Tell the user so. It is not 0 and not empty, and the same is true for a field that is missing. A field that is there and empty is empty on the switch."
+
+// clock stands where a time does.
+const clock = "The clock of a switch starts again after 497 days, and when the switch or only its SNMP service starts again. So uptime_seconds and state_for_seconds are the least it can be: say \"at least\". "
+
+// Tools implements sdk.Connector. Every tool here is read-only.
+func (c *Connector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{
+		sdk.MustTool("get_device_status", "Device status",
+			"Works for network switches. Name, description, location, uptime, and model, software and serial number of each unit. If connection_note is there, tell the user. "+clock+notes,
+			sdk.Read, func(ctx context.Context, a deviceArg) (any, error) {
+				d, err := c.ask(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return d.Status(ctx)
+			}),
+		sdk.MustTool("list_interfaces", "List interfaces",
+			"Works for network switches. Ports and other interfaces with state, speed, traffic, errors and VLANs. Answers \"which ports are down?\" and \"which VLANs are on this port?\" state_for_seconds says for how long the state is the same. A port that is down for that long may have been used before. The counters count since the switch started or somebody reset them. port_vlan is the VLAN for what arrives without a tag. When there is vlans in place of untagged_vlans and tagged_vlans, the switch doesn't say which ones are tagged. "+clock+notes,
+			sdk.Read, func(ctx context.Context, a portArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.Interfaces(ctx, a.Port, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_vlans", "List VLANs",
+			"Works for network switches. VLANs with their names and the ports that carry them, tagged and untagged. When there is ports in place of the two, the switch doesn't say which ones are tagged. "+notes,
+			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.VLANs(ctx, a.Offset, a.Limit)
+			}),
+	}
+}

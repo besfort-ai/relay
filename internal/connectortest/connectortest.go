@@ -53,6 +53,9 @@ type Simulation struct {
 	// into requests for the handler: GET for reading, anything else for the rest. And it
 	// turns the JSON answers into those of the device. It ends when the listener is closed.
 	Serve func(net.Listener, http.Handler)
+	// ServePackets is Serve for a device that speaks UDP. The connector gets an address that
+	// starts with udp://.
+	ServePackets func(net.PacketConn, http.Handler)
 }
 
 // Device says how to reach the simulated device.

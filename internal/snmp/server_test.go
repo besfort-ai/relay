@@ -136,6 +136,19 @@ func asksServer(t *testing.T, c *Client, interfaces []string) {
 	if err != nil || !slices.Equal(got, interfaces) {
 		t.Errorf("the interfaces are %q, %v, want %q", got, err, interfaces)
 	}
+	var rest []string
+	err = s.WalkAll([]OID{MustOID("1.3.6.1.2.1.31.1.1.1.1"), MustOID("1.3.6.1.2.1.31.1.1.1.6")}, func(table int, _ OID, v Value) error {
+		if table == 0 {
+			rest = append(rest, string(v.Bytes))
+		} else if v.Kind != Counter64 {
+			t.Errorf("a counter came as %+v", v)
+		}
+		return nil
+	})
+	slices.Sort(rest)
+	if err != nil || !slices.Equal(rest, interfaces) {
+		t.Errorf("next to another table the interfaces are %q, %v, want %q", rest, err, interfaces)
+	}
 	all := 0
 	if err := s.Walk(MustOID("1.3.6.1.2.1"), func(OID, Value) error { all++; return nil }); err != nil || all < 500 {
 		t.Errorf("read %d values, %v", all, err)
