@@ -5,7 +5,9 @@ package link
 
 import (
 	"context"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -47,8 +49,24 @@ func (l deviceList) ok() bool {
 			utf8.RuneCountInString(d.Problem) > MaxDeviceText || utf8.RuneCountInString(d.Note) > MaxDeviceText {
 			return false
 		}
+		if strings.Join(strings.Fields(d.Name), " ") != d.Name { // a page doesn't show such spaces
+			return false
+		}
+		for _, text := range []string{d.Name, d.Type, d.Address, d.Version, d.Problem, d.Note} {
+			if strings.ContainsFunc(text, unseen) {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+// unseen reports whether a character is one that nobody sees, that ends a line or turns the text
+// around, or that looks like a space. With it, one device could look like another one on the page of
+// the server. A character that Unicode doesn't have yet is none of these: a newer relay may know it.
+func unseen(r rune) bool {
+	return r != ' ' && unicode.IsSpace(r) || r == '\u2800' || // the last one is an empty Braille pattern
+		unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // tellDevices sends the list at once and then again and again, until ctx ends.
@@ -59,7 +77,7 @@ func (r *Relay) tellDevices(ctx context.Context, w wire) {
 			return
 		}
 		if len(list) > MaxDevices || !list.ok() {
-			r.Log.Error("the server gets no list of devices: there are too many, or a text in it is missing or too long", "devices", len(list), "most", MaxDevices)
+			r.Log.Error("the server gets no list of devices: there are too many, or a text in it is missing, too long, or holds characters that nobody sees", "devices", len(list), "most", MaxDevices)
 		} else if err := w.send(ctx, message{Kind: kindDevices, Devices: list}); err != nil {
 			return // the connection is over
 		}

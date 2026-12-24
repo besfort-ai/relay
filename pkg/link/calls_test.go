@@ -657,7 +657,26 @@ func TestABrokenListOfDevicesEndsTheConnection(t *testing.T) {
 	long, nameless, timeless, talks, notes := good, good, good, good, good
 	talks.Problem, notes.Note = strings.Repeat("x", MaxDeviceText+1), strings.Repeat("x", MaxDeviceText+1)
 	long.Address, nameless.Name, timeless.Since = strings.Repeat("x", maxName+1), "", time.Time{}
-	for name, list := range map[string][]Device{"long": {good, long}, "nameless": {nameless}, "timeless": {timeless}, "a long problem": {talks}, "a long note": {notes}, "many": slices.Repeat([]Device{good}, MaxDevices+1)} {
+	lists := map[string][]Device{"long": {good, long}, "nameless": {nameless}, "timeless": {timeless}, "a long problem": {talks}, "a long note": {notes}, "many": slices.Repeat([]Device{good}, MaxDevices+1)}
+	for name, change := range map[string]func(*Device){
+		"a line end in the name":            func(d *Device) { d.Name = "fw\nfw2" },
+		"a hidden character in the type":    func(d *Device) { d.Type = "Forti\u200bGate" },
+		"a terminal command in the address": func(d *Device) { d.Address = "10.0.0.1\x1b[2K" },
+		"a line separator in the version":   func(d *Device) { d.Version = "v7\u2028v8" },
+		"text turned around in the problem": func(d *Device) { d.Problem = "no \u202eanswer" },
+		"a paragraph end in the note":       func(d *Device) { d.Note = "untested\u2029" },
+		"an empty letter":                   func(d *Device) { d.Name = "fw\u3164" },
+		"an empty Braille pattern":          func(d *Device) { d.Name = "fw\u2800" },
+		"a variation selector":              func(d *Device) { d.Name = "fw\ufe0f" },
+		"another kind of space":             func(d *Device) { d.Type = "Forti\u00a0Gate" },
+		"a space at the end of the name":    func(d *Device) { d.Name = "fw " },
+		"two spaces in the name":            func(d *Device) { d.Name = "fw  2" },
+	} {
+		bad := good
+		change(&bad)
+		lists[name] = []Device{good, bad}
+	}
+	for name, list := range lists {
 		s := newSite(t)
 		id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 		s.dir.set(id, key.Public().(ed25519.PublicKey))
