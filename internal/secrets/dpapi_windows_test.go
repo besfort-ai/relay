@@ -157,14 +157,14 @@ func TestOldCopy(t *testing.T) {
 	}
 	own := place{dir: filepath.Join(t.TempDir(), "own"), may: []string{user.User.Sid.String()}, open: "a normal terminal"}
 	service := place{dir: t.TempDir()}
-	old := service.file("fw1")
-	if _, err := own.getOr("fw1", service); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "besfort secret set dpapi:fw1") || strings.Contains(err.Error(), old) {
+	old, shown := service.file("fw1"), service.file("NAME") // no error shows the name, it could be the token
+	if _, err := own.getOr("fw1", service); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "besfort secret set") || strings.Contains(err.Error(), "fw1") || strings.Contains(err.Error(), "del ") {
 		t.Errorf("no secret: %v", err)
 	}
 	if err := os.WriteFile(old, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := own.getOr("fw1", service); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), old) || !strings.Contains(err.Error(), "make a new one on the device") || !strings.Contains(err.Error(), "besfort disconnect") {
+	if _, err := own.getOr("fw1", service); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), shown) || strings.Contains(err.Error(), "fw1") || !strings.Contains(err.Error(), "make a new one on the device") || !strings.Contains(err.Error(), "besfort disconnect") {
 		t.Errorf("only an old copy: %v", err)
 	}
 	// Somebody holds it open, so it can't be deleted. For a normal user a file of an Administrator is
@@ -177,7 +177,7 @@ func TestOldCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := own.setAndClean("fw1", "new", service); err == nil || !strings.Contains(err.Error(), "is stored") || !strings.Contains(err.Error(), old) {
+	if err := own.setAndClean("fw1", "new", service); err == nil || !strings.Contains(err.Error(), "is stored") || !strings.Contains(err.Error(), shown) || strings.Contains(err.Error(), "fw1") {
 		t.Errorf("an old copy that can't be deleted: %v", err)
 	}
 	if err := windows.CloseHandle(h); err != nil {

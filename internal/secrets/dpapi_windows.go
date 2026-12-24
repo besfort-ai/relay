@@ -101,7 +101,8 @@ func (dpapiStore) Get(_ context.Context, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p.getOr(key, service)
+	v, err := p.getOr(key, service)
+	return v, hideName(err, key)
 }
 
 // getOr is get. If there is nothing, the error says what to do, also about a copy of an older
@@ -111,14 +112,14 @@ func (p place) getOr(key string, service place) (string, error) {
 	if !errors.Is(err, ErrNotFound) {
 		return v, err
 	}
-	err = fmt.Errorf("%w. If it is a device token, open %s and run \"besfort secret set dpapi:%s\". "+
-		"If it is the relay's own key, use a terminal opened with \"Run as administrator\": when it is missing there too, run \"besfort disconnect\" and connect the relay again", ErrNotFound, p.open, key)
+	err = fmt.Errorf("%w. If it is a device token, open %s and run \"besfort secret set\" with the credential from the config. "+
+		"If it is the relay's own key, use a terminal opened with \"Run as administrator\": when it is missing there too, run \"besfort disconnect\" and connect the relay again", ErrNotFound, p.open)
 	if p.dir == service.dir {
 		return "", err
 	}
 	if _, old := os.ReadFile(service.file(key)); old == nil {
 		err = fmt.Errorf("%w. Other people on this computer can read an old copy. If it is a device token, make a new one on the device. %s. "+
-			"If it is the relay's own key, \"besfort disconnect\" deletes it", err, deleteIt(service.file(key)))
+			"If it is the relay's own key, \"besfort disconnect\" deletes it", err, service.deleteOld())
 	}
 	return "", err
 }
@@ -132,7 +133,7 @@ func (dpapiStore) Set(_ context.Context, key, value string) error {
 	if err != nil {
 		return err
 	}
-	return p.setAndClean(key, value, service)
+	return hideName(p.setAndClean(key, value, service), key)
 }
 
 // setAndClean is set. Older versions left copies in the service's place that everybody can read.
@@ -147,13 +148,13 @@ func (p place) setAndClean(key, value string, service place) error {
 		return nil //nolint:nilerr // not there, or closed as it should be
 	}
 	if err := os.Remove(old); err != nil {
-		return errors.New("the secret is stored, but other people on this computer can still read an old copy. If it is the same token, make a new one on the device. " + deleteIt(old))
+		return errors.New("the secret is stored, but other people on this computer can still read an old copy. If it is the same token, make a new one on the device. " + service.deleteOld())
 	}
 	return nil
 }
 
-func deleteIt(path string) string {
-	return fmt.Sprintf("Delete the old copy in a terminal opened with \"Run as administrator\": del \"%s\"", path)
+func (p place) deleteOld() string {
+	return fmt.Sprintf("Delete the old copy in a terminal opened with \"Run as administrator\": del \"%s\", with the name from the credential in the config for NAME", p.file("NAME"))
 }
 
 func (dpapiStore) Has(_ context.Context, key string) (bool, error) {
@@ -161,7 +162,8 @@ func (dpapiStore) Has(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return exists(p.file(key))
+	there, err := exists(p.file(key))
+	return there, hideName(err, key)
 }
 
 func (dpapiStore) Delete(_ context.Context, key string) error {
@@ -170,7 +172,7 @@ func (dpapiStore) Delete(_ context.Context, key string) error {
 		return err
 	}
 	if err := os.Remove(p.file(key)); !errors.Is(err, os.ErrNotExist) {
-		return err
+		return hideName(err, key)
 	}
 	return nil
 }
