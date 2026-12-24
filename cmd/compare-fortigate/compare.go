@@ -385,9 +385,11 @@ func group(e entry) object {
 // addressGroup is a group that can leave some of its members out again.
 func addressGroup(e entry) object {
 	g := group(e)
-	left := append(g["not_sent"].([]any), e.missing("exclude")...)
+	left := g["not_sent"].([]any)
 	if e.on("exclude") {
 		g["excluded_members"], left = e.names("exclude-member"), append(left, e.nameless("exclude-member")...)
+	} else if e.text("exclude") != "disable" {
+		left = append(left, "exclude")
 	}
 	g["not_sent"] = left
 	return g

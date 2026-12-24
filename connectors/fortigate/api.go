@@ -633,10 +633,14 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(append(g.notSent("name"), g.without("member")...), g.notSent("exclude")...)}
-		if g.raw.Exclude == "enable" {
+		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)}
+		switch g.raw.Exclude {
+		case "disable":
+		case "enable":
 			a.Excluded = names(g.raw.ExcludeMember)
 			a.NotSent = append(a.NotSent, g.without("exclude-member")...)
+		default: // left out, or a value that nobody knows
+			a.NotSent = append(a.NotSent, "exclude")
 		}
 		out = append(out, a)
 	}

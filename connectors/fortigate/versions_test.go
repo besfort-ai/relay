@@ -346,7 +346,8 @@ func TestMissingField(t *testing.T) {
 		{"list_firewall_rules", fortigate.PathPolicies, list(map[string]any{"policyid": 1, "srcaddr": list(map[string]string{"name": "all"}, map[string]string{})}), `"not_sent":["srcaddr"`},
 		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": named("b", "c")}), `"members":["a","b","c"],"excluded_members":["b","c"]}`},
 		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "disable", "exclude-member": named("b", "c")}), `"members":["a","b","c"]}`},
-		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable"}), `"members":["a","b","c"],"not_sent":["exclude-member"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "maybe", "exclude-member": named("b", "c")}), `"members":["a","b","c"],"not_sent":["exclude"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": nil}), `"members":["a","b","c"],"not_sent":["exclude-member"]}`},
 		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": list(map[string]string{"name": "b"}, map[string]string{})}), `"excluded_members":["b"],"not_sent":["exclude-member"]}`},
 	} {
 		if err := m.SetResults(c.path, c.result); err != nil {

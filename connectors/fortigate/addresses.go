@@ -19,7 +19,7 @@ import (
 type AddressObject struct {
 	ranges   []addressRange // of a subnet or a range, and none for a name or a country
 	members  []string       // of a group
-	excludes bool           // the group leaves some of its members out again
+	excludes bool           // the group leaves some of its members out again, or may do so
 	unclear  bool           // the FortiGate left something out, or the relay can't read it
 
 	scattered float64 // how many addresses fit a wildcard with holes, such as 10.0.0.5 255.0.0.255
@@ -52,9 +52,13 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		Member  []nameRef `json:"member"`
 		Exclude string    `json:"exclude"`
 	}]
-	if _, err := c.get(ctx, groupPath, &groups); err != nil {
+	answer, err := c.get(ctx, groupPath, &groups)
+	if err != nil {
 		return nil, err
 	}
+	// Groups for IPv6 can leave members out only from FortiOS 7.4 on, so an older one doesn't send the field.
+	m := versionText.FindStringSubmatch(answer.Version)
+	never := six && m != nil && older(m[1], "7.4")
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no address object at all, not even its own, so they could not be read; check that the API admin's profile may read Firewall", c.name, path)
 	}
@@ -90,7 +94,8 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		out[e.raw.Name] = o
 	}
 	for _, g := range groups {
-		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: g.raw.Exclude == "enable", unclear: g.without("member") != nil || g.raw.Name == ""}
+		excludes := g.raw.Exclude != "disable" && (!never || g.raw.Exclude != "") // without a clear answer it may
+		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
 	}
 	return out, nil
 }
