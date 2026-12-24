@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -37,12 +38,17 @@ type wire struct {
 	ws    *websocket.Conn
 	times times
 	turn  chan struct{} // holds one while a message goes out
+	stuck *atomic.Bool  // a message did not go out in its time
 }
 
-func newWire(ws *websocket.Conn, t times) wire { return wire{ws, t, make(chan struct{}, 1)} }
+func newWire(ws *websocket.Conn, t times) wire {
+	return wire{ws, t, make(chan struct{}, 1), new(atomic.Bool)}
+}
 
 // errNotSent says that ctx ended while a message waited for its turn.
 var errNotSent = errors.New("link: not sent")
+
+var errNotRead = errors.New("the other end does not read what is sent to it")
 
 // encode writes <, > and & as they are. Written as \u003c they would take six times the space,
 // and arguments within the limit would become a message that is too large.
@@ -76,16 +82,34 @@ func (w wire) sendRaw(ctx context.Context, data []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.times.write)
 	defer cancel()
-	return w.ws.Write(ctx, websocket.MessageText, data)
+	err := w.ws.Write(ctx, websocket.MessageText, data)
+	if err != nil && ctx.Err() != nil {
+		w.stuck.Store(true)
+	}
+	return err
+}
+
+// notRead says whether the other end no longer took what was sent to it. Only for a connection that
+// is closed: a message that is still going out ends then, and has noted why.
+func (w wire) notRead() bool {
+	w.turn <- struct{}{}
+	defer func() { <-w.turn }()
+	return w.stuck.Load()
 }
 
 // receive waits for a whole message. One that never ends counts as silence.
 func (w wire) receive(ctx context.Context, wait time.Duration) (message, error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	limited, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	kind, data, err := w.ws.Read(ctx)
-	if errors.Is(err, websocket.ErrMessageTooBig) {
+	kind, data, err := w.ws.Read(limited)
+	if errors.Is(err, websocket.ErrMessageTooBig) || websocket.CloseStatus(err) == websocket.StatusMessageTooBig {
 		return message{}, ErrTooLarge
+	}
+	if err != nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
+		return message{}, ErrSilent
+	}
+	if code := websocket.CloseStatus(err); code != -1 { // err quotes the farewell of the other end
+		return message{}, fmt.Errorf("the other end closed the connection (code %d)", code)
 	}
 	if err != nil {
 		return message{}, err

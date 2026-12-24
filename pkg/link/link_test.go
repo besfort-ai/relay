@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,11 +271,16 @@ func raw(t *testing.T, s *site) wire {
 func (s *site) connect(t *testing.T, id string, key ed25519.PrivateKey) wire {
 	t.Helper()
 	w := raw(t, s)
+	s.firstSteps(t, w, id, key)
+	return w
+}
+
+func (s *site) firstSteps(t *testing.T, w wire, id string, key ed25519.PrivateKey) {
+	t.Helper()
 	ch := w.want(t, kindChallenge).Challenge
 	_ = w.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
 	w.want(t, kindWelcome)
 	_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: readTools})
-	return w
 }
 
 func (w wire) want(t *testing.T, kind string) message {
@@ -495,7 +501,8 @@ func TestTheListOfTools(t *testing.T) {
 // The relay does not even start with such a tool, see TestTheListOfTools. One that offers it
 // anyway is not connected.
 func TestNothingThatWrites(t *testing.T) {
-	s := newSite(t)
+	logs := make(chan string, 100)
+	s := newSite(t, func(s *Server) { s.Log = slog.New(slog.NewTextHandler(lines(logs), nil)) })
 	id, key, _ := Enroll(t.Context(), s.url, s.network, "code", "office")
 	for _, silent := range []bool{false, true} { // one that says nothing about itself does not stay either
 		w := raw(t, s)
@@ -504,10 +511,16 @@ func TestNothingThatWrites(t *testing.T) {
 		w.want(t, kindWelcome)
 		if !silent {
 			_ = w.send(t.Context(), message{Kind: kindHello, Version: "1", Tools: []Tool{{Name: "reboot", Access: "write"}}})
+			if m := w.want(t, kindRefused); m.Reason != "message" { // and hears why
+				t.Errorf("the relay hears %q", m.Reason)
+			}
 		}
 		start := time.Now()
 		if _, err := w.receive(t.Context(), 3*time.Second); err == nil || len(s.conns) != 0 || time.Since(start) >= 3*time.Second {
 			t.Errorf("silent %v: accepted, or not cut off: %v", silent, err)
+		}
+		if line := soon(t, logs); !strings.Contains(line, "a relay was refused") || !strings.Contains(line, "relay="+id) {
+			t.Errorf("silent %v: the log says %s", silent, line)
 		}
 	}
 }
@@ -615,18 +628,243 @@ func TestARelayHasOneConnection(t *testing.T) {
 
 // Two relays with the same key take the place from each other. Each one's log says so.
 func TestARelayHearsThatAnotherTookItsPlace(t *testing.T) {
-	s := newSite(t)
+	server, logs := make(chan string, 100), make(chan string, 100)
+	s := newSite(t, func(s *Server) { s.Log = slog.New(slog.NewTextHandler(lines(server), nil)) })
 	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	s.dir.set(id, key.Public().(ed25519.PublicKey))
-	logs := make(chan string, 100)
 	first := &Relay{Server: s.url, ID: id, Key: key, Version: "1", Tools: readTools, Network: s.network, times: fast,
 		Run: func(context.Context, Call) Result { return Result{} }, Log: slog.New(slog.NewTextHandler(lines(logs), nil))}
+	first.times.pause = time.Minute // so that it doesn't take the place back at once
 	go func() { _ = first.Connect(t.Context()) }()
 	s.next(t)
 	soon(t, logs) // connected
 	go s.connect(t, id, key).keepAlive(t.Context())
 	if line := soon(t, logs); !strings.Contains(line, "another relay connected with the same key") {
+		t.Errorf("the relay's log says %s", line)
+	}
+	// The server can't tell whether it is the same relay that came back.
+	if line := soon(t, server); !strings.Contains(line, "the relay came back, or a second one uses its key") {
+		t.Errorf("the server's log says %s", line)
+	}
+}
+
+// The same is true for a relay that has not said yet what it can do.
+func TestAPlaceTakenBeforeTheHello(t *testing.T) {
+	logs := make(chan string, 100)
+	s := newSite(t, func(s *Server) {
+		s.Log, s.times.first = slog.New(slog.NewTextHandler(lines(logs), nil)), time.Minute
+	})
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	s.dir.set(id, key.Public().(ed25519.PublicKey))
+	first := raw(t, s)
+	ch := first.want(t, kindChallenge).Challenge
+	_ = first.send(t.Context(), message{Kind: kindAuth, Protocol: 1, Relay: id, Signature: sign(key, s.url, id, ch)})
+	first.want(t, kindWelcome)
+	go s.connect(t, id, key).keepAlive(t.Context())
+	if line := soon(t, logs); !strings.Contains(line, "relay="+id) || !strings.Contains(line, "a newer connection with the same key") {
 		t.Errorf("the log says %s", line)
+	}
+}
+
+// Before a relay is connected the logs are as careful: no text of the other end, and a plain reason.
+func TestFirstStepsSayWhyTheyFailed(t *testing.T) {
+	const secret = "text of a stranger"
+	for name, c := range map[string]struct {
+		after func(w wire)
+		log   string
+	}{
+		"a farewell": {func(w wire) { _ = w.ws.Close(websocket.StatusNormalClosure, secret) }, "the other end closed the connection (code 1000)"},
+		"nothing":    {func(wire) {}, "nothing came from the other end for too long"},
+	} {
+		t.Run("server: "+name, func(t *testing.T) {
+			logs := make(chan string, 100)
+			s := newSite(t, func(s *Server) { s.Log = slog.New(slog.NewTextHandler(lines(logs), nil)) })
+			c.after(raw(t, s))
+			if line := soon(t, logs); !strings.Contains(line, c.log) || strings.Contains(line, secret) {
+				t.Errorf("the log says %s", line)
+			}
+		})
+		t.Run("relay: "+name, func(t *testing.T) {
+			logs := make(chan string, 100)
+			r := fake(t, func(_ int, server wire) {
+				c.after(server)
+				<-t.Context().Done()
+			})
+			r.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+			go func() { _ = r.Connect(t.Context()) }()
+			if line := soon(t, logs); !strings.Contains(line, c.log) || strings.Contains(line, secret) {
+				t.Errorf("the log says %s", line)
+			}
+		})
+	}
+}
+
+// A relay that no longer reads is not dropped in silence, whatever message gets stuck.
+func TestARelayThatDoesNotReadIsInTheLog(t *testing.T) {
+	for name, fill := range map[string]func(ctx context.Context, c *Conn){
+		"calls": func(ctx context.Context, c *Conn) {
+			args := `{"a":"` + strings.Repeat("a", MaxArgs-10) + `"}`
+			for ctx.Err() == nil {
+				short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+				_, err := call(c, short, readTools[0].Name, args)
+				cancel()
+				if errors.Is(err, ErrDisconnected) {
+					return
+				}
+			}
+		},
+		"signs of life": func(ctx context.Context, c *Conn) {
+			w := c.wire
+			w.times.ping = time.Microsecond
+			for range 4 { // so that fewer of the small ones fill the line
+				_ = w.sendRaw(ctx, make([]byte, 512<<10))
+			}
+			w.keepAlive(ctx)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := make(chan string, 100)
+			s := newSite(t, func(s *Server) {
+				s.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+				s.times.write, s.times.silence = 300*time.Millisecond, time.Minute
+			})
+			id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+			s.dir.set(id, key.Public().(ed25519.PublicKey))
+			go s.connect(t, id, key).keepAlive(t.Context()) // reads nothing
+			start := time.Now()
+			fill(t.Context(), s.next(t))
+			if line := soon(t, logs); !strings.Contains(line, id) || !strings.Contains(line, "does not read what is sent to it") {
+				t.Errorf("after %s the log says %s", time.Since(start), line)
+			}
+		})
+	}
+}
+
+// A relay that goes away is in the log too when a call is just on its way out. That call can notice
+// it before the server does, so one try says little.
+func TestARelayThatGoesAwayDuringACallIsInTheLog(t *testing.T) {
+	for i := range 5 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			logs := make(chan string, 100)
+			s := newSite(t, func(s *Server) {
+				s.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+				s.times.write, s.times.silence, s.times.ping = time.Minute, time.Minute, time.Minute
+			})
+			var line *net.TCPConn
+			client := s.network.client()
+			client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := new(net.Dialer).DialContext(ctx, network, address)
+				line, _ = conn.(*net.TCPConn)
+				return conn, err
+			}
+			ws, _, err := websocket.Dial(t.Context(), s.url+LinkPath, &websocket.DialOptions{HTTPClient: client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.CloseNow()
+			id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+			s.dir.set(id, key.Public().(ed25519.PublicKey))
+			s.firstSteps(t, newWire(ws, fast), id, key) // and then it reads nothing
+			c := s.next(t)
+			for range 4 { // so that fewer calls fill the line
+				_ = c.wire.sendRaw(t.Context(), make([]byte, 512<<10))
+			}
+			args := `{"a":"` + strings.Repeat("a", MaxArgs-10) + `"}`
+			for since := time.Now(); time.Since(since) < 200*time.Millisecond; {
+				short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				_, _ = call(c, short, readTools[0].Name, args)
+				cancel()
+				if len(c.wire.turn) == 0 {
+					since = time.Now()
+				}
+			}
+			_ = line.SetLinger(0)
+			_ = line.Close()
+			if got := soon(t, logs); !strings.Contains(got, id) || !strings.Contains(got, errGone.Error()) {
+				t.Fatalf("the log says %s", got)
+			}
+		})
+	}
+}
+
+// The server's log says in the relay's own words why a connection ended, and so does the relay's.
+func TestBothEndsSayWhyTheConnectionEnded(t *testing.T) {
+	const secret = "text of the relay"
+	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	for name, c := range map[string]struct {
+		end         func(w wire)
+		log, reason string
+	}{
+		"a list of devices without a time": {func(w wire) { send(t, w, `{"kind":"devices","devices":[{"name":"fw","type":"FortiGate"}]}`) }, `devices\" lacks something`, "message"},
+		"a time that is none":              {func(w wire) { send(t, w, `{"kind":"devices","devices":[{"since":"`+secret+`"}]}`) }, "a field does not fit", "message"},
+		"too many devices":                 {func(w wire) { send(t, w, `{"kind":"devices","devices":[{}`+strings.Repeat(",{}", MaxDevices)+`]}`) }, "more than 500 entries", "message"},
+		"no JSON":                          {func(w wire) { send(t, w, secret) }, "it is not JSON", "message"},
+		"a message that is too large":      {func(w wire) { send(t, w, "huge") }, "the message is too large", ""},
+		"a farewell":                       {func(w wire) { _ = w.ws.Close(websocket.StatusNormalClosure, secret) }, "the relay stopped, or the network", ""},
+		"nothing any more":                 {func(wire) {}, "nothing came from the other end for too long", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := make(chan string, 100)
+			s := newSite(t, func(s *Server) {
+				s.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+				if name != "nothing any more" {
+					s.times.silence = 20 * time.Second // for a slow computer
+				}
+			})
+			s.dir.set(id, key.Public().(ed25519.PublicKey))
+			w := s.connect(t, id, key)
+			s.next(t)
+			go c.end(w)
+			line := soon(t, logs)
+			if !strings.Contains(line, "the connection to a relay ended") || !strings.Contains(line, id) || !strings.Contains(line, c.log) || strings.Contains(line, secret) {
+				t.Errorf("the log says %s", line)
+			}
+			if c.reason != "" {
+				if m := w.want(t, kindRefused); m.Reason != c.reason {
+					t.Errorf("the relay hears %q, want %q", m.Reason, c.reason)
+				}
+			}
+			soon(t, s.gone)
+			if len(logs) != 0 {
+				t.Errorf("one more line: %s", <-logs)
+			}
+		})
+	}
+	// Whoever ends the connection on the server knows why.
+	logs := make(chan string, 100)
+	s := newSite(t, func(s *Server) { s.Log = slog.New(slog.NewTextHandler(lines(logs), nil)) })
+	s.relay(t)
+	c := s.next(t)
+	c.Close()
+	soon(t, s.gone)
+	time.Sleep(100 * time.Millisecond)
+	if len(logs) != 0 {
+		t.Errorf("the log says %s", <-logs)
+	}
+}
+
+// A relay that starts with a message the server does not take hears so, and its log says it.
+func TestARelayHearsThatItsMessageIsNotValid(t *testing.T) {
+	logs := make(chan string, 100)
+	r := fake(t, func(try int, server wire) {
+		_ = server.send(t.Context(), message{Kind: kindChallenge, Protocol: 1, Challenge: make([]byte, challengeSize)})
+		_, _ = server.receive(t.Context(), time.Second)
+		_ = server.send(t.Context(), message{Kind: kindWelcome})
+		_, _ = server.receive(t.Context(), time.Second)
+		if try == 1 {
+			_ = server.send(t.Context(), message{Kind: kindRefused, Reason: reasonOf(ErrNotTaken)})
+			return
+		}
+		_ = server.ws.Close(websocket.StatusMessageTooBig, "")
+	})
+	r.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+	go func() { _ = r.Connect(t.Context()) }()
+	for _, why := range []error{ErrNotTaken, ErrTooLarge} {
+		soon(t, logs) // connected
+		if line := soon(t, logs); !strings.Contains(line, why.Error()) {
+			t.Errorf("the log says %s, want %v", line, why)
+		}
 	}
 }
 
