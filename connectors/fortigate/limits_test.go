@@ -67,6 +67,8 @@ func TestLimitedPolicy(t *testing.T) {
 		{"RDP from everywhere over IPv6, but only IPv4 leads somewhere", `"srcaddr":[{"name":"LAN"}],"srcaddr6":[{"name":"all"}],"srcintf":[{"name":"port1"}],"service":[{"name":"RDP"}]`, ``, "FGT-001 2", "", ""},
 		{"from everywhere to an internet service", `"srcintf":[{"name":"port1"}],"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"service":[]`, ``, "FGT-001 2", "FGT-003", ""},
 		{"to an internet service, behind the web", `"service":[{"name":"HTTPS"}]`, `"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"service":[]`, "", "FGT-006", ""},
+		{"to everything but an internet service, behind the web", `"service":[{"name":"HTTPS"}]`, `"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"internet-service-negate":"enable","service":[]`, "", "", ""},
+		{"to an internet service, behind no service at all", `"service":[{"name":"ALL"}],"service-negate":"enable"`, `"dstaddr":[],"internet-service":"enable","internet-service-name":[{"name":"Mail"}],"service":[]`, "", "", ""},
 		{"every service but one, from the internet", `"srcintf":[{"name":"port1"}],"service":[{"name":"DNS"}],"service-negate":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-003", `"negated":true`},
 		{"from everywhere but one network, from the internet", `"srcintf":[{"name":"port1"}],"srcaddr":[{"name":"LAN"}],"srcaddr-negate":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-003", ""},
 		{"RDP from everywhere but one country", `"srcintf":[{"name":"port1"}],"srcaddr":[{"name":"XY"}],"srcaddr-negate":"enable","service":[{"name":"RDP"}]`, ``, "FGT-001 2", "FGT-003", ""},

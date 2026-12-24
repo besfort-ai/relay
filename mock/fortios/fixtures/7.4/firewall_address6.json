@@ -1,0 +1,4 @@
+[
+  {"name": "all", "type": "ipprefix", "ip6": "::/0", "comment": ""},
+  {"name": "none", "type": "ipprefix", "ip6": "::/128", "comment": ""}
+]

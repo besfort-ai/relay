@@ -120,9 +120,6 @@ func (e entry) prefix(name string) string {
 	if bits == 0 { // no usual mask
 		return e.text(name)
 	}
-	if ip == "0.0.0.0" && ones == 0 {
-		return ""
-	}
 	return ip + "/" + strconv.Itoa(ones)
 }
 
@@ -152,9 +149,13 @@ var lists = []struct {
 		for _, a := range strings.Fields(e.text("allowaccess")) {
 			access = append(access, a)
 		}
+		ip := e.prefix("ip")
+		if ip == "0.0.0.0/0" { // it has none
+			ip = ""
+		}
 		return object{"not_sent": e.missing("name", "type", "role", "status", "mode", "ip", "allowaccess"),
 			"name": e.text("name"), "alias": e.text("alias"), "type": e.text("type"), "role": e.text("role"), "status": e.text("status"), "mode": e.text("mode"),
-			"address": e.prefix("ip"), "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
+			"address": ip, "admin_access": access, "vdom": e.text("vdom"), "description": e.text("description")}
 	}}}, ""},
 	{"list_firewall_rules", []source{{"cmdb/firewall/policy", policy}}, ""},
 	{"get_firewall_rule_hits", []source{{"monitor/firewall/policy", func(e entry) object {

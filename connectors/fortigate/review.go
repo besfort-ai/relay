@@ -110,7 +110,10 @@ type ReviewInput struct {
 	Policies   []Policy
 	Services   []Service    // nil when they could not be read
 	Hits       []PolicyHits // nil when the counters could not be read
-	Interfaces []Interface
+	// Addresses are the address objects by name, and AddressesUnread says why some are missing.
+	Addresses, Addresses6 map[string]AddressObject
+	AddressesUnread       error
+	Interfaces            []Interface
 	// InterfacesUnread is true when the key may not read them.
 	InterfacesUnread bool
 	Zones            map[string][]string // the interfaces in each zone
@@ -257,6 +260,22 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		services.services[s.Name] = s
 	}
 	var unresolved []string // policies from the internet with services nobody can look into
+	in.Policies = slices.Clone(in.Policies)
+	v4, v6 := newAddressBook(in.Addresses, false), newAddressBook(in.Addresses6, true)
+	var decidedElsewhere elsewhere
+	for i, p := range in.Policies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if p.Enabled {
+			var others elsewhere
+			in.Policies[i], others = p.lookInside(ctx, v4, v6)
+			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" {
+				decidedElsewhere.add(others.names...)
+				decidedElsewhere.more = decidedElsewhere.more || others.more
+			}
+		}
+	}
 	for i, p := range in.Policies {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -288,6 +307,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			endless = append(endless, label)
 		}
 		accept := p.Action == "accept"
+		when = p.inside + when
 
 		// found reports the policy when it is open for sure, and names it when a further condition
 		// limits what is open.
@@ -544,6 +564,19 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. The reason: "+zonesReason(in.ZonesUnread, in.SDWANUnread)+".")
 	}
+	if in.AddressesUnread != nil {
+		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
+			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
+		}
+		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
+	}
+	if others := decidedElsewhere; others.names != nil {
+		some := checks.Names(others.names)
+		if others.more {
+			some = append(some, "and others")
+		}
+		r.Notes = append(r.Notes, "Policies let these sources in: "+strings.Join(some, ", ")+". Which addresses they hold is decided outside of the address objects, such as in a list from the internet or of a country. The review took each for a few addresses.")
+	}
 	if in.SchedulesUnread != nil {
 		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
 	}
@@ -614,7 +647,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	}
 	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 		if l := limited[c]; l != nil {
-			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated, internet services and other_limits in the list of policies.", c)
+			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated, internet services and other_limits in the list of policies, and the address objects.", c)
 		}
 	}
 	if len(mayHide) > 0 {

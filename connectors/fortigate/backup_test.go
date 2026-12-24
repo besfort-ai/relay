@@ -268,6 +268,11 @@ set interface "wan1"
 next
 end
 end
+config firewall address
+edit "web"
+set subnet 192.0.2.10 255.255.255.255
+next
+end
 config firewall service custom
 edit "own"
 set tcp-portrange 3389
@@ -503,6 +508,8 @@ func numbered(format string, n int) string {
 // A file just at the limits that the guide names is read, whatever counts for the answers of a device.
 func TestBackupAtTheLimits(t *testing.T) {
 	c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+"config system interface\n"+numbered("edit port%d\nnext\n", 20_000)+"end\n"+
+		"config firewall address\n"+numbered("edit a%d\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 49_999)+"edit net0\nnext\nend\n"+
+		"config firewall addrgrp\n"+numbered("edit g%d\nset member"+strings.Repeat(" a", 5_000)+"\nnext\n", 100)+"end\n"+
 		"config firewall policy\n"+numbered("edit %d\nset srcintf port1\nset dstintf port2\nset action accept\nset srcaddr LAN\nset dstaddr all\nset service HTTPS DNS\nset schedule always\nset logtraffic all\nset nat enable\nnext\n", 20_000)+"end\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -511,6 +518,10 @@ func TestBackupAtTheLimits(t *testing.T) {
 	interfaces, err2 := c.Interfaces(t.Context())
 	if err != nil || err2 != nil || len(policies) != 20_000 || len(interfaces) != 20_000 {
 		t.Errorf("%d policies, %d interfaces, %v, %v", len(policies), len(interfaces), err, err2)
+	}
+	objects, err := c.AddressObjects(t.Context(), false)
+	if err != nil || len(objects) != 50_100 {
+		t.Errorf("%d address objects, %v", len(objects), err)
 	}
 }
 

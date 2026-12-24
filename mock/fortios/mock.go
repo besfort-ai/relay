@@ -36,6 +36,8 @@ var fixtureFiles = map[string]string{
 	"/api/v2/cmdb/firewall/policy":           "firewall_policy.json",
 	"/api/v2/cmdb/firewall/address":          "firewall_address.json",
 	"/api/v2/cmdb/firewall/addrgrp":          "firewall_addrgrp.json",
+	"/api/v2/cmdb/firewall/address6":         "firewall_address6.json",
+	"/api/v2/cmdb/firewall/addrgrp6":         "firewall_addrgrp6.json",
 	"/api/v2/cmdb/firewall.service/custom":   "firewall.service_custom.json",
 	"/api/v2/cmdb/firewall.service/group":    "firewall.service_group.json",
 	"/api/v2/cmdb/firewall.schedule/onetime": "firewall.schedule_onetime.json",

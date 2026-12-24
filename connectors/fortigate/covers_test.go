@@ -39,7 +39,7 @@ func TestSideCovers(t *testing.T) {
 		{service("Tor"), service("Tor"), cantTell}, // one may be FortiGuard's and one your own
 		{service("Tor"), service(someService), cantTell},
 		{service(someService), service("Tor"), cantTell},
-		{side{[]string{"Tor"}, true, true}, side{[]string{"Tor"}, true, true}, cantTell},
+		{side{names: []string{"Tor"}, internet: true, negated: true}, side{names: []string{"Tor"}, internet: true, negated: true}, cantTell},
 	} {
 		if got := x.a.covers(x.b, "all"); got != x.want {
 			t.Errorf("%d: %+v covers %+v: %d, want %d", i, x.a, x.b, got, x.want)

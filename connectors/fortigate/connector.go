@@ -293,6 +293,14 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if err != nil {
 		services = nil
 	}
+	// Each object can hold the whole internet, whatever its name is.
+	var addresses [2]map[string]AddressObject
+	var aerr error
+	for i, six := range []bool{false, true} {
+		if aerr == nil && ownNames(policies, six) {
+			addresses[i], aerr = d.AddressObjects(ctx, six)
+		}
+	}
 	var ends map[string]time.Time
 	var eerr error
 	if slices.ContainsFunc(policies, func(p Policy) bool { return p.Schedule != "" && p.Schedule != "always" }) {
@@ -300,7 +308,8 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	return review(ctx, ReviewInput{
 		FromBackup: d.backup != nil,
-		Device:     d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
+		Addresses:  addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
+		Device: d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, Now: c.now(),
 	})
 }

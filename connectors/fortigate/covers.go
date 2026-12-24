@@ -24,6 +24,7 @@ type side struct {
 	names    []string
 	internet bool // the names are internet services, which take the place of addresses
 	negated  bool // the policy is for everything but the names
+	unclear  bool // the names may stand for everything, or nearly
 }
 
 // nothing reports whether the list lets nothing through: it is empty, or everything is negated.
@@ -42,7 +43,7 @@ func (s side) open(word string) answer {
 	switch {
 	case s.everything(word):
 		return yes
-	case s.negated && !s.nothing(word):
+	case s.negated && !s.nothing(word), s.unclear:
 		return cantTell
 	}
 	return no
@@ -101,18 +102,18 @@ func (p Policy) dst(six bool) side {
 
 func (p Policy) side(field string, addresses []string, internet string, services []string) side {
 	if len(services) > 0 {
-		return side{services, true, p.negates(internet)}
+		return side{names: services, internet: true, negated: p.negates(internet)}
 	}
-	return side{addresses, false, p.negates(field)}
+	return side{addresses, false, p.negates(field), slices.Contains(p.unclearLists, field)}
 }
 
-func (p Policy) services() side { return side{p.Services, false, p.negates("service")} }
+func (p Policy) services() side { return side{names: p.Services, negated: p.negates("service")} }
 
 // ports is the side of the services. An internet service as the destination has ports of its own,
 // which nobody knows here. The services of the policy don't count then.
 func (p Policy) ports(six bool) side {
 	if to := p.dst(six); to.internet {
-		return side{[]string{someService}, true, to.negated}
+		return side{names: []string{someService}, internet: true, negated: to.negated}
 	}
 	return p.services()
 }

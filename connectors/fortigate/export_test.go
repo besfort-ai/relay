@@ -4,6 +4,7 @@
 package fortigate
 
 import (
+	"context"
 	"net/http"
 	"time"
 )
@@ -19,3 +20,12 @@ func SetClientNowForTest(c *Client, now func() time.Time) { c.now = now }
 
 // ReviewIn is Review for a caller who can stop it.
 var ReviewIn = review
+
+// LookInsideForTest looks into the lists of the policies and returns how many names it went through.
+func LookInsideForTest(ctx context.Context, policies []Policy, objects map[string]AddressObject) int {
+	b := newAddressBook(objects, false)
+	for _, p := range policies {
+		p.lookInside(ctx, b, newAddressBook(nil, true))
+	}
+	return b.steps
+}

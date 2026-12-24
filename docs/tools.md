@@ -10,7 +10,7 @@
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `review_firewall` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
+| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
 
 The names say what a tool does, not whose device it is. The first sentence of each tool's
 description says which kinds of devices it works for: today FortiGate firewalls.
@@ -32,23 +32,28 @@ are in all, by severity and by kind, so nobody takes one page for the whole
 picture. If a page is too large for the AI, it gets a short note instead that says
 to ask for fewer. `besfort review` prints all findings at once, however many there are.
 
-If an answer of the FortiGate is cut, holds no results, has fewer entries than the
+If the relay can't read the zones, the addresses, the services or the hit counters, or its key may not read
+the interfaces, the review runs without them. `not_checked` then names each check that could not be done, or not
+completely, and why. The same is true when no interface has the role WAN.
+
+If another answer of the FortiGate is cut, holds no results, has fewer entries than the
 FortiGate says it has, or is larger than 32 MB, 50,000 entries, 300,000 objects or
 1,500,000 values, there is no report but an error, and `besfort review` ends with exit
 code 3. For interfaces the relay can't always tell when some are missing, because the
-FortiGate's number may include those of other VDOMs. Hit counters may be missing, all or
-some: then the report says for how many rules the use was not checked, and doesn't call
+FortiGate's number may include those of other VDOMs. Some hit counters may be missing:
+then the report says for how many rules the use was not checked, and doesn't call
 them unused. A FortiGate that sends no policies or no interfaces at all, or has no
 interface with the role WAN, still gets a report. A note in it says what was not checked
 and what to do.
 
-If the relay's key may not read the interfaces, the zones, the services or the hit counters, the review
-runs without them. `not_checked` then names each check that could not be done, or not
-completely, and why. The same is true when no interface has the role WAN.
-
 A policy can name a zone in place of an interface. The review looks into the zones of the
 firewall and of SD-WAN: a zone with an interface to the internet counts as the internet.
 If the relay can't read one of the two, it goes on with the other, and a note says so.
+
+The review also looks into address objects and groups. If those in a list of a policy hold every address together,
+the list counts like `all`, whatever they are called. If they hold half of all IPv4 addresses or more, or about half
+of the IPv6 addresses in use, or the relay can't tell, `not_checked` names the policy. For some sources something else
+decides which addresses they hold, such as a list from the internet or the addresses of a country. They count as a few addresses, and a note names them.
 
 A policy can apply under a further condition, such as a group of users, a tag or an end date. If it would be a finding
 without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.
