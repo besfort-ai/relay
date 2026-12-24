@@ -10,7 +10,7 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 ### FGT-001: A policy allows everything
 
 - Severity: high
-- Example: A policy from `lan` to `servers` with source `all`, destination `all`, service `ALL` and the action ACCEPT. An own address object that holds every address counts like `all`.
+- Example: A policy from `lan` to `servers` with source `all`, destination `all`, service `ALL` and the action ACCEPT. An own address object that holds every address counts like `all`. Services of your own that open every TCP and UDP port together count like `ALL`.
 - Why it matters: Everything on one side can reach everything on the other side with any service, an infected computer too.
 - What to do: Limit it to the sources, destinations and services that are really needed.
 - Where: Policy & Objects > Firewall Policy, edit the policy: Source, Destination and Service. Look at the policy's logs first, so that you know what really uses it.
@@ -20,7 +20,7 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 ### FGT-002: An outbound policy allows every service to the internet
 
 - Severity: medium
-- Example: A policy from `lan` to `wan1` with source `all`, destination `all` and service `ALL`. The interface `wan1` has the role WAN.
+- Example: A policy from `lan` to `wan1` with source `all`, destination `all` and service `ALL`. The interface `wan1` has the role WAN. Policies for certain sources, such as `Office-LAN`, count too. They come as one finding for each way out, because there is often one for each network. It has the numbers of all of them.
 - Why it matters: Malware can send data out and get orders over any port. This is common in small offices, and still worth tightening.
 - What to do: Allow only the services people need (web, DNS, mail, VPN clients) and keep security profiles on.
 - Where: Policy & Objects > Firewall Policy, edit the policy: Service. The policy's logs show which services people use.
@@ -108,8 +108,8 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 
 No finding about these does not mean that they are fine.
 
-- Policies that allow every service, but not from everywhere to everywhere, such as from `Office-LAN` to `all`. FGT-001 and FGT-002 need `all` as the source and as the destination.
-- Services of your own for every port, and `ALL_TCP` together with `ALL_UDP`. FGT-001 and FGT-002 look for the service `ALL`, and don't say when somebody limited it to certain destinations.
+- Policies that allow every service to certain destinations only, and those between your own networks that are for certain sources only. FGT-001 needs `all` as the source and as the destination, and FGT-002 as the destination.
+- Services that open every port of TCP or of UDP, but not of both. FGT-001 and FGT-002 also pass over a service of your own that the relay can't read completely, or that is limited to certain destinations, applications or source ports. They don't say when somebody limited the service `ALL` itself.
 - Whether traffic from the internet to your own servers has security profiles. FGT-005 looks only at traffic to the internet.
 - Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005 and FGT-010 only the role counts, and the SD-WAN zone `virtual-wan-link`.
 - Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS.

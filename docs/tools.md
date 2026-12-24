@@ -49,6 +49,9 @@ are in all, by severity and by kind, so nobody takes one page for the whole
 picture. If a page is too large for the AI, it gets a short note instead that says
 to ask for fewer. `besfort review` prints all findings at once, however many there are.
 
+A finding can be about several policies: those for certain sources that allow every port to the internet come as one
+finding for each way out. It names the first five, and `policies` has the numbers of all of them.
+
 If the relay can't read the zones, the addresses, the services or the hit counters, or its key may not read
 the interfaces, the review runs without them. `not_checked` then names each check that could not be done, or not
 completely, and why. The same is true when no interface has the role WAN.
