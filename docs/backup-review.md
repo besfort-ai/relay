@@ -55,7 +55,7 @@ FortiGate. A backup shows the settings on the day it was saved. It doesn't show
 how they are used, so these stand under "not checked":
 
 - FGT-007, a policy has no hits
-- FGT-008, a policy was not used for 90 days
+- FGT-008, a policy had no new connection for 90 days
 
 FortiOS leaves out of a backup what has its default value. For those settings
 the relay takes the defaults of FortiOS 7.4. Only for "match VIP" it knows that

@@ -261,7 +261,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	for _, s := range in.Services {
 		services.services[s.Name] = s
 	}
-	var unresolved []string // policies from the internet with services nobody can look into
+	oneWay := in.Status == nil || countsOneWay(in.Status.Firmware)
+	var oneWayUnused []string // VPN policies without hits, when nobody can tell whether they are used
+	var onlyBytes []string    // policies without hits, but with traffic of a session from before the counters started
+	var unresolved []string   // policies from the internet with services nobody can look into
 	in.Policies = slices.Clone(in.Policies)
 	v4, v6 := newAddressBook(in.Addresses, false, in.maxSteps), newAddressBook(in.Addresses6, true, in.maxSteps)
 	var decidedElsewhere elsewhere
@@ -464,21 +467,34 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		// A shadowed policy has no hits because of the shadow; say that once.
 		if in.Hits != nil && !shadowed {
 			h := hits[p.ID]
+			// The counters go up when a new connection matches. A session that is still open is use too.
+			open, unsaid := h.ActiveSessions != nil && *h.ActiveSessions > 0, ""
+			if h.ActiveSessions == nil {
+				unsaid = " The FortiGate did not say whether a session is still open."
+			}
 			switch {
 			case !can(neverUsed, "policy", label, p.NotSent): // without its number, no counter is its own
 				can(longUnused, "policy", label, p.NotSent)
 				r.HitCountersRead = false
 			case h.HitCount == nil:
 				uncounted = append(uncounted, label)
+			case open:
+			case *h.HitCount == 0 && oneWay && p.Action == "ipsec":
+				oneWayUnused = append(oneWayUnused, label)
+			case *h.HitCount == 0 && h.Bytes != nil && *h.Bytes > 0:
+				onlyBytes = append(onlyBytes, label)
 			case *h.HitCount == 0:
 				add(neverUsed, neverUsed.Found(object,
 					"Policy "+label+" has no hits",
-					"No traffic matched it since the counters were last reset (reboot or manual reset)."+when), p.ID, "")
+					"No connection matched it since the counters were last reset (reboot or manual reset)."+unsaid+when), p.ID, "")
 			case !can(longUnused, "policy", label, h.NotSent):
-			case h.LastUsed != nil && now.Sub(*h.LastUsed) > stale:
+			case h.LastUsed == nil || now.Sub(*h.LastUsed) <= stale:
+			case oneWay && p.Action == "ipsec":
+				oneWayUnused = append(oneWayUnused, label)
+			default:
 				add(longUnused, longUnused.Found(object,
-					"Policy "+label+" was last used "+h.LastUsed.Format("2 Jan 2006"),
-					fmt.Sprintf("No traffic matched it for %d days.%s", int(now.Sub(*h.LastUsed).Hours()/24), when)), p.ID, "")
+					"Policy "+label+" last matched a new connection on "+h.LastUsed.Format("2 Jan 2006"),
+					fmt.Sprintf("No new connection matched it for %d days.%s%s", int(now.Sub(*h.LastUsed).Hours()/24), unsaid, when)), p.ID, "")
 			}
 		}
 
@@ -664,6 +680,16 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		r.gap(why+".", neverUsed, longUnused)
 		r.Notes = append(r.Notes, why+", so these were not checked for use.")
+	}
+	if len(oneWayUnused) > 0 {
+		for _, c := range []*checks.Check{neverUsed, longUnused} {
+			r.alsoGap("Not judged: whether "+these("policy", oneWayUnused)+" with the action IPsec is still used. Before FortiOS 7.2.9, 7.4.5 and 7.6.1, the FortiGate does not count traffic that comes in through such a VPN.", c)
+		}
+	}
+	if len(onlyBytes) > 0 {
+		for _, c := range []*checks.Check{neverUsed, longUnused} {
+			r.alsoGap("Not judged: whether "+these("policy", onlyBytes)+" is still used. The FortiGate counted traffic, but no new connection.", c)
+		}
 	}
 	if len(in.Policies) == 0 {
 		note := noPolicies + ", so there was nothing to review."

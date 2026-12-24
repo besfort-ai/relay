@@ -395,12 +395,8 @@ func (b *backup) add(part, name string) (map[string]any, error) {
 
 // preset is FortiOS's default for a field.
 func (p backupPart) preset(field, version string) string {
-	if field == "match-vip" { // Fortinet's release notes for 7.2.4: on by default from there on
-		if m := versionText.FindStringSubmatch(version); m != nil {
-			if patch, _ := strconv.Atoi(m[2]); older(m[1], "7.2") || m[1] == "7.2" && patch < 4 {
-				return "disable"
-			}
-		}
+	if field == "match-vip" && before(version, "7.2", 4) { // Fortinet's release notes for 7.2.4: on by default from there on
+		return "disable"
 	}
 	return p.fields[field]
 }
