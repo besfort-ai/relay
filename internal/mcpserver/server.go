@@ -197,8 +197,8 @@ func (ts *Tools) call(ctx context.Context, t *sdk.Tool, args json.RawMessage, ev
 		return finish(true, "Too many calls in a short time. Wait a minute and try again with fewer calls.")
 	}
 	if !clean {
-		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments that are no clean JSON", audit.Failed
-		return finish(true, "The arguments are no clean JSON.")
+		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "arguments that are no clean JSON, or a number with too many digits", audit.Failed
+		return finish(true, "The arguments are no clean JSON, or a number in them has too many digits.")
 	}
 	ev.Decision = audit.Allowed
 

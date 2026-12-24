@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -194,12 +195,41 @@ func Hash(e Event) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("audit: %w", err)
 	}
+	if err := exactNumbers(b); err != nil {
+		return "", fmt.Errorf("audit: %w", err)
+	}
 	c, err := jcs.Transform(b)
 	if err != nil {
 		return "", fmt.Errorf("audit: canonical json: %w", err)
 	}
 	sum := sha256.Sum256(c)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// exactNumbers refuses a number with more digits than canonical JSON keeps. The hash would be the
+// same for the numbers next to it.
+func exactNumbers(b []byte) error {
+	digits := func(number string) string {
+		number, _, _ = strings.Cut(strings.ToLower(number), "e")
+		return strings.Trim(strings.NewReplacer("-", "", ".", "").Replace(number), "0")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	for {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if n, ok := t.(json.Number); ok {
+			f, err := n.Float64()
+			if err != nil || digits(n.String()) != digits(strconv.FormatFloat(f, 'e', -1, 64)) {
+				return errors.New("a number has too many digits")
+			}
+		}
+	}
 }
 
 // VerifyFile checks every line of an audit file. It returns the number of
