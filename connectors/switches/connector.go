@@ -93,14 +93,23 @@ type portArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
 }
 
+type addressArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	Port   string `json:"port,omitempty" jsonschema:"Only this port, by its name as list_interfaces shows it, such as 1/1/12."`
+	MAC    string `json:"mac,omitempty" jsonschema:"Only this hardware address, such as 00:1b:21:aa:bb:cc."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
 // Page is a part of a list. not_offered stands on every one, because each is read alone.
 type Page[T any] struct {
-	Device     string   `json:"device"`
-	Total      int      `json:"total"`
-	Offset     int      `json:"offset"`
-	Items      []T      `json:"items"`
-	More       bool     `json:"more"`
-	NotOffered []string `json:"not_offered,omitempty"`
+	Device     string         `json:"device"`
+	Total      int            `json:"total"`
+	Offset     int            `json:"offset"`
+	Items      []T            `json:"items"`
+	More       bool           `json:"more"`
+	NotOffered []string       `json:"not_offered,omitempty"`
+	Supplies   []*PowerSupply `json:"power_supplies,omitempty"`
 }
 
 // take puts the rows from offset on into the page.
@@ -156,6 +165,33 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return nil, err
 				}
 				return d.VLANs(ctx, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_neighbors", "List neighbors",
+			"Works for network switches. Devices that say over LLDP that they are connected to a port, such as other switches, access points and phones. Many devices, such as most PCs, don't speak LLDP: list_mac_addresses finds those. What a neighbor says about itself is not checked by anybody. "+notes,
+			sdk.Read, func(ctx context.Context, a portArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.Neighbors(ctx, a.Port, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_mac_addresses", "List hardware addresses",
+			"Works for network switches. The address table: which hardware address the switch saw behind which port, and in which VLAN. Answers \"what is on port 12?\" and \"on which port is this device?\" A port with many addresses usually leads to another switch. A device that was quiet for some minutes is not in the table. For a port in a port group, look at the group, too. address_table is there in place of vlans when the switch doesn't say which VLANs the address is for. When not_offered names addresses of other VLANs, devices can be missing: say so. "+notes,
+			sdk.Read, func(ctx context.Context, a addressArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.Addresses(ctx, a.Port, a.MAC, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_power_ports", "List ports with power over Ethernet",
+			"Works for network switches. Ports with power over Ethernet: whether they are on, whether they give power to a device now, and its power class. power_supplies says how much each unit has and how much is used. The standard numbers these ports by unit and port, and doesn't say which interface each one is. The numbers are usually those on the front of the switch. "+notes,
+			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.Power(ctx, a.Offset, a.Limit)
 			}),
 	}
 }

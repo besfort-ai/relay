@@ -111,6 +111,10 @@ func TestAnswers(t *testing.T) {
 		{"list_interfaces", `{"port":"1/1/4"}`, `"enabled":false,"state":"down"`},
 		{"list_interfaces", `{"port":"9/9/9"}`, `no interface with this name`},
 		{"list_vlans", `{}`, `"items":[{"id":1,"name":"default","untagged_ports":["1/1/4","1/1/25"],"tagged_ports":[]},{"id":10,"name":"office","untagged_ports":["1/1/1","1/1/2","1/1/3"],"tagged_ports":["1/1/25"]},{"id":20,"name":"phones","untagged_ports":[],"tagged_ports":["1/1/2","1/1/25"]},{"id":30,"name":"guests","untagged_ports":[],"tagged_ports":["1/1/25"]}],"more":false}`},
+		{"list_neighbors", `{"port":"1/1/2"}`, `"items":[{"port":"1/1/2","name":"phone-20","description":"Made-up phone","id":"00:1b:21:00:00:20","remote_port":"uplink","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false}`},
+		{"list_mac_addresses", `{"port":"1/1/2"}`, `"items":[{"mac":"00:1b:21:00:00:02","port":"1/1/2","vlans":[10],"kind":"learned"},{"mac":"00:1b:21:00:00:20","port":"1/1/2","vlans":[20],"kind":"learned"}],"more":false}`},
+		{"list_mac_addresses", `{"mac":"001B.2100.0030"}`, `"total":1,"offset":0,"items":[{"mac":"00:1b:21:00:00:30","port":"1/1/25","vlans":[30],"kind":"learned"}]`},
+		{"list_power_ports", `{}`, `{"unit":1,"port_number":2,"enabled":true,"state":"delivering power","class":2},{"unit":1,"port_number":3,"enabled":true,"state":"searching"},{"unit":1,"port_number":4,"enabled":false,"state":"disabled"}],"more":false,"power_supplies":[{"unit":1,"supply_watts":370,"consumed_watts":6}]`},
 	} {
 		if got := call(c.tool, c.args); !strings.Contains(got, c.want) {
 			t.Errorf("%s %s\n got %s\nwant %s", c.tool, c.args, got, c.want)
@@ -127,11 +131,23 @@ func TestNotOffered(t *testing.T) {
 	v.Set("1.3.6.1.2.1.2.2.1.8.1", "int", 1)
 	call := ask(t, v.Handler())
 	for tool, want := range map[string]string{
-		"get_device_status": `{"device":"sw1","name":"small","not_offered":["description","location","uptime_seconds","units"]}`,
-		"list_interfaces":   `"items":[{"index":1,"name":"Port 1","state":"up"}],"more":false,"not_offered":["type","enabled","state_for_seconds","speed_mbps","duplex","in_bytes","out_bytes","in_errors","out_errors","in_discards","out_discards","description","port_vlan","untagged_vlans","tagged_vlans"]`,
-		"list_vlans":        `"not_offered":["vlans"]`,
+		"get_device_status":  `{"device":"sw1","name":"small","not_offered":["description","location","uptime_seconds","units"]}`,
+		"list_interfaces":    `"items":[{"index":1,"name":"Port 1","state":"up"}],"more":false,"not_offered":["type","enabled","state_for_seconds","speed_mbps","duplex","in_bytes","out_bytes","in_errors","out_errors","in_discards","out_discards","description","port_vlan","untagged_vlans","tagged_vlans"]`,
+		"list_vlans":         `"not_offered":["vlans"]`,
+		"list_neighbors":     `"not_offered":["neighbors"]`,
+		"list_mac_addresses": `"not_offered":["addresses"]`,
+		"list_power_ports":   `"not_offered":["power over Ethernet"]`,
 	} {
 		if got := call(tool, `{}`); !strings.Contains(got, want) {
+			t.Errorf("%s\n got %s\nwant %s", tool, got, want)
+		}
+	}
+	// It offers these two, and there is nothing in them.
+	v.Set("1.0.8802.1.1.2.1.3.2.0", "hex", "001b210000ff")
+	v.Set("1.3.6.1.2.1.17.4.2.0", "int", 300)
+	call = ask(t, v.Handler())
+	for tool, note := range map[string]string{"list_neighbors": "", "list_mac_addresses": `,"not_offered":["addresses of other VLANs"]`} {
+		if got, want := call(tool, `{}`), `{"device":"sw1","total":0,"offset":0,"items":[],"more":false`+note+`}`; got != want {
 			t.Errorf("%s\n got %s\nwant %s", tool, got, want)
 		}
 	}
