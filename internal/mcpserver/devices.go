@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 const (
 	checkTime    = 10 * time.Second
 	checksAtOnce = 50
+	maxVersion   = 1000 // bytes
 )
 
 // devices remembers what the last check found.
@@ -136,5 +138,10 @@ func (ts *Tools) checkDevice(ctx context.Context, device string, check func(cont
 	}()
 	ctx, cancel := context.WithTimeout(ctx, checkTime)
 	defer cancel()
-	return check(ctx)
+	version, err = check(ctx)
+	if len(version) > maxVersion {
+		// To look for secrets in a text of many megabytes can take a minute, and the time limit doesn't end that.
+		return "", errors.New("the device answers with a version that is far too long")
+	}
+	return version, err
 }
