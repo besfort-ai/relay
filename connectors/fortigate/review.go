@@ -508,23 +508,47 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		if ifc.accessUnread {
 			accessUnread = append(accessUnread, label)
-			continue
 		}
+		for _, f := range []string{"allowaccess", "ip6-allowaccess", "secondaryip"} {
+			if slices.Contains(ifc.NotSent, f) { // the others still count
+				lacks(adminFromInternet, f+" of interface", label)
+			}
+		}
+		var second []string
+		for _, a := range ifc.SecondAddresses {
+			second = append(second, a.AdminAccess...)
+		}
+		const overIPv6 = "over IPv6: "
 		var bad []string
 		sev := adminFromInternet.Severity
-		for _, a := range ifc.AdminAccess {
-			switch a {
-			case "http", "telnet":
-				bad = append(bad, a)
-				sev = High
-			case "https", "ssh", "snmp":
-				bad = append(bad, a)
+		for _, list := range []struct {
+			where  string
+			access []string
+		}{{"", ifc.AdminAccess}, {overIPv6, ifc.AdminAccess6}, {"on a second address: ", second}} {
+			var open []string
+			for _, a := range list.access {
+				if a == "http" || a == "telnet" {
+					sev = High
+				} else if a != "https" && a != "ssh" && a != "snmp" {
+					continue
+				}
+				if !slices.Contains(open, a) {
+					open = append(open, a)
+				}
+			}
+			if open != nil {
+				bad = append(bad, list.where+strings.Join(open, ", "))
 			}
 		}
 		if len(bad) > 0 {
-			f := adminFromInternet.Found("interface "+label,
-				"Admin access on internet interface "+label+": "+strings.Join(bad, ", "),
-				"The firewall's own management can be reached from the internet on this interface.")
+			detail := "The firewall's own management can be reached from the internet on this interface."
+			six := slices.ContainsFunc(bad, func(b string) bool { return strings.HasPrefix(b, overIPv6) })
+			if six && len(bad) == 1 {
+				detail = "The firewall's own management can be reached from the internet as soon as this interface has an IPv6 address."
+			} else if six {
+				detail += " Over IPv6 that is so as soon as it has an IPv6 address."
+			}
+			f := adminFromInternet.Found("interface "+label, "Admin access on internet interface "+label+": "+strings.Join(bad, "; "), detail)
 			f.Severity = sev
 			add(adminFromInternet, f, 0, checks.Field(ifc.Name))
 		}
@@ -768,7 +792,7 @@ var neededFields = map[*checks.Check][]string{
 	switchedOff:       {"status"},
 	neverUsed:         {"policyid"},
 	longUnused:        {"policyid", "last_used"},
-	adminFromInternet: {"role", "allowaccess"},
+	adminFromInternet: {"role"}, // each list of admin access is looked at on its own
 }
 
 func (p Policy) missing(fields []string) bool {

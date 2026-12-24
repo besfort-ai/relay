@@ -4,7 +4,7 @@
 |---|---|---|
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |
 | `get_device_status` | `monitor/system/status` | Model, hostname, firmware |
-| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface |
+| `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
