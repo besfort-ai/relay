@@ -1,0 +1,107 @@
+# What leaves my network?
+
+The relay itself sends nothing to its makers: no statistics, no crash reports, no search for updates.
+It opens no port. It connects only to the devices and the key store in its config, to your Besfort server if you connect
+one, or to the company proxy that `HTTPS_PROXY` names on the way there, and to the name server of the computer for their
+names. `besfort fingerprint` connects to the address that you name.
+On Windows and macOS, the system itself can [ask for more](#windows-and-macos).
+
+Your AI client is another matter. What the assistant reads goes to the company that runs its model, unless you use
+[a model on your own computer](claude-desktop.md#local-models).
+
+## What the assistant gets to read
+
+The answers of [the tools](tools.md): names, addresses, firewall rules, VPN tunnels, what a review found, the ports of a
+switch, and the accounts and groups of a domain. That is the picture of your network and of the people in it, so choose
+the AI client as you would choose somebody who may see it.
+
+The relay removes passwords, keys and tokens before an answer leaves it. How it finds them, and where that has limits,
+is in the [threat model](threat-model.md).
+
+## Every connection of the relay
+
+| To | When | What goes there |
+|---|---|---|
+| Each FortiGate in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the key for this FortiGate |
+| Each OPNsense firewall in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the API key for this firewall |
+| Each switch in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | SNMP requests that only read. With SNMPv3 they are signed and encrypted, but the first question, for the device's id, and the user name can be read on the way. With SNMPv2c, which you have to allow for each switch, others on the way can read the community and every answer |
+| The domain controller of each Active Directory in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | LDAPS: the sign-in of the account you made for the relay, and searches |
+| An address that you name | `fingerprint` | The start of an encrypted connection, HTTPS or LDAPS, to read the certificate. No key |
+| OpenBao or Infisical, if [your keys are there](openbao.md) | When the relay starts, and with `check`, `review` and `support` | HTTPS requests with the sign-in that you gave the relay. The keys come back |
+| Your Besfort server, if you [connect one](connect.md) | `connect`, and all the time with `run` | See below |
+| Your company proxy, if `HTTPS_PROXY` names one and `NO_PROXY` doesn't leave the server out | `connect` and `run`, instead of the Besfort server | The same. A proxy that opens encrypted traffic [can read it](connect.md#behind-a-company-proxy) |
+| The name server of the computer | Before each of these, if the config holds a name and not an IP address | That name |
+
+**Not in v0.1.0:** OPNsense, switches, Active Directory, OpenBao, Infisical, `support`, the container and the extension for
+Claude Desktop.
+
+These need no connection: `init`, `secret`, `status`, `disconnect`, `audit`, and a review of a
+[backup file](backup-review.md). With an AI client on the same computer, the relay and the client talk directly,
+without the network.
+
+It makes no difference how you run the relay: with an AI client, connected to a server, [in a container](container.md) or
+as [the extension for Claude Desktop](claude-desktop-extension.md). The extension only does the `fingerprint` step by itself
+while you have not entered one.
+
+For a firewall in front of the relay: allow it to reach the firewalls at the ports in the config, switches at UDP
+port 161 and domain controllers at TCP port 636, unless the config names another port, and the name server. If you use
+them, also your Besfort server or the company proxy, and OpenBao or Infisical. Nothing has to come in.
+
+`HTTPS_PROXY` can be set for the whole computer, so look there too. The relay uses it only on the way to the Besfort
+server, never for a device, OpenBao or Infisical. It doesn't use a proxy that stands only in the settings of Windows or
+macOS.
+
+### Windows and macOS
+
+On these two, the system itself checks a certificate when the config has neither a fingerprint nor a `ca_file`. It
+may then ask others on the internet:
+
+- for a missing certificate, at the address that stands in the certificate
+- on Windows, at Microsoft, for the list of the certificate authorities it trusts (`ctldl.windowsupdate.com`, TCP port 80)
+- on macOS, whether a certificate was withdrawn
+
+With a fingerprint or a `ca_file` the relay checks by itself, and nobody else is asked. The same goes for the Besfort
+server, with `--ca-file`.
+
+A Windows computer in a domain can also ask its domain controller, for the name of an account or when it stores a key.
+
+## What a Besfort server gets
+
+You host the server yourself, so this goes to a computer of yours.
+
+- When you connect: the one-time code, the relay's name, and the public half of a new key. The other half stays. Without
+  `--name`, the relay's name is that of the computer.
+- At the start of each connection, also after a cut: the relay's version, and the list of its tools.
+- About once a minute: the name, type, address and software version of each device, whether it answers, since when, if not,
+  why, and a note, for example that this version is not a tested one.
+- For each question: the name of the device, whether the question failed, and the answer of the tool, after the relay has
+  removed secrets.
+- When the server asks what a finding of a firewall review is about: its name, such as `policy 3`, and a fingerprint of the
+  settings behind it. The relay mixes in a secret of its own, so nobody can try out values. **Not in v0.1.0.**
+
+## What stays on the computer
+
+The files: the config, the log, and [the record of every call](threat-model.md). The relay sends none of them anywhere.
+Each key goes only to its own device or key store. Names and addresses from the config go to your Besfort server, as said
+above, and to the AI client that asks for the list of devices.
+
+`besfort support` sends nothing either: it writes [a file for somebody who helps you](problems.md#nothing-here-fits), and
+you decide who gets it.
+
+## How we know
+
+A test starts the relay on Linux and watches which addresses the program asks the system for, also those of the libraries in
+it and of programs that it starts. It runs most of the commands and every tool for some seconds, with a FortiGate, an
+OPNsense firewall, two switches, a domain and a server on the same computer, all simulated. An address that isn't in the
+config makes the test fail:
+[`TestNoOtherConnection`](../cmd/besfort/connections_linux_amd64_test.go).
+
+Not watched: Windows, macOS, OpenBao, Infisical, the company proxy, the name server, `secret`, `audit`, `extension`, and
+what the relay would do only after a longer time. What this page says about them comes from the code and from what
+Microsoft and Apple write.
+
+Would you rather see it yourself? On Linux, this shows every connection of a check:
+
+```sh
+strace -f -e trace=network besfort check
+```
