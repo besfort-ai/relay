@@ -75,20 +75,36 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 		opts.CallsPerMinute = 60
 	}
 	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
-	seen := map[string]bool{}
+	seen, own, useful := map[string]bool{}, []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
 		if d, ok := c.(sdk.DeviceLister); ok {
 			ts.devices.listers = append(ts.devices.listers, d)
+			if len(d.Devices()) == 0 {
+				continue // nothing could answer its tools
+			}
+			own = []*sdk.Tool{ts.listDevices()}
 		}
-		for _, t := range c.Tools() {
+		useful = append(useful, c)
+	}
+	add := func(all []*sdk.Tool) error {
+		for _, t := range all {
 			if seen[t.Name] {
-				return nil, fmt.Errorf("mcpserver: tool %q offered twice", t.Name)
+				return fmt.Errorf("mcpserver: tool %q offered twice", t.Name)
 			}
 			seen[t.Name] = true
 			if t.Access != sdk.Read {
-				return nil, fmt.Errorf("mcpserver: %s: %w", t.Name, ErrWriteBlocked)
+				return fmt.Errorf("mcpserver: %s: %w", t.Name, ErrWriteBlocked)
 			}
 			ts.list = append(ts.list, t)
+		}
+		return nil
+	}
+	if err := add(own); err != nil {
+		return nil, err
+	}
+	for _, c := range useful {
+		if err := add(c.Tools()); err != nil {
+			return nil, err
 		}
 	}
 	return ts, nil

@@ -32,7 +32,6 @@ func TestConnector(t *testing.T) {
 		},
 		ReadPaths: fortigate.AllPaths,
 		Query:     []string{"vdom"},
-		Local:     []string{"list_devices"},
 		Args:      map[string][]string{"list_firewall_rules": {`{}`, `{"rule_id":7}`}},
 	})
 }

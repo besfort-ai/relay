@@ -14,7 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/mcpserver"
+	"github.com/besfort-ai/relay/pkg/link"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -160,5 +162,56 @@ func TestAddressLikeASecret(t *testing.T) {
 		if last := i == len(addresses)-1; last && strings.Contains(d.Address, "hunter2") || !last && d.Address != addresses[i] {
 			t.Errorf("%s becomes %s", addresses[i], d.Address)
 		}
+	}
+}
+
+// owner is a connector that only has devices.
+type owner []sdk.Device
+
+func (owner) Name() string            { return "owner" }
+func (owner) Tools() []*sdk.Tool      { return nil }
+func (o owner) Devices() []sdk.Device { return o }
+
+// withoutDevices is a connector for devices that has none configured.
+type withoutDevices struct{ listConnector }
+
+func (withoutDevices) Devices() []sdk.Device { return nil }
+
+// The list names the devices of every connector, and asks none of them.
+func TestListOfAllDevices(t *testing.T) {
+	never := func(context.Context) (string, error) { t.Error("a device was asked"); return "", nil }
+	firewalls := owner{
+		{Name: "office", Type: "FortiGate", Address: "192.0.2.1", URL: "https://192.0.2.1", VDOM: "root", Check: never},
+		{Name: "vault-secrets", Type: "FortiGate", Address: "vault-secrets:8443", URL: "https://vault-secrets:8443", Check: never},
+	}
+	directory := owner{{Name: "head office", Type: "Active Directory", URL: "ldaps://dc.example.com", Check: never}}
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, firewalls, listConnector{"no devices"}, directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := tools.RunLink(t.Context(), link.Call{Tool: "list_devices"})
+	const want = `[{"name":"office","type":"FortiGate","url":"https://192.0.2.1","vdom":"root"},{"name":"vault-secrets","type":"FortiGate","url":"https://vault-secrets:8443"},{"name":"head office","type":"Active Directory","url":"ldaps://dc.example.com"}]`
+	if res.Failed || len(res.Texts) != 1 || res.Texts[0] != want {
+		t.Errorf("%+v", res)
+	}
+	if e := log.last(t, 1); e.Tool != "list_devices" || e.Device != "" || e.Outcome != audit.OK {
+		t.Errorf("audit line: %+v", e)
+	}
+	none, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, listConnector{"no devices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tools, want := range map[*mcpserver.Tools]string{tools: "list_devices", none: "list_read"} {
+		if offered, err := tools.Link(); err != nil || offered[0].Name != want {
+			t.Errorf("%v, the first tool of %+v is not %s", err, offered, want)
+		}
+	}
+	empty, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, withoutDevices{listConnector{"nothing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offered, err := empty.Link(); err != nil || len(offered) > 0 {
+		t.Errorf("%v, without a device there are the tools %+v", err, offered)
 	}
 }

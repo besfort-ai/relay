@@ -21,6 +21,8 @@ import (
 func TestBadConnectors(t *testing.T) {
 	cases := []struct{ bad, check string }{
 		{"has the credential in a description", connectortest.CheckSecrets},
+		{"has the credential in the address of a device", connectortest.CheckSecrets},
+		{"has the credential in the list of devices", connectortest.CheckSecrets},
 		{"shows a password under another name", connectortest.CheckSecrets},
 		{"remembers an answer and shows its secret", connectortest.CheckSecrets},
 		{"remembers an answer for all devices", connectortest.CheckSecrets},

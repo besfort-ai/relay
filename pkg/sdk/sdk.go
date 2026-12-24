@@ -166,13 +166,17 @@ type Device struct {
 	Name    string
 	Type    string // such as "FortiGate"
 	Address string
+	URL     string // the whole address, as the relay's settings have it
+	VDOM    string // for a FortiGate, its virtual firewall that the relay reads
 	// Check asks the device for the version of its software, with the credentials the
 	// relay has. An error means that the device does not answer. The relay limits the time
 	// and runs checks of many devices at the same time, so it has to stop when ctx ends.
 	Check func(ctx context.Context) (version string, err error)
 }
 
-// DeviceLister is a [Connector] that can say which devices it has.
+// DeviceLister is a [Connector] that can say which devices it has. The tool list_devices and a
+// Besfort server know only the devices of these connectors. With no device configured, the relay
+// doesn't offer the connector's tools.
 type DeviceLister interface {
 	Connector
 	// Devices lists all of them, without asking them anything.

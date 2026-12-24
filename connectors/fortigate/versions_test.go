@@ -51,9 +51,6 @@ func TestUntestedVersionIsNamed(t *testing.T) {
 	for version, noted := range map[string]bool{"v7.6.3": true, "": true, "v7.4.14": false} {
 		m.Version = version
 		for _, tool := range conn.Tools() {
-			if tool.Name == "list_devices" { // it asks no device
-				continue
-			}
 			b := answer(t, conn, tool.Name)
 			if strings.Contains(b, `"version_note"`) != noted {
 				t.Errorf("%q, %s: %.200s", version, tool.Name, b)
