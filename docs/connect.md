@@ -25,7 +25,7 @@ besfort connect https://besfort.example.com CODE
 | Option | What it does |
 |---|---|
 | `--name NAME` | the name people see on the server, otherwise the name of this computer |
-| `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one |
+| `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one. The relay keeps a copy, so connect it again when the authority changes |
 
 The certificate is always checked. Behind a proxy, set `HTTPS_PROXY` for this command
 and for the service.
@@ -55,7 +55,7 @@ chmod 640 /etc/besfort/relay/*.json
 ```
 
 In `config.json` set `"audit_file": "/var/lib/besfort/audit.jsonl"`, the only place the
-service can write to. A certificate file must be readable for the group `besfort`.
+service can write to. A device's `ca_file` must be readable for the group `besfort`.
 
 Tell the service which device tokens it may read. Run `systemctl edit besfort` and write this
 between the two comments at the top, with one `LoadCredentialEncrypted` line for each token:

@@ -151,7 +151,9 @@ func newBesfortServer(t *testing.T) *besfortServer {
 		t.Fatal(err)
 	}
 	s.ca = filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(s.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0o600); err != nil {
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	ca = append(ca, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("not for the relay")})...)
+	if err := os.WriteFile(s.ca, ca, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before, beatBefore := openStores, beat
@@ -257,6 +259,9 @@ func TestConnectRunDisconnect(t *testing.T) {
 		t.Errorf("the server knows it as %q", s.name)
 	}
 	s.cli(1, "already connected", "connect", "--ca-file", s.ca, s.url, "other-code")
+	if err := os.WriteFile(s.ca, []byte("somebody changed it"), 0o600); err != nil { // the relay has its own copy
+		t.Fatal(err)
+	}
 	s.cli(1, "not running", "status")
 
 	first := s.start()
@@ -326,6 +331,9 @@ func TestConnectRunDisconnect(t *testing.T) {
 	}
 	if len(key) < 40 || !strings.Contains(files, "relay-1") || strings.Contains(files+first.out.String()+last.out.String(), string(key)) {
 		t.Error("the relay's key is in the log or in a file next to the config")
+	}
+	if strings.Contains(files, "PRIVATE KEY") {
+		t.Error("the relay copied a private key from the file with the certificate")
 	}
 }
 
@@ -450,11 +458,12 @@ func TestRunAfterConnectingAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Relay = "relay-2"
+	c.Relay = "relay-2\nConnected" // the server chooses it
 	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
 		t.Fatal(err)
 	}
 	s.wantEnd(r, 1, "connected anew")
+	s.cli(1, `("relay-2\nConnected")`, "status")
 }
 
 // A second relay on the same computer leaves the first one alone, also with the same audit file.
@@ -505,6 +514,7 @@ func TestConnectSparesTheCode(t *testing.T) {
 	s := newBesfortServer(t)
 	s.cli(1, "certificate", "connect", s.url, "good-code")
 	s.cli(1, "https", "connect", "http://besfort.example", "good-code")
+	s.cli(1, "holds no certificate", "connect", "--ca-file", s.cfg, s.url, "good-code")
 	working := openStores
 	openStores = func() *secrets.Resolver {
 		r := secrets.NewResolver()
