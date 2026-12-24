@@ -248,7 +248,40 @@ func VerifyFile(path string) (int64, string, error) {
 		return 0, "", err
 	}
 	defer f.Close()
-	return Verify(f)
+	r, err := Whole(f)
+	if err != nil {
+		return 0, "", err
+	}
+	return Verify(r)
+}
+
+// Whole is what an audit file holds now. A relay may be writing a line at this moment, so it waits a
+// little for the end of that line. It takes no lock, so nobody who reads can hold up a relay.
+func Whole(f *os.File) (io.Reader, error) {
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			return nil, errors.New("this is a folder. Name the file in it, mostly audit.jsonl")
+		}
+		if !info.Mode().IsRegular() { // a pipe has no size
+			return f, nil
+		}
+		last := []byte{'\n'}
+		if info.Size() > 0 {
+			if _, err := f.ReadAt(last, info.Size()-1); errors.Is(err, io.EOF) {
+				last[0] = 0 // a relay has just taken back half a line
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		// Half a line that stays is for the reader to report.
+		if last[0] == '\n' || time.Now().After(end) {
+			return io.LimitReader(f, info.Size()), nil
+		}
+	}
 }
 
 // Read hands every event of a stream of audit lines to see, oldest first. It checks each line

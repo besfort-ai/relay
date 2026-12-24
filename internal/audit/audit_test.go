@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestChain(t *testing.T) {
@@ -116,6 +117,89 @@ func TestHalfLine(t *testing.T) {
 	}
 	if n, _, err := Verify(bytes.NewReader(b)); err != nil || n != 2 {
 		t.Errorf("%d lines, %v", n, err)
+	}
+}
+
+// Somebody reads while a relay writes. The half line of the moment is not a mistake in the file.
+func TestReadWhileARelayWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := l.Append(Event{Tool: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(b, []byte("\n"))
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	put := func(b []byte) {
+		t.Helper()
+		if _, err := f.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(lines[0])
+	put(lines[1][:12])
+
+	type answer struct {
+		n   int64
+		err error
+	}
+	read := make(chan answer, 1)
+	go func() {
+		n, _, err := VerifyFile(path)
+		read <- answer{n, err}
+	}()
+	select {
+	case a := <-read:
+		t.Fatalf("it did not wait for the end of the line: %+v", a)
+	case <-time.After(300 * time.Millisecond):
+	}
+	put(lines[1][12:])
+	if a := <-read; a.err != nil || a.n != 2 {
+		t.Errorf("after the end of the line: %+v, want 2 lines", a)
+	}
+
+	// What comes after the start is left out.
+	again, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	start := time.Now()
+	r, err := Whole(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took >= 2*time.Second {
+		t.Errorf("it waited %v, although no line is half written", took)
+	}
+	put(lines[2][:12])
+	if n, _, err := Verify(r); err != nil || n != 2 {
+		t.Errorf("%d lines, %v, want 2", n, err)
+	}
+	// Without a relay that writes, a half line is a mistake in the file.
+	if _, _, err := VerifyFile(path); err == nil {
+		t.Error("a half line that stays is no mistake")
+	}
+}
+
+func TestAFolderIsNoAuditFile(t *testing.T) {
+	if _, _, err := VerifyFile(t.TempDir()); err == nil || !strings.Contains(err.Error(), "folder") {
+		t.Errorf("the error: %v", err)
 	}
 }
 
