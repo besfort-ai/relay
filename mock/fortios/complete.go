@@ -21,7 +21,7 @@ var defaults = map[string]string{
 		"internet-service-negate":"disable","internet-service-src-negate":"disable","internet-service6-negate":"disable","internet-service6-src-negate":"disable",
 		"ztna-status":"disable","ztna-ems-tag":[],"ztna-ems-tag-secondary":[],"ztna-geo-tag":[],"ztna-device-ownership":"disable","comments":""}`,
 	"/api/v2/cmdb/firewall.service/custom": `{"tcp-portrange":"","udp-portrange":"","sctp-portrange":""}`,
-	"/api/v2/cmdb/system/interface":        `{"vdom":"root","alias":"","type":"vlan","role":"undefined","status":"up","mode":"static","ip":"0.0.0.0 0.0.0.0","allowaccess":"","description":""}`,
+	"/api/v2/cmdb/system/interface":        `{"vdom":"root","alias":"","type":"vlan","role":"undefined","status":"up","mode":"static","ip":"0.0.0.0 0.0.0.0","allowaccess":"","description":"","secondary-IP":"disable","secondaryip":[],"ipv6":{"ip6-allowaccess":""}}`,
 }
 
 // complete adds what is missing in the entries, and then leaves out the fields of leaveOut.
