@@ -183,7 +183,10 @@ func (s *suite) check(name string, run func(*suite)) []Problem {
 
 // failf records a problem once.
 func (s *suite) failf(tool, format string, args ...any) {
-	p := Problem{Check: s.current, Tool: tool, Message: fmt.Sprintf(format, args...)}
+	s.add(Problem{Check: s.current, Tool: tool, Message: fmt.Sprintf(format, args...)})
+}
+
+func (s *suite) add(p Problem) {
 	if !slices.Contains(s.problems, p) {
 		s.problems = append(s.problems, p)
 	}
@@ -333,9 +336,13 @@ func (l *lab) close() {
 		_ = l.client.Close()
 	}
 	l.device.close()
-	for _, r := range l.device.seen() {
-		if !slices.Contains(l.suite.requests, r) {
-			l.suite.requests = append(l.suite.requests, r)
+	l.suite.remember(l.device.seen())
+}
+
+func (s *suite) remember(requests []request) {
+	for _, r := range requests {
+		if !slices.Contains(s.requests, r) {
+			s.requests = append(s.requests, r)
 		}
 	}
 }
