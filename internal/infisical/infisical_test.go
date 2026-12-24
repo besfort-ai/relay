@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/infisical"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
@@ -29,7 +30,7 @@ import (
 const (
 	deviceKey    = "Qh7dkq93nzmp05tbx4"
 	clientSecret = "5c1e7b90-made-up"
-	accessToken  = "of-this-start-8fk2mzq71vxp"
+	accessToken  = "words-of-this-start-only"
 )
 
 // proxied counts the questions that went to the proxy of this computer's settings.
@@ -126,6 +127,9 @@ func TestKeyFromInfisical(t *testing.T) {
 	// The relay signs in once for all devices.
 	if got, err := resolve(t, t.Context(), c, "infisical:fw1", "infisical:fw1"); err != nil || got != deviceKey || logins.Load() != 1 {
 		t.Errorf("%q, %v, signed in %d times", got, err, logins.Load())
+	}
+	if _, reason := guard.Text(t.Context(), "a name with "+accessToken+" in it"); reason == "" {
+		t.Error("the token of this start could get into an answer")
 	}
 	// Without a part "infisical" nothing changes.
 	res, err := infisical.Add(secrets.NewResolver(), &config.Config{})

@@ -127,6 +127,11 @@ func TestExtension(t *testing.T) {
 	if failed || !strings.Contains(text, "to_datacenter") {
 		t.Errorf("tunnels: %s", text)
 	}
+	// Somebody puts the key into the wrong place, and it doesn't come back.
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_device_status", Arguments: map[string]any{"device": extensionTestKey}})
+	if err != nil || !res.IsError || strings.Contains(res.Content[0].(*mcp.TextContent).Text, extensionTestKey) {
+		t.Errorf("a device with the name of the key: %v, %+v", err, res)
+	}
 	if seen := end(); !strings.Contains(seen, `"device":"fortigate"`) || strings.Contains(seen, extensionTestKey) {
 		t.Errorf("the record names no device, or the key is in it:\n%s", seen)
 	}
