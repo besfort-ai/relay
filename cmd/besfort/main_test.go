@@ -103,6 +103,18 @@ func TestCheckReviewVerify(t *testing.T) {
 	}
 }
 
+// A relay without a device is no error, but the check says why it does nothing.
+func TestCheckWithoutADevice(t *testing.T) {
+	ts := httptest.NewTLSServer(nil)
+	defer ts.Close()
+	if out, errOut, code := runCLI(t, "--config", writeConfig(t, ts), "check"); code != 0 || !strings.Contains(out, "is valid") || !strings.Contains(out, "No device is configured yet") {
+		t.Errorf("check: %d %s %s", code, out, errOut)
+	}
+	if out, _, code := runCLI(t, "--config", labConfig(t), "check"); code != 0 || strings.Contains(out, "No device") {
+		t.Errorf("check with a device: %d %s", code, out)
+	}
+}
+
 // A review that fails leaves one line in the audit file.
 func TestFailedReview(t *testing.T) {
 	cfg := labConfig(t)

@@ -131,10 +131,11 @@ type Call struct {
 // relay's own settings. This package checks how long it is, not which characters are in it.
 // It is empty when the relay asked no single device: the call concerns none or was refused,
 // its arguments don't fit, or they name no device that the relay has. It is also empty when
-// the relay could not write its own record, and from a relay that doesn't send it. A call
-// that ends with an error has no Result, and so no name. So an empty Device does not always
-// mean that no device was asked. Don't fill it with the name in the arguments: that one comes
-// from the AI client.
+// the relay could not write its own record, and from a relay that doesn't send it. When
+// [Conn.Call] returns an error, there is no Result, and so no name. So an empty Device does
+// not always mean that no device was asked. The name in the arguments is no replacement: the
+// AI client wrote it, and it can be wrong or made up. A server that shows it should not say
+// that this device was asked.
 type Result struct {
 	Texts  []string `json:"texts"`
 	Failed bool     `json:"failed,omitempty"`

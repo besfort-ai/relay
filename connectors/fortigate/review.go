@@ -35,7 +35,7 @@ type Finding struct {
 	Recommendation string `json:"recommendation"`
 }
 
-// Report is the result of review_policies. The relay computes it; the model
+// Report is the result of review_firewall. The relay computes it; the model
 // only explains it, so small and local models give the same answer.
 type Report struct {
 	VersionNote      string         `json:"version_note,omitempty"`

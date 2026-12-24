@@ -491,7 +491,8 @@ func TestArguments(t *testing.T) {
 		`{"PASSWORD=hunter2":1,"` + removedSecret + `":2}`:          `{"` + removedSecret + `":2,"` + removedSecret + ` 2":` + gone + `}`,
 		`{"pass\u200bword":"hunter2"}`:                              "{\"pass\u200bword\":" + gone + "}",
 		`{"device":"pass\u200bword=hunter2"}`:                       `{"device":` + gone + `}`,
-		``:                                                          ``, `no JSON`: ``,
+		`{"device":"x\u200bAKIAIOSFODNN7EXAMPLE"}`:                  `{"device":` + gone + `}`,
+		``: ``, `no JSON`: ``,
 	} {
 		if got := string(Arguments(json.RawMessage(args))); got != want {
 			t.Errorf("%s\n got %s\nwant %s", args, got, want)

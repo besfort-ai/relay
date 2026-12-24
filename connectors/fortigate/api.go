@@ -99,7 +99,7 @@ func (m *maybeInt) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// SystemStatus is the trimmed answer of get_system_status.
+// SystemStatus is the trimmed answer of get_device_status.
 type SystemStatus struct {
 	VersionNote string   `json:"version_note,omitempty"`
 	Device      string   `json:"device"`
