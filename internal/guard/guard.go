@@ -13,9 +13,12 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"regexp"
 	"slices"
@@ -86,6 +89,15 @@ type Result struct {
 
 // Check marshals v, cleans it and caps its size. maxBytes <= 0 means DefaultMaxBytes.
 func Check(v any, maxBytes int) (*Result, error) {
+	return CheckContext(context.Background(), v, maxBytes)
+}
+
+// ErrTime says that ctx was over before everything was checked.
+var ErrTime = errors.New("the time limit was over before the answer was checked for secrets")
+
+// CheckContext is Check for the answer to a call. When ctx is over before everything is checked,
+// there is no result. The error is ErrTime when it was a time limit.
+func CheckContext(ctx context.Context, v any, maxBytes int) (*Result, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
@@ -100,7 +112,14 @@ func Check(v any, maxBytes int) (*Result, error) {
 		return nil, fmt.Errorf("guard: %w", err)
 	}
 	res := &Result{RawBytes: len(raw)}
-	out, err := write(walk(tree, "$", res))
+	tree = walk(ctx, tree, "$", res)
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, ErrTime
+	case err != nil:
+		return nil, fmt.Errorf("guard: %w", err)
+	}
+	out, err := write(tree)
 	if err != nil {
 		return nil, fmt.Errorf("guard: %w", err)
 	}
@@ -135,33 +154,44 @@ func write(tree any) ([]byte, error) {
 	return slices.Concat(top[:len(top)-1], []byte(","), rest[1:]), err
 }
 
-func walk(v any, path string, res *Result) any {
+// maxName is the longest name of a field. What stands under a longer one counts as a secret,
+// because looking at the name could take minutes.
+const maxName = 4096
+
+// walk cleans v. Once ctx is over it only comes to an end, and what it returns must not go out.
+func walk(ctx context.Context, v any, path string, res *Result) any {
+	if ctx.Err() != nil {
+		return nil
+	}
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		used := map[string]int{}
 		for _, k := range slices.Sorted(maps.Keys(t)) {
-			name, reason := fieldName(k, t, out, used)
+			if ctx.Err() != nil {
+				return nil
+			}
+			name, reason := fieldName(ctx, k, t, out, used)
 			p := path + "." + name
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
-			if slices.ContainsFunc(forms(k, Visible(k)), secret.Field) && !isEmpty(t[k]) {
+			if (len(k) > maxName || anyForm(k, secret.Field)) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
 			}
-			out[name] = walk(t[k], p, res)
+			out[name] = walk(ctx, t[k], p, res)
 		}
 		return out
 	case []any:
 		for i, child := range t {
-			t[i] = walk(child, path+"["+strconv.Itoa(i)+"]", res)
+			t[i] = walk(ctx, child, path+"["+strconv.Itoa(i)+"]", res)
 		}
 		return t
 	case string:
 		shown, reasons := withoutMarks(t)
-		clean, reason := Text(shown)
+		clean, reason := check(ctx, shown, Visible(shown))
 		if reason != "" {
 			reasons = []string{reason} // the whole text is gone
 		}
@@ -179,17 +209,21 @@ func walk(v any, path string, res *Result) any {
 // already taken gets a number, so that no field is lost. used holds the last
 // number of each name in this object: starting over each time would let a device
 // keep the relay busy with many such names.
-func fieldName(k string, in, out map[string]any, used map[string]int) (name, reason string) {
-	clean, reason := Text(k)
+func fieldName(ctx context.Context, k string, in, out map[string]any, used map[string]int) (name, reason string) {
+	text := func(s string) (clean, reason string) {
+		s, _ = withoutMarks(s)
+		return check(ctx, s, Visible(s))
+	}
+	clean, reason := text(k)
 	if clean == k {
 		return k, ""
 	}
-	for {
+	for ctx.Err() == nil { // after that every name counts as a secret, and none would ever be free
 		used[clean]++
 		name = clean
 		if n := used[clean]; n > 1 {
 			var again string
-			if name, again = Text(clean + " " + strconv.Itoa(n)); again != "" {
+			if name, again = text(clean + " " + strconv.Itoa(n)); again != "" {
 				clean, reason = name, again
 				continue
 			}
@@ -200,33 +234,53 @@ func fieldName(k string, in, out map[string]any, used map[string]int) (name, rea
 			return name, reason
 		}
 	}
+	return clean, reason
 }
 
 // escape matches how special characters are written in quoted text, such as \n.
 var escape = regexp.MustCompile(`\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[abfnrtv"'])?`)
 
 // Text cleans and checks one text. It returns the text to pass on and an empty
-// reason, or a notice in its place and why: "secret" or "instruction".
-func Text(s string) (clean, reason string) {
+// reason, or a notice in its place and why: "secret" or "instruction". When ctx is over before
+// the whole text was looked at, it counts as a secret.
+func Text(ctx context.Context, s string) (clean, reason string) {
 	s, _ = withoutMarks(s)
-	return check(s, Visible(s))
+	return check(ctx, s, Visible(s))
 }
 
 // Line is Text for places where a text has to stay on one line, such as an
 // error or a name in the terminal.
 func Line(s string) (clean, reason string) {
 	s, _ = withoutMarks(s)
-	return check(s, strings.Join(strings.Fields(Visible(s)), " "))
+	return check(context.Background(), s, strings.Join(strings.Fields(Visible(s)), " "))
 }
 
 // Cut is Line for a text of which at most n bytes go out, and a sign that it was
-// cut. The whole text is checked, and then once more what is left of it.
+// cut. More than that is checked, and then once more what is left of it.
 func Cut(s string, n int) string {
-	clean, reason := Line(s)
-	if reason == "" && len(clean) > n {
-		clean, _ = Line(start(clean, n) + "…")
-	}
+	clean, _ := shorten(s, n, "…")
 	return clean
+}
+
+// maxLook is how much of a text is checked when only the start of it goes out. That is far more
+// than goes out, so that a secret in there is whole. To check all of a long text can take minutes.
+const maxLook = 64 << 10
+
+func shorten(s string, n int, sign string) (clean, reason string) {
+	long := len(s) > maxLook
+	if long {
+		s = start(s, maxLook)
+	}
+	clean, reason = Line(s)
+	switch {
+	case reason != "" || !long && len(clean) <= n:
+		return clean, reason
+	case long && len(clean) < max(n, maxLook/2):
+		// Most of it is spaces or invisible, so its start is close to where the look ended. A secret
+		// that is cut in two there looks like ordinary text.
+		return removedSecret, "secret"
+	}
+	return Line(start(clean, n) + sign)
 }
 
 // start returns the first n bytes, without half a character at the end.
@@ -237,13 +291,14 @@ func start(s string, n int) string {
 	return s[:n]
 }
 
-// check looks at clean, the text that goes out. raw is what it was made from.
-func check(raw, clean string) (text, reason string) {
-	for _, form := range forms(raw, clean) {
-		if secret.In(form) {
+// check looks at clean, the text that goes out. raw is what it was made from. When ctx is over
+// before the end, the text counts as a secret.
+func check(ctx context.Context, raw, clean string) (text, reason string) {
+	for form := range forms(raw, clean) {
+		if found, err := secret.InContext(ctx, form); found || err != nil {
 			return removedSecret, "secret"
 		}
-		if LooksLikeInstruction(form) {
+		if looksLikeInstruction(ctx, form) {
 			return removedInstruction, "instruction"
 		}
 	}
@@ -252,23 +307,42 @@ func check(raw, clean string) (text, reason string) {
 
 // forms returns what to check: the text that goes out, and stricter readings of
 // it. A left-out character may have stood for a space. And in quoted text the
-// escapes blur where a word starts or ends.
-func forms(raw, clean string) []string {
-	out := []string{clean}
-	if strings.ContainsFunc(raw, hidden) {
-		out = append(out, Visible(strings.Map(func(r rune) rune {
-			if hidden(r) {
-				return ' '
+// escapes blur where a word starts or ends. Each one is made when it is needed, because for a
+// long text that takes seconds.
+func forms(raw, clean string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(clean) {
+			return
+		}
+		all := []string{clean}
+		if strings.ContainsFunc(raw, hidden) {
+			spaced := Visible(strings.Map(func(r rune) rune {
+				if hidden(r) {
+					return ' '
+				}
+				return r
+			}, raw))
+			if !yield(spaced) {
+				return
 			}
-			return r
-		}, raw)))
-	}
-	for _, form := range out {
-		if strings.Contains(form, `\`) {
-			out = append(out, escape.ReplaceAllString(form, " "), escape.ReplaceAllString(form, ""))
+			all = append(all, spaced)
+		}
+		for _, form := range all {
+			if strings.Contains(form, `\`) && (!yield(escape.ReplaceAllString(form, " ")) || !yield(escape.ReplaceAllString(form, ""))) {
+				return
+			}
 		}
 	}
-	return out
+}
+
+// anyForm reports whether is says yes to one of the forms of s.
+func anyForm(s string, is func(string) bool) bool {
+	for form := range forms(s, Visible(s)) {
+		if is(form) {
+			return true
+		}
+	}
+	return false
 }
 
 var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
@@ -302,10 +376,7 @@ const maxErrorBytes = 2000
 // returns the message to pass on, on one line and cut when it is too long, and
 // how many texts were removed from it.
 func Error(err error) (msg string, removed int) {
-	clean, reason := Line(err.Error())
-	if reason == "" && len(clean) > maxErrorBytes {
-		clean, reason = Line(start(clean, maxErrorBytes) + " [cut by relay: message too long]")
-	}
+	clean, reason := shorten(err.Error(), maxErrorBytes, " [cut by relay: message too long]")
 	if reason == "" {
 		return clean, 0
 	}
@@ -338,7 +409,7 @@ func withoutSecrets(v any) (out any, found bool) {
 		for _, k := range slices.Sorted(maps.Keys(t)) {
 			name, inName := withoutSecrets(k)
 			value, inValue := withoutSecrets(t[k])
-			if slices.ContainsFunc(forms(k, Visible(k)), secret.Field) && !isEmpty(t[k]) {
+			if anyForm(k, secret.Field) && !isEmpty(t[k]) {
 				value, inValue = removedSecret, true
 			}
 			field := name.(string)
@@ -358,7 +429,7 @@ func withoutSecrets(v any) (out any, found bool) {
 		}
 		return t, found
 	case string:
-		if slices.ContainsFunc(forms(t, Visible(t)), secret.In) {
+		if anyForm(t, secret.In) {
 			return removedSecret, true
 		}
 	}
@@ -382,13 +453,16 @@ func isEmpty(v any) bool {
 }
 
 // LooksLikeInstruction reports whether s reads like a prompt injection.
-func LooksLikeInstruction(s string) bool {
+func LooksLikeInstruction(s string) bool { return looksLikeInstruction(context.Background(), s) }
+
+// looksLikeInstruction says yes when ctx is over before the end.
+func looksLikeInstruction(ctx context.Context, s string) bool {
 	if len(s) < 8 {
 		return false
 	}
 	s = strings.Join(strings.Fields(s), " ") // line breaks don't hide an order
 	for _, re := range injection {
-		if re.MatchString(s) {
+		if ctx.Err() != nil || re.MatchString(s) {
 			return true
 		}
 	}

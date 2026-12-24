@@ -16,3 +16,6 @@ func SetNowForTest(c *Connector, now func() time.Time) { c.now = now }
 
 // SetClientNowForTest sets the client's clock.
 func SetClientNowForTest(c *Client, now func() time.Time) { c.now = now }
+
+// ReviewIn is Review for a caller who can stop it.
+var ReviewIn = review

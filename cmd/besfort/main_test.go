@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,11 +145,11 @@ func TestReviewBackup(t *testing.T) {
 	if out, _, code := runCLI(t, "review", "--backup", file, "--json"); code != 0 || !strings.Contains(out, `"hostname":"fw`) || strings.Contains(out, `\u001b`) {
 		t.Errorf("a terminal code in a name: %d %s", code, out)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	var out bytes.Buffer
-	if err := reviewBackup(ctx, file, false, &out); err == nil || err.Error() != "the review was stopped. There is no report" || out.Len() > 0 {
-		t.Errorf("stopped: %v %s", err, &out)
+	for _, in := range []string{"fortigate.review", "checks.Sentence", "guard.CheckContext"} {
+		var out bytes.Buffer
+		if err := reviewBackup(&stoppedIn{Context: t.Context(), function: in}, file, false, &out); !errors.Is(err, errStopped) || out.Len() > 0 {
+			t.Errorf("stopped in %s: %v %s", in, err, &out)
+		}
 	}
 	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
 		t.Errorf("the review left files behind: %v %v", left, err)
@@ -197,6 +198,57 @@ func TestFailedReviewIsChecked(t *testing.T) {
 	shown = failReview(log, audit.Event{}, time.Now(), errors.New("bad name "+secret))
 	if !strings.Contains(shown.Error(), "log is closed") || !strings.Contains(shown.Error(), "removed by relay") || strings.ContainsAny(shown.Error(), "\n") || strings.Contains(shown.Error(), secret) {
 		t.Errorf("shown without an audit file: %q", shown)
+	}
+}
+
+// stoppedIn is a context that is over from the moment this function asks it.
+type stoppedIn struct {
+	context.Context
+	function string
+	over     atomic.Bool
+}
+
+func (c *stoppedIn) Err() error {
+	callers := make([]uintptr, 50)
+	frames := runtime.CallersFrames(callers[:runtime.Callers(2, callers)])
+	for more := true; more && !c.over.Load(); {
+		var f runtime.Frame
+		f, more = frames.Next()
+		if strings.HasSuffix(f.Function, c.function) {
+			c.over.Store(true)
+		}
+	}
+	if c.over.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+// Ctrl+C while the device answers leaves a list that is cut. The person reads one reason and not two.
+func TestStoppedWhileTheDeviceAnswers(t *testing.T) {
+	log, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	shown := failReview(log, audit.Event{}, time.Now(), fmt.Errorf("%w: %w", fortigate.ErrIncomplete, context.Canceled))
+	if shown.Error() != "stopped, so there is no report" || !errors.As(shown, new(incompleteError)) { // that one is exit code 3
+		t.Errorf("shown: %v", shown)
+	}
+}
+
+// Ctrl+C stops a review also while the relay looks for secrets.
+func TestStoppedReview(t *testing.T) {
+	for _, in := range []string{"checks.Sentence", "fortigate.accessNames", "guard.CheckContext"} {
+		cfg := labConfig(t)
+		var out, errOut bytes.Buffer
+		err := cmdReview(&stoppedIn{Context: t.Context(), function: in}, cfg, nil, &out, &errOut)
+		if !errors.Is(err, errStopped) || out.Len() > 0 {
+			t.Errorf("stopped in %s: %v, %.200s", in, err, out.String())
+		}
+		if e := onlyEvent(t, filepath.Join(filepath.Dir(cfg), "audit.jsonl")); e.Outcome != audit.Canceled || e.Error != "" {
+			t.Errorf("stopped in %s: %+v", in, e)
+		}
 	}
 }
 

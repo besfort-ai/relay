@@ -183,11 +183,11 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 		out = append(out, Interface{
 			NotSent: e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess"),
 			Name:    r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
-			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(r.AllowAccess),
+			Mode: r.Mode, Address: ipMaskToPrefix(r.IP), AdminAccess: accessNames(ctx, r.AllowAccess),
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
-	return out, nil
+	return out, ctx.Err()
 }
 
 // ScheduleEnds reads when each one-time schedule ends, and each group that holds only such ones. The
@@ -291,8 +291,8 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 // accessNames splits FortiOS "ping https ssh" into its names. Text that the
 // relay's output check would remove stays in one piece: cut into words, it
 // would pass that check.
-func accessNames(s string) []string {
-	clean, reason := guard.Text(s)
+func accessNames(ctx context.Context, s string) []string {
+	clean, reason := guard.Text(ctx, s)
 	if reason != "" {
 		return []string{s}
 	}

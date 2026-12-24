@@ -7,6 +7,7 @@
 package secret
 
 import (
+	"context"
 	"encoding/base64"
 	"regexp"
 	"slices"
@@ -288,14 +289,19 @@ func computerOrFile(s, before string, begin, end int) bool {
 
 // named returns where a secret begins that stands behind its name: "psksecret=x",
 // "adminPassword: x", "<password>x", or "set password x" as firewalls write it. -1 means there
-// is none.
-func named(s string) int {
+// is none, or that ctx is over.
+func named(ctx context.Context, s string) int {
 	before, from := "", 0
-	for _, at := range nameInText.FindAllStringIndex(s, -1) {
-		if value := valueOf(s, before, from, at[0], at[1]); value >= 0 {
+	for ctx.Err() == nil {
+		at := nameInText.FindStringIndex(s[from:])
+		if at == nil {
+			break
+		}
+		begin, end := from+at[0], from+at[1]
+		if value := valueOf(s, before, from, begin, end); value >= 0 {
 			return value
 		}
-		before, from = s[at[0]:at[1]], at[1]
+		before, from = s[begin:end], end
 	}
 	return -1
 }
@@ -407,18 +413,33 @@ func mixed(w string) bool {
 
 // In reports whether a text holds a secret.
 func In(text string) bool {
-	if named(text) >= 0 {
-		return true
+	found, _ := InContext(context.Background(), text)
+	return found
+}
+
+// InContext is In for long texts. When ctx is over before the whole text was looked at, it returns
+// its error, and nobody knows whether the text holds a secret.
+func InContext(ctx context.Context, text string) (bool, error) {
+	if named(ctx, text) >= 0 {
+		return true, nil
 	}
 	lower := strings.ToLower(text)
-	return slices.ContainsFunc(forms, func(f form) bool { return f.possible(text, lower) && len(f.find(text)) > 0 })
+	for _, f := range forms {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if f.possible(text, lower) && len(f.find(text)) > 0 {
+			return true, nil
+		}
+	}
+	return false, ctx.Err()
 }
 
 // Hide puts a placeholder in the place of each secret in a text. After a name like "password="
 // everything goes, because nobody can tell where a password ends.
 func Hide(text, placeholder string) string {
 	rest := ""
-	if at := named(text); at >= 0 {
+	if at := named(context.Background(), text); at >= 0 {
 		text, rest = text[:at], placeholder
 	}
 	for _, f := range forms {

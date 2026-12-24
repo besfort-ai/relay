@@ -385,7 +385,15 @@ unset match-vip`
 	}
 }
 
-// Somebody can end the review of a large file.
+// ended is a context that is over. It counts how often somebody asks.
+type ended struct {
+	context.Context
+	asked int
+}
+
+func (c *ended) Err() error { c.asked++; return context.Canceled }
+
+// Somebody can end the review of a large file. It stops at the next policy and not only at the end.
 func TestBackupReviewStops(t *testing.T) {
 	c, err := fortigate.ReadBackup("backup", strings.NewReader(labBackup(t)))
 	if err != nil {
@@ -395,10 +403,12 @@ func TestBackupReviewStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if rep, err := conn.Review(ctx, c); !errors.Is(err, context.Canceled) || rep != nil {
+	if rep, err := conn.Review(&ended{Context: t.Context()}, c); !errors.Is(err, context.Canceled) || rep != nil {
 		t.Errorf("%v %v", rep, err)
+	}
+	ctx := &ended{Context: t.Context()}
+	if rep, err := fortigate.ReviewIn(ctx, fortigate.ReviewInput{Policies: make([]fortigate.Policy, 100)}); !errors.Is(err, context.Canceled) || rep != nil || ctx.asked != 1 {
+		t.Errorf("%v %v, asked %d times", rep, err, ctx.asked)
 	}
 }
 

@@ -375,7 +375,7 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		return failReview(log, ev, start, err)
 	}
 	// The size limit is there for an AI. A person gets all findings.
-	checked, err := guard.Check(rep, math.MaxInt)
+	checked, err := guard.CheckContext(ctx, rep, math.MaxInt)
 	if err != nil {
 		return failReview(log, ev, start, err)
 	}
@@ -411,13 +411,16 @@ func reviewBackup(ctx context.Context, path string, asJSON bool, stdout io.Write
 	}
 	rep, err := conn.Review(ctx, d)
 	if ctx.Err() != nil {
-		return incompleteError{errors.New("the review was stopped. There is no report")}
+		return errStopped
 	}
 	if err != nil {
 		msg, _ := guard.Error(err)
 		return incompleteError{errors.New(msg + ". There is no report")}
 	}
-	checked, err := guard.Check(rep, math.MaxInt)
+	checked, err := guard.CheckContext(ctx, rep, math.MaxInt)
+	if ctx.Err() != nil {
+		return errStopped
+	}
 	if err != nil {
 		return err
 	}
@@ -442,14 +445,24 @@ func printReview(report []byte, asJSON bool, stdout io.Writer) error {
 // incompleteError is an error of a review that would have gaps.
 type incompleteError struct{ error }
 
+// errStopped is the answer to Ctrl+C.
+var errStopped = incompleteError{errors.New("stopped, so there is no report")}
+
 // failReview writes the audit line of a review that did not work out. It
 // returns the error to show, checked like the line, because it can quote the device.
 func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) error {
 	msg, removed := guard.Error(err)
 	ev.Outcome, ev.Error, ev.Removed = audit.Failed, msg, removed
+	if errors.Is(err, context.Canceled) {
+		msg = errStopped.Error()
+		ev.Outcome, ev.Error, ev.Removed = audit.Canceled, "", 0
+	}
 	ev.DurationMS = time.Since(start).Milliseconds()
 	if _, aerr := log.Append(ev); aerr != nil {
 		return fmt.Errorf("%s. The audit line could not be written either: %w", msg, aerr)
+	}
+	if ev.Outcome == audit.Canceled {
+		return errStopped
 	}
 	if errors.Is(err, fortigate.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
