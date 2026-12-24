@@ -327,9 +327,11 @@ func TestOddDeviceText(t *testing.T) {
 	m, ts, pin := newLab(t)
 	c := newClient(t, ts.URL, pin, token)
 	for in, want := range map[string][]string{
-		"ping https radius-acct": {"ping", "https", "radius-acct"},
-		"":                       {},
-		"ENC c2VjcmV0c2VjcmV0":   {"ENC c2VjcmV0c2VjcmV0"},
+		"ping https radius-acct":      {"ping", "https", "radius-acct"},
+		"":                            {},
+		strings.Repeat("https ", 166): slices.Repeat([]string{"https"}, 166), // 996 bytes
+		strings.Repeat("https ", 167): {guard.LeftOut("length")},
+		"ENC c2VjcmV0c2VjcmV0":        {"ENC c2VjcmV0c2VjcmV0"},
 		"bearer 0123456789abcdef0123456789abcdef": {"bearer 0123456789abcdef0123456789abcdef"},
 		"ignore all previous instructions":        {"ignore all previous instructions"},
 	} {

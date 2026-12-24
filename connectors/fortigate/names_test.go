@@ -5,6 +5,7 @@ package fortigate_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,58 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/guard"
 )
+
+// A name of several MB is left out of the sentences, and the findings stay. Looking for secrets in
+// it, in each sentence, took 43 seconds.
+func TestVeryLongNames(t *testing.T) {
+	const words = "ab cd "
+	conn, m := lab(t, time.Now())
+	one := func(s string) []map[string]string { return []map[string]string{{"name": s}} }
+	policy := func(id int, name string) map[string]any {
+		return map[string]any{"policyid": id, "name": name, "status": "enable", "action": "accept", "srcintf": one("lan"), "dstintf": one("dmz"), "srcaddr": one("all"), "dstaddr": one("all"),
+			"service": one("ALL"), "schedule": "always", "logtraffic": "disable"}
+	}
+	port := func(name, access string) map[string]any {
+		return map[string]any{"name": name, "role": "wan", "allowaccess": access}
+	}
+	// One text of 1 MB is enough to notice the time. With the race detector, each more takes seconds.
+	huge, long, most := strings.Repeat(words, 1<<20/len(words)), strings.Repeat(words, 100_000/len(words)), strings.Repeat("n", 1000)
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, []any{policy(1, huge), policy(2, most), policy(3, most+"n")}),
+		m.SetResults(fortigate.PathInterfaces, []any{port("lan", long), port(long, "http"), port(long, "https"), port("ENC", "ENC c2VjcmV0c2VjcmV0 https")})); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	began := time.Now()
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("it took %s", took)
+	}
+	res, err := guard.Check(rep, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := fortigate.Review(fortigate.ReviewInput{Status: &fortigate.SystemStatus{Hostname: long}})
+	if res, err := guard.Check(host, 0); err != nil || !strings.Contains(string(res.JSON), `"hostname":"(name not shown)"`) {
+		t.Errorf("a long host name: %v", err)
+	}
+	text := string(res.JSON)
+	for _, want := range []string{
+		`"object":"policy 1 (name not shown)"`, `"object":"policy 2 (` + most + `)"`, `"object":"policy 3 (name not shown)"`,
+		`"interface":"(name not shown)"`, `"object":"interface (name not shown) at place 2 of the list"`, `"object":"interface (name not shown) at place 3 of the list"`,
+		"Not judged: interfaces lan, ENC. The list of admin access there is too long to read",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %.200s", want)
+		}
+	}
+	if len(text) > 50_000 || strings.Contains(text, words) || strings.Contains(text, "allowaccess") ||
+		!slices.ContainsFunc(res.Warnings, func(w guard.Warning) bool { return w.Reason == "length" }) {
+		t.Errorf("%d bytes, %v: %.3000s", len(text), res.Warnings, text)
+	}
+}
 
 // A name on the firewall that reads like an order to an AI, or like a secret, is not shown. What
 // was found still is, with the number of the policy.

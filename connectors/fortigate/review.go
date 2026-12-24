@@ -157,7 +157,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		Findings:         []Finding{},
 	}
 	if in.Status != nil {
-		r.Hostname = in.Status.Hostname
+		r.Hostname = checks.Field(in.Status.Hostname)
 		r.Firmware = in.Status.Firmware
 		r.VersionNote = in.Status.VersionNote
 	}
@@ -485,10 +485,13 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 		}
 	}
+	var accessUnread []string // interfaces whose admin access the relay could not split into names
 	for i, ifc := range in.Interfaces {
 		label, unsent := checks.Name(ifc.Name), ""
 		if slices.Contains(ifc.NotSent, "name") {
 			label, unsent = fmt.Sprintf("at place %d of the list", i+1), "name of interface"
+		} else if checks.TooLong(ifc.Name) { // so that two of them are not the same
+			label += fmt.Sprintf(" at place %d of the list", i+1)
 		}
 		noRole := slices.Contains(ifc.NotSent, "role")
 		if noRole {
@@ -501,6 +504,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 		}
 		if ifc.Role != "wan" || !can(adminFromInternet, "interface", label, ifc.NotSent) {
+			continue
+		}
+		if ifc.accessUnread {
+			accessUnread = append(accessUnread, label)
 			continue
 		}
 		var bad []string
@@ -519,7 +526,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				"Admin access on internet interface "+label+": "+strings.Join(bad, ", "),
 				"The firewall's own management can be reached from the internet on this interface.")
 			f.Severity = sev
-			add(adminFromInternet, f, 0, ifc.Name)
+			add(adminFromInternet, f, 0, checks.Field(ifc.Name))
 		}
 	}
 
@@ -642,6 +649,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if all != nil {
 			r.alsoGap("The FortiGate left out: "+strings.Join(all, "; ")+". Without it this can't be checked there.", c)
 		}
+	}
+	if len(accessUnread) > 0 {
+		r.alsoGap("Not judged: "+these("interface", accessUnread)+". The list of admin access there is too long to read, or doesn't look like one. Look at it on the FortiGate.", adminFromInternet)
 	}
 	if unclear != nil {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
@@ -790,7 +800,7 @@ func (in ReviewInput) policyLabel(i int) string {
 		label = fmt.Sprintf("at place %d of the list", i+1)
 	}
 	if p.Name != "" {
-		label += " " + checks.Name("("+p.Name+")")
+		label += " " + checks.Bracketed(p.Name)
 	}
 	return label
 }

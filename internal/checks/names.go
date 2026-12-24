@@ -27,12 +27,37 @@ var (
 	marked = regexp.MustCompile(begin + `[^` + end + `]*` + end)
 )
 
-// Name marks a name that comes from a device, for a sentence that goes through Sentence.
-func Name(s string) string {
-	if s == "" {
-		return ""
+// maxName is the longest name in a sentence, in bytes. Real names are much shorter. Looking for
+// secrets in one of several MB, in each sentence that has it, would take most of a minute.
+const maxName = 1000
+
+// TooLong reports whether a name is left out because of its length.
+func TooLong(s string) bool { return len(s) > maxName }
+
+// Field is a text of a device for a field of its own in a report. One that is too long is left out.
+func Field(s string) string {
+	if TooLong(s) {
+		return guard.LeftOut("length")
 	}
-	return begin + inName.Replace(s) + end
+	return s
+}
+
+// Name marks a name that comes from a device, for a sentence that goes through Sentence. One that
+// is too long is left out, and the guard says so in the result.
+func Name(s string) string { return name("", s, "") }
+
+// Bracketed is Name with brackets around it. They are a part of the marked text, so a name that is
+// left out has no second pair.
+func Bracketed(s string) string { return name("(", s, ")") }
+
+func name(before, s, after string) string {
+	switch {
+	case s == "":
+		return ""
+	case TooLong(s):
+		return begin + guard.LeftOut("length") + end
+	}
+	return begin + inName.Replace(before+s+after) + end
 }
 
 // Names marks each name.

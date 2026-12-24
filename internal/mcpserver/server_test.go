@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -302,8 +303,21 @@ func TestPlaceOfRemovedTextIsChecked(t *testing.T) {
 	if err != nil || len(res.Content) != 2 {
 		t.Fatalf("%v, %d texts", err, len(res.Content))
 	}
-	if notice := res.Content[1].(*mcp.TextContent).Text; strings.Contains(notice, "ignore all") || !strings.Contains(notice, "looked like instructions to an AI") {
-		t.Errorf("notice = %s", notice)
+	text := res.Content[1].(*mcp.TextContent).Text
+	var notice struct {
+		RelayNotice string `json:"relay_notice"`
+		Removed     []guard.Warning
+	}
+	if err := json.Unmarshal([]byte(text), &notice); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "ignore all") || !slices.ContainsFunc(notice.Removed, func(w guard.Warning) bool { return strings.Contains(w.Path, "looked like instructions to an AI") }) {
+		t.Errorf("notice = %s", text)
+	}
+	for _, reason := range []string{"secrets", "looked like instructions to an AI", "names that are far too long"} {
+		if !strings.Contains(notice.RelayNotice, reason) {
+			t.Errorf("the notice doesn't name %q: %s", reason, text)
+		}
 	}
 }
 

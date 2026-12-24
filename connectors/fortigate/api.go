@@ -160,6 +160,8 @@ type Interface struct {
 	VDOM        string   `json:"vdom,omitempty"`
 	Description string   `json:"description,omitempty"`
 	NotSent     []string `json:"not_sent,omitempty"` // fields the FortiGate left out
+
+	accessUnread bool // AdminAccess holds no names, but a text that can't be split into them
 }
 
 // Interfaces lists interfaces.
@@ -182,10 +184,11 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 	out := make([]Interface, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
+		access, read := accessNames(ctx, r.AllowAccess)
 		out = append(out, Interface{
 			NotSent: e.notSent("name", "type", "role", "status", "mode", "ip", "allowaccess"),
 			Name:    r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
-			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: accessNames(ctx, r.AllowAccess),
+			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: access, accessUnread: !read,
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
@@ -290,15 +293,22 @@ func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 	return out, nil
 }
 
+// maxAccess is the longest list of admin access that the relay reads, in bytes. All that FortiOS has
+// fit in about 100.
+const maxAccess = 1000
+
 // accessNames splits FortiOS "ping https ssh" into its names. Text that the
 // relay's output check would remove stays in one piece: cut into words, it
-// would pass that check.
-func accessNames(ctx context.Context, s string) []string {
+// would pass that check. Of a text that is far too long nothing is shown. ok is false for both.
+func accessNames(ctx context.Context, s string) (names []string, ok bool) {
+	if len(s) > maxAccess {
+		return []string{guard.LeftOut("length")}, false
+	}
 	clean, reason := guard.Text(ctx, s)
 	if reason != "" {
-		return []string{s}
+		return []string{s}, false
 	}
-	return strings.Fields(clean)
+	return strings.Fields(clean), true
 }
 
 // Policy is one trimmed firewall policy, in the order the FortiGate checks them.
