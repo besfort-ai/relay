@@ -576,7 +576,7 @@ func (brokenStore) Set(context.Context, string, string) error { return errors.Ne
 // A code works once, so nothing may use it up in vain or show it to somebody else.
 func TestConnectSparesTheCode(t *testing.T) {
 	s := newBesfortServer(t)
-	s.cli(1, "certificate", "connect", s.url, "good-code")
+	s.cli(1, `. The certificate names "O=Acme Co" as its authority`, "connect", s.url, "good-code")
 	s.cli(1, "https", "connect", "http://besfort.example", "good-code")
 	s.cli(1, "holds no certificate", "connect", "--ca-file", s.cfg, s.url, "good-code")
 	working := openStores
