@@ -4,6 +4,7 @@
 package snmp
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"net"
@@ -17,11 +18,23 @@ import (
 )
 
 // TestRealServer asks the snmpd of Net-SNMP, if it is installed. The operating system says what
-// the right answer is.
+// the right answer is. Before version 5.8 snmpd knows none of the sign-ins that the relay has.
 func TestRealServer(t *testing.T) {
 	program, err := exec.LookPath("snmpd")
 	if err != nil {
 		t.Skip("snmpd is not installed")
+	}
+	about, err := exec.Command(program, "-v").CombinedOutput()
+	if err != nil {
+		t.Fatalf("snmpd does not tell its version: %v %s", err, about)
+	}
+	var major, minor int
+	_, version, _ := strings.Cut(string(about), "version:")
+	if _, err := fmt.Sscanf(strings.TrimSpace(version), "%d.%d", &major, &minor); err != nil {
+		t.Fatalf("snmpd has the version %q", about)
+	}
+	if major < 5 || major == 5 && minor < 8 {
+		t.Skipf("this snmpd is older than 5.8: %s", strings.TrimSpace(string(about)))
 	}
 	free, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -43,10 +56,29 @@ func TestRealServer(t *testing.T) {
 	}
 	cmd := exec.Command(program, "-f", "-Lo", "-C", "-c", file, "-I", "-smux,agentx")
 	cmd.Env = append(os.Environ(), "SNMP_PERSISTENT_DIR="+dir, "MIBS=")
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &said, &said, time.Second
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("snmpd said:\n%s", &said)
+		}
+	})
+	waiting, err := NewClient(Config{Community: "readable", Address: address, Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for begin := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		if _, err := open(t, waiting).Get(MustOID("1.3.6.1.2.1.1.5.0")); err == nil {
+			break
+		} else if time.Since(begin) > 20*time.Second {
+			t.Fatalf("snmpd does not answer: %v", err)
+		}
+	}
 
 	links, err := net.Interfaces()
 	if err != nil {
@@ -94,15 +126,7 @@ func TestRealServer(t *testing.T) {
 func asksServer(t *testing.T, c *Client, interfaces []string) {
 	t.Helper()
 	s := open(t, c)
-	var rows []Row
-	var err error
-	for range 20 { // until the server listens
-		if rows, err = s.Get(MustOID("1.3.6.1.2.1.1.5.0")); err == nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-		s = open(t, c)
-	}
+	rows, err := s.Get(MustOID("1.3.6.1.2.1.1.5.0"))
 	if err != nil || string(rows[0].Value.Bytes) != "real" {
 		t.Fatalf("the name is %v, %v", rows, err)
 	}
