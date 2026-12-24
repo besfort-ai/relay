@@ -95,6 +95,16 @@ func startDevice(sim Simulation) (*device, error) {
 		}
 		change(w, r, real)
 	})
+	if sim.ServePackets != nil {
+		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		ended := make(chan struct{})
+		go func() { sim.ServePackets(conn, handler); close(ended) }()
+		d.url, d.stop = "udp://"+conn.LocalAddr().String(), func() { _ = conn.Close(); <-ended }
+		return d, nil
+	}
 	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	if sim.Serve != nil {
 		l, err := tls.Listen("tcp", "127.0.0.1:0", config)

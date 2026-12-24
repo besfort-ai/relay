@@ -49,26 +49,22 @@ func (v Values) Handler() http.Handler {
 			count, _ = strconv.Atoi(r.URL.Query().Get("rows"))
 		}
 		answer := Answer{Rows: []Row{}}
-		for _, name := range r.URL.Query()["oid"] {
-			at, found := slices.BinarySearchFunc(all, parts(name), compare)
-			if r.URL.Path == "/get" {
-				if found {
-					answer.Rows = append(answer.Rows, all[at].row)
-				} else {
+		names := r.URL.Query()["oid"]
+		for range count { // one row for each name, then the next row for each (RFC 3416, section 4.2.3)
+			for i, name := range names {
+				at, found := slices.BinarySearchFunc(all, parts(name), compare)
+				if r.URL.Path != "/get" && found {
+					at++
+				}
+				switch {
+				case r.URL.Path == "/get" && !found:
 					answer.Rows = append(answer.Rows, Row{OID: name, Type: "nothing"})
-				}
-				continue
-			}
-			if found {
-				at++
-			}
-			for i := at; i < at+count; i++ {
-				if i >= len(all) {
+				case at >= len(all):
 					answer.Rows = append(answer.Rows, Row{OID: name, Type: "end"})
-					break
+				default:
+					answer.Rows = append(answer.Rows, all[at].row)
+					names[i] = all[at].row.OID.(string)
 				}
-				answer.Rows = append(answer.Rows, all[i].row)
-				name = all[i].row.OID.(string)
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
