@@ -40,7 +40,9 @@ It takes out passwords and keys that it recognizes, too. It can miss some, and t
 
 ## Install
 
-Needs Go 1.27.5 or newer.
+[Download it and start](docs/start.md): Windows, macOS and Linux, from the download to the first answer.
+
+Or build it yourself with Go 1.27.5 or newer:
 
 ```sh
 go install github.com/besfort-ai/relay/cmd/besfort@latest
@@ -52,10 +54,14 @@ add that folder to your `PATH`.
 ## Connect your FortiGate
 
 ```sh
-besfort init                                  # writes an example config
-besfort fingerprint https://192.168.1.99      # compare with the FortiGate GUI
-# edit the config: url and pin_sha256
-besfort secret set keychain:fortigate-fw1     # paste the API token (macOS; init shows the line for your system)
+besfort init
+besfort fingerprint https://192.168.1.99
+```
+
+`init` writes an example config and shows the command that stores the key on your system. Compare the fingerprint with
+the pages of the FortiGate, put it and the address into the config, store the key, and then:
+
+```sh
 besfort check
 besfort review
 ```
@@ -104,10 +110,7 @@ More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat 
 
 ## Build
 
-```sh
-make fast    # build, vet, short tests
-make check   # everything
-```
+`make fast` builds the program and runs vet and the short tests. `make check` runs everything.
 
 ## License
 

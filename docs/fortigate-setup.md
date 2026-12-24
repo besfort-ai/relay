@@ -62,11 +62,11 @@ System > Administrators > Create New > REST API Admin:
 
 FortiOS shows the token once. Store it on the relay machine right away:
 
-```sh
-besfort secret set keychain:fortigate-fw1   # macOS
-besfort secret set dpapi:fortigate-fw1      # Windows, see below
-besfort secret set systemd:fortigate-fw1    # Linux with systemd 251 or newer, as root
-```
+| System | Command |
+|---|---|
+| macOS | `besfort secret set keychain:fortigate-fw1` |
+| Windows, see below | `besfort secret set dpapi:fortigate-fw1` |
+| Linux with systemd 251 or newer, as root | `besfort secret set systemd:fortigate-fw1` |
 
 To try the relay on Linux in a terminal, without root, give it the token for this session only. `besfort init`
 writes `env:FGT_KEY` into the config for that:

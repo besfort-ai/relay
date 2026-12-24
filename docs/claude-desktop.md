@@ -19,7 +19,7 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
 {
   "mcpServers": {
     "besfort": {
-      "command": "/Users/you/go/bin/besfort",
+      "command": "/usr/local/bin/besfort",
       "args": ["mcp"]
     }
   }
@@ -27,8 +27,9 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
 ```
 
 Use the absolute path to the binary. Claude Desktop does not read your shell
-profile, so a bare `besfort` is not found. [Installing it](../README.md#install)
-puts it in `$(go env GOPATH)/bin`, commonly `~/go/bin`.
+profile, so a bare `besfort` is not found. With the [start guide](start.md) it is in `/usr/local/bin`, and
+on Windows it is `"C:\\Program Files\\Besfort\\besfort.exe"`. Built with Go, it is in `$(go env GOPATH)/bin`,
+commonly `~/go/bin`.
 
 Add `"--config", "/path/to/config.json"` before `"mcp"` if the config is not in
 the default place. The config file is at `~/Library/Application Support/Claude/claude_desktop_config.json`
@@ -61,7 +62,7 @@ No tools? [What to look at](problems.md#the-ai-client-shows-no-tools)
 ## Claude Code
 
 ```sh
-claude mcp add besfort -- /Users/you/go/bin/besfort mcp
+claude mcp add besfort -- /usr/local/bin/besfort mcp
 ```
 
 `claude mcp list` should say "Connected". On Linux, with the token in `FGT_KEY`, start `claude` in the
