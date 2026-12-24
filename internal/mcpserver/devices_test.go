@@ -244,3 +244,17 @@ func TestListOfAllDevices(t *testing.T) {
 		t.Errorf("%v, without a device there are the tools %+v", err, offered)
 	}
 }
+
+// What an AI client reads first names only tools that are there.
+func TestInstructionsFitTheTools(t *testing.T) {
+	const review, none = "call review_firewall", "No device is configured"
+	for name, x := range map[string]struct {
+		connector    sdk.Connector
+		review, none bool
+	}{"a firewall": {labConnector(t), true, false}, "other tools": {listConnector{"x"}, false, false}, "no device": {withoutDevices{listConnector{"x"}}, false, true}} {
+		says := connect(t, mcpserver.Options{Audit: &memAudit{}}, x.connector).InitializeResult().Instructions
+		if !strings.Contains(says, "read-only") || strings.Contains(says, review) != x.review || strings.Contains(says, none) != x.none {
+			t.Errorf("%s: %s", name, says)
+		}
+	}
+}

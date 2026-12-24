@@ -304,6 +304,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Config %s is valid. Audit file: %s\n", cfgPath, cfg.AuditFile)
+	if len(cfg.FortiGate) == 0 {
+		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
+	}
 	failed := 0
 	for _, d := range cfg.FortiGate {
 		cl, _ := conn.Device(d.Name)
