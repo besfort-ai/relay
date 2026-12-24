@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -126,6 +127,23 @@ func (p place) getOr(key string, service place) (string, error) {
 			"If it is the relay's own key, \"besfort disconnect\" deletes it", err, service.deleteOld())
 	}
 	return "", err
+}
+
+// Stored is when the file was written. Storing a secret again makes a new file.
+func (dpapiStore) Stored(_ context.Context, key string) (time.Time, error) {
+	p, err := current()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return p.stored(key)
+}
+
+func (p place) stored(key string) (time.Time, error) {
+	st, err := os.Stat(p.file(key))
+	if err != nil {
+		return time.Time{}, hideName(err, key)
+	}
+	return st.ModTime(), nil
 }
 
 func (dpapiStore) Set(_ context.Context, key, value string) error {

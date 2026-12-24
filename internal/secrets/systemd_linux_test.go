@@ -1,0 +1,89 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package secrets
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Root stores a secret before there is a config. The folder of the config stays closed, and once the
+// guide has opened it for the service, the service can read the day.
+func TestStoredByRoot(t *testing.T) {
+	oldStore, oldDates, oldRoot := credstore, dates, root
+	before := syscall.Umask(0)
+	t.Cleanup(func() { credstore, dates, root = oldStore, oldDates, oldRoot; syscall.Umask(before) })
+	root = func() bool { return true }
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte("#!/bin/sh\n/bin/cat > \"$4\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, mask := range []int{0o022, 0o027, 0o077} {
+		syscall.Umask(mask)
+		top := t.TempDir()
+		credstore, dates = filepath.Join(top, "store"), filepath.Join(top, "besfort", "relay", "stored")
+		if err := (systemdStore{}).Set(t.Context(), "fw1", "made-up-key"); err != nil {
+			t.Fatal(err)
+		}
+		if at := NewResolver().Stored(t.Context(), "systemd:fw1"); time.Since(at).Abs() > time.Hour {
+			t.Errorf("umask %03o: the day is %v", mask, at)
+		}
+		for path, want := range map[string]os.FileMode{
+			credstore: 0o700, filepath.Join(credstore, "fw1"): 0o600,
+			filepath.Join(top, "besfort"): 0o700, filepath.Join(top, "besfort", "relay"): 0o700,
+			dates: 0o755, filepath.Join(dates, "fw1"): 0o644,
+		} {
+			if st, err := os.Stat(path); err != nil || st.Mode().Perm() != want {
+				t.Errorf("umask %03o: %s: %v, %v, want %v", mask, path, st, err, want)
+			}
+		}
+	}
+}
+
+// Root stores a secret, and the service reads later on which day that was.
+func TestDateForTheService(t *testing.T) {
+	old := dates
+	t.Cleanup(func() { dates = old })
+	dates = filepath.Join(t.TempDir(), "relay", "stored")
+	r, s := NewResolver(), systemdStore{}
+	if at := r.Stored(t.Context(), "systemd:fw1"); !at.IsZero() {
+		t.Errorf("a date for a secret that nobody stored: %v", at)
+	}
+	june := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, want := range []time.Time{june, june.AddDate(0, 1, 0)} { // the second time in place of the first
+		if err := s.remember("fw1", want); err != nil {
+			t.Fatal(err)
+		}
+		if at := r.Stored(t.Context(), "systemd:fw1"); !at.Equal(want) {
+			t.Errorf("%v, want %v", at, want)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dates, "fw2"), []byte("yesterday"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"systemd:fw2", "systemd:..", "systemd:../stored/fw1"} {
+		if at := r.Stored(t.Context(), ref); !at.IsZero() {
+			t.Errorf("%s has the date %v", ref, at)
+		}
+	}
+	if at, err := s.Stored(t.Context(), "../stored/fw1"); err == nil {
+		t.Errorf("a name led out of the folder and has the date %v", at)
+	}
+	// The old date can't be taken away: better an error than a wrong age.
+	if err := os.MkdirAll(filepath.Join(dates, "fw3", "full"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.remember("fw3", june); err == nil {
+		t.Error("the date of the old secret is still there, and nobody says so")
+	}
+	// No folder for the dates: the secret is stored all the same.
+	dates = filepath.Join(dates, "fw2", "stored")
+	if err := s.remember("fw1", june); err != nil {
+		t.Error(err)
+	}
+}

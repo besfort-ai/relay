@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // KeychainService is the Keychain service name the relay's items use.
@@ -34,6 +35,15 @@ func (keychainStore) Get(ctx context.Context, key string) (string, error) {
 		return "", fmt.Errorf("keychain: %s", strings.ReplaceAll(strings.TrimSpace(errb.String()), key, "NAME"))
 	}
 	return out.String(), nil
+}
+
+// Stored is when the entry was changed last. Without -w, security doesn't print the secret.
+func (keychainStore) Stored(ctx context.Context, key string) (time.Time, error) {
+	out, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", KeychainService, "-a", key).Output() //nolint:gosec // G204: runs the fixed macOS security tool; arguments are separate argv entries, no shell
+	if err != nil {
+		return time.Time{}, err
+	}
+	return changed(out)
 }
 
 // Set adds or updates the item. /usr/bin/security asks for the secret itself

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -122,6 +123,20 @@ func TestWindowsPlaces(t *testing.T) {
 		}
 		if err := p.set("fw1", "first"); err != nil {
 			t.Fatal(name, err)
+		}
+		// The date is the one of the file, and storing the secret again makes it new.
+		last := time.Now().AddDate(-1, 0, 0)
+		if err := os.Chtimes(p.file("fw1"), last, last); err != nil {
+			t.Fatal(name, err)
+		}
+		if at, err := p.stored("fw1"); err != nil || at.Sub(last).Abs() > time.Second {
+			t.Errorf("%s: a key stored on %v has the date %v, %v", name, last, at, err)
+		}
+		if err := p.set("fw1", "first"); err != nil {
+			t.Fatal(name, err)
+		}
+		if at, err := p.stored("fw1"); err != nil || time.Since(at) > time.Hour {
+			t.Errorf("%s: a key stored again has the date %v, %v", name, at, err)
 		}
 		if err := p.set("fw1", "second"); err != nil {
 			t.Fatal(name, err)
