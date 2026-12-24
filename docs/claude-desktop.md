@@ -68,11 +68,107 @@ claude mcp add besfort -- /usr/local/bin/besfort mcp
 `claude mcp list` should say "Connected". On Linux, with the token in `FGT_KEY`, start `claude` in the
 terminal where you entered it. In another one the relay has no token and does not start.
 
+## Other clients
+
+They all start the relay the same way: the whole path to the program, and the argument `mcp`. On Windows, `~` is
+`%USERPROFILE%`, and in JSON and TOML each backslash is written twice: `"C:\\Program Files\\Besfort\\besfort.exe"`.
+
+| Client | Settings file | Tried |
+|---|---|---|
+| [VS Code with Copilot](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | `~/.copilot/mcp-config.json` | no |
+| [Cursor](https://cursor.com/docs/mcp), its guide now says Grok Build | `~/.cursor/mcp.json` | no |
+| [Cline](https://docs.cline.bot/mcp/configuring-mcp-servers) | in the editor: MCP Servers > Configure > Configure MCP Servers. In the terminal: `~/.cline/data/settings/cline_mcp_settings.json` | in the terminal, 3.0.77 on Linux |
+| [LM Studio](https://lmstudio.ai/docs/app/mcp) | Program > Install > Edit mcp.json | no |
+| [Codex](https://developers.openai.com/codex/mcp) | `~/.codex/config.toml` | 0.180.0 on Linux |
+| [Goose](https://goose-docs.ai/docs/getting-started/using-extensions) | `~/.config/goose/config.yaml`, on Windows `%APPDATA%\Block\goose\config\config.yaml` | 1.64.0 on Linux |
+
+"No" means that this follows the maker's page and nobody here has tried it. In the others, the client started the relay,
+got its tools and asked a simulated FortiGate. A stand-in took the place of the model.
+
+**VS Code:**
+
+```json
+{
+  "mcpServers": {
+    "besfort": {
+      "type": "stdio",
+      "command": "/usr/local/bin/besfort",
+      "args": ["mcp"],
+      "tools": ["*"],
+      "timeout": 150000
+    }
+  }
+}
+```
+
+**Cursor, Cline and LM Studio:**
+
+```json
+{
+  "mcpServers": {
+    "besfort": {
+      "type": "stdio",
+      "command": "/usr/local/bin/besfort",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If the file has other servers already, add only the part `"besfort": { ... }` to them.
+
+**Codex:**
+
+```toml
+[mcp_servers.besfort]
+command = "/usr/local/bin/besfort"
+args = ["mcp"]
+tool_timeout_sec = 150
+```
+
+**Goose:**
+
+```yaml
+extensions:
+  besfort:
+    name: besfort
+    type: stdio
+    enabled: true
+    cmd: /usr/local/bin/besfort
+    args: [mcp]
+    timeout: 300
+```
+
+**Time:** a call to the relay may take two minutes, and some clients stop earlier. The examples for VS Code and Codex
+allow 150 seconds. In Cline, add `"timeout": 150` to the part of the relay, in LM Studio `"timeout": 150000`. For Cursor we
+found no setting.
+
+**If the key is in `FGT_KEY`,** as in the Linux example: several clients hand only a few variables of your terminal on to
+the relay, and without the key it doesn't start. Pass it on by its name, so that the key itself isn't in the file:
+
+| Client | Add to the part of the relay |
+|---|---|
+| VS Code | `"env": {"FGT_KEY": "${FGT_KEY}"}` |
+| Cline in the editor, Cursor | `"env": {"FGT_KEY": "${env:FGT_KEY}"}` |
+| Codex | `env_vars = ["FGT_KEY"]` |
+
+Cline in the terminal passes everything on. We don't know it for LM Studio. Start the client from the terminal where you
+entered the key. Otherwise the relay doesn't start, or gets a wrong key and the FortiGate refuses it.
+
 ## Local models
 
-Goose, LM Studio and Cline start local MCP servers the same way: command
-`besfort`, argument `mcp`. The review is computed by the relay, so a 27B to
-32B model is enough to explain it.
+With a model on your own computer, what it reads stays there. LM Studio, Goose, Cline and Codex can use one. Cline and
+Codex still send data about how you use them to their makers, unless you switch that off.
+
+What the tools need from the model:
+
+- **It can call tools.** Many small models can't, or do it only sometimes. The model's page says "tool use" or "function calling".
+- **Room to read.** The list of tools takes about 9 KB of text, and a page of the review about 11 KB on the simulated FortiGate.
+  Long lists take more. If your model has little room, set `max_result_kb` in the config, for example to 32. A longer
+  answer then becomes a note that says to ask for fewer entries.
+
+The relay finds what is wrong by itself, so the findings are the same with every model. How well a model explains
+them, you have to try. We don't promise that a certain one is good enough. For the findings alone you need no model: `besfort review`
 
 ## Where things are
 
