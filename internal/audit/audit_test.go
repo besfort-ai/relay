@@ -80,7 +80,7 @@ func TestTamper(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	l, _ := Open(path)
 	for i := 0; i < 3; i++ {
-		l.Append(Event{Tool: "t", Access: "read", Decision: Allowed, Outcome: OK, ResultBytes: 10})
+		l.Append(Event{Tool: "t", Access: "read", Decision: Allowed, Outcome: OK, ResultBytes: 10, Args: json.RawMessage(`{"id":9007199254740992}`)})
 	}
 	l.Close()
 	orig, _ := os.ReadFile(path)
@@ -88,7 +88,8 @@ func TestTamper(t *testing.T) {
 
 	edited := strings.Replace(string(orig), `"result_bytes":10`, `"result_bytes":11`, 1)
 	dropped := lines[0] + lines[2]
-	cases := map[string]string{"edited": edited, "dropped": dropped}
+	next := strings.Replace(string(orig), "9007199254740992", "9007199254740993", 1) // the same as a float64
+	cases := map[string]string{"edited": edited, "dropped": dropped, "next number": next}
 	for name, more := range map[string]string{"new name": `{"note":"x",`, "double name": `{"tool":"x",`, "upper case": `{"TOOL":"x",`} {
 		cases[name] = lines[0] + strings.Replace(lines[1], "{", more, 1) + lines[2]
 	}
@@ -131,6 +132,17 @@ func TestOrderOfNamesDoesNotMatter(t *testing.T) {
 	}
 	if n, _, err := VerifyFile(path); n != 1 || err != nil {
 		t.Errorf("as written: %d events, %v", n, err)
+	}
+}
+
+func TestNumbersInArguments(t *testing.T) {
+	for number, want := range map[string]bool{
+		"0": true, "-1.50": true, "0.1": true, "1e3": true, "1700000000000": true, "0.30000000000000004": true,
+		"12345678901234567890": false, "0.12345678901234567890": false, "1e-400": false, "1e400": false,
+	} {
+		if got := Fits(json.RawMessage(`{"n":[` + number + `]}`)); got != want {
+			t.Errorf("%s: fits = %v", number, got)
+		}
 	}
 }
 
