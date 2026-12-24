@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +113,7 @@ type column struct {
 	oid    snmp.OID
 	number func(index snmp.OID, n uint64)
 	octets func(index snmp.OID, b []byte)
+	any    func(index snmp.OID, v snmp.Value)
 	// timed is for names that start with a time. Some switches list the same rows again for
 	// every point in time since their start, which would never end. So the first row that comes
 	// back is the end, and the functions don't get to see the time.
@@ -151,6 +153,8 @@ func (r *reading) columns(all ...column) error {
 			switch {
 			case c.number != nil && isNumber:
 				c.number(cell.index, n)
+			case c.any != nil:
+				c.any(cell.index, cell.value)
 			case c.octets != nil && cell.value.Kind == snmp.Octets:
 				c.octets(cell.index, cell.value.Bytes)
 			}
@@ -192,6 +196,30 @@ func textOf(b []byte) *string {
 
 // maxText is the longest text that the standards allow for anything the relay reads.
 const maxText = 255
+
+// mac writes an address in the usual form, or nothing when it is none.
+func mac[T byte | uint32](b []T) string {
+	if len(b) != 6 {
+		return ""
+	}
+	parts := make([]string, 6)
+	for i, n := range b {
+		if uint32(n) > 255 {
+			return ""
+		}
+		parts[i] = fmt.Sprintf("%02x", n)
+	}
+	return strings.Join(parts, ":")
+}
+
+// ip reads an address with its family in front, as LLDP writes it.
+func ip(family uint32, b []byte) string {
+	a, ok := netip.AddrFromSlice(b)
+	if !ok || (family == 1) != a.Is4() || family != 1 && family != 2 {
+		return ""
+	}
+	return a.String()
+}
 
 // one returns the only number of an index, or 0.
 func one(index snmp.OID) uint32 {

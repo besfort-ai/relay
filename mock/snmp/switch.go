@@ -5,12 +5,12 @@ package snmp
 
 import "fmt"
 
-// Switch returns the values of a made-up switch, with the tables of the RFCs 2863, 3418, 3635,
-// 4188, 4363 and 6933. The numbers of its interfaces and of its ports in the bridge differ, as they
-// may.
+// Switch returns the values of a made-up switch, with the tables of the RFCs 2863, 3418, 3621,
+// 3635, 4188, 4363 and 6933, and of IEEE 802.1AB. The numbers of its interfaces, of its ports in
+// the bridge and of its ports in LLDP all differ, as they may.
 //
-// Port 1/1/3 has had no cable for a day, 1/1/4 is switched off, and 1/1/25 leads to another switch
-// with the VLANs 10, 20 and 30.
+// Port 1/1/1 has a PC, 1/1/2 a phone with a PC behind it, 1/1/3 nothing for a day, 1/1/4 is
+// switched off, and 1/1/25 leads to another switch with the VLANs 10, 20 and 30.
 func Switch() Values {
 	v := Values{}
 	v.Set("1.3.6.1.2.1.1.1.0", "text", "Made-up switch, 25 ports")
@@ -69,10 +69,49 @@ func Switch() Values {
 		20: {"phones", "40000080", "00000000"},  // 2 and 25 tagged
 		30: {"guests", "00000080", "00000000"},  // only 25
 	} {
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.4.2.1.3.0.%d", id), "gauge", 1000+id) // the number of its address table
 		v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.4.2.1.4.0.%d", id), "hex", vlan.all)
 		v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.4.2.1.5.0.%d", id), "hex", vlan.untagged)
 		v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.4.3.1.1.%d", id), "text", vlan.name)
 	}
 
+	v.Set("1.3.6.1.2.1.17.4.2.0", "int", 300)
+	v.Address(10, "0.27.33.0.0.1", 1)
+	v.Address(10, "0.27.33.0.0.2", 2)
+	v.Address(20, "0.27.33.0.0.32", 2)
+	v.Address(30, "0.27.33.0.0.48", 25)
+
+	v.Set("1.0.8802.1.1.2.1.3.2.0", "hex", "001b210000ff")
+	v.neighbor(7, "1/1/2", "001b21000020", "phone-20", "Made-up phone", "192.0.2.20")
+	v.neighbor(9, "1/1/25", "001b21000099", "sw-core", "Made-up core switch", "192.0.2.1")
+
+	for port, state := range map[int]int{1: 2, 2: 3, 3: 2, 4: 1} {
+		on := 1
+		if state == 1 {
+			on = 2
+		}
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.105.1.1.1.3.1.%d", port), "int", on)
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.105.1.1.1.6.1.%d", port), "int", state)
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.105.1.1.1.10.1.%d", port), "int", 3)
+	}
+	v.Set("1.3.6.1.2.1.105.1.3.1.1.2.1", "gauge", 370)
+	v.Set("1.3.6.1.2.1.105.1.3.1.1.4.1", "gauge", 6)
 	return v
+}
+
+// Address adds a learned hardware address, written as six numbers with dots, on a port of the bridge.
+func (v Values) Address(vlan int, mac string, port int) {
+	v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.2.2.1.2.%d.%s", 1000+vlan, mac), "int", port)
+	v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.2.2.1.3.%d.%s", 1000+vlan, mac), "int", 3)
+}
+
+func (v Values) neighbor(port int, name, chassis, system, description, address string) {
+	v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.3.7.1.3.%d", port), "text", name)
+	for column, value := range map[int]Row{
+		4: {Type: "int", Value: 4}, 5: {Type: "hex", Value: chassis}, 6: {Type: "int", Value: 5}, 7: {Type: "text", Value: "uplink"},
+		8: {Type: "text", Value: "Uplink"}, 9: {Type: "text", Value: system}, 10: {Type: "text", Value: description},
+	} {
+		v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.%d.900.%d.1", column, port), value.Type.(string), value.Value)
+	}
+	v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.2.1.3.900.%d.1.1.4.%s", port, address), "int", 2)
 }
