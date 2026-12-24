@@ -36,3 +36,6 @@ func LookInsideForTest(ctx context.Context, policies []Policy, objects map[strin
 	}
 	return b.steps
 }
+
+// SupportDates is the table of Fortinet's dates.
+var SupportDates = supportDates

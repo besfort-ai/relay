@@ -147,7 +147,7 @@ const forFortiGates = "Works for FortiGate firewalls. "
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
-			forFortiGates+"Model, hostname, firmware version and serial number of a device. "+readNotes,
+			forFortiGates+"Model, hostname, firmware version and serial number of a device, and until when Fortinet makes regular fixes for this line of FortiOS and supports it (firmware_support). These dates come from a list in the relay, not from the FortiGate. They are not about the model. "+readNotes,
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {

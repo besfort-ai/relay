@@ -103,15 +103,16 @@ func (m *maybeInt) UnmarshalJSON(b []byte) error {
 
 // SystemStatus is the trimmed answer of get_device_status.
 type SystemStatus struct {
-	VersionNote string   `json:"version_note,omitempty"`
-	Device      string   `json:"device"`
-	Hostname    string   `json:"hostname"`
-	Model       string   `json:"model"`
-	Firmware    string   `json:"firmware"`
-	Build       int      `json:"build,omitempty"`
-	Serial      string   `json:"serial"`
-	VDOM        string   `json:"vdom,omitempty"`
-	NotSent     []string `json:"not_sent,omitempty"` // what the FortiGate left out
+	VersionNote string         `json:"version_note,omitempty"`
+	Device      string         `json:"device"`
+	Hostname    string         `json:"hostname"`
+	Model       string         `json:"model"`
+	Firmware    string         `json:"firmware"`
+	Support     VersionSupport `json:"firmware_support"`
+	Build       int            `json:"build,omitempty"`
+	Serial      string         `json:"serial"`
+	VDOM        string         `json:"vdom,omitempty"`
+	NotSent     []string       `json:"not_sent,omitempty"` // what the FortiGate left out
 }
 
 // SystemStatus reads model, hostname and firmware.
@@ -143,7 +144,7 @@ func (c *Client) SystemStatus(ctx context.Context) (*SystemStatus, error) {
 		NotSent:     left,
 		VersionNote: VersionNote(env.Version),
 		Device:      c.name, Hostname: r.Hostname, Model: model,
-		Firmware: env.Version, Build: env.Build, Serial: env.Serial, VDOM: env.VDOM,
+		Firmware: env.Version, Support: SupportOf(env.Version, c.now()), Build: env.Build, Serial: env.Serial, VDOM: env.VDOM,
 	}, nil
 }
 

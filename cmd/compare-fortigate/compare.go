@@ -759,8 +759,12 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	r.version = fortigate.VersionNote(version)
 	if t := "get_device_status"; !refused(t, status) {
 		w, e := entry{raw: before[status].whole, used: map[string]bool{}}, entry{raw: before[status].entries[0], used: map[string]bool{}}
+		named, _ := before[status].whole["version"].(string)
+		support := fortigate.SupportOf(named, time.Now())
 		want := object{"device": d.Name, "hostname": e.text("hostname"), "model": cmp.Or(strings.TrimSpace(e.text("model_name")+" "+e.text("model_number")), e.text("model")),
-			"version_note": r.version, "firmware": w.text("version"), "build": w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}
+			"version_note": r.version, "firmware": w.text("version"),
+			"firmware_support": object{"regular_fixes_until": support.FixesUntil, "support_until": support.Until, "note": support.Note},
+			"build":            w.count("build"), "serial": w.text("serial"), "vdom": w.text("vdom")}
 		for _, k := range [][2]string{{"hostname", "hostname"}, {"model", "model"}, {"serial", "serial"}, {"firmware", "version"}, {"build", "build"}} {
 			if want[k[0]] == "" || want[k[0]] == int64(0) {
 				left, _ := want["not_sent"].([]any)
