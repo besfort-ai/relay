@@ -149,6 +149,51 @@ No finding about these does not mean that they are fine.
 - Logs, attacks that are going on, and how busy the FortiGate is.
 - Everything that doesn't pass the FortiGate, such as a second router, or two computers in the same network.
 
+## Network switch
+
+**Not in v0.2.0.**
+
+### SW-001: Many broken packets on a port
+
+- Severity: medium, low below 1 in 100
+- Example: Of 200,000 packets that arrived on port 1/1/12 since the switch started, 5,000 were broken. A cable was crushed by a desk.
+- Why it matters: What is broken is thrown away and has to be sent again. The device behind the port is slow, or its connection stops now and then. Often it is a bad cable, a dirty fiber, a failing port or something that disturbs the cable.
+- What to do: Look whether the counter still grows: ask for this port twice, with some minutes in between. If it does, look whether both ends have the same speed and duplex. Then change the cable, then try another port of the switch, then the network card of the device.
+- Where: At the cable and the two ports. After the repair, reset the counters of the port on the switch, so that new errors can be seen.
+- Fine to leave: When the counter no longer grows: it counts since the switch started or somebody reset it, so an old fault that is repaired still stands there.
+
+### SW-002: A port runs with half duplex
+
+- Severity: medium
+- Example: A printer is set to 100 Mbit/s and full duplex, and its port on the switch is set to automatic. The port finds out the speed but not the duplex, and takes half.
+- Why it matters: Then only one side can send at a time. With today's devices this mostly means that the two ends don't agree: one has a fixed speed, and the other looks for the best one. The connection works, but it is slow and loses packets under load.
+- What to do: Set both ends to find speed and duplex by themselves. If one end can't do that, set the same speed and full duplex on both.
+- Where: The settings of the port on the switch, and those of the network card of the device.
+- Fine to leave: For an old device that can only do half duplex, such as an old machine control or door system.
+
+### SW-003: The relay reads this switch without encryption
+
+- Severity: medium
+- Example: The entry of the switch in the config of the relay has `allow_unencrypted_snmp_v2c`.
+- Why it matters: SNMPv2c sends the community, which works like a password, and every answer readable over the network. Whoever reads along can ask the switch the same questions, and change its settings if this community may write.
+- What to do: Make an SNMPv3 user with sign-in and encryption for the relay, change the config of the relay, and remove the community from the switch if no other program needs it.
+- Where: The [switch guide](switch-setup.md) shows the user and the entry in the config.
+- Fine to leave: When the switch can't do SNMPv3. Then let the community only read, and only from the address of the relay, over a network for management.
+
+### What the Network switch review does not look at
+
+No finding about these does not mean that they are fine.
+
+- Ports with fewer than 100 broken packets, or fewer than 1 in 1,000.
+- Counters that are missing on a port that is down. The report names only those of the other ports.
+- Whether a counter still grows. The review reads each one once.
+- The settings of the switch: users, passwords, communities, time server, and what is protected against loops or strange devices. The standard tables don't have them.
+- Whether the software of the switch is current.
+- VLANs that are missing or too many on a port. `list_vlans` and `list_interfaces` show them.
+- Packets that were thrown away because a port was too busy. `list_interfaces` shows their number.
+- Error counters that started again at 0. They do that after about 4 billion errors, and the share is too low then.
+- Many devices behind a group of ports.
+
 ## Active Directory
 
 Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).

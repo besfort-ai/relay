@@ -53,6 +53,9 @@ func Switch() Values {
 		set("1.3.6.1.2.1.31.1.1.1.1", "text", p.name)
 		set("1.3.6.1.2.1.31.1.1.1.6", "counter64", uint64(5_000_000_000_000)+uint64(p.index))
 		set("1.3.6.1.2.1.31.1.1.1.10", "counter64", p.index)
+		for i, column := range []string{"7", "8", "9", "11", "12", "13"} { // packets to one, to a group and to all, in and out
+			set("1.3.6.1.2.1.31.1.1.1."+column, "counter64", uint64(100_000*(i+1)))
+		}
 		set("1.3.6.1.2.1.31.1.1.1.15", "gauge", p.speed)
 		set("1.3.6.1.2.1.31.1.1.1.18", "text", p.alias)
 		if p.oper == 1 {

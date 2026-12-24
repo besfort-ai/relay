@@ -4,6 +4,7 @@
 
 - the tool `find_device_port`
 - `list_nat_rules` for an OPNsense
+- the review of a network switch, `review_switch`
 - the setting that keeps [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) in the company
 
 Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
@@ -34,6 +35,7 @@ Which question goes to which device, and with which versions it was tried: [devi
 | `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
 | `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | Which devices are behind this port? |
 | `find_device_port` | the same, LLDP-MIB, IEEE8023-LAG-MIB | Where is this device plugged in? Asks all switches at once |
+| `review_switch` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB, BRIDGE-MIB, LLDP-MIB | What should worry me? Three [checks](checks.md): broken packets, half duplex, and the relay's own access. Also names ports that went down lately, and ports with many devices |
 | `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
 
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
@@ -56,6 +58,10 @@ the second way to its end:
 
 LLDP also has no proof of who speaks: a switch that says something false can appear instead of the right port. In
 all these cases, the right port stands under `on_the_way`.
+
+`besfort review --device NAME` prints the whole review of a switch. If a check has no answer for some ports,
+the report starts with it, and the command ends with exit code 3. Each of its two questions to the switch ends
+after two minutes.
 
 ## The names
 

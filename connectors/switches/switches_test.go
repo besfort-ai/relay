@@ -202,8 +202,11 @@ func TestWhatASwitchLeavesOut(t *testing.T) {
 		"software of a unit":   {without(softwareOf), "get_device_status", `{}`, `"units":[{"model":"MS-25","serial":"SIM0001"}],"not_offered":["software"]}`},
 		"text that is older":   {func(v mock.Values) { v.Set("1.3.6.1.2.1.1.6.0", "hex", "42fc726f") }, "get_device_status", `{}`, `"location":"Büro"`},
 		"nothing about itself": {without("1.3.6.1.2.1.1."), "get_device_status", `{}`, "does not even tell its name"},
-		"no interfaces":        {without("1.3.6.1.2.1.2."), "list_interfaces", `{}`, "does not tell its interfaces"},
-		"no clock":             {without(uptime), "list_interfaces", port2, `"out_discards":20,"port_vlan":10,"untagged_vlans":[10],"tagged_vlans":[20]}],"more":false,"not_offered":["state_for_seconds"]}`},
+		"no interfaces":        {without("1.3.6.1.2.1.2.", "1.3.6.1.2.1.31."), "list_interfaces", `{}`, "does not tell its interfaces"},
+		"one without a state":  {without("1.3.6.1.2.1.2.2.1.8.102"), "list_interfaces", port2, `"name":"1/1/2","description":"","type":"ethernet","enabled":true,"state_for_seconds":`},
+		"only the names": {without("1.3.6.1.2.1.2.", "1.3.6.1.2.1.10."), "list_interfaces", `{"limit":1}`,
+			`"not_offered":["type","enabled","state","state_for_seconds","duplex","in_errors","out_errors","in_discards","out_discards"]`},
+		"no clock": {without(uptime), "list_interfaces", port2, `"out_discards":20,"port_vlan":10,"untagged_vlans":[10],"tagged_vlans":[20]}],"more":false,"not_offered":["state_for_seconds"]}`},
 		"the clock started again": {func(v mock.Values) { v.Set(lastChange+"102", "ticks", 100*200_001) }, "list_interfaces", port2,
 			`"enabled":true,"state":"up","speed_mbps":1000`},
 		"a state from the future":              {func(v mock.Values) { v.Set("1.3.6.1.2.1.2.2.1.8.102", "int", 9) }, "list_interfaces", port2, `"state":"other (9)"`},
@@ -214,6 +217,9 @@ func TestWhatASwitchLeavesOut(t *testing.T) {
 		"which are untagged, for a port":       {without(untagged), "list_interfaces", port2, `"port_vlan":10,"vlans":[10,20]}],"more":false,"not_offered":["untagged_vlans","tagged_vlans"]}`},
 		"which are untagged":                   {without(untagged), "list_vlans", vlan10, `"items":[{"id":10,"name":"office","ports":["1/1/1","1/1/2","1/1/3","1/1/25"]}],"more":true,"not_offered":["untagged_ports","tagged_ports"]}`},
 		"all but the untagged":                 {without(inUse), "list_vlans", vlan10, `"items":[{"id":10,"name":"office","untagged_ports":["1/1/1","1/1/2","1/1/3"]}],"more":true,"not_offered":["tagged_ports"]}`},
+		"the tagged ports of one VLAN":         {without(inUse + "0.10"), "list_vlans", vlan10, `"untagged_ports":["1/1/1","1/1/2","1/1/3"],"note":"for this VLAN the switch doesn't say which ports are tagged"}],"more":true}`},
+		"which are untagged in one VLAN":       {without(untagged + "0.10"), "list_vlans", vlan10, `"ports":["1/1/1","1/1/2","1/1/3","1/1/25"],"note":"for this VLAN the switch doesn't say which ports are tagged"}],"more":true}`},
+		"the name of one VLAN":                 {without(vlanNames + "10"), "list_vlans", vlan10, `"items":[{"id":10,"untagged_ports":["1/1/1","1/1/2","1/1/3"],"tagged_ports":["1/1/25"]}],"more":true}`},
 		"all but the untagged, for a port":     {without(inUse), "list_interfaces", `{"port":"1/1/25"}`, `"port_vlan":1,"untagged_vlans":[1]}],"more":false,"not_offered":["tagged_vlans"]}`},
 		"the ports of one VLAN":                {without(inUse + "0.20"), "list_interfaces", `{"port":"1/1/25"}`, `"port_vlan":1,"untagged_vlans":[1]}],"more":false,"not_offered":["tagged_vlans"]}`},
 		"the untagged ports of one VLAN":       {without(untagged + "0.20"), "list_interfaces", `{"port":"1/1/25"}`, `"port_vlan":1,"vlans":[1,10,20,30]}],"more":false,"not_offered":["untagged_vlans","tagged_vlans"]}`},
@@ -279,12 +285,13 @@ func TestVeryLongLists(t *testing.T) {
 	for name, c := range map[string]struct {
 		change     func(mock.Values)
 		tool, want string
+		page, less string // a page without the long ones
 	}{
 		"many ports": {func(v mock.Values) {
 			for id := range 3 {
 				v.Set(fmt.Sprintf("%s0.%d", inUse, 100+id), "hex", strings.Repeat("ff", 7000))
 			}
-		}, "list_vlans", "the answer would be too long; ask for fewer items with limit"},
+		}, "list_vlans", "the answer would be too long; ask for fewer items with limit", `{"limit":4}`, `"id":20,"name":"phones"`},
 		"many VLANs on many interfaces": {func(v mock.Values) {
 			for i := range 500 {
 				v.Set(fmt.Sprintf("1.3.6.1.2.1.2.2.1.8.%d", 1000+i), "int", 1)
@@ -294,9 +301,9 @@ func TestVeryLongLists(t *testing.T) {
 				v.Set(fmt.Sprintf("%s0.%d", inUse, 100+id), "hex", strings.Repeat("ff", 200))
 				v.Set(fmt.Sprintf("%s0.%d", untagged, 100+id), "hex", "")
 			}
-		}, "list_interfaces", "the answer would be too long"},
+		}, "list_interfaces", "the answer would be too long", `{"port":"1/1/1"}`, `"untagged_vlans":[10]`},
 		"a long name": {func(v mock.Values) { v.Set(names+"102", "text", strings.Repeat("x", 1000)) }, "list_vlans",
-			`"untagged_ports":["1/1/1","(a text of 1000 bytes, more than SNMP allows)","1/1/3"]`},
+			`"untagged_ports":["1/1/1","(a text of 1000 bytes, more than SNMP allows)","1/1/3"]`, `{"limit":1}`, `"id":1,`},
 	} {
 		v := mock.Switch()
 		c.change(v)
@@ -304,6 +311,9 @@ func TestVeryLongLists(t *testing.T) {
 		begin := time.Now()
 		if got := call(c.tool, `{"limit":500}`); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %.300s", name, got)
+		}
+		if got := call(c.tool, c.page); !strings.Contains(got, c.less) || strings.Contains(got, "too long") {
+			t.Errorf("%s, a page: %.300s", name, got)
 		}
 		if took := time.Since(begin); took > 20*time.Second { // each takes less than two
 			t.Errorf("%s took %s", name, took)
@@ -379,7 +389,10 @@ func TestAddresses(t *testing.T) {
 	why := errors.New("it is not set up")
 	for address, right := range map[string]bool{
 		"192.0.2.1": true, "sw1.example.lan": true, "sw1.example.lan:1161": true, "[2001:db8::1]:161": true, "2001:db8::1": true, "fe80::1%eth0": true,
+		"[2001:db8::1]": true, "[fe80::1%eth0.10]:161": true, "sw1:161": true, "sw_1-a.example.lan.": true, "schalter-zürich": true, strings.Repeat("a", 253): true, "sw1:65535": true,
 		"": false, "https://192.0.2.1": false, "admin:hunter22@192.0.2.1": false, "192.0.2.1/x": false, "192.0.2.1?key=hunter22": false, "192.0.2.1#x": false, "192.0.2.1 hunter22": false,
+		"sw1:hunter22": false, "192.0.2.1:hunter22": false, "[2001:db8::1]:hunter22": false, "sw1,hunter22": false, "sw1;hunter22": false, "sw1&hunter22": false, "sw1%hunter22": false, `sw1\hunter22`: false, "sw1=hunter22": false, "sw1\nhunter22": false, "sw1\thunter22": false, "fe80::1%hunter22$": false,
+		"sw1:": false, ":161": false, "sw1:0": false, "sw1:65536": false, "sw1:-1": false, "sw1..lan": false, ".sw1": false, "[sw1]": false, strings.Repeat("a", 254): false,
 	} {
 		_, err := switches.NewClient(switches.DeviceConfig{Name: "sw1", SNMP: snmp.Config{Address: address, Community: "c"}})
 		if (err == nil) != right || err != nil && strings.Contains(err.Error(), "hunter22") {
