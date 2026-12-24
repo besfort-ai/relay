@@ -34,6 +34,9 @@ import (
 // openStores is where the relay keeps its secrets. Tests replace it.
 var openStores = secrets.NewResolver
 
+// serviceOnly has a text when the person who asks can't see the relay's service. Tests replace it.
+var serviceOnly = secrets.ServiceOnly
+
 // errStay means that starting again does not help: somebody has to do something first.
 // A service that sees its exit code does not start again.
 type errStay struct{ error }
@@ -262,10 +265,15 @@ type state struct {
 var beat = 5 * time.Second
 
 // statePath is a file of its own for every relay, because two can share an audit file. The
-// server chose the relay's id, so the id itself is no part of a file name.
+// server chose the relay's id, so the id itself is no part of a file name. On Windows it is in the
+// relay's own folder, which nobody else can change, wherever the audit file is.
 func statePath(cfg *config.Config, relay string) string {
+	dir := filepath.Dir(cfg.AuditFile)
+	if runtime.GOOS == "windows" {
+		dir = filepath.Dir(config.DefaultPath())
+	}
 	sum := sha256.Sum256([]byte(relay))
-	return filepath.Join(filepath.Dir(cfg.AuditFile), fmt.Sprintf("status-%x.json", sum[:8]))
+	return filepath.Join(dir, fmt.Sprintf("status-%x.json", sum[:8]))
 }
 
 func cmdStatus(cfgPath string, stdout io.Writer) error {
@@ -286,6 +294,9 @@ func cmdStatus(cfgPath string, stdout io.Writer) error {
 	}
 	// The file is replaced in one step, so a broken one means the same as none.
 	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written) > 3*beat {
+		if note := serviceOnly(); note != "" {
+			return errors.New(note)
+		}
 		return errors.New("the relay is not running: start it with besfort run, or start its service")
 	}
 	if !s.Connected {
@@ -340,6 +351,10 @@ func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
 		return err
 	}
 
+	path := statePath(cfg, c.Relay)
+	if err := secrets.MakeFolder(filepath.Dir(path)); err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	changes := make(chan error)
@@ -357,7 +372,6 @@ func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	go func() { done <- relay.Connect(ctx) }()
 
 	now := state{Since: time.Now(), Problem: "still connecting"}
-	path := statePath(cfg, c.Relay)
 	defer os.Remove(path) // an old one counts as stopped anyway
 	tick := time.NewTicker(beat)
 	defer tick.Stop()
