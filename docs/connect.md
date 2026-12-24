@@ -50,8 +50,15 @@ chmod 640 /etc/besfort/relay/*.json
 ```
 
 In `config.json` set `"audit_file": "/var/lib/besfort/audit.jsonl"`, the only place the
-service can write to. For each device token add a line `LoadCredentialEncrypted=NAME` to the
-unit (`systemctl edit besfort`). A certificate file must be readable for the group `besfort`.
+service can write to. A certificate file must be readable for the group `besfort`.
+
+Tell the service which device tokens it may read. Run `systemctl edit besfort` and write this
+between the two comments at the top, with one `LoadCredentialEncrypted` line for each token:
+
+```ini
+[Service]
+LoadCredentialEncrypted=NAME
+```
 
 Check the devices, with one `-p LoadCredentialEncrypted=NAME` for each device token. Only a
 service can read them, so systemd starts the check:
@@ -94,9 +101,37 @@ If the relay ever ends, Windows starts it again within five minutes. While it ru
 
 If the server removed the relay, `besfort run` ends and says so. Connect it with a new code.
 
+## 4. Remove it from Linux
+
+Do this as root. First stop the relay:
+
+```sh
+besfort disconnect
+systemctl disable --now besfort
+```
+
+Now the record of all calls is complete. To keep it, copy `/var/lib/besfort/audit.jsonl` to another
+folder, because the next commands delete it:
+
+```sh
+rm -r /etc/systemd/system/besfort.service /etc/systemd/system/besfort.service.d
+systemctl daemon-reload
+rm -r /usr/local/bin/besfort /etc/besfort/relay /var/lib/besfort
+rmdir /etc/besfort
+userdel besfort
+```
+
+The device tokens are still there. Delete the file of each one, with the NAME from step 2:
+
+```sh
+rm /etc/credstore.encrypted/NAME
+```
+
+Remove the relay on the server too, and delete the API admin on each FortiGate.
+
 ## What was tried
 
-On Linux: `connect`, `check`, `run`, `status` and `disconnect` with encrypted systemd credentials
-and a simulated FortiGate. Not tried on a real computer: the service file, the `systemd-run` line,
-and everything on Windows and macOS. If a step doesn't work, please
+On Ubuntu 26.04, with encrypted systemd credentials and a FortiGate virtual machine (7.4.14): the
+service, `connect`, `check`, `run` and `status`. `disconnect` was tried with a simulated FortiGate.
+Not tried: step 4 as a whole, and everything on Windows and macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
