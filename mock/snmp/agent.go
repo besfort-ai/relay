@@ -22,13 +22,22 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
-// Agent answers over SNMPv2c.
+// Agent answers over SNMPv2c when it has a community, and over SNMPv3 when it has a user.
 type Agent struct {
-	Community string
+	Community                              string
+	User, Auth, AuthPassword, PrivPassword string // Auth is sha224, sha256, sha384 or sha512
+	Priv                                   string // aes128 or aes256
+	Engine                                 string
+	Quiet                                  bool // says nothing when it can't decrypt a request, as Net-SNMP does
+	Twice                                  bool // every answer arrives two times
 
-	mu     sync.Mutex
-	change func(answer []byte) []byte
-	seen   []string
+	mu          sync.Mutex
+	change      func(answer []byte) []byte
+	boots, time int64
+	keys        map[string][]byte
+	seen        []string
+	forge       bool
+	forged      string
 }
 
 // SetChange lets f see every answer before it goes out. What f returns is sent, nothing for nil.
@@ -83,6 +92,9 @@ func (a *Agent) Serve(conn net.PacketConn, h http.Handler) {
 			}
 			if out != nil {
 				_, _ = conn.WriteTo(out, from)
+				if a.Twice {
+					_, _ = conn.WriteTo(out, from)
+				}
 			}
 		}
 	}
@@ -98,10 +110,18 @@ func (a *Agent) answer(in []byte, h http.Handler) (out []byte) {
 	if err != nil {
 		return nil
 	}
-	if m.Children[0].Value.(int64) != 1 || text(m.Children[1]) != a.Community {
-		return nil // as real devices do
+	switch m.Children[0].Value.(int64) {
+	case 1:
+		if a.Community == "" || text(m.Children[1]) != a.Community {
+			return nil // as real devices do
+		}
+		return sequence(number(1), octets(a.Community), a.run(m.Children[2], h, maxMessage)).Bytes()
+	case 3:
+		if a.User != "" {
+			return a.answerV3(in, m, h)
+		}
 	}
-	return sequence(number(1), octets(a.Community), a.run(m.Children[2], h, maxMessage)).Bytes()
+	return nil
 }
 
 // run asks the handler and builds the answer, with as many rows as fit into limit bytes.
