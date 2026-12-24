@@ -5,7 +5,7 @@
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |
 | `get_device_status` | `monitor/system/status` | Model, hostname, firmware, and until when Fortinet makes regular fixes for this line of FortiOS and supports it. These dates come from a list in the relay, not from the FortiGate, and are not about the model |
 | `list_interfaces` | `cmdb/system/interface`, `zone`, `sdwan` | Topology, roles, the zones an interface is in, admin access per interface, also over IPv6 and on second addresses |
-| `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
+| `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies. With filters: which rules are for traffic from or to this address or interface |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows, and whether it is only for certain destinations or applications |
@@ -26,6 +26,17 @@ are in a zone, for example those of another VDOM.
 
 A policy field that the relay doesn't know, for example from a newer FortiOS, stands in
 `other_limits`, because it may limit when the policy applies.
+
+`list_firewall_rules` can look for the rules that count for certain traffic: `from_interface`, `to_interface`,
+`source_ip` and `destination_ip`. The relay looks into groups, ranges and zones for that. A rule is left out only
+when it is not for that traffic for sure. Disabled rules stay in the list, and so do those for certain users. A rule
+in doubt stays too, and `unsure` names the filter: for example when the rule names a virtual IP, an internet service,
+a country or a DNS name. For a server behind a virtual IP, ask for its internal address too. With central NAT the
+rules name that one. For groups that leave members out again, the relay doesn't work out what is left, so they
+can be in doubt too. For an address the relay
+also reads `cmdb/firewall/address` and `addrgrp`, or `address6` and `addrgrp6`, and for an interface
+`cmdb/system/interface`, `zone` and `sdwan`. When it can't read them, more rules are in doubt. `filter_note`
+says so, what the rules were not compared with, and which traffic needs no rule.
 
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.
