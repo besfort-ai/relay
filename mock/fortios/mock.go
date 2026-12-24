@@ -58,7 +58,8 @@ type Server struct {
 	// NoNetwork answers like FortiOS 7.4.14 when the key's profile may not read Network: with
 	// status 200, a mark on each interface and wrong values, and an SD-WAN without its lists.
 	NoNetwork bool
-	// Version is what the answers say. LeaveOut names fields that are missing in every entry of a path.
+	// Version is what the answers say. From v7.6.0 on they also have the new fields that
+	// complete.go names. LeaveOut names fields that are missing in every entry of a path.
 	Version  string
 	LeaveOut map[string][]string
 
@@ -185,10 +186,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var results any
 	if r.URL.Path == PathPolicyHits && s.hits != nil {
 		if b, err := json.Marshal(s.hits(s.now())); err == nil {
-			results = complete(r.URL.Path, b, s.LeaveOut[r.URL.Path])
+			results = complete(r.URL.Path, s.Version, b, s.LeaveOut[r.URL.Path])
 		}
 	} else if raw, ok := s.results[r.URL.Path]; ok {
-		results = complete(r.URL.Path, raw, s.LeaveOut[r.URL.Path])
+		results = complete(r.URL.Path, s.Version, raw, s.LeaveOut[r.URL.Path])
 	}
 	s.mu.Unlock()
 	if raw, ok := results.(json.RawMessage); ok && s.NoNetwork {
