@@ -46,7 +46,7 @@ func ReadFile(path string) ([]byte, error) {
 	if service != nil {
 		return service.read(filepath.Join(service.dir, filepath.Base(path)))
 	}
-	b, err := readOwn(path)
+	b, err := readOwn(path, true)
 	if errors.Is(err, os.ErrNotExist) {
 		own, e1 := ownPlace()
 		old, e2 := servicePlace()
@@ -57,9 +57,24 @@ func ReadFile(path string) ([]byte, error) {
 	return b, err
 }
 
+// ReadTrusted reads a file that decides which devices the relay trusts. An Administrator gets only one
+// that Administrators or SYSTEM own, also in another folder. The service can read no other, and so a
+// check in a terminal says the same as the service.
+func ReadTrusted(path string) ([]byte, error) {
+	service, err := forService(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	if service != nil {
+		return service.read(filepath.Join(service.dir, filepath.Base(path)))
+	}
+	return readOwn(path, false)
+}
+
 // readOwn looks at the open file and not at its path. A link, a share or a second drive letter can
-// lead somewhere else in the next moment, but nobody can make a file look like an Administrator's.
-func readOwn(path string) ([]byte, error) {
+// lead somewhere else in the next moment, but nobody can make a file look like an Administrator's. With mine
+// it also takes a file of the person who runs the program.
+func readOwn(path string, mine bool) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -73,16 +88,58 @@ func readOwn(path string) ([]byte, error) {
 		if err := errors.Join(e1, e2); err != nil {
 			return nil, err
 		}
-		ours, _, err := place{may: append(service.may, me.User.Sid.String())}.othersCanChange(windows.Handle(f.Fd()))
+		if mine {
+			service.may = append(service.may, me.User.Sid.String())
+		}
+		ours, _, err := service.othersCanChange(windows.Handle(f.Fd()))
 		if err != nil {
 			return nil, fmt.Errorf("the relay can't see who made %s, so it does not use it: %w", path, err)
 		}
 		if !ours {
-			return nil, fmt.Errorf("%s belongs to somebody else, so the relay does not use it with the rights of an Administrator. Read it, and copy it into a folder of your own on this computer if it is right", path)
+			return nil, foreignFile{fmt.Errorf("%s belongs to somebody else, so the relay does not use it with the rights of an Administrator. Read it, and copy it into a folder of your own on this computer if it is right", path)}
 		}
 	}
 	return io.ReadAll(f)
 }
+
+// OpenFile opens a file that the relay writes to. In the folder of the service it refuses a link, and
+// a file that somebody else owns or can change.
+func OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	service, err := forService(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	if service == nil {
+		return os.OpenFile(path, flag, perm)
+	}
+	// Once the folder is closed, nobody else can put another file there.
+	if err := service.closeOwn(); err != nil {
+		return nil, err
+	}
+	path = filepath.Join(service.dir, filepath.Base(path))
+	// This opens a link itself and not what is behind it. All looks are at the open file, because one
+	// that somebody else left there can still change until then.
+	f, err := os.OpenFile(path, flag|windows.FILE_FLAG_OPEN_REPARSE_POINT, perm)
+	if errors.Is(err, os.ErrPermission) {
+		return nil, fmt.Errorf("%w (%w)", ErrForeign, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && info.Mode().IsRegular() {
+		var owner, others bool
+		if owner, others, err = service.othersCanChange(windows.Handle(f.Fd())); err == nil && owner && !others {
+			return f, nil
+		}
+	}
+	return nil, errors.Join(ErrForeign, err, f.Close())
+}
+
+// foreignFile is an error that is ErrForeign, with a text of its own.
+type foreignFile struct{ error }
+
+func (foreignFile) Is(target error) bool { return target == ErrForeign }
 
 // oldConfig says what to do when the config of a person is still in the folder that older versions
 // had for everybody. It is only about the config that is used when nobody names another one.
@@ -128,13 +185,13 @@ func forService(dir string) (*place, error) {
 	}
 	// The name goes first: what is in ProgramData can belong to somebody who changes it between two
 	// looks. Other names are for the messages and for closing the folder. readOwn doesn't rely on them.
-	if strings.EqualFold(asked, p.dir) || sameFolder(asked, p.dir) {
+	if strings.EqualFold(asked, p.dir) || sameFile(asked, p.dir) {
 		return &p, nil
 	}
 	return nil, nil
 }
 
-func sameFolder(a, b string) bool {
+func sameFile(a, b string) bool {
 	x, e1 := os.Stat(a)
 	y, e2 := os.Stat(b)
 	return e1 == nil && e2 == nil && os.SameFile(x, y)
@@ -191,11 +248,15 @@ func (p place) read(path string) ([]byte, error) {
 	}
 	f := os.NewFile(uintptr(h), path)
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.Join(err, fmt.Errorf("%s is not a file", path))
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, foreignFile{fmt.Errorf("%s is not a file", path)}
 	}
 	if owner, others, err := p.othersCanChange(h); err != nil || !owner || others {
-		return nil, p.notOurs(path, err)
+		return nil, foreignFile{p.notOurs(path, err)}
 	}
 	return io.ReadAll(f)
 }

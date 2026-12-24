@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/gowebpki/jcs"
+
+	"github.com/besfort-ai/relay/internal/secrets"
 )
 
 // Genesis is the prev_hash of the first event in a file.
@@ -87,7 +89,10 @@ func Open(path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	f, err := secrets.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if errors.Is(err, secrets.ErrForeign) {
+		return nil, fmt.Errorf("audit: the relay does not write to %s: %w. In a terminal opened with \"Run as administrator\", rename the file and keep it, because it is a record. The relay then starts a new one", path, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
