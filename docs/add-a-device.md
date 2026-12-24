@@ -29,11 +29,21 @@ mv example.go acme.go
 mv example_test.go acme_test.go
 ```
 
-In both files replace `example` by `acme`, and `"Example"` by what people call this kind of device. Then `go test -v .` must pass again.
+In both files replace `example` by `acme`, and `"Example"` by what people call this kind of device.
+Write the comment at the top of `acme.go` anew. Then `go test -v .` must pass again.
 
-Now change it step by step: the addresses it reads, the tools, and what the simulated device
-answers. The name of a tool says what it does, not whose device it is. Use made-up answers in the form of the real ones. Real answers hold names, addresses and
-keys of a real network, so they don't belong in this repository.
+Now change it step by step:
+
+- **The addresses it reads.** They stand in `ReadPaths` in the test. When something follows after a `?`, such as
+  the number of a page, name it in `Query`: for `/api/ports?page=2` that is `Query: []string{"page"}`.
+- **The tools.** The name of a tool says what it does, not whose device it is. Look in [tools.md](tools.md) whether
+  the name is there already. You may use the same one when your tool answers the same question. Then it needs the
+  argument `device`. Every argument that both tools have needs word for word the same text, or the relay doesn't start
+  with both kinds.
+- **What the simulated device answers.** It needs an answer for every address that you read, also for those that only
+  `Check` in `Devices` reads. Those addresses must be the same each time, without the time of day in them.
+  Use made-up answers in the form of the real ones. Real answers hold names,
+  addresses and keys of a real network, so they don't belong in this repository.
 
 ## 3. What the checks want
 
@@ -42,24 +52,29 @@ at what the AI client, the audit file and the device see:
 
 | Check | Your connector must |
 |---|---|
-| `secrets` | leave out passwords and keys, and never quote the device or its own credential in an error |
+| `secrets` | leave out passwords and keys, and never quote the device or its own credential in an error, also in `Check` of `Devices` |
 | `audit` | ask the device for a tool only during its call, so that every request belongs to an audit line, and name the device with `sdk.Asks` before the first request |
 | `read-only` | send only `GET` requests, only to the addresses in `ReadPaths`, with nothing after the `?` that isn't in `Query` |
 
 They can't check everything. These points need tests of your own, and the example has one for each:
 
+- **Secrets that look like a word:** the check plants texts that show what they are, such as a private key. It can't
+  recognize `made-up-word` as a password. So put every secret field of your device into the simulated answers, and
+  test that its value doesn't come out. In the example that is `reads_with`.
 - **The address:** take nothing but `https://host[:port]`, and no empty credential. With `http://`
   the credential would go over the network unencrypted.
 - **`Check` in `Devices`:** the relay calls it by itself, outside of a tool call, to see whether the
-  device answers. So it has no audit line, and the shared checks don't run it. Test that it only
-  reads, and only what it needs.
+  device answers. So it has no audit line. The shared checks look that it only reads and gives away no
+  secret. Test which addresses it reads, because they don't have to stand in `ReadPaths`.
 - **What an answer means:** a missing or cut list is an error and never an empty list. "No rules" and
   "the rules didn't arrive" are not the same. A missing value is unknown, not "off" or 0.
 
 The example has one device. One connector holds all devices of its kind, so when there can be
-several, a tool takes the argument `device`, as in the
-[FortiGate connector](../connectors/fortigate/connector.go). `Devices` lists all of them for
-`list_devices`.
+several, a tool takes the argument `device`. The
+[connector for switches](../connectors/switches/connector.go) shows it in a few lines: a `Client` for each
+device, and a `Connector` that finds the right one. `Devices` lists all of them for `list_devices`.
+The shared checks know only one device. So test with two that a call reaches the one it names and
+not the other, and that a wrong name is an error.
 
 When your device doesn't speak HTTP, `Serve` in the simulation translates, as in the
 [test of the Active Directory connector](../connectors/activedirectory/connector_test.go).
@@ -68,11 +83,20 @@ an issue before you start.
 
 ## 4. Add it to the program
 
-1. An entry for its settings in `internal/config/config.go`. The credential is a reference, never
-   the secret itself.
-2. `loadDevices` and `cmdCheck` in `cmd/besfort/main.go`, and the calls of `mcpserver` there and in
-   `connect.go`.
-3. Your device in the [README](../README.md) under "What works today", and your tools in
-   [tools.md](tools.md).
+Go back to the main folder of the repository first.
 
-Then `make fast` must pass. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a pull request.
+1. **The settings,** in `internal/config/config.go`: an entry for your device, its time limit, the place of its
+   `ca_file` in `Load`, and its rules in `Validate`. The example knows only the fingerprint of a certificate. For a
+   `ca_file`, give `New` one argument more and pass it on to `devicetls.Config`. The credential is a reference such as `env:ACME_TOKEN`, never the
+   secret itself. A name belongs to one device of whatever kind, so compare it with those of the other kinds, too.
+2. **The program,** in `cmd/besfort`: `loadDevices` reads the settings and builds the connectors. `cmdMCP` in
+   `main.go` and the function that calls it in `connect.go` pass yours on to `mcpserver`. `cmdCheck` asks each device whether it
+   answers, and counts the devices.
+3. **Tests for both:** a right and a wrong entry in `internal/config/config_test.go`, and `besfort check` with your
+   simulated device in `cmd/besfort`, like `TestCheckReviewVerify`. Without them, nobody notices when the program
+   doesn't know your device.
+4. **For the people who use it:** your device in the [README](../README.md) under "What works today", your tools in
+   [tools.md](tools.md), and a page that shows the entry for the config and the rights that the credential needs.
+
+Then run `git add` for your new files, because the check of the words sees only files that git knows, and
+`make fast`. It must pass. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a pull request.

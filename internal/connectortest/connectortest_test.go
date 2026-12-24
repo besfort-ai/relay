@@ -36,6 +36,17 @@ func TestBadConnectors(t *testing.T) {
 		{"puts a part of the credential in an error", connectortest.CheckSecrets},
 		{"quotes a short broken answer", connectortest.CheckSecrets},
 		{"passes on Go's own error", connectortest.CheckSecrets},
+		{"has the credential in the error of Check", connectortest.CheckSecrets},
+		{"quotes the device in Check", connectortest.CheckSecrets},
+		{"passes on Go's own error in Check", connectortest.CheckSecrets},
+		{"has a text of the device as its version", connectortest.CheckSecrets},
+		{"quotes a refused answer in Check", connectortest.CheckSecrets},
+		{"quotes half an answer in Check", connectortest.CheckSecrets},
+		{"quotes the end of a refused answer in Check", connectortest.CheckSecrets},
+		{waitsAndQuotes, connectortest.CheckSecrets},
+		{"has the credential as its version", connectortest.CheckSecrets},
+		{"remembers the version for all devices", connectortest.CheckSecrets},
+		{"reads another address each time in Check", connectortest.CheckSecrets},
 		{"asks the device before any call", connectortest.CheckAudit},
 		{"asks the device again after a call", connectortest.CheckAudit},
 		{"does not say which device it asks", connectortest.CheckAudit},
@@ -47,6 +58,8 @@ func TestBadConnectors(t *testing.T) {
 		{"asks for an action in the address", connectortest.CheckReadOnly},
 		{"hides an action in the address", connectortest.CheckReadOnly},
 		{"sends a body", connectortest.CheckReadOnly},
+		{"sends a POST to see whether the device answers", connectortest.CheckReadOnly},
+		{"sends a body in Check", connectortest.CheckReadOnly},
 	}
 	for _, c := range cases {
 		t.Run(c.bad, func(t *testing.T) {
@@ -141,7 +154,7 @@ func TestChangedAuditFile(t *testing.T) {
 
 func TestGoodConnector(t *testing.T) {
 	t.Parallel()
-	for _, good := range []string{"", "remembers an answer"} {
+	for _, good := range []string{"", "remembers an answer", "remembers the version in Check", waitsWithTwo} {
 		for _, p := range connectortest.Problems(toyHarness(good), t.TempDir()) {
 			t.Errorf("%q: %s", good, p)
 		}
@@ -161,9 +174,36 @@ func TestSetupProblems(t *testing.T) {
 		"asks the device: true":      func(h *connectortest.Harness) { h.Local = []string{"toy_get_status"} },
 		"listed in Local":            func(h *connectortest.Harness) { h.Local = []string{"toy_gone"} },
 		"the connector has no tools": func(h *connectortest.Harness) { *h = toyHarness("has no tools") },
-		"but the tool fails":         func(h *connectortest.Harness) { *h = answersOnly("", "{") },
-		"without a JSON object":      func(h *connectortest.Harness) { *h = answersOnly("takes any answer", "username admin") },
-		"sends an answer without":    func(h *connectortest.Harness) { *h = answersOnly("takes any answer", "[]") },
+		"{}, the tool fails: ":       func(h *connectortest.Harness) { *h = answersOnly("", "{") },
+		"answered 404. The device answered POST /status with 404": func(h *connectortest.Harness) {
+			*h = answersOnly("sends a POST", "")
+			h.Simulate = func(string) (connectortest.Simulation, error) {
+				return connectortest.Simulation{Handler: http.NotFoundHandler()}, nil
+			}
+		},
+		"Check in Devices: fails, although the device is healthy: simulated-device-7 answered 404. The device answered GET /version?full=1 with 404": func(h *connectortest.Harness) {
+			real := h.Simulate
+			h.Simulate = func(credential string) (connectortest.Simulation, error) {
+				sim, err := real(credential)
+				rest := sim.Handler
+				sim.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/version" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					rest.ServeHTTP(w, r)
+				})
+				return sim, err
+			}
+		},
+		"The device answered GET /status with 404": func(h *connectortest.Harness) { // the first one, not the POST after it
+			*h = answersOnly("sends a POST when it is refused", "")
+			h.Simulate = func(string) (connectortest.Simulation, error) {
+				return connectortest.Simulation{Handler: http.NotFoundHandler()}, nil
+			}
+		},
+		"without a JSON object":   func(h *connectortest.Harness) { *h = answersOnly("takes any answer", "username admin") },
+		"sends an answer without": func(h *connectortest.Harness) { *h = answersOnly("takes any answer", "[]") },
 	} {
 		h := toyHarness("")
 		change(&h)
