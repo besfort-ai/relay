@@ -217,4 +217,13 @@ func TestOldCopy(t *testing.T) {
 	if v, err := own.getOr("fw1", service); err != nil || v != "new" {
 		t.Errorf("stored again: %q, %v", v, err)
 	}
+	// Somebody made the older folder lead to this one. What was just stored is no old copy.
+	service.dir = filepath.Join(t.TempDir(), "link")
+	junction(t, service.dir, own.dir)
+	if err := own.setAndClean("fw1", "newer", service); err != nil {
+		t.Error(err)
+	}
+	if v, err := own.get("fw1"); err != nil || v != "newer" {
+		t.Errorf("stored with a link to it: %q, %v", v, err)
+	}
 }

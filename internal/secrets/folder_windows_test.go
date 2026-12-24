@@ -124,6 +124,37 @@ func TestMakeFolderCloses(t *testing.T) {
 	}
 }
 
+// A secret of the service is only stored and deleted in folders of the service.
+func TestSecretsBelowAnotherFolder(t *testing.T) {
+	needAdmin(t)
+	_, dir, _ := fakeProgramData(t)
+	store, secret := dpapiStore{}, filepath.Join(dir, "secrets", "fw1.dpapi")
+	if err := store.Set(t.Context(), "fw1", "made-up"); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{filepath.Dir(dir), dir, filepath.Dir(secret)} {
+		giveTo(t, folder, sid(t, "S-1-5-32-545"))
+		for what, err := range map[string]error{"stored": store.Set(t.Context(), "fw2", "made-up"), "deleted": store.Delete(t.Context(), "fw1")} {
+			if err == nil || !strings.Contains(err.Error(), "belongs to somebody else") {
+				t.Errorf("%s although %s belongs to somebody else: %v", what, folder, err)
+			}
+		}
+		giveTo(t, folder, sid(t, "S-1-5-32-544"))
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Error(err)
+	}
+	if err := store.Delete(t.Context(), "fw1"); err != nil {
+		t.Error(err)
+	}
+	if err := os.RemoveAll(filepath.Dir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), "fw1"); err != nil {
+		t.Errorf("nothing was ever stored: %v", err)
+	}
+}
+
 // Whatever the folder is called, it is the one of the service.
 func TestWhichFolderIsTheService(t *testing.T) {
 	needAdmin(t)

@@ -104,7 +104,9 @@ certificate" says which one it uses. Under System > Certificates select that one
 "View Details" and look for SHA-256 under "Fingerprints". When both are the same, put it in
 `pin_sha256`. When the certificate changes (renewal, firmware upgrade), the relay
 refuses to connect until you update the pin. If your FortiGate has a certificate
-from your own CA, set `ca_file` instead.
+from your own CA, set `ca_file` instead, and put that file next to the config: whoever can change it
+decides which device the relay trusts. On Windows, copy it in a terminal opened with "Run as
+administrator" if the relay runs as a service.
 
 ## 4. Check
 

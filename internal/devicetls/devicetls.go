@@ -17,9 +17,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/secrets"
 )
 
 // Config trusts only the certificate with this SHA-256 pin, or else those of the authority in
@@ -47,7 +48,10 @@ func Config(pin, caFile string) (*tls.Config, error) {
 		return c, nil
 	}
 	if caFile != "" {
-		pemFile, err := os.ReadFile(caFile)
+		pemFile, err := secrets.ReadTrusted(caFile)
+		if errors.Is(err, secrets.ErrForeign) {
+			return nil, fmt.Errorf("ca_file %s: %w, so the relay does not use it. Check what is in it. Then, in a terminal opened with \"Run as administrator\", copy it next to the config under a new name, and put the new path into ca_file", caFile, secrets.ErrForeign)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read ca_file: %w", err)
 		}
