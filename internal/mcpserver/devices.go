@@ -63,12 +63,12 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	defer ds.mu.Unlock()
 	var keys []string
 	var all []link.Device
-	var checks []func(context.Context) (string, error)
+	var known []sdk.Device
 	for _, c := range ds.listers {
 		for _, d := range c.Devices() {
 			keys = append(keys, c.Name()+"/"+d.Name)
 			all = append(all, link.Device{Name: guard.Cut(d.Name, 120), Type: guard.Cut(d.Type, 120), Address: address(d.Address)})
-			checks = append(checks, d.Check)
+			known = append(known, d)
 		}
 	}
 	places := make(chan struct{}, checksAtOnce)
@@ -77,8 +77,12 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 		places <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-places }()
-			version, err := ts.checkDevice(ctx, keys[i], checks[i])
+			version, err := ts.checkDevice(ctx, keys[i], known[i].Check)
 			all[i].Reachable, all[i].Version = err == nil, guard.Cut(version, 120)
+			if err != nil {
+				msg, _ := guard.Error(err) // the same text an AI client gets
+				all[i].Problem = guard.Cut(msg, link.MaxDeviceText-3)
+			}
 		})
 	}
 	wg.Wait()
@@ -89,6 +93,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	last := map[string]link.Device{}
 	for i, key := range keys {
 		all[i].Since = now
+		about := all[i].Version // an answer without a version has a note too
 		if before, ok := ds.last[key]; ok {
 			if before.Reachable == all[i].Reachable {
 				all[i].Since = before.Since
@@ -97,10 +102,27 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 				all[i].Version = before.Version
 			}
 		}
+		if !all[i].Reachable {
+			about = all[i].Version // the last known one
+		}
+		if known[i].Note != nil && (all[i].Reachable || about != "") {
+			all[i].Note = guard.Cut(ts.deviceNote(key, known[i].Note, about), link.MaxDeviceText-3)
+		}
 		last[key] = all[i]
 	}
 	ds.last = last
 	return all
+}
+
+// deviceNote is what a connector says about a version, or nothing when it crashes on it.
+func (ts *Tools) deviceNote(device string, note func(string) string, version string) (text string) {
+	defer func() {
+		if v := recover(); v != nil {
+			ts.opts.Logger.Error("the note about a device crashed", "device", device, "panic", crash.Where(v))
+			text = ""
+		}
+	}()
+	return note(version)
 }
 
 // checkDevice asks one device. A check that crashes has read nothing, so it counts like a

@@ -14,7 +14,7 @@ func (c *Connector) Devices() []sdk.Device {
 	var out []sdk.Device
 	for _, name := range c.order {
 		d := c.devices[name]
-		out = append(out, sdk.Device{Name: name, Type: deviceType, Address: d.base.Host, URL: d.base.String(), VDOM: d.vdom, Check: func(ctx context.Context) (string, error) {
+		out = append(out, sdk.Device{Name: name, Type: deviceType, Address: d.base.Host, URL: d.base.String(), VDOM: d.vdom, Note: VersionNote, Check: func(ctx context.Context) (string, error) {
 			st, err := d.SystemStatus(ctx)
 			if err != nil {
 				return "", err
