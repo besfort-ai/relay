@@ -276,6 +276,9 @@ func policy(e entry) object {
 	p["other_limits"] = limits
 	if e.on("policy-expiry") {
 		p["expires"] = cmp.Or(e.text("policy-expiry-date"), "(date unknown)")
+		if n, err := strconv.ParseInt(e.text("policy-expiry-date-utc"), 10, 64); err == nil && n > 0 && e.text("policy-expiry-date") == "" {
+			p["expires"] = time.Unix(n, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+		}
 	}
 	if e.on("utm-status") {
 		if group {

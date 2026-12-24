@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // otherLimits are the fields that make a policy apply to less than its interfaces, addresses,
@@ -139,6 +141,12 @@ func limits(all map[string]any, out *Policy) {
 	}
 	if on("policy-expiry") {
 		out.Expires = "(date unknown)"
+		if v := values(all["policy-expiry-date-utc"]); len(v) > 0 {
+			if n, err := strconv.ParseInt(v[0], 10, 64); err == nil && n > 0 && n <= lastTime {
+				out.ends = time.Unix(n, 0).UTC()
+				out.Expires = out.ends.Format("2006-01-02 15:04:05 UTC")
+			}
+		}
 		if v := values(all["policy-expiry-date"]); len(v) > 0 {
 			out.Expires = v[0]
 		}

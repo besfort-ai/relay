@@ -21,23 +21,25 @@ import (
 
 // FortiOS REST API paths used by this connector. All are read-only.
 const (
-	PathSystemStatus  = "/api/v2/monitor/system/status"
-	PathInterfaces    = "/api/v2/cmdb/system/interface"
-	PathZones         = "/api/v2/cmdb/system/zone"
-	PathSDWAN         = "/api/v2/cmdb/system/sdwan"
-	PathPolicies      = "/api/v2/cmdb/firewall/policy"
-	PathPolicyHits    = "/api/v2/monitor/firewall/policy"
-	PathAddresses     = "/api/v2/cmdb/firewall/address"
-	PathAddrGroups    = "/api/v2/cmdb/firewall/addrgrp"
-	PathServices      = "/api/v2/cmdb/firewall.service/custom"
-	PathServiceGroups = "/api/v2/cmdb/firewall.service/group"
-	PathVPNIPsec      = "/api/v2/monitor/vpn/ipsec"
+	PathSystemStatus   = "/api/v2/monitor/system/status"
+	PathInterfaces     = "/api/v2/cmdb/system/interface"
+	PathZones          = "/api/v2/cmdb/system/zone"
+	PathSDWAN          = "/api/v2/cmdb/system/sdwan"
+	PathPolicies       = "/api/v2/cmdb/firewall/policy"
+	PathPolicyHits     = "/api/v2/monitor/firewall/policy"
+	PathAddresses      = "/api/v2/cmdb/firewall/address"
+	PathAddrGroups     = "/api/v2/cmdb/firewall/addrgrp"
+	PathServices       = "/api/v2/cmdb/firewall.service/custom"
+	PathServiceGroups  = "/api/v2/cmdb/firewall.service/group"
+	PathSchedules      = "/api/v2/cmdb/firewall.schedule/onetime"
+	PathScheduleGroups = "/api/v2/cmdb/firewall.schedule/group"
+	PathVPNIPsec       = "/api/v2/monitor/vpn/ipsec"
 )
 
 // AllPaths lists every path the connector reads, for docs and the mock API.
 var AllPaths = []string{
 	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathPolicies, PathPolicyHits,
-	PathAddresses, PathAddrGroups, PathServices, PathServiceGroups, PathVPNIPsec,
+	PathAddresses, PathAddrGroups, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
 }
 
 type nameRef struct {
@@ -188,6 +190,53 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 	return out, nil
 }
 
+// ScheduleEnds reads when each one-time schedule ends, and each group that holds only such ones. The
+// zero time means that it ends, but the FortiGate didn't say clearly when. Recurring schedules have
+// no end and are not in the result. A name that the FortiGate left out is "", and then every name
+// that is not in the result can be that one. With an error it holds what could be read.
+func (c *Client) ScheduleEnds(ctx context.Context) (map[string]time.Time, error) {
+	var schedules []struct {
+		Name string  `json:"name"`
+		End  flexInt `json:"end-utc"`
+	}
+	if _, err := c.get(ctx, PathSchedules, &schedules); err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	for _, s := range schedules {
+		out[s.Name] = time.Time{}
+		if s.Name != "" && s.End > 0 && s.End <= lastTime {
+			out[s.Name] = time.Unix(int64(s.End), 0).UTC()
+		}
+	}
+	var groups []struct {
+		Name    string    `json:"name"`
+		Members []nameRef `json:"member"`
+	}
+	if _, err := c.get(ctx, PathScheduleGroups, &groups); err != nil {
+		return out, err
+	}
+	_, nameless := out[""]
+	for _, g := range groups {
+		var last time.Time
+		ends, clear := true, g.Name != ""
+		for _, m := range g.Members {
+			end, once := out[m.Name]
+			ends, clear = ends && (once || nameless || m.Name == ""), clear && !end.IsZero()
+			if end.After(last) {
+				last = end
+			}
+		}
+		if !clear {
+			last = time.Time{}
+		}
+		if ends || g.Name == "" {
+			out[g.Name] = last
+		}
+	}
+	return out, nil
+}
+
 // Zones reads which interfaces are in which zone. A policy can name a zone in place of an
 // interface. A name that the FortiGate left out, of a zone or of a member, is "".
 func (c *Client) Zones(ctx context.Context) (map[string][]string, error) {
@@ -282,8 +331,9 @@ type Policy struct {
 
 	// Internet services for IPv6, which stand in other_limits, take the place of its addresses.
 	from6, to6   []string
-	negatedLists []string // the fields behind negated
-	Comment      string   `json:"comment,omitempty"`
+	negatedLists []string  // the fields behind negated
+	ends         time.Time // the moment behind expires
+	Comment      string    `json:"comment,omitempty"`
 }
 
 // MarshalJSON leaves out what the FortiGate didn't send, where the zero value would say something.

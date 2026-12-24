@@ -10,7 +10,7 @@
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `review_firewall` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan` | The firewall review (below) |
+| `review_firewall` | the status, interfaces, policies, hits and services above, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
 
 The names say what a tool does, not whose device it is. The first sentence of each tool's
 description says which kinds of devices it works for: today FortiGate firewalls.

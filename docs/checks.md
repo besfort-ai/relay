@@ -61,10 +61,10 @@ An ID never gets another meaning.
 - Why it matters: What it was made for may be gone. If it allows something, the opening is still there.
 - What to do: Check whether it is still needed.
 
-### FGT-009: A policy is disabled
+### FGT-009: A policy is disabled or has run out
 
 - Severity: info
-- Why it matters: It has no effect now, but it makes the list longer, and somebody can switch it on by mistake.
+- Why it matters: It has no effect now, but it makes the list longer, and somebody can switch it on or change its dates by mistake.
 - What to do: Delete it if nobody needs it, or note in its comment why it is kept.
 
 ### FGT-010: Admin access on an internet interface
