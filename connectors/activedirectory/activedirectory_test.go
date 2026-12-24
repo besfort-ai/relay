@@ -50,6 +50,7 @@ type lab struct {
 	full atomic.Bool  // searches end with "too many", and with words of the server
 	open atomic.Int32 // connections
 
+	words   atomic.Value // of the server, with answer
 	signIns atomic.Int32 // that reached the server
 	answer  atomic.Int32 // to a sign-in, as an HTTP status, if not the usual one
 	hold    sync.RWMutex // while it is locked, sign-ins get no answer
@@ -115,6 +116,9 @@ func newLab(t *testing.T, people int) *lab {
 			}
 			if code := b.answer.Load(); code != 0 {
 				w.WriteHeader(int(code))
+				if words, ok := b.words.Load().(string); ok {
+					_, _ = w.Write([]byte(words))
+				}
 				return
 			}
 		}
@@ -308,6 +312,11 @@ func TestNoPartOfAnAnswerIsUsed(t *testing.T) {
 	if err := c.Try(t.Context(), nothing); !errors.Is(err, activedirectory.ErrIncomplete) {
 		t.Errorf("more than the relay reads: %v", err)
 	}
+	few := l.client(l.pin, password)
+	few.LimitObjects(1) // the domain itself is one
+	if _, err := call[activedirectory.Domain](l, must(activedirectory.New(few)), "get_directory_domain", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "objects, the most the relay reads") {
+		t.Errorf("more objects than the relay reads: %v", err)
+	}
 	l.full.Store(true)
 	if err := l.client(l.pin, password).Try(t.Context(), nothing); !errors.Is(err, activedirectory.ErrIncomplete) || strings.Contains(err.Error(), "words") {
 		t.Errorf("cut by the server: %v", err)
@@ -401,6 +410,35 @@ func (s *signer) ask(what string, calls int, want string, signIns int32) {
 }
 
 const refused, silent = "refuses the account", "did not answer in time; the domain may count that"
+
+// A domain controller says why it refuses an account, in a number.
+func TestWhyAnAccountIsRefused(t *testing.T) {
+	for words, want := range map[string]string{
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 52e, v4563":  "its name or password is wrong",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 530, v4563":  "this time of day",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 531, v4563":  "list of computers",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 532, v4563":  "its password has expired",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 533, v4563":  "it is disabled",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 701, v4563":  "it has expired",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 773, v4563":  "changed first",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 775, v4563":  "it is locked",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 999, v4563":  "check its name and password, and whether",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 775words, x": "check its name and password, and whether",
+		"data 775, words": "check its name and password, and whether",
+	} {
+		s := newSigner(t, 20*time.Second)
+		s.words.Store(words)
+		s.answer.Store(http.StatusUnauthorized)
+		for range 2 { // the second call hears the same without another sign-in
+			if err := s.try(t.Context()); err == nil || !strings.Contains(err.Error(), refused+"; ") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "LdapErr") || strings.Contains(err.Error(), "words") {
+				t.Errorf("%s: %v", words, err)
+			}
+		}
+		if n := s.signIns.Load(); n != 1 {
+			t.Errorf("%s: %d sign-ins", words, n)
+		}
+	}
+}
 
 // A domain counts the wrong passwords and locks the account, for everybody who uses it.
 func TestARefusedAccountIsNotTriedAgain(t *testing.T) {
@@ -627,7 +665,7 @@ func TestLargeObjects(t *testing.T) {
 		}
 		return n, err
 	}
-	for range 50 {
+	for range 10 {
 		if _, err := io.ReadFull(g, b); err != nil || !bytes.Equal(b, object) {
 			t.Fatalf("a changed object, or %v", err)
 		}
@@ -636,8 +674,36 @@ func TestLargeObjects(t *testing.T) {
 	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
 		t.Fatal(err)
 	}
-	if n, err := page(); n != 106 || err == nil || !strings.Contains(err.Error(), "one page of it has more than 2000000 values") {
+	if n, err := page(); n != 16 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it has more than 300000 values") {
 		t.Errorf("%d objects in one page: %v", n, err)
+	}
+	// So are a few very large ones.
+	large := append([]byte{0x30, 0x83, 0x30, 0, 4, 4, 0x83, 0x2f, 0xff, 0xff}, make([]byte, 0x2fffff)...)
+	from, to := net.Pipe()
+	defer to.Close()
+	go func() {
+		for {
+			if _, err := to.Write(large); err != nil {
+				return
+			}
+		}
+	}()
+	g, b = activedirectory.SignedIn(from, 1<<30), make([]byte, len(large))
+	for range 10 {
+		if _, err := io.ReadFull(g, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, to) }()
+	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
+		t.Fatal(err)
+	}
+	if n, err := page(); n != 11 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it is larger than 32 MB") {
+		t.Errorf("%d large objects in one page: %v", n, err)
+	}
+	l := newLab(t, 3)
+	if bytes, objects := l.client(l.pin, password).Limits(); bytes != 512<<20 || objects != 300_000 {
+		t.Errorf("a new client reads up to %d bytes and %d objects for one call", bytes, objects)
 	}
 }
 

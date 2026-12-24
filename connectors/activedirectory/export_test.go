@@ -27,6 +27,12 @@ var Allowed = allowed
 // Limit sets how many bytes the relay reads for one tool call.
 func (c *Client) Limit(bytes int) { c.limit = bytes }
 
+// LimitObjects sets how many objects the relay reads for one tool call.
+func (c *Client) LimitObjects(n int) { c.objects = n }
+
+// Limits are the numbers of bytes and objects that the relay reads for one tool call.
+func (c *Client) Limits() (bytes, objects int) { return c.limit, c.objects }
+
 // SecondTry is how long the relay waits before it tries a refused account again.
 const SecondTry = secondTry
 

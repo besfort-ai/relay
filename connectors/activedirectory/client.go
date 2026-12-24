@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,11 +70,12 @@ type DeviceConfig struct {
 
 // Client reads one domain.
 type Client struct {
-	cfg   DeviceConfig
-	host  string
-	tls   *tls.Config
-	limit int // bytes the relay reads for one tool call
-	now   func() time.Time
+	cfg     DeviceConfig
+	host    string
+	tls     *tls.Config
+	limit   int // bytes the relay reads for one tool call
+	objects int // the same for objects
+	now     func() time.Time
 
 	// Only one sign-in at a time: who holds the turn may use what stands below.
 	turn    chan struct{}
@@ -114,7 +116,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
-	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes, now: time.Now, turn: make(chan struct{}, 1)}, nil
+	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes, objects: maxObjects, now: time.Now, turn: make(chan struct{}, 1)}, nil
 }
 
 // Name is the domain's name in the relay.
@@ -194,6 +196,8 @@ type session struct {
 	ldap *ldap.Conn
 	root *ldap.Entry
 	base string // the domain, such as DC=example,DC=lan
+
+	objects int // found so far
 }
 
 // open connects and signs in. The caller calls close.
@@ -296,7 +300,7 @@ func (s *session) answer(err error) error {
 		c.held, c.refused = nil, false
 		return nil
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; check its name and password, and whether it is locked or expired, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name)
+		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
 		c.refused, c.stopped = true, c.refused
 		return c.held
 	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork: // an answer, but not about the account
@@ -310,6 +314,29 @@ func (s *session) answer(err error) error {
 	}
 	c.held = fmt.Errorf("active directory %s: sign in: %w; the domain may count that as a wrong password, so the relay signs in again after 5 minutes at the earliest", c.cfg.Name, s.reason(err))
 	return c.held
+}
+
+// refusals are the numbers of Windows for a sign-in that did not work, as a domain controller
+// writes them into its answer: "..., comment: AcceptSecurityContext error, data 775, v4563".
+var refusals = map[string]string{
+	"52e": "its name or password is wrong: check both",
+	"530": "it may not sign in at this time of day: change its logon hours",
+	"531": "the list of computers in the account does not allow this sign-in: change it",
+	"532": "its password has expired: set a new one and store it for the relay",
+	"533": "it is disabled: enable it",
+	"701": "it has expired: change its end date",
+	"773": "its password has to be changed first: set a new one and store it for the relay",
+	"775": "it is locked: find out what signs in with a wrong password, and unlock it",
+}
+
+var refusal = regexp.MustCompile(`AcceptSecurityContext error, data ([0-9a-f]{3}),`)
+
+// whyRefused uses only the number from the server's words.
+func whyRefused(err error) string {
+	if m := refusal.FindStringSubmatch(err.Error()); m != nil && refusals[m[1]] != "" {
+		return refusals[m[1]]
+	}
+	return "check its name and password, and whether it is locked or expired"
 }
 
 // failed says what went wrong. The library's own errors can quote the server, so only the
@@ -352,6 +379,9 @@ func (s *session) search(base string, scope int, filter string, attributes []str
 		found, err := s.ldap.Search(r)
 		if err != nil {
 			return s.failed("search", err)
+		}
+		if s.objects += len(found.Entries); s.objects > s.c.objects {
+			return fmt.Errorf("active directory %s: search: %w", s.c.cfg.Name, errTooManyThings)
 		}
 		for _, e := range found.Entries {
 			if err := each(e); err != nil {
