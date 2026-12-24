@@ -253,14 +253,21 @@ func addressesUnread(t *testing.T, rep *fortigate.Report, reason string) {
 	t.Helper()
 	notes := strings.Join(rep.Notes, " ")
 	_, why, _ := strings.Cut(notes, "The address objects could not be read. The reason: ")
-	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name"); n != 3 || !strings.Contains(why, reason) {
-		t.Errorf("%d of 3 checks say that the address objects are missing, want %q: %+v %q", n, reason, rep.NotChecked, notes)
+	want := 3
+	if rep.PoliciesReviewed > 1 { // one policy alone can't hide another one
+		want = 4
+	}
+	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet."); n != want || !strings.Contains(why, reason) {
+		t.Errorf("%d of %d checks say that the address objects are missing, want %q: %+v %q", n, want, reason, rep.NotChecked, notes)
+	}
+	if said := strings.Contains(fmt.Sprint(rep.NotChecked), "A policy that names such a one can hide later ones."); said != (want == 4) {
+		t.Errorf("%d policies, and the check for hidden ones says that the address objects are missing: %t", rep.PoliciesReviewed, said)
 	}
 }
 
 // A file without address objects, or with more than the relay reads, still gets a review.
 func TestBackupWithoutAddresses(t *testing.T) {
-	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nend\n"
+	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nedit 2\nnext\nend\n"
 	const net0 = "config firewall address\nedit net0\nnext\nend\n"
 	names := strings.Repeat(" a", 5_001)
 	for name, x := range map[string]struct{ parts, reason string }{
@@ -276,6 +283,19 @@ func TestBackupWithoutAddresses(t *testing.T) {
 			continue
 		}
 		addressesUnread(t, rep, x.reason)
+	}
+
+	// The same names are the same addresses, whatever they hold, so this one is hidden for sure.
+	same := strings.Replace(policy, "edit 2\n", "edit 2\nset srcaddr net0\nset dstaddr server\n", 1)
+	for p, hidden := range map[string]bool{policy: false, same: true, strings.Replace(policy, "edit 2\nnext\n", "", 1): false} {
+		rep, err := reviewBackup(t, backupHead+p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addressesUnread(t, rep, "has nothing in a part")
+		if found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-006" }); found != hidden {
+			t.Errorf("found a hidden policy: %t, want %t: %+v", found, hidden, rep.Findings)
+		}
 	}
 }
 
