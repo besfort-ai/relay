@@ -141,6 +141,19 @@ func TestSame(t *testing.T) {
 	}
 }
 
+// A service can be only for certain destinations or applications.
+func TestLimitsOfAService(t *testing.T) {
+	m, d, ask := lab(t)
+	for _, limit := range []string{`"iprange":"192.0.2.1-192.0.2.9","fqdn":"srv.example.com"`, `"iprange":"0.0.0.0","fqdn":""`, `"iprange":null,"app-service-type":null`, `"app-service-type":"app-id","application":[{"id":15832}]`, `"app-service-type":""`} {
+		if err := m.SetResults(fortigate.PathServices, json.RawMessage(`[{"name":"Own","protocol":"TCP/UDP/SCTP","tcp-portrange":"3389",`+limit+`}]`)); err != nil {
+			t.Fatal(err)
+		}
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("%s: %d\n%s", limit, n, out)
+		}
+	}
+}
+
 // Admin access over IPv6 and on second addresses, with all that a FortiGate may leave out.
 func TestAccessOnEveryAddress(t *testing.T) {
 	m, d, ask := lab(t)

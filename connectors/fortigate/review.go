@@ -342,8 +342,14 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 
 		if whom && accept && from == yes {
 			var risky, names, unknown, unknownNames []string
+			var plain openPorts
+			var certain []somewhere
+			// The destinations in a service are for IPv4.
+			everywhere := p.src(false).everything("all") && p.dst(false).everything("all")
 			for _, s := range p.Services {
-				o := services.of(s)
+				all := services.of(s)
+				o := all.to(everywhere)
+				plain, certain = plain|all.ports, also(certain, o.somewhere)
 				if len(o.risky) > 0 {
 					risky, names = append(risky, described(s, o.risky)), append(names, s)
 				}
@@ -353,9 +359,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 			open, where, partly := p.letsIn(names)
 			if open != no {
+				note := services.onlyFor(certain, plain) + when
 				found(open, opensService, opensService.Found(object,
 					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), places(where), strings.Join(checks.Names(p.Services), ","), when)))
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), places(where), strings.Join(checks.Names(p.Services), ","), note)))
 			}
 			if open == yes && partly && !p.limited() { // a finding for IPv4, and nobody knows about IPv6, or the other way round
 				limited[opensService] = append(limited[opensService], label)

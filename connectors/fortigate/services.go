@@ -32,10 +32,118 @@ var riskyPorts = []struct {
 }
 
 // opened is what a service lets in that should not be open to the internet: the risky services in
-// it, by name. When nobody can tell all of it, sure is false.
+// it, by name, and their ports. When nobody can tell all of it, sure is false. somewhere are the
+// risky services that are open to certain destinations only.
 type opened struct {
-	risky []string
-	sure  bool
+	risky     []string
+	ports     openPorts
+	somewhere []somewhere
+	sure      bool
+}
+
+// somewhere is a risky service, and the first service that opens it to certain destinations only.
+// Only the first, because a group can have thousands of them. others says that there are more.
+type somewhere struct {
+	risky, by string
+	others    bool
+}
+
+// to is what is open for sure in a policy. A service that is only for certain destinations is, when
+// the policy is for all of them. Otherwise nobody knows here whether it leads to any of its own.
+func (o opened) to(everywhere bool) opened {
+	switch {
+	case len(o.somewhere) == 0:
+		return o
+	case !everywhere:
+		return opened{risky: o.risky}
+	}
+	out := opened{risky: slices.Clone(o.risky), somewhere: o.somewhere, sure: o.sure}
+	for _, s := range o.somewhere {
+		out.risky = with(out.risky, []string{s.risky})
+	}
+	return out
+}
+
+// also adds what other services open to certain destinations.
+func also(list, more []somewhere) []somewhere {
+	for _, m := range more {
+		i := slices.IndexFunc(list, func(s somewhere) bool { return s.risky == m.risky })
+		if i < 0 {
+			list = append(list, m)
+		} else if list[i].by != m.by || m.others {
+			list[i].others = true
+		}
+	}
+	return list
+}
+
+// openPorts are the entries of riskyPorts that are open, one bit for each. One more bit stands for
+// all other protocols, which only the service ALL opens.
+type openPorts uint64
+
+const otherProtocols openPorts = 1 << 63
+
+// portsOf are the ports that belong to the name of a risky service.
+func portsOf(name string) (out openPorts) {
+	switch name {
+	case "ALL":
+		return portsOf("ALL_TCP") | portsOf("ALL_UDP") | otherProtocols
+	case "NETBIOS":
+		name = "NetBIOS"
+	}
+	for i, p := range riskyPorts {
+		if p.name == name || "ALL_"+p.protocol == name || name == "SAMBA" && p.protocol == "TCP" && p.port == 139 {
+			out |= 1 << i
+		}
+	}
+	return out
+}
+
+// openAnyway reports whether a risky service is open without a limit, too. For a single service one
+// of its ports is enough. ALL_TCP and ALL_UDP count as open when each of their risky ports is.
+func openAnyway(risky string, open openPorts) bool {
+	switch own := portsOf(risky); risky {
+	case "ALL":
+		return open&otherProtocols != 0
+	case "ALL_TCP", "ALL_UDP":
+		return open&own == own
+	default:
+		return open&own != 0
+	}
+}
+
+// onlyFor says for a sentence which risky services are open to certain destinations only, and to
+// which. open are the ports without a limit in the same policy.
+func (o openedBy) onlyFor(limited []somewhere, open openPorts) string {
+	var out []string
+	for _, l := range limited {
+		if openAnyway(l.risky, open) {
+			continue
+		}
+		s := l.risky
+		if l.by != l.risky {
+			s += " in " + checks.Name(l.by)
+		}
+		s += " (" + strings.Join(checks.Names(o.services[l.by].OnlyTo), ", ") + ")"
+		if l.others {
+			s += " and in other services"
+		}
+		out = append(out, s)
+	}
+	if out == nil {
+		return ""
+	}
+	return " Only for certain destinations: " + strings.Join(out, ", ") + "."
+}
+
+// with adds the names that aren't in the list yet.
+func with(list, names []string) []string {
+	for _, n := range names {
+		if !slices.Contains(list, n) {
+			list = append(list, n)
+		}
+	}
+	return list
 }
 
 // openedBy works out each service once, also when many groups share it.
@@ -45,14 +153,34 @@ type openedBy struct {
 }
 
 func (o openedBy) of(name string) opened {
-	if riskyInbound[name] {
-		return opened{[]string{name}, true}
-	}
 	if r, ok := o.known[name]; ok {
 		return r
 	}
+	if s, read := o.services[name]; riskyInbound[name] && s.Kind != "group" && len(s.OnlyTo) == 0 && !s.ByApp {
+		// The name counts, and what somebody added to the service.
+		own := opened{risky: []string{name}, ports: portsOf(name), sure: true}
+		if read {
+			r := o.workOut(name)
+			for _, risky := range r.risky {
+				if portsOf(risky)&r.ports&^own.ports != 0 {
+					own.risky = with(own.risky, []string{risky})
+				}
+			}
+			own.ports |= r.ports
+			own.sure = r.sure
+		}
+		o.known[name] = own
+		return own
+	}
 	o.known[name] = opened{} // for a group inside itself: nobody can tell
 	r := o.workOut(name)
+	if len(o.services[name].OnlyTo) > 0 {
+		limited := opened{sure: r.sure}
+		for _, risky := range r.risky {
+			limited.somewhere = append(limited.somewhere, somewhere{risky: risky, by: name})
+		}
+		r = limited
+	}
 	o.known[name] = r
 	return r
 }
@@ -63,18 +191,14 @@ func (o openedBy) workOut(name string) (out opened) {
 		return opened{}
 	}
 	out.sure = len(s.NotSent) == 0
-	add := func(names ...string) {
-		for _, n := range names {
-			if !slices.Contains(out.risky, n) {
-				out.risky = append(out.risky, n)
-			}
-		}
-	}
 	switch {
+	case s.ByApp: // the relay doesn't know the applications
+		return opened{}
 	case s.Kind == "group":
 		for _, m := range s.Members {
 			r := o.of(m)
-			add(r.risky...)
+			out.risky, out.somewhere = with(out.risky, r.risky), also(out.somewhere, r.somewhere)
+			out.ports |= r.ports
 			out.sure = out.sure && r.sure
 		}
 	case s.Protocol == "IP":
@@ -82,7 +206,7 @@ func (o openedBy) workOut(name string) (out opened) {
 			return opened{}
 		}
 		if n, ok := map[int64]string{0: "ALL", 6: "ALL_TCP", 17: "ALL_UDP"}[*s.Number]; ok {
-			add(n)
+			out.risky, out.ports = []string{n}, portsOf(n)
 		}
 	case strings.HasPrefix(s.Protocol, "ICMP"):
 	case strings.HasPrefix(s.Protocol, "TCP"):
@@ -93,9 +217,10 @@ func (o openedBy) workOut(name string) (out opened) {
 					out.sure = false
 					continue
 				}
-				for _, r := range riskyPorts {
+				for i, r := range riskyPorts {
 					if r.protocol == x[0] && from <= r.port && r.port <= to {
-						add(r.name)
+						out.risky = with(out.risky, []string{r.name})
+						out.ports |= 1 << i
 					}
 				}
 			}

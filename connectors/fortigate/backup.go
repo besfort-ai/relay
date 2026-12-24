@@ -47,7 +47,7 @@ var backupParts = map[string]backupPart{
 	"firewall address6":         {path: PathAddresses6, key: "name", optional: true, fields: map[string]string{"type": "ipprefix", "ip6": "::/0", "start-ip": "::", "end-ip": "::", "wildcard": ""}},
 	"firewall addrgrp":          {path: PathAddrGroups, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
 	"firewall addrgrp6":         {path: PathAddrGroups6, key: "name", optional: true, lists: []string{"member"}, fields: map[string]string{"exclude": "disable"}},
-	"firewall service custom":   {path: PathServices, key: "name", fields: map[string]string{"protocol": "TCP/UDP/SCTP", "protocol-number": "0", "icmptype": "", "icmpcode": "", "tcp-portrange": "", "udp-portrange": "", "udplite-portrange": "", "sctp-portrange": ""}},
+	"firewall service custom":   {path: PathServices, key: "name", fields: map[string]string{"protocol": "TCP/UDP/SCTP", "protocol-number": "0", "icmptype": "", "icmpcode": "", "tcp-portrange": "", "udp-portrange": "", "udplite-portrange": "", "sctp-portrange": "", "iprange": "0.0.0.0", "fqdn": "", "app-service-type": "disable"}},
 	"firewall service group":    {path: PathServiceGroups, key: "name", lists: []string{"member"}},
 	"firewall schedule onetime": {path: PathSchedules, key: "name", fields: map[string]string{"end-utc": "0"}},
 	"firewall schedule group":   {path: PathScheduleGroups, key: "name", lists: []string{"member"}},

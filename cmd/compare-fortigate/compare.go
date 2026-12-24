@@ -399,6 +399,17 @@ func service(e entry) object {
 	s := object{"name": e.text("name"), "kind": "service", "protocol": e.text("protocol"), "tcp": e.text("tcp-portrange"), "udp": e.text("udp-portrange"),
 		"sctp": e.text("sctp-portrange"), "udp_lite": e.text("udplite-portrange"), "category": e.text("category"), "comment": e.text("comment")}
 	number, kind, code := e.number("protocol-number"), e.number("icmptype"), e.number("icmpcode")
+	var to []any
+	if r := e.text("iprange"); r != "" && r != "0.0.0.0" { // the default
+		to = append(to, r)
+	}
+	if n := e.text("fqdn"); n != "" {
+		to = append(to, n)
+	}
+	s["only_to"] = to
+	if t := e.text("app-service-type"); t != "" && t != "disable" {
+		s["by_application"] = true
+	}
 	left := e.missing("name", "protocol")
 	switch p, _ := s["protocol"].(string); {
 	case p == "IP":
