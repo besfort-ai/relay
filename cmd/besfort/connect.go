@@ -257,7 +257,8 @@ func cmdStatus(cfgPath string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q (%q)\n", c.Server, c.Name, c.Relay)
+	// Without the relay's id: people post this text when they ask for help.
+	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q\n", c.Server, c.Name)
 	var s state
 	b, err := os.ReadFile(statePath(cfg, c.Relay))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
