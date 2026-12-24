@@ -172,7 +172,7 @@ func TestWhatGoesWrongWithOpenBao(t *testing.T) {
 		"another mount":        {config: func(c *config.OpenBao) { c.Mount = "" }, want: "there is no secret under this name"},
 		"a wrong token":        {own: "wrong-" + ownToken, want: "Look at namespace, mount and folder"},
 		"no token":             {own: "-", want: "the relay's own credential in env: there is no secret"},
-		"a wrong secret id":    {own: "wrong-" + secretID, config: func(c *config.OpenBao) { c.RoleID = "role" }, want: "or namespace is missing in the config"},
+		"a wrong secret id":    {own: "wrong-" + secretID, config: func(c *config.OpenBao) { c.RoleID = "role" }, want: "or namespace is missing or wrong in the config"},
 		"a locked role":        {own: secretID, config: func(c *config.OpenBao) { c.RoleID = "role" }, change: answer(403, `{"errors":["`+deviceKey+`"]}`), want: "unlock the role. Or AppRole is not on at auth/approle there: look at that, and at namespace"},
 		"no way to sign in":    {own: secretID, config: func(c *config.OpenBao) { c.RoleID = "role" }, change: answer(404, `{"errors":["`+deviceKey+`"]}`), want: "look at namespace"},
 		"no answer to a role":  {own: secretID, config: func(c *config.OpenBao) { c.RoleID = "role" }, change: answer(200, `{"auth":null}`), want: "not from OpenBao"},

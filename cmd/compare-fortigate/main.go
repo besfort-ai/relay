@@ -49,6 +49,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/internal/infisical"
 	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
@@ -82,6 +83,9 @@ func run(ctx context.Context, path, name, relay, folder, findings string) (diffe
 		return 0, errors.New("choose one FortiGate of the config file with -device")
 	}
 	res, err := openbao.Add(secrets.NewResolver(), cfg)
+	if err == nil {
+		res, err = infisical.Add(res, cfg)
+	}
 	if err != nil {
 		return 0, err
 	}

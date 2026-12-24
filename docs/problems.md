@@ -22,7 +22,7 @@ besfort check
 
 | What you see | Why | What to do |
 |---|---|---|
-| `credential must begin with keychain:, dpapi:, systemd:, env: or openbao:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential must begin with keychain:, dpapi:, systemd:, env:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
