@@ -85,7 +85,7 @@ func (e entry) names(field string) []any {
 	var out []any
 	list, _ := e.get(field).([]any)
 	for _, x := range list {
-		if o, ok := x.(object); ok && o["name"] != "" {
+		if o, ok := x.(object); ok && o["name"] != nil && o["name"] != "" {
 			out = append(out, o["name"])
 		}
 	}
@@ -197,7 +197,7 @@ var lists = []struct {
 		return object{"not_sent": e.missing(needed...), "id": e.number("policyid"), "hit_count": e.number("hit_count"), "bytes": e.number("bytes"), "active_sessions": e.number("active_sessions"),
 			"first_used": e.time("first_used"), "last_used": e.time("last_used")}
 	}}}, "id"},
-	{"list_address_objects", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", group}}, ""},
+	{"list_address_objects", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", addressGroup}}, ""},
 	{"list_service_objects", []source{{"cmdb/firewall.service/custom", service}, {"cmdb/firewall.service/group", group}}, ""},
 	{"list_vpn_tunnels", []source{{"monitor/vpn/ipsec", tunnel}}, ""},
 }
@@ -372,6 +372,17 @@ func address(e entry) object {
 
 func group(e entry) object {
 	return object{"not_sent": append(e.missing("name"), e.nameless("member")...), "name": e.text("name"), "kind": "group", "members": e.names("member"), "comment": e.text("comment")}
+}
+
+// addressGroup is a group that can leave some of its members out again.
+func addressGroup(e entry) object {
+	g := group(e)
+	left := append(g["not_sent"].([]any), e.missing("exclude")...)
+	if e.on("exclude") {
+		g["excluded_members"], left = e.names("exclude-member"), append(left, e.nameless("exclude-member")...)
+	}
+	g["not_sent"] = left
+	return g
 }
 
 func service(e entry) object {
