@@ -127,7 +127,8 @@ area. `HTTP 429` means that the FortiGate blocks the relay's address for a while
 does that after three refused tries, then refuses the right key too, and
 [each further block takes twice as long](https://community.fortinet.com/fortigate-3/technical-tip-administrative-lockout-durations-for-fortigate-api-users-191740).
 So the relay tries a refused key only once more by itself, after 5 minutes. When the key is
-right again, restart the relay. Too many requests also lead to `HTTP 429`.
+right again, restart the relay. A FortiGate that is just starting can refuse a right key too: wait
+until it is up, then restart the relay. Too many requests also lead to `HTTP 429`.
 
 A question that gets no answer can also have been a try with a wrong key. When the FortiGate
 is too slow, or you stop a question, the relay waits a minute before it asks again, and 5
