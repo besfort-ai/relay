@@ -35,7 +35,7 @@ not trusted either: a comment field can carry text written for the model.
 | Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did. When only a name in a sentence of the relay is the reason, it removes the name and says so in the same way | `TestRemovesInstructions`, `TestChecksFieldNames`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall`, `TestReviewSaysWhatItLeftOut` |
 | Man in the middle between relay and FortiGate | Certificate pinned by SHA-256 or own CA; no skip-verify option; no proxy; no redirects | `TestPinMismatch`, `TestNoPinNoCA` |
 | Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, 32 MB read cap, result cap 256 KB, error messages cut at 2,000 bytes | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestError` |
-| Audit lines edited or deleted afterwards | Hash chain over RFC 8785 JSON; relay refuses to append to a broken chain; `audit verify` | `TestTamper` |
+| Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 | Text from a device or its certificate steers the terminal of the person who runs `besfort` | `check`, `fingerprint` and `review` pass device text through the guard. No command that prints for people prints control characters; `mcp` speaks JSON to the AI client | `TestCheckOutputIsChecked`, `TestFingerprintOutputIsChecked`, `TestReviewOutputHasNoControls` |
@@ -81,8 +81,10 @@ can read and change what goes through, if the relay trusts that authority.
 ## Known gaps
 
 - Someone with admin rights on the relay machine can read the token from the OS
-  store and can delete the whole audit file. The chain proves edits, not deletion
-  of the entire file. Copy the file to another machine if you need that proof.
+  store. Whoever can write the audit file can delete it, cut off events at the end, or
+  change it and compute all later hashes anew. `audit verify` does not notice that.
+  If you need that proof, copy the file to another machine, or keep the number of
+  events and the last hash there. Later, the event with that `seq` must still have that hash.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.
 - The guard knows a secret by its field name, by its form, or by a name in front of it, such as

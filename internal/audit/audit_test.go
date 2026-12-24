@@ -4,6 +4,7 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -87,7 +88,11 @@ func TestTamper(t *testing.T) {
 
 	edited := strings.Replace(string(orig), `"result_bytes":10`, `"result_bytes":11`, 1)
 	dropped := lines[0] + lines[2]
-	for name, content := range map[string]string{"edited": edited, "dropped": dropped} {
+	cases := map[string]string{"edited": edited, "dropped": dropped}
+	for name, more := range map[string]string{"new name": `{"note":"x",`, "double name": `{"tool":"x",`, "upper case": `{"TOOL":"x",`} {
+		cases[name] = lines[0] + strings.Replace(lines[1], "{", more, 1) + lines[2]
+	}
+	for name, content := range cases {
 		os.WriteFile(path, []byte(content), 0o600)
 		if _, _, err := VerifyFile(path); err == nil {
 			t.Errorf("%s file verified", name)
@@ -95,6 +100,37 @@ func TestTamper(t *testing.T) {
 		if _, err := Open(path); err == nil {
 			t.Errorf("%s file opened for append", name)
 		}
+	}
+}
+
+// Only the order of the names and the spaces may differ, because the hash allows that too.
+func TestOrderOfNamesDoesNotMatter(t *testing.T) {
+	var line bytes.Buffer
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := l.Append(Event{Tool: "t", Client: "a <b> & c", Args: json.RawMessage(`{"b":1.0,"a":[]}`), Outcome: OK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	b, _ := json.Marshal(e)
+	var names map[string]json.RawMessage
+	if err := json.Unmarshal(b, &names); err != nil {
+		t.Fatal(err)
+	}
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(names); err != nil { // sorted by name
+		t.Fatal(err)
+	}
+	if n, _, err := Verify(&line); n != 1 || err != nil {
+		t.Errorf("%d events, %v", n, err)
+	}
+	if n, _, err := VerifyFile(path); n != 1 || err != nil {
+		t.Errorf("as written: %d events, %v", n, err)
 	}
 }
 

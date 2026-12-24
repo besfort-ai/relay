@@ -95,7 +95,7 @@ func TestCheckReviewVerify(t *testing.T) {
 		t.Fatalf("review --json: %d %s", code, out)
 	}
 	out, errOut, code = runCLI(t, "--config", cfg, "audit", "verify")
-	if code != 0 || !strings.Contains(out, "2 events, chain intact") {
+	if code != 0 || !strings.Contains(out, "2 events, chain intact") || !strings.Contains(out, "events at the end are gone") {
 		t.Fatalf("verify: %d %s %s", code, out, errOut)
 	}
 }

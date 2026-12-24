@@ -69,7 +69,8 @@ local models too. Then ask:
 - "Which rules has nobody used?"
 - "Which VPN tunnels are down?"
 
-Every call is a line in a file on your machine. `besfort audit verify` shows if somebody changed one.
+Every call is a line in a file on your machine. `besfort audit verify` shows if somebody changed one
+([limits](docs/threat-model.md#known-gaps)).
 Denied calls above 20 a minute are counted together.
 
 The relay and the AI client run on the same computer, because the client starts the relay. This computer has to
