@@ -1,0 +1,262 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package activedirectory
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/besfort-ai/relay/internal/checks"
+)
+
+// Options of an account, from userAccountControl.
+const (
+	trustedForDelegation = 0x80000
+	readOnlyController   = 0x4000000
+)
+
+// computers runs the checks on every computer that is not disabled.
+func (r *Report) computers(all []Account, now time.Time) {
+	unknown, silent, unjudged, noSignIn, noCreated, others, signIns := 0, 0, 0, 0, 0, 0, false
+	var unused []checks.Finding
+	for _, p := range all {
+		if p.Kind == kindComputer { // the directory keeps managed service accounts among them
+			r.Computers++
+		}
+		signIns = signIns || p.LastSignIn != nil
+		if p.StateUnknown {
+			unknown++
+			continue
+		}
+		if p.disabled() {
+			continue
+		}
+		name := checks.Name(p.Name)
+		object := p.Kind + " " + name
+		if p.flags&trustedForDelegation != 0 && !p.DomainControl && p.flags&readOnlyController == 0 {
+			r.found(checkDelegation, checkDelegation.Severity, object, name+" is trusted for delegation to every service", "The account has the option \"Trust this computer for delegation to any service\".")
+		}
+		if p.Kind != kindComputer {
+			continue // a managed service account has no Windows, and Windows looks after its password
+		}
+		if p.judge(now); p.SupportUnsure && p.System != "" {
+			unjudged++
+		}
+		if p.SupportEnded != "" {
+			severity := checkOldWindows.Severity
+			if strings.Contains(p.System, "Server") {
+				severity = checks.High
+			}
+			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it ended on "+p.SupportEnded+".")
+		}
+		if p.System == "" && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
+			silent++
+		}
+		last, signedIn := days(p.LastSignIn, now)
+		age, made := days(p.Created, now)
+		switch {
+		case standsForMore(p):
+			others++
+		case p.SignInUnknown:
+			noSignIn++
+		case !signedIn && !made:
+			noCreated++
+		case signedIn && last > inactiveDays+lateDays:
+			unused = append(unused, checkOldComputer.Found(object, fmt.Sprintf("%s was not used for more than %d days", name, inactiveDays), "The last sign-in in the directory is from "+p.LastSignIn.Format("2 January 2006")+"."))
+		case !signedIn && age > inactiveDays:
+			unused = append(unused, checkOldComputer.Found(object, name+" was never used", "Its account was made on "+p.Created.Format("2 January 2006")+"."))
+		}
+	}
+	if unknown > 0 {
+		r.gap(fmt.Sprintf("The relay's account may not read the state of %d computers.", unknown), checkOldWindows, checkOldComputer, checkDelegation)
+	}
+	if silent > 0 {
+		r.gap(fmt.Sprintf("The directory does not say which system runs on %d computers.", silent), checkOldWindows)
+	}
+	switch {
+	case r.Computers == 0: // the domain controller is a computer itself
+		r.gap("The relay's account can't see any computer.", checkOldWindows, checkOldComputer, checkDelegation)
+	case !signIns:
+		r.gap("The relay's account can't see the last sign-in of any computer.", checkOldComputer)
+	default:
+		r.Findings = append(r.Findings, unused...)
+		if noSignIn > 0 {
+			r.gap(fmt.Sprintf("Nobody knows here when %d computers last signed in: the relay's account may not read it, or this domain controller doesn't know. They can be unused.", noSignIn), checkOldComputer)
+		}
+		if noCreated > 0 {
+			r.gap(fmt.Sprintf("Computers that never signed in, and the relay's account can't see since when they are there: %d.", noCreated), checkOldComputer)
+		}
+	}
+	if others > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%s leaves out %d accounts that are no single computer: names of a cluster, and AZUREADSSOACC, which is for the sign-in with Microsoft Entra ID. They can be in use without a sign-in in the directory.", checkOldComputer.ID, others))
+	}
+	if unjudged > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%s can't tell for %d computers whether they still get free updates, such as those with Windows 11. list_directory_computers names their systems.", checkOldWindows.ID, unjudged))
+	}
+}
+
+// standsForMore is for the name of a cluster and for Microsoft Entra ID. Such an account is in use without a sign-in.
+func standsForMore(p Account) bool { return p.cluster || strings.EqualFold(p.Name, "AZUREADSSOACC") }
+
+func (r *Report) passwordRules(d *Domain) {
+	short, open := d.MinLength < shortLength, d.LockAfter == 0
+	severity := checkPasswordRules.Severity
+	if short && open {
+		severity = checks.High
+	}
+	object := "domain " + checks.Name(d.Domain)
+	if short {
+		r.found(checkPasswordRules, severity, object, fmt.Sprintf("Passwords can have only %d characters", d.MinLength), "This is the minimum length in the rules for the whole domain.")
+	}
+	if open {
+		r.found(checkPasswordRules, severity, object, "Accounts are never locked after wrong passwords", "The rules for the whole domain have no limit for wrong attempts.")
+	}
+	r.Notes = append(r.Notes, "Single groups can have password rules of their own. Only admins can read them, so "+checkPasswordRules.ID+" and "+checkReversible.ID+" look at the rules for the whole domain.")
+}
+
+func (s *session) quota(r *Report) error {
+	var e *ldap.Entry
+	const attribute = "ms-DS-MachineAccountQuota"
+	if err := s.search(s.base, ldap.ScopeBaseObject, "(objectClass=*)", []string{attribute}, func(found *ldap.Entry) error { e = found; return nil }); err != nil {
+		return err
+	}
+	if e == nil {
+		return broken(attribute)
+	}
+	n, ok, err := number(e, attribute)
+	if err != nil {
+		return broken(attribute)
+	}
+	if !ok {
+		return errors.New(attribute + " has no value, or the relay's account may not read it. No value can mean that there is no limit")
+	}
+	if n > 0 {
+		r.found(checkQuota, checkQuota.Severity, "domain "+checks.Name(firstName(s.base)), fmt.Sprintf("Every account may add up to %d computers to the domain", n), fmt.Sprintf("%s is %d. Whether the policy \"Add workstations to domain\" allows it only to some people, the relay can't see.", attribute, n))
+	}
+	return nil
+}
+
+func (s *session) recycleBin(r *Report) error {
+	configuration := s.root.GetEqualFoldAttributeValue("configurationNamingContext")
+	if configuration == "" {
+		return broken("configurationNamingContext")
+	}
+	var e *ldap.Entry
+	err := s.search("CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,"+configuration, ldap.ScopeBaseObject, "(objectClass=*)",
+		[]string{"msDS-EnabledFeatureBL"}, func(found *ldap.Entry) error { e = found; return nil })
+	if err != nil {
+		return err
+	}
+	if e == nil { // also when the account may not see it
+		return broken("objectClass")
+	}
+	if e.GetEqualFoldAttributeValue("msDS-EnabledFeatureBL") == "" { // the places where it is on
+		r.found(checkRecycleBin, checkRecycleBin.Severity, "domain "+checks.Name(firstName(s.base)), "The recycle bin of Active Directory is off", "Deleted users and groups come back only from a backup.")
+	}
+	return nil
+}
+
+// circles finds groups that contain each other, also over several steps.
+func (s *session) circles(r *Report) error {
+	type group struct {
+		name          string
+		admin         bool
+		in            []string
+		number, reach int // for the search below, 0: not seen yet
+		waiting       bool
+	}
+	all, nested := map[string]*group{}, false
+	var order []string
+	err := s.search(s.base, ldap.ScopeWholeSubtree, "(objectCategory=group)", []string{"sAMAccountName", "objectSid", "memberOf"}, func(e *ldap.Entry) error {
+		g := &group{name: e.GetEqualFoldAttributeValue("sAMAccountName")}
+		if g.name == "" {
+			g.name = firstName(e.DN)
+		}
+		if sid := e.GetEqualFoldRawAttributeValue("objectSid"); len(sid) == 28 || len(sid) == 16 {
+			rid := binary.LittleEndian.Uint32(sid[len(sid)-4:])
+			for _, a := range adminGroups {
+				g.admin = g.admin || a.rid == rid && a.builtin == (len(sid) == 16)
+			}
+		}
+		for _, a := range e.Attributes {
+			name, _, part := strings.Cut(strings.ToLower(a.Name), ";range=")
+			if part {
+				return broken("memberOf") // only a part of a very long list
+			}
+			if name == "memberof" {
+				for _, dn := range a.Values {
+					g.in = append(g.in, strings.ToLower(dn))
+				}
+			}
+		}
+		nested = nested || len(g.in) > 0
+		all[strings.ToLower(e.DN)] = g
+		order = append(order, strings.ToLower(e.DN))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(all) == 0 {
+		return broken("objectCategory")
+	}
+	if !nested { // in every domain, Domain Admins is in Administrators
+		return errors.New("the relay's account can't see which groups are in others (memberOf)")
+	}
+	// Tarjan's search for everything that reaches itself, each circle once.
+	count := 0
+	var stack []*group
+	var visit func(*group)
+	visit = func(g *group) {
+		count++
+		g.number, g.reach, g.waiting = count, count, true
+		stack = append(stack, g)
+		for _, dn := range g.in {
+			next := all[dn]
+			switch {
+			case next == nil: // in another domain
+			case next.number == 0:
+				visit(next)
+				g.reach = min(g.reach, next.reach)
+			case next.waiting:
+				g.reach = min(g.reach, next.number)
+			}
+		}
+		if g.reach != g.number {
+			return
+		}
+		at := slices.Index(stack, g)
+		circle := slices.Clone(stack[at:])
+		stack = stack[:at]
+		var names []string
+		severity := checkCircle.Severity
+		for _, m := range circle {
+			m.waiting = false
+			names = append(names, m.name)
+			if m.admin {
+				severity = checks.Medium
+			}
+		}
+		if len(circle) > 1 {
+			slices.Sort(names)
+			list := strings.Join(checks.Names(names[:min(len(names), 20)]), ", ")
+			if len(names) > 20 {
+				list += fmt.Sprintf(" and %d more", len(names)-20)
+			}
+			r.found(checkCircle, severity, "group "+checks.Name(names[0]), fmt.Sprintf("%d groups contain each other", len(names)), "Directly or through each other: "+list+".")
+		}
+	}
+	for _, dn := range order {
+		if all[dn].number == 0 {
+			visit(all[dn])
+		}
+	}
+	return nil
+}

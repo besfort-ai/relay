@@ -275,6 +275,76 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 - Fine to leave: Never for long. But don't change it twice in a hurry: that breaks all sign-ins until people and services sign in again.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password)
 
+### AD-014: A computer runs a Windows without free updates
+
+- Severity: medium, high for a server
+- Example: A file server that runs Windows Server 2012 R2, or one with a version whose free updates end within half a year.
+- Why it matters: New security holes in it stay open, and they are public. Microsoft sells updates for some versions for a while longer; the directory does not say who bought them.
+- What to do: Install a newer Windows or replace the computer. If it has to stay, keep it away from the rest of the network.
+- Where: On the computer itself. Settings > System > About shows its version.
+- Fine to leave: When you buy Microsoft's longer updates for it, or when it can't be replaced, such as the computer of a machine, and it reaches nothing but that machine.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/lifecycle/products/)
+
+### AD-015: A computer was not used for 90 days
+
+- Severity: low
+- Example: The account of a notebook that was last on the network in May.
+- Why it matters: It is probably gone, but its account still works. If it comes back, it misses months of updates.
+- What to do: Ask who has it. If nobody knows, disable the account, and delete it some weeks later.
+- Where: Active Directory Users and Computers: right-click the computer, Disable Account.
+- Fine to leave: For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters and AZUREADSSOACC, the account for the sign-in with Microsoft Entra ID.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
+
+### AD-016: Trusted for delegation to every service
+
+- Severity: high
+- Example: The account of a web server has "Trust this computer for delegation to any service" chosen.
+- Why it matters: Whoever signs in there leaves a ticket that can be used in their name everywhere in the domain. Whoever controls this computer or account can become an administrator that way. Domain controllers need it and are left out.
+- What to do: On the Delegation tab, choose "Trust this computer for delegation to specified services only", or turn it off if nothing needs it. Mark admin accounts as "sensitive and cannot be delegated".
+- Where: Active Directory Users and Computers, Properties of the computer or account, Delegation tab.
+- Fine to leave: Hardly ever. Some old programs need it. Then mark all admin accounts as "sensitive and cannot be delegated" first.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
+
+### AD-017: Everybody may add computers to the domain
+
+- Severity: medium
+- Example: ms-DS-MachineAccountQuota is 10, as in every new domain.
+- Why it matters: Every account can add computers nobody knows about and controls them. This is how Windows sets up a new domain.
+- What to do: Give the right to join computers to the people who do it, then set the attribute ms-DS-MachineAccountQuota of the domain to 0.
+- Where: In PowerShell: `Set-ADDomain DOMAIN -Replace @{"ms-DS-MachineAccountQuota"="0"}`. First give the right to those who need it: right-click the folder for computers, Delegate Control.
+- Fine to leave: When the policy "Add workstations to domain" on the domain controllers names only the people who do it; the relay can't see that. Or when everybody has to be able to join their own computer, and somebody looks at new computers regularly.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/identity-infrastructure)
+
+### AD-018: The password rules of the domain are weak
+
+- Severity: medium, high when passwords can be short and accounts are never locked
+- Example: The minimum length is 7, or the number of wrong attempts before a lockout is 0.
+- Why it matters: Short passwords are guessed quickly. Without a lockout, somebody can try as many as they like.
+- What to do: In the Default Domain Policy, set a minimum length of at least 8, better 14, and lock accounts after about 10 wrong attempts. Microsoft names 8 and 10.
+- Where: Group Policy Management, Default Domain Policy, Edit: Computer Configuration > Policies > Windows Settings > Security Settings > Account Policies.
+- Fine to leave: When rules of their own for groups are stricter and cover everybody. The review can't see them, so the finding stays.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/minimum-password-length)
+
+### AD-019: The recycle bin of Active Directory is off
+
+- Severity: low
+- Example: The domain is older than Windows Server 2008 R2, or nobody has ever turned the recycle bin on. It is off in every new domain.
+- Why it matters: A user, group or whole department that somebody deletes by mistake comes back only from a backup.
+- What to do: Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room.
+- Where: Active Directory Administrative Center: select the domain, Enable Recycle Bin.
+- Fine to leave: When a backup program can bring back single users and groups, and you have tried it.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/adac/active-directory-recycle-bin)
+
+### AD-020: Groups contain each other
+
+- Severity: low, medium when an admin group is one of them
+- Example: The group `Office` is in `Sales`, and `Sales` is in `Office`.
+- Why it matters: Everybody in one of these groups is in all of them. So nobody sees at a glance who has which rights, and one wrong member counts for all.
+- What to do: Decide which group should contain the other, and remove the membership in the other direction.
+- Where: Active Directory Users and Computers, the group's Properties, Members and Member Of tabs.
+- Fine to leave: When all these groups are meant to have the same members and the same rights. One group would do then.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)
+
 ### AD-021: Everybody is in an admin group
 
 - Severity: high
@@ -302,4 +372,9 @@ No finding about these does not mean that they are fine.
 - Accounts in Microsoft Entra ID.
 - Who signs in when and from where, and attacks that are going on.
 - Backups of the domain controllers, and whether they pass changes on to each other.
-- The computers, and the settings of the domain other than its password for krbtgt.
+- Delegation to certain services only, and delegation that is set on the target. AD-016 looks for delegation to every service.
+- Updates that are missing on a Windows that still gets them. AD-014 knows the version only, and can't judge Windows 11, where the end depends on the version and the edition, or systems from other makers.
+- Group policies, except the password rules of the whole domain. That is also true for who may add computers to the domain.
+- Whether passwords need different kinds of characters, and whether the limit for wrong ones is much too high. AD-018 finds short passwords, and domains without any limit.
+- The local administrators of each computer, and whether their passwords are the same everywhere.
+- Old ways to sign in and to share files, such as NTLM and SMB 1.

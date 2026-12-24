@@ -24,6 +24,9 @@ var (
 	Departments = []string{"Sales", "Finance", "Production", "Logistics", "Service", "IT"}
 )
 
+// RecycleBin is the object that says whether the recycle bin is on.
+const RecycleBin = "CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration," + Base
+
 // GroupDN is where a group of the company stands.
 func GroupDN(name string) string { return "CN=" + name + ",OU=Groups," + Base }
 
@@ -65,14 +68,17 @@ const (
 func (s *Server) fill(people int) {
 	s.Set("", "objectClass", "top")
 	s.Set("", "defaultNamingContext", Base)
+	s.Set("", "configurationNamingContext", "CN=Configuration,"+Base)
 	s.Set("", "dnsHostName", "dc1.birkholm.example")
 	s.Set("", "domainFunctionality", "7")
 	for name, value := range map[string]string{
 		"objectClass": "domainDNS", "name": "birkholm", "objectSid": SID(0), "minPwdLength": "12", "pwdHistoryLength": "24", "pwdProperties": "1",
-		"maxPwdAge": "-77760000000000", "minPwdAge": "-864000000000", "lockoutThreshold": "10", "lockoutDuration": "-9000000000", "lockOutObservationWindow": "-9000000000",
+		"maxPwdAge": "-77760000000000", "minPwdAge": "-864000000000", "lockoutThreshold": "10", "lockoutDuration": "-9000000000", "lockOutObservationWindow": "-9000000000", "ms-DS-MachineAccountQuota": "10",
 	} {
 		s.Set(Base, name, value)
 	}
+
+	s.Set(RecycleBin, "objectClass", "top", "msDS-OptionalFeature")
 
 	// Person number i is disabled, never signed in and so on, depending on the number.
 	department := map[string][]string{}

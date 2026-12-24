@@ -46,6 +46,7 @@ type Account struct {
 	sid           []byte
 	flags         int64 // userAccountControl
 	service       bool  // has a service principal name
+	cluster       bool  // stands for a name of a cluster, not for one computer
 	// The description looks very much like one with a password. More than these are left out.
 	passwordInText bool
 }
@@ -98,6 +99,9 @@ func account(e *ldap.Entry) (Account, error) {
 		Description: description(text("description")), DNSName: text("dNSHostName"), System: text("operatingSystem"),
 		SystemVersion: text("operatingSystemVersion"), sid: e.GetEqualFoldRawAttributeValue("objectSid"),
 		service: text("servicePrincipalName") != "",
+		cluster: slices.ContainsFunc(e.GetEqualFoldAttributeValues("servicePrincipalName"), func(name string) bool {
+			return strings.HasPrefix(strings.ToLower(name), "msclustervirtualserver/")
+		}),
 	}
 	if a.Name == "" {
 		a.Name = firstName(e.DN)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -78,12 +79,16 @@ func TestRealDomain(t *testing.T) {
 		}
 		t.Logf("%s %s: %d", c[0], c[1], page.Total)
 	}
-	r, err := call[activedirectory.ReviewPage](l, conn, "review_directory", `{"limit":1}`)
-	if err != nil {
-		t.Fatal(hide(err))
-	}
-	t.Logf("review: %d of %d users enabled, findings %v", r.Enabled, r.Users, r.CountsByID)
-	for _, g := range r.NotChecked {
-		t.Logf("not checked, or with gaps: %s", g.ID)
+	// The accounts of a test domain are new. A clock that is ahead shows the checks that go by age.
+	for _, ahead := range []int{0, 400} {
+		activedirectory.SetNowForTest(conn, time.Now().UTC().AddDate(0, 0, ahead))
+		r, err := call[activedirectory.ReviewPage](l, conn, "review_directory", `{"limit":1}`)
+		if err != nil {
+			t.Fatal(hide(err))
+		}
+		t.Logf("review in %d days: %d of %d users enabled, %d computers, findings %v", ahead, r.Enabled, r.Users, r.Computers, r.CountsByID)
+		for _, g := range r.NotChecked {
+			t.Logf("not checked, or with gaps: %s", g.ID)
+		}
 	}
 }
