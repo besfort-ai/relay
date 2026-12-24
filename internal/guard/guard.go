@@ -395,8 +395,11 @@ func Arguments(args json.RawMessage) json.RawMessage {
 		return nil
 	}
 	if v, found := withoutSecrets(v); found {
-		b, _ := json.Marshal(v) // it was JSON before
-		return b
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false) // or each "<" takes six bytes in the audit file
+		_ = e.Encode(v)        // it was JSON before
+		return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 	}
 	return args
 }

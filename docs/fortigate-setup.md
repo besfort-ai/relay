@@ -108,6 +108,10 @@ from your own CA, set `ca_file` instead, and put that file next to the config: w
 decides which device the relay trusts. On Windows, copy it in a terminal opened with "Run as
 administrator" if the relay runs as a service.
 
+With neither of the two, the relay trusts every authority that this computer trusts. That works for a
+certificate from a public authority. But a company proxy that opens encrypted connections could then
+read the token, so a pin is safer.
+
 ## 4. Check
 
 ```sh

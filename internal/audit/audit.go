@@ -149,12 +149,14 @@ func (l *Log) Append(e Event) (Event, error) {
 		return e, err
 	}
 	e.Hash = h
-	line, err := json.Marshal(e)
-	if err != nil {
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false) // or each "<" takes six bytes. The hash is the same either way.
+	if err := enc.Encode(e); err != nil {
 		return e, fmt.Errorf("audit: %w", err)
 	}
-	line = append(line, '\n')
-	_, err = l.f.Write(line)
+	size := int64(line.Len())
+	_, err = l.f.Write(line.Bytes())
 	if err == nil {
 		err = l.f.Sync()
 	}
@@ -162,7 +164,7 @@ func (l *Log) Append(e Event) (Event, error) {
 		_ = l.f.Truncate(l.size) // no half line, or the next one would break the chain
 		return e, fmt.Errorf("audit: %w", err)
 	}
-	l.size, l.seq, l.prev = l.size+int64(len(line)), e.Seq, e.Hash
+	l.size, l.seq, l.prev = l.size+size, e.Seq, e.Hash
 	return e, nil
 }
 

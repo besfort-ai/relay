@@ -606,6 +606,7 @@ func TestArguments(t *testing.T) {
 		`{ "rule_id": 9007199254740993, "device":"office" }`:        `{ "rule_id": 9007199254740993, "device":"office" }`,
 		`{"password":"hunter2","n":9007199254740993,"b":[1.50,{}]}`: `{"b":[1.50,{}],"n":9007199254740993,"password":` + gone + `}`,
 		`{"device":"https://admin:hunter2@fw1/"}`:                   `{"device":` + gone + `}`,
+		`{"password":"hunter2","text":"<b> & more"}`:                `{"password":` + gone + `,"text":"<b> & more"}`,
 		`[{"a":{"snmpCommunity":["corp"]}},"psk=hunter22"]`:         `[{"a":{"snmpCommunity":` + gone + `}},` + gone + `]`,
 		`{"password=hunter21":1,"password=hunter22":2}`:             `{` + gone + `:` + gone + `,"` + removedSecret + ` 2":` + gone + `}`,
 		`{"password=hunter21":null,"password=hunter22":null}`:       `{` + gone + `:null,"` + removedSecret + ` 2":null}`,
