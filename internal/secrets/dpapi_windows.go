@@ -137,6 +137,17 @@ func (dpapiStore) Set(_ context.Context, key, value string) error {
 	if err != nil {
 		return err
 	}
+	if p.dir == service.dir {
+		if err := MakeFolder(filepath.Dir(p.dir)); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(p.dir, 0o700); err != nil {
+			return err
+		}
+		if err := p.closeOwn(); err != nil {
+			return err
+		}
+	}
 	return hideName(p.setAndClean(key, value, service), key)
 }
 
@@ -153,6 +164,9 @@ func (p place) setAndClean(key, value string, service place) error {
 	}
 	if err := os.Remove(old); err != nil {
 		return errors.New("the secret is stored, but other people on this computer can still read an old copy. If it is the same token, make a new one on the device. " + service.deleteOld())
+	}
+	if there, err := exists(p.file(key)); err != nil || !there { // the older folder leads to this one
+		return p.set(key, value)
 	}
 	return nil
 }
@@ -174,6 +188,13 @@ func (dpapiStore) Delete(_ context.Context, key string) error {
 	p, err := forKey()
 	if err != nil {
 		return err
+	}
+	above := p
+	above.dir = filepath.Dir(p.dir)
+	for _, folder := range []place{above, p} {
+		if err := folder.closeOwn(); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	if err := os.Remove(p.file(key)); !errors.Is(err, os.ErrNotExist) {
 		return hideName(err, key)

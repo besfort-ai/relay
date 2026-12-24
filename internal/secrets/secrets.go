@@ -46,6 +46,10 @@ type Keeper interface {
 // ErrNotFound means the backend has no secret under that key.
 var ErrNotFound = errors.New("there is no secret under this name")
 
+// ErrForeign means that a file which the service needs is not its own. The folder of the service is
+// right, so nothing else has to be set up again.
+var ErrForeign = errors.New("it belongs to somebody else on this computer, they can change it, or it is a link")
+
 // ErrUnsupported means the backend does not exist on this operating system.
 var ErrUnsupported = errors.New("secret backend not available on this system")
 

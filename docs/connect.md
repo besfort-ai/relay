@@ -110,6 +110,8 @@ If the relay ever ends, Windows starts it again within five minutes. While it ru
 - `besfort status` says whether the relay is connected and since when.
 - On Windows the relay may say that other people could read its key. An older version stored it that
   way. Then disconnect it, remove it on the server too, and connect it again.
+- `besfort status` says on Windows that the relay is not running, but its service was started: run
+  `besfort run` in a terminal opened with "Run as administrator" to see why it stops.
 - On Windows the relay does not use a config in `%ProgramData%\Besfort\relay` that belongs to somebody
   else on the computer or that they can change. The message says what to do.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
