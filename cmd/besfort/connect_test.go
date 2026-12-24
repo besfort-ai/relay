@@ -7,6 +7,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -14,6 +17,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -468,6 +472,13 @@ func TestRunAfterConnectingAnew(t *testing.T) {
 		t.Errorf("besfort status shows the id: %s%s", out, errOut)
 	}
 
+	// As an older relay wrote it.
+	older := fmt.Sprintf(`{"server": %q, "ca_file": "/etc/ca.pem", "relay": "relay-1", "name": "office", "key": %q}`, s.url, c.Key)
+	if err := os.WriteFile(connectionPath(s.cfg), []byte(older), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.wantEnd(s.start(), 4, "kept no copy of the server's certificate authority")
+
 	c.CA = "damaged"
 	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
 		t.Fatal(err)
@@ -540,4 +551,74 @@ func TestConnectSparesTheCode(t *testing.T) {
 	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
 	s.cli(1, "not connected to a server", "status")
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+}
+
+// newCertificate is signed by parent, or by itself when parent is nil.
+func newCertificate(t *testing.T, name string, end time.Time, parent *x509.Certificate, by ed25519.PrivateKey) (*x509.Certificate, ed25519.PrivateKey) {
+	t.Helper()
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: end.Add(-48 * time.Hour), NotAfter: end, IsCA: parent == nil, BasicConstraintsValid: true}
+	if parent == nil {
+		parent, by = c, key
+	}
+	raw, err := x509.CreateCertificate(rand.Reader, c, parent, public, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = x509.ParseCertificate(raw); err != nil {
+		t.Fatal(err)
+	}
+	return c, key
+}
+
+// When the relay's copy of the authority is the reason, the text says what to do about it, and only then.
+func TestAnAuthorityThatNoLongerFits(t *testing.T) {
+	const hint = "run besfort disconnect"
+	later, before := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+	good, goodKey := newCertificate(t, "good", later, nil, nil)
+	other, _ := newCertificate(t, "other", later, nil, nil)
+	old, oldKey := newCertificate(t, "old", before, nil, nil)
+	server, _ := newCertificate(t, "server", later, good, goodKey)
+	oldServer, _ := newCertificate(t, "server", before, good, goodKey)
+	serverOfOld, _ := newCertificate(t, "server", later, old, oldKey)
+	text := func(c *x509.Certificate) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	}
+	for name, c := range map[string]struct {
+		kept   string
+		root   *x509.Certificate
+		server *x509.Certificate
+		hint   bool
+	}{
+		"another authority":                    {text(other), other, server, true},
+		"the authority has expired":            {text(good) + text(old), old, serverOfOld, true},
+		"the server's certificate has expired": {text(good), good, oldServer, false},
+		"no authority of its own":              {"", other, server, false},
+	} {
+		roots := x509.NewCertPool()
+		roots.AddCert(c.root)
+		_, err := c.server.Verify(x509.VerifyOptions{Roots: roots})
+		if err == nil {
+			t.Fatalf("%s: the certificate is good", name)
+		}
+		if got := (connection{CA: c.kept}).explain(fmt.Errorf("dial: %w", err)); strings.Contains(got, hint) != c.hint || !strings.HasPrefix(got, "dial: "+err.Error()) {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	conn, err := loadConnection(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.CA = text(other)
+	if err := replaceFile(connectionPath(s.cfg), conn); err != nil {
+		t.Fatal(err)
+	}
+	s.start()
+	s.status(1, hint)
 }
