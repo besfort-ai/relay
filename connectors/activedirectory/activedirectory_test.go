@@ -313,6 +313,11 @@ func TestConnection(t *testing.T) {
 	if err := c.Try(t.Context(), func(*ldap.Conn) error { return nil }); err != nil {
 		t.Errorf("an own certificate authority: %v", err)
 	}
+	// The server gets a time limit too, also when the relay waits for less than a second.
+	cfg.Timeout = 900 * time.Millisecond
+	if err := must(activedirectory.NewClient(cfg)).Try(t.Context(), func(*ldap.Conn) error { return nil }); err != nil || !strings.Contains(l.dir.Requests()[len(l.dir.Requests())-1], "seconds=1") {
+		t.Errorf("a short time limit: %v, %q", err, l.dir.Requests())
+	}
 	for _, c := range []activedirectory.DeviceConfig{
 		{Name: "a", URL: "ldap://dc1.example", User: "u", Password: "p"}, {Name: "a", URL: "ldaps://dc1.example/x", User: "u", Password: "p"},
 		{Name: "a", URL: "ldaps://dc1.example", User: "u"}, {Name: "a", URL: "ldaps://dc1.example", Password: "p"},

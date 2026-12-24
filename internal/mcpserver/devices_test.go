@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -42,11 +44,11 @@ func hangs(ctx context.Context) (string, error) {
 	return "", ctx.Err()
 }
 
-func crashes(context.Context) (string, error) { panic("oops") }
+func crashes(context.Context) (string, error) { panic("hunter2") }
 
-func newChecked(t *testing.T) (*checked, *mcpserver.Tools) {
+func newChecked(t *testing.T, log io.Writer) (*checked, *mcpserver.Tools) {
 	c := &checked{}
-	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: &memAudit{}}, c)
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: &memAudit{}, Logger: slog.New(slog.NewTextHandler(log, nil))}, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,8 @@ func newChecked(t *testing.T) (*checked, *mcpserver.Tools) {
 
 func TestDevicesAndSinceWhen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, tools := newChecked(t)
+		var log strings.Builder
+		c, tools := newChecked(t, &log)
 		start := time.Now().UTC()
 		away := answers("", errors.New("no answer"))
 		for i, step := range []struct {
@@ -80,13 +83,16 @@ func TestDevicesAndSinceWhen(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 		}
+		if l := log.String(); !strings.Contains(l, "device=list/fw") || !strings.Contains(l, "string at mcpserver/devices_test.go:") || strings.Contains(l, "hunter2") {
+			t.Errorf("log: %s", l)
+		}
 	})
 }
 
 // Many devices that hang do not make a healthy one look away, wherever it waits.
 func TestDevicesThatHang(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, tools := newChecked(t)
+		c, tools := newChecked(t, io.Discard)
 		for i := range 160 {
 			c.set(fmt.Sprint("hangs-", i), hangs)
 			if i%7 == 0 {
@@ -112,7 +118,7 @@ func TestDevicesThatHang(t *testing.T) {
 // A connection that ends during a check says nothing about the devices.
 func TestACheckThatIsCutOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, tools := newChecked(t)
+		c, tools := newChecked(t, io.Discard)
 		c.set("fw", answers("v8", nil))
 		first := tools.Devices(t.Context())
 		time.Sleep(time.Minute)
@@ -145,7 +151,7 @@ func TestTheServerKnowsTheDevices(t *testing.T) {
 
 // The address of a device stays readable when its name sounds like a secret.
 func TestAddressLikeASecret(t *testing.T) {
-	c, tools := newChecked(t)
+	c, tools := newChecked(t, io.Discard)
 	addresses := []string{"vault-secrets:8443", "fw-brennerpass:443", "password:8443", "secrets.example.com", "192.0.2.1:8443", "[2001:db8::1]:443", "fw1/?password=hunter2"}
 	for i, a := range addresses {
 		c.devices = append(c.devices, sdk.Device{Name: fmt.Sprint("fw", i), Type: "FortiGate", Address: a, Check: answers("v7.4.14", nil)})

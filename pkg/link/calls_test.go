@@ -163,12 +163,14 @@ func TestCancel(t *testing.T) {
 
 func TestLimitsOfACall(t *testing.T) {
 	s := newSite(t)
+	logs := make(chan string, 100)
 	x, c := s.calls(t, func(r *Relay) {
+		r.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
 		echo := r.Run
 		r.Run = func(ctx context.Context, c Call) Result {
 			switch string(c.Args) {
 			case `"crash"`:
-				panic("crash")
+				panic("hunter2")
 			case `"large"`:
 				return Result{Texts: []string{strings.Repeat("x", MaxResult)}}
 			case `"too large"`:
@@ -200,6 +202,13 @@ func TestLimitsOfACall(t *testing.T) {
 	} {
 		if _, err := call(c, t.Context(), "echo", args); !errors.Is(err, want) || (err == nil) != (want == nil) {
 			t.Errorf("%.20s: %v, want %v", args, err, want)
+		}
+	}
+	for crashed := false; !crashed; { // the log says what kind of crash and where, never its text
+		line := soon(t, logs)
+		crashed = strings.Contains(line, "a call crashed")
+		if strings.Contains(line, "hunter2") || crashed && !strings.Contains(line, "string at link/calls_test.go:") {
+			t.Errorf("log: %s", line)
 		}
 	}
 	_, err := c.Call(t.Context(), Call{Tool: "echo", Connection: claude})
