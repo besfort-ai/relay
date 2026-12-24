@@ -658,7 +658,9 @@ type Service struct {
 	TCP      string   `json:"tcp,omitempty"`
 	UDP      string   `json:"udp,omitempty"`
 	SCTP     string   `json:"sctp,omitempty"`
-	UDPLite  string   `json:"udp_lite,omitempty"` // since FortiOS 7.6
+	UDPLite  string   `json:"udp_lite,omitempty"`       // since FortiOS 7.6
+	OnlyTo   []string `json:"only_to,omitempty"`        // the destinations it is limited to: an address, a range or a DNS name
+	ByApp    bool     `json:"by_application,omitempty"` // it is only for certain applications
 	Members  []string `json:"members,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Comment  string   `json:"comment,omitempty"`
@@ -677,6 +679,9 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		UDP      string   `json:"udp-portrange"`
 		SCTP     string   `json:"sctp-portrange"`
 		UDPLite  string   `json:"udplite-portrange"`
+		IPRange  string   `json:"iprange"`
+		FQDN     string   `json:"fqdn"`
+		AppType  string   `json:"app-service-type"`
 		Category string   `json:"category"`
 		Comment  string   `json:"comment"`
 	}]
@@ -695,6 +700,14 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	for _, e := range raw {
 		r := e.raw
 		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, UDPLite: r.UDPLite, Category: r.Category, Comment: r.Comment}
+		// Nobody saw yet whether every FortiGate sends these three, so a missing one is no doubt.
+		if r.IPRange != "" && r.IPRange != "0.0.0.0" { // Fortinet's reference has 0.0.0.0 as the default
+			s.OnlyTo = append(s.OnlyTo, r.IPRange)
+		}
+		if r.FQDN != "" {
+			s.OnlyTo = append(s.OnlyTo, r.FQDN)
+		}
+		s.ByApp = r.AppType != "" && r.AppType != "disable"
 		// The FortiGate sends these fields for other services too, where they mean nothing.
 		switch r.Protocol {
 		case "IP":

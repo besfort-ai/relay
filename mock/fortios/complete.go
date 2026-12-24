@@ -26,7 +26,7 @@ var defaults = map[string]string{
 		"ztna-status":"disable","ztna-ems-tag":[],"ztna-ems-tag-secondary":[],"ztna-geo-tag":[],"ztna-device-ownership":"disable","comments":""}`,
 	"/api/v2/cmdb/firewall/addrgrp":        `{"exclude":"disable","exclude-member":[]}`,
 	"/api/v2/cmdb/firewall/addrgrp6":       `{"exclude":"disable","exclude-member":[]}`,
-	"/api/v2/cmdb/firewall.service/custom": `{"tcp-portrange":"","udp-portrange":"","sctp-portrange":""}`,
+	"/api/v2/cmdb/firewall.service/custom": `{"tcp-portrange":"","udp-portrange":"","sctp-portrange":"","iprange":"0.0.0.0","fqdn":"","app-service-type":"disable"}`,
 	"/api/v2/cmdb/system/interface":        `{"vdom":"root","alias":"","type":"vlan","role":"undefined","status":"up","mode":"static","ip":"0.0.0.0 0.0.0.0","allowaccess":"","description":"","secondary-IP":"disable","secondaryip":[],"ipv6":{"ip6-allowaccess":""}}`,
 }
 

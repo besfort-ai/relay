@@ -90,10 +90,11 @@ var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	neverApplies, neverUsed, longUnused, switchedOff, adminFromInternet,
 }, NotLookedAt: []string{
 	"Policies that allow every service, but not from everywhere to everywhere, such as from `Office-LAN` to `all`. FGT-001 and FGT-002 need `all` as the source and as the destination.",
-	"Services of your own for every port, and `ALL_TCP` together with `ALL_UDP`. FGT-001 and FGT-002 look for the service `ALL`.",
+	"Services of your own for every port, and `ALL_TCP` together with `ALL_UDP`. FGT-001 and FGT-002 look for the service `ALL`, and don't say when somebody limited it to certain destinations.",
 	"Whether traffic from the internet to your own servers has security profiles. FGT-005 looks only at traffic to the internet.",
 	"Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005 and FGT-010 only the role counts, and the SD-WAN zone `virtual-wan-link`.",
 	"Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS.",
+	"Whether a service that is only for certain destinations leads anywhere, unless the policy is for all destinations, and which ports a service for certain applications opens. The report names such a policy under \"not checked\" when a port of FGT-003 can be open.",
 	"Services that are open to some addresses of the internet only. That is often right, and only you know whose addresses they are.",
 	"To which computer and port a virtual IP leads.",
 	"The local-in policies, which can limit or open the access to the FortiGate itself.",

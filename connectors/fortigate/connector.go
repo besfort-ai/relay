@@ -219,7 +219,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_service_objects", "List service objects",
-			forFortiGates+"Custom services and service groups with their ports, to resolve the names used in firewall rules. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
+			forFortiGates+"Custom services and service groups with their ports, to resolve the names used in firewall rules. For protocol IP, protocol_number says which protocol, for example 47 for GRE, and 0 means every protocol and port. An ICMP service without icmp_type allows every type. only_to means that the service is only for these destinations, and by_application only for certain applications. Predefined services such as HTTPS are included when the FortiGate lists them as custom. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
