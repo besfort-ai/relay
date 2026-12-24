@@ -43,7 +43,7 @@ const (
 )
 
 // TestWindowsService goes through the guide as an Administrator: connect, run as a service, update, go
-// back, disconnect. The commands for PowerShell come out of the guides themselves. It installs
+// back, remove. The commands for PowerShell come out of the guides themselves. It installs
 // programs, a task and a user, so it runs only on the computers that GitHub throws away afterwards.
 func TestWindowsService(t *testing.T) {
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || testing.Short() {
@@ -204,15 +204,19 @@ Start-ScheduledTask -TaskName "Besfort relay"`); err != nil {
 	must("3 events, chain intact", "", "audit", "verify", aside)
 	must("1 events, chain intact", "", "audit", "verify", filepath.Join(relay, "audit.jsonl"))
 
-	must("", "", "disconnect")
-	if err := eventually(func() error {
-		out, err := powershell(t, `(Get-Process besfort -ErrorAction SilentlyContinue | Measure-Object).Count`)
-		if err != nil || strings.TrimSpace(out) != "0" {
-			return fmt.Errorf("the relay still runs after disconnect: %s %w", out, err)
+	// Remove it, as in docs/connect.md. Nothing stays.
+	for _, lines := range guide(t, "../../docs/connect.md", "## 5. Remove it from Windows", 2) {
+		if out, err := powershell(t, lines); err != nil {
+			t.Fatalf("remove it: %v\n%s", err, out)
 		}
-		return nil
-	}); err != nil {
-		t.Error(err)
+	}
+	for _, path := range []string{programs, data} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s stays: %v", path, err)
+		}
+	}
+	if out, err := powershell(t, `(`+task+` | Measure-Object).Count; (Get-Process | Where-Object Name -eq "besfort" | Measure-Object).Count`); err != nil || strings.Join(strings.Fields(out), " ") != "0 0" {
+		t.Errorf("tasks and relays that stay: %q, want 0 0: %v", out, err)
 	}
 }
 
