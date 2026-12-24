@@ -390,6 +390,41 @@ func TestInit(t *testing.T) {
 	}
 }
 
+// Whoever asks a command for help gets it, and nothing else happens.
+func TestHelpDoesNothingElse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	for _, command := range []string{"", "init", "fingerprint", "secret set", "check", "review", "review --backup", "mcp", "connect", "run", "status",
+		"disconnect", "audit verify", "version"} {
+		for _, help := range []string{"-h", "-help", "--help"} {
+			args := append(append([]string{"--config", path}, strings.Fields(command)...), help)
+			out, errOut, code := runCLI(t, args...)
+			if code != 0 || out != "" || strings.Count(errOut, "Commands:") != 1 || strings.Contains(errOut, "error:") {
+				t.Errorf("%v: exit code %d\n%s%s", args, code, out, errOut)
+			}
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a config was written: %v", err)
+	}
+}
+
+// What a command doesn't know is not thrown away: "besfort init --config FILE" wrote to the usual place.
+func TestNothingBehindTheCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	for _, command := range []string{"init", "check", "mcp", "status", "disconnect", "version"} {
+		for _, more := range [][]string{{"--config", "other.json"}, {"--config=other.json"}, {"fw1"}, {""}} {
+			args := append([]string{"--config", path, command}, more...)
+			out, errOut, code := runCLI(t, args...)
+			if code != 2 || out != "" || !strings.Contains(errOut, "besfort --config FILE "+command+"\n") {
+				t.Errorf("%q: exit code %d\n%s%s", args, code, out, errOut)
+			}
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a config was written: %v", err)
+	}
+}
+
 // Only root can store a key on Linux, and then only the service can read it.
 func TestInitSaysWhatWorksForThisPerson(t *testing.T) {
 	for _, c := range []struct {
@@ -418,8 +453,10 @@ func TestUsage(t *testing.T) {
 	if _, _, code := runCLI(t); code != 2 {
 		t.Error("no command should be a usage error")
 	}
-	if _, _, code := runCLI(t, "frobnicate"); code != 2 {
-		t.Error("unknown command should be a usage error")
+	for _, args := range [][]string{{"frobnicate"}, {"frobnicate", "--help"}} {
+		if _, errOut, code := runCLI(t, args...); code != 2 || !strings.Contains(errOut, `unknown command "frobnicate"`) {
+			t.Errorf("%v: exit code %d\n%s", args, code, errOut)
+		}
 	}
 	for _, arg := range []string{"version", "--version"} {
 		if out, _, code := runCLI(t, arg); code != 0 || !strings.HasPrefix(out, "besfort "+version+" (go") {
