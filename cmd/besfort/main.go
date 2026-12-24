@@ -62,6 +62,8 @@ Commands:
                        writes its messages to relay.log next to its default config
   status               show whether the relay is connected
   disconnect           delete the relay's key and forget the server
+  audit [--last N] [--day YYYY-MM-DD] [--device N] [--refused] [FILE]
+                       show the last calls, and check the audit file on the way
   audit verify [FILE]  check the hash chain of the audit file
   version              print the version
 
@@ -516,27 +518,4 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 		return nil
 	}
 	return err
-}
-
-func cmdAudit(cfgPath string, args []string, stdout io.Writer) error {
-	if len(args) == 0 || args[0] != "verify" || len(args) > 2 {
-		return errors.New("usage: besfort audit verify [FILE]")
-	}
-	path := ""
-	if len(args) == 2 {
-		path = args[1]
-	} else {
-		cfg, err := config.Load(cfgPath)
-		if err != nil {
-			return err
-		}
-		path = cfg.AuditFile
-	}
-	n, last, err := audit.VerifyFile(path)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	fmt.Fprintf(stdout, "%s: %d events, chain intact. Last hash %s\n", path, n, last)
-	fmt.Fprintln(stdout, "This can't show that events at the end are gone, or that somebody wrote the file anew. Keep the number and the hash on another computer: that event must still have that hash later.")
-	return nil
 }

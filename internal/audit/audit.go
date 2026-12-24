@@ -116,7 +116,7 @@ func (l *Log) catchUp() error {
 	if info.Size() < l.size {
 		return errors.New("lines are missing at the end")
 	}
-	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev)
+	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev, func(Event) {})
 	if err != nil {
 		return err
 	}
@@ -251,9 +251,16 @@ func VerifyFile(path string) (int64, string, error) {
 	return Verify(f)
 }
 
+// Read hands every event of a stream of audit lines to see, oldest first. It checks each line
+// before, so see never gets one from behind a break in the chain.
+func Read(r io.Reader, see func(Event)) error {
+	_, _, err := verify(r, 0, Genesis, see)
+	return err
+}
+
 // Verify checks a stream of audit lines.
 func Verify(r io.Reader) (int64, string, error) {
-	n, last, err := verify(r, 0, Genesis)
+	n, last, err := verify(r, 0, Genesis, func(Event) {})
 	if err == nil && n == 0 {
 		last = ""
 	}
@@ -276,8 +283,8 @@ func holdsOnly(line string, e Event) bool {
 	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
-// verify checks lines that follow event number n, which has the hash prev.
-func verify(r io.Reader, n int64, prev string) (int64, string, error) {
+// verify checks lines that follow event number n, which has the hash prev, and hands each good one to see.
+func verify(r io.Reader, n int64, prev string, see func(Event)) (int64, string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	line := n
@@ -308,6 +315,7 @@ func verify(r io.Reader, n int64, prev string) (int64, string, error) {
 			return n, prev, fmt.Errorf("line %d: holds something that is not part of the event (the line was changed)", line)
 		}
 		n, prev = e.Seq, e.Hash
+		see(e)
 	}
 	return n, prev, sc.Err()
 }

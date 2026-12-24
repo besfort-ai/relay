@@ -69,6 +69,20 @@ On Linux, a key that you typed into a terminal is only there. Start the client i
 
 ## The record of calls
 
+`besfort audit` shows the last 20 calls: when, what was asked and by whom, which device, and why a call was refused or failed.
+
+| Option | What it shows |
+|---|---|
+| `--last 100` | the last 100 calls |
+| `--day 2026-12-24` | the calls of one day, in the time zone of this computer |
+| `--device fw1` | the calls to one device |
+| `--refused` | only the calls that the relay refused |
+
+They work together, and a file can stand behind them, for example one that you put aside: `besfort audit --refused old.jsonl`.
+A refused call didn't get to a device, so `--device` leaves most of them out. Long texts are cut in this list, the file
+has all of them. What looks like a secret is left out. As a service, the relay keeps its record where only root or an
+administrator can read it, so open a terminal as one of them.
+
 `line 5: hash does not match its content` means that somebody or something changed the audit file. The relay then
 doesn't start, because the record would no longer prove anything.
 
