@@ -4,6 +4,7 @@
 package activedirectory_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,9 +15,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -173,19 +176,19 @@ func must[T any](v T, err error) T {
 
 func TestDomain(t *testing.T) {
 	l := newLab(t, 3)
-	d := must(call[activedirectory.Domain](l, l.conn, "ad_get_domain", `{}`))
+	d := must(call[activedirectory.Domain](l, l.conn, "get_directory_domain", `{}`))
 	if d.Domain != "birkholm" || d.DN != directory.Base || d.Controller != "dc1.birkholm.example" || d.Level != "Windows Server 2016" ||
 		d.MinLength != 12 || d.History != 24 || !d.Complex || d.Reversible || d.MaxAgeDays != 90 || d.MinAgeDays != 1 ||
 		d.LockAfter != 10 || d.LockMinutes != 15 || d.LockWindow != 15 {
 		t.Errorf("domain = %+v", d)
 	}
 	l.dir.Set(directory.Base, "maxPwdAge", "-9223372036854775808") // never
-	if d := must(call[activedirectory.Domain](l, l.conn, "ad_get_domain", `{}`)); d.MaxAgeDays != 0 {
+	if d := must(call[activedirectory.Domain](l, l.conn, "get_directory_domain", `{}`)); d.MaxAgeDays != 0 {
 		t.Errorf("passwords that never expire: %v days", d.MaxAgeDays)
 	}
 	l.dir.Set(directory.Base, "maxPwdAge", "-432000000000") // 12 hours
 	l.dir.Set(directory.Base, "lockoutDuration", "-300000000")
-	if d := must(call[activedirectory.Domain](l, l.conn, "ad_get_domain", `{}`)); d.MaxAgeDays != 0.5 || d.LockMinutes != 0.5 {
+	if d := must(call[activedirectory.Domain](l, l.conn, "get_directory_domain", `{}`)); d.MaxAgeDays != 0.5 || d.LockMinutes != 0.5 {
 		t.Errorf("12 hours are %v days, 30 seconds are %v minutes", d.MaxAgeDays, d.LockMinutes)
 	}
 	l.dir.Set(directory.Base, "minPwdAge", "0")
@@ -194,7 +197,7 @@ func TestDomain(t *testing.T) {
 		t.Errorf("0 has a minus sign: %s", d)
 	}
 	l.dir.Set(directory.Base, "maxPwdAge")
-	if _, err := call[activedirectory.Domain](l, l.conn, "ad_get_domain", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) {
+	if _, err := call[activedirectory.Domain](l, l.conn, "get_directory_domain", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) {
 		t.Errorf("a missing rule is not 0: %v", err)
 	}
 	for end := time.Now().Add(5 * time.Second); l.open.Load() > 0; time.Sleep(time.Millisecond) {
@@ -313,13 +316,13 @@ func TestNoPartOfAnAnswerIsUsed(t *testing.T) {
 
 func TestConnection(t *testing.T) {
 	l := newLab(t, 3)
-	if _, err := call[activedirectory.Domain](l, l.connect(strings.Repeat("00:", 31)+"00", password), "ad_get_domain", `{}`); err == nil || !strings.Contains(err.Error(), "pinned") || len(l.dir.Requests()) > 0 {
+	if _, err := call[activedirectory.Domain](l, l.connect(strings.Repeat("00:", 31)+"00", password), "get_directory_domain", `{}`); err == nil || !strings.Contains(err.Error(), "pinned") || len(l.dir.Requests()) > 0 {
 		t.Errorf("another certificate: %v, requests %v", err, l.dir.Requests())
 	}
-	if _, err := call[activedirectory.Domain](l, l.connect("", password), "ad_get_domain", `{}`); err == nil || !strings.Contains(err.Error(), "certificate") || len(l.dir.Requests()) > 0 {
+	if _, err := call[activedirectory.Domain](l, l.connect("", password), "get_directory_domain", `{}`); err == nil || !strings.Contains(err.Error(), "certificate") || len(l.dir.Requests()) > 0 {
 		t.Errorf("a certificate nobody vouches for: %v, requests %v", err, l.dir.Requests())
 	}
-	if _, err := call[activedirectory.Domain](l, l.connect(l.pin, "wrong"), "ad_get_domain", `{}`); err == nil || !strings.Contains(err.Error(), "refuses the account") {
+	if _, err := call[activedirectory.Domain](l, l.connect(l.pin, "wrong"), "get_directory_domain", `{}`); err == nil || !strings.Contains(err.Error(), "refuses the account") {
 		t.Errorf("a wrong password: %v", err)
 	}
 	cfg := activedirectory.DeviceConfig{Name: "office", URL: l.url, User: directory.User, Password: password, CAFile: connectortest.CAFile(t, l.cert), Timeout: time.Second}
@@ -506,44 +509,154 @@ func TestACanceledSignIn(t *testing.T) {
 	}
 }
 
-// Answers that no domain controller gives are refused.
+// Answers that no domain controller gives are refused, before anything decodes them.
 func TestStrangeAnswers(t *testing.T) {
-	nested := func(levels int) *ber.Packet {
-		p := ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "x", "")
+	part := func(kind byte, inside ...[]byte) []byte {
+		b := slices.Concat(inside...)
+		return slices.Concat([]byte{kind, 0x84, byte(len(b) >> 24), byte(len(b) >> 16), byte(len(b) >> 8), byte(len(b))}, b)
+	}
+	nested := func(levels int) []byte {
+		b := []byte{4, 1, 'x'}
 		for range levels {
-			outer := ber.NewSequence("")
-			outer.AppendChild(p)
-			p = outer
+			b = part(0x30, b)
 		}
-		return p
+		return b
 	}
-	signedIn := func(extra *ber.Packet) []byte { // right but for what comes behind
-		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationBindResponse, nil, "")
-		op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, 0, ""))
-		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
-		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
-		op.AppendChild(extra)
-		m := ber.NewSequence("")
-		m.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, ""))
-		m.AppendChild(op)
-		return m.Bytes()
+	text := func(size int) []byte { return part(4, bytes.Repeat([]byte("x"), size)) }
+	many := func(n int) []byte { return part(0x30, bytes.Repeat([]byte{4, 0}, n)) }
+	number := []byte{2, 1, 1}
+	signedIn := func(more ...[]byte) []byte { // right but for what comes behind
+		return part(0x30, number, part(0x61, append([][]byte{{10, 1, 0}, {4, 0}, {4, 0}}, more...)...))
 	}
-	text := func(size int) *ber.Packet {
-		return ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, strings.Repeat("x", size), "")
-	}
+	const notLDAP, long = "not LDAP", "too long for a domain controller"
 	for _, c := range []struct {
 		what, want string
 		answer     []byte
 	}{
+		{"nothing more", "", signedIn()},
 		{"as many levels as it reads", "", signedIn(nested(13))},
-		{"one level more", "not LDAP", signedIn(nested(14))},
-		{"a large part", "", signedIn(text(4<<20 - 100))},
-		{"a part that is too large", "larger than 4 MB", signedIn(text(4 << 20))},
+		{"one level more", "too many levels", signedIn(nested(14))},
+		{"a long part", "", signedIn(text(64<<10 - 100))},
+		{"a part that is too long", long, signedIn(text(64 << 10))},
+		{"only the promise of a large part", long, []byte{0x30, 0x84, 0, 0x3f, 0, 0}},
+		{"many other answers first", long, append(bytes.Repeat(part(0x30, []byte{2, 1, 9}, part(0x61)), 6000), signedIn()...)},
+		{"many parts", "", signedIn(many(19_000))},
+		{"too many parts", "more than 20000 values", signedIn(many(20_000))},
+		{"more than an answer and its controls", notLDAP, part(0x30, number, part(0x61, []byte{10, 1, 0}, []byte{4, 0}, []byte{4, 0}), part(0xa0), part(0xa0))},
+		{"another kind of message", notLDAP, []byte("HTTP/1.1 400 Bad Request\r\n\r\n")},
+		{"a length that is not given", notLDAP, []byte{0x30, 0x80, 2, 1, 1, 0, 0}},
+		{"a length that nobody can send", notLDAP, []byte{0x30, 0x84, 0xff, 0xff, 0xff, 0xff}},
+		{"a part longer than its message", notLDAP, part(0x30, number, []byte{0x61, 50, 10, 1, 0})},
+		{"a kind in several bytes", notLDAP, signedIn([]byte{0x3f, 0x22, 0})},
 	} {
 		l := newLab(t, 3)
 		l.raw = c.answer
 		if err := l.client(l.pin, password).Try(t.Context(), func(*ldap.Conn) error { return nil }); c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v", c.what, err)
 		}
+	}
+	// Controls are short, so they have a limit of their own.
+	for size, ok := range map[int]bool{64<<10 - 10: true, 64 << 10: false} {
+		if _, err := activedirectory.WellFormed(slices.Concat(number, part(0x65), part(0xa0, text(size)))); (err == nil) != ok {
+			t.Errorf("controls of %d bytes: %v", size, err)
+		}
+	}
+	for what, b := range map[string][]byte{"a kind in several bytes": {0x1f, 1, 0}, "a length that is not given": {0x30, 0x80, 0, 0}, "a part longer than the one around it": part(0x61, []byte{4, 9, 'x'})} {
+		if n, err := activedirectory.WellFormed(b); err == nil {
+			t.Errorf("%s: %d parts", what, n)
+		}
+	}
+	if n, err := activedirectory.WellFormed(signedIn(many(5))[6:]); n != 11 || err != nil {
+		t.Errorf("counted %d parts, %v", n, err)
+	}
+}
+
+// After the sign-in an object can be large, but not without an end.
+func TestLargeObjects(t *testing.T) {
+	for size, want := range map[int]string{4<<20 - 1000: "", 4 << 20: "larger than 4 MB"} {
+		l := newLab(t, 3)
+		l.dir.Set(directory.Base, "description", strings.Repeat("x", size))
+		err := l.client(l.pin, password).Try(t.Context(), func(c *ldap.Conn) error {
+			_, err := c.Search(ldap.NewSearchRequest(directory.Base, ldap.ScopeBaseObject, 0, 0, 0, false, "(objectClass=*)", []string{"description"}, nil))
+			return err
+		})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%d bytes: %v", size, err)
+		}
+	}
+	// A message that is announced as too large is refused before the rest of it comes.
+	near, far := net.Pipe()
+	defer far.Close()
+	go func() { _, _ = far.Write([]byte{0x30, 0x84, 0, 0x50, 0, 0}) }()
+	if _, err := activedirectory.SignedIn(near, 1<<30).Read(make([]byte, 10)); err == nil || !strings.Contains(err.Error(), "larger than 4 MB") {
+		t.Errorf("the promise of a large object: %v", err)
+	}
+	// The relay takes memory for what arrives, not for what is announced.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 50 {
+		here, there := net.Pipe()
+		go func() {
+			_, _ = there.Write([]byte{0x30, 0x83, 0x3f, 0, 0, 2, 1, 1})
+			_ = there.Close()
+		}()
+		if _, err := activedirectory.SignedIn(here, 1<<30).Read(make([]byte, 10)); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("a message that ends early: %v", err)
+		}
+	}
+	if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 20<<20 {
+		t.Errorf("50 announced messages took %d MB", (after.TotalAlloc-before.TotalAlloc)>>20)
+	}
+	// Many objects of a good size are too much for one page, and the count starts again with the next one.
+	object := slices.Concat([]byte{0x30, 0x82, 38000 >> 8, 38000 & 0xff}, bytes.Repeat([]byte{4, 0}, 19_000))
+	object = slices.Concat([]byte{0x30, 0x83, 0, byte(len(object) >> 8), byte(len(object) & 0xff)}, object)
+	here, there := net.Pipe()
+	defer there.Close()
+	g := activedirectory.SignedIn(here, 1<<30)
+	go func() {
+		for {
+			if _, err := there.Write(object); err != nil {
+				return
+			}
+		}
+	}()
+	b := make([]byte, len(object))
+	page := func() (n int, err error) {
+		for ; err == nil && n < 200; n++ {
+			_, err = io.ReadFull(g, b)
+		}
+		return n, err
+	}
+	for range 50 {
+		if _, err := io.ReadFull(g, b); err != nil || !bytes.Equal(b, object) {
+			t.Fatalf("a changed object, or %v", err)
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, there) }()
+	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
+		t.Fatal(err)
+	}
+	if n, err := page(); n != 106 || err == nil || !strings.Contains(err.Error(), "one page of it has more than 2000000 values") {
+		t.Errorf("%d objects in one page: %v", n, err)
+	}
+}
+
+func TestWhichDomain(t *testing.T) {
+	l := newLab(t, 3)
+	two, err := activedirectory.New(l.client(l.pin, password), must(activedirectory.NewClient(activedirectory.DeviceConfig{Name: "lab", URL: l.url, User: directory.User, Password: password, PinSHA256: l.pin})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{`{}`: "office, lab", `{"device":"nowhere"}`: "office, lab", `{"device":"lab"}`: ""} {
+		_, err := call[activedirectory.Domain](l, two, "get_directory_domain", args)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), "pass device, one of the configured domains: "+want)) {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	if _, err := call[activedirectory.Domain](l, l.conn, "get_directory_domain", `{"device":"nowhere"}`); err == nil || !strings.Contains(err.Error(), "office") {
+		t.Errorf("one domain, asked for another: %v", err)
+	}
+	if n := l.signIns.Load(); n != 1 {
+		t.Errorf("%d sign-ins for one good question", n)
 	}
 }

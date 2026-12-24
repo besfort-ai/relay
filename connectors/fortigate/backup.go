@@ -41,7 +41,7 @@ type backupPart struct {
 // review says that it is missing. match-vip has another one before 7.2.4, see add.
 var backupParts = map[string]backupPart{
 	"system interface": {path: PathInterfaces, key: "name", fields: map[string]string{
-		"vdom": "", "alias": "", "description": "", "type": "vlan", "role": "undefined", "status": "up", "mode": "static", "ip": "0.0.0.0 0.0.0.0", "allowaccess": ""}},
+		"vdom": "", "alias": "", "description": "", "type": "vlan", "role": "undefined", "status": "up", "mode": "static", "ip": "0.0.0.0 0.0.0.0", "allowaccess": "", secondaryIP: "disable"}},
 	"system zone":               {path: PathZones, key: "name", lists: []string{"interface"}},
 	"firewall address":          {path: PathAddresses, key: "name", optional: true, fields: map[string]string{"type": "ipmask", "subnet": "0.0.0.0 0.0.0.0", "start-ip": "0.0.0.0", "end-ip": "0.0.0.0", "wildcard": "0.0.0.0 0.0.0.0"}},
 	"firewall address6":         {path: PathAddresses6, key: "name", optional: true, fields: map[string]string{"type": "ipprefix", "ip6": "::/0", "start-ip": "::", "end-ip": "::", "wildcard": ""}},
@@ -181,6 +181,7 @@ type backup struct {
 	names                    int             // in all lists
 	members                  int             // in those of address groups
 	tooLarge                 map[string]bool // parts that the review goes on without
+	second                   int             // how many second addresses all interfaces have
 	answers                  map[string][]map[string]any
 	seen                     map[string]bool
 	hostname                 string
@@ -193,6 +194,7 @@ type level struct {
 	entry map[string]any // of the "edit", when it is needed
 	edit  bool
 	names map[string]bool // the entries that were there already
+	owner map[string]any  // the interface around interfaceSecond
 }
 
 func (b *backup) read(text []byte) error {
@@ -222,7 +224,7 @@ func (b *backup) read(text []byte) error {
 			}
 			switch {
 			case !inside && otherLetters(name, func(n string) bool { return n == "vdom" || partName(n) }),
-				inside && otherLetters(words[1], top.knows):
+				inside && top.otherLetters(words[1]):
 				return wrong
 			}
 			if !inside {
@@ -238,6 +240,13 @@ func (b *backup) read(text []byte) error {
 				}
 			} else if top.name == "system sdwan" && !top.edit && (name == "zone" || name == "members") {
 				name = "sdwan " + name
+			} else if top.name == "system interface" && top.edit && (name == "ipv6" || name == "secondaryip") {
+				next := level{name: "interface " + name, names: map[string]bool{}, owner: top.entry}
+				if name == "ipv6" {
+					next.entry, _ = top.entry["ipv6"].(map[string]any)
+				}
+				open = append(open, next)
+				continue
 			} else {
 				if top.entry != nil && backupParts[top.name].allNames {
 					if top.reads(words[1]) || top.apiOnly(words[1]) { // a value, not a part
@@ -269,11 +278,19 @@ func (b *backup) read(text []byte) error {
 				if next.entry, err = b.add(top.name, words[1]); err != nil {
 					return wrong
 				}
+				if top.name == interfaceSecond {
+					if b.second++; b.second > maxEntries { // in all interfaces together
+						return tooMuch(line, "the interfaces have", maxEntries, "second addresses")
+					}
+					next.entry = map[string]any{"ip": "", "allowaccess": ""}
+					list, _ := top.owner["secondaryip"].([]any)
+					top.owner["secondaryip"] = append(list, next.entry)
+				}
 			}
 			open = append(open, next)
 		case verb == "next" && len(words) == 1 && inside && top.edit:
 			open = open[:len(open)-1]
-		case verb == "set" && len(words) > 2 && inside && fieldName.MatchString(words[1]) && !otherLetters(words[1], top.knows):
+		case verb == "set" && len(words) > 2 && inside && fieldName.MatchString(words[1]) && !top.otherLetters(words[1]):
 			if top.name == "system global" && words[1] == "hostname" && !top.edit {
 				if b.hostname = words[2]; len(b.hostname) > maxValue {
 					return tooMuch(line, longText, maxValue, "bytes")
@@ -307,7 +324,7 @@ func (b *backup) read(text []byte) error {
 			if !top.set(words[1], words[2:]) {
 				return wrong
 			}
-		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]) && !otherLetters(words[1], top.knows):
+		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]) && !top.otherLetters(words[1]):
 			top.unset(words[1], b.version)
 		default:
 			return wrong
@@ -361,6 +378,9 @@ func (b *backup) add(part, name string) (map[string]any, error) {
 	for _, field := range p.lists {
 		e[field] = []backupName{}
 	}
+	if part == "system interface" {
+		e["ipv6"], e["secondaryip"] = map[string]any{"ip6-allowaccess": ""}, []any{}
+	}
 	e[p.key] = name
 	if p.key == "policyid" {
 		n, err := strconv.ParseUint(name, 10, 32)
@@ -404,7 +424,13 @@ func (l level) reads(field string) bool {
 // knows reports whether the name of a field, or of a part, means something to the relay here.
 func (l level) knows(name string) bool {
 	return l.reads(name) || l.apiOnly(name) || backupParts[l.name].allNames && KnownPolicyField(name) ||
-		l.name == "system global" && name == "hostname" || l.name == "system sdwan" && (name == "zone" || name == "members")
+		l.name == "system global" && name == "hostname" || l.name == "system sdwan" && (name == "zone" || name == "members") ||
+		l.name == "system interface" && (name == "ipv6" || name == "secondaryip")
+}
+
+// otherLetters is the function of the same name, for a field or a part in here.
+func (l level) otherLetters(name string) bool {
+	return otherLetters(name, l.knows) || l.name == "system interface" && name != secondaryIP && strings.EqualFold(name, secondaryIP)
 }
 
 // apiOnly reports whether no backup has this field: the number behind "edit", and what only the
@@ -455,6 +481,8 @@ func (l level) unset(field, version string) {
 		l.entry[field] = []backupName{}
 	case l.name == "sdwan members" && field == "zone":
 		l.entry[field] = sdwanZone
+	case (l.name == interfaceIPv6 || l.name == interfaceSecond) && l.reads(field):
+		l.entry[field] = ""
 	case p.allNames || l.reads(field):
 		delete(l.entry, field)
 	}
@@ -463,8 +491,19 @@ func (l level) unset(field, version string) {
 // sdwanZone is the zone that every SD-WAN has, and the one of a member that names none.
 const sdwanZone = "virtual-wan-link"
 
+// secondaryIP says whether an interface uses its further addresses. FortiOS writes it with capital letters.
+const secondaryIP = "secondary-IP"
+
+// Parts inside of an interface, under names of our own.
+const (
+	interfaceIPv6   = "interface ipv6"
+	interfaceSecond = "interface secondaryip"
+)
+
 // backupValues are further fields that the relay reads. They have no default that says something.
 var backupValues = map[string][]string{
+	interfaceIPv6:             {"ip6-allowaccess"},
+	interfaceSecond:           {"ip", "allowaccess"},
 	"sdwan members":           {"interface", "zone"},
 	"firewall service custom": {"category", "comment", "udplite-portrange"},
 	"firewall service group":  {"comment"},

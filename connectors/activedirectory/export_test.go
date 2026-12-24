@@ -5,10 +5,21 @@ package activedirectory
 
 import (
 	"context"
+	"net"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 )
+
+// WellFormed counts the parts of a message behind its header.
+var WellFormed = wellFormed
+
+// SignedIn is the gate after the sign-in.
+func SignedIn(conn net.Conn, limit int) net.Conn {
+	g := &gate{Conn: conn, limit: limit}
+	g.signedIn.Store(true)
+	return g
+}
 
 // Allowed is the check of everything the relay sends.
 var Allowed = allowed

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 const backupHead = "#config-version=FGVMXX-7.4.14-FW-build2829-251201:opmode=0:vdom=0:user=admin\n#conf_file_ver=1\n#buildno=2829\n#global_vdom=1\n"
@@ -390,6 +391,77 @@ unset match-vip`
 	}
 }
 
+// The firewall's own management can be open on the first address, over IPv6 or on a second address.
+// A FortiGate and its backup say the same.
+func TestAdminAccessOnEveryAddress(t *testing.T) {
+	const second = `"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":"ping"},{"id":2,"ip":"192.0.2.3 255.255.255.0","allowaccess":"ssh http"},{"id":3,"ip":"192.0.2.4 255.255.255.0","allowaccess":"ssh"}]`
+	const secondInFile = "set secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nset allowaccess ping\nnext\nedit 2\nset ip 192.0.2.3 255.255.255.0\nset allowaccess ssh http\nnext\nedit 3\nset ip 192.0.2.4 255.255.255.0\nset allowaccess ssh\nnext\nend\n"
+	for name, c := range map[string]struct {
+		api, file string
+		found     string // after the name of the interface
+		severity  checks.Severity
+		lacks     string // what the review says that it doesn't know
+	}{
+		"nothing":               {`"allowaccess":"ping"`, "set allowaccess ping\n", "", "", ""},
+		"the first address":     {`"allowaccess":"ping https snmp"`, "set allowaccess ping https snmp\n", ": https, snmp", fortigate.Medium, ""},
+		"IPv6":                  {`"ipv6":{"ip6-allowaccess":"ping ssh"}`, "config ipv6\nset ip6-address 2001:db8::1/64\nset ip6-allowaccess ping ssh\nconfig ip6-extra-addr\nedit \"2001:db8::2/64\"\nnext\nend\nend\n", ": over IPv6: ssh", fortigate.Medium, ""},
+		"IPv6, taken back":      {`"ipv6":{"ip6-allowaccess":""}`, "config ipv6\nset ip6-allowaccess ssh\nunset ip6-allowaccess\nend\n", "", "", ""},
+		"a second address":      {second, secondInFile, ": on a second address: ssh, http", fortigate.High, ""},
+		"second, switched off":  {strings.Replace(second, `"enable"`, `"disable"`, 1), strings.Replace(secondInFile, "IP enable", "IP disable", 1), "", "", ""},
+		"second, unreadable":    {`"secondary-IP":"enable","secondaryip":[{"id":1,"allowaccess":"` + strings.Repeat("ssh ", 300) + `"},{"id":2,"allowaccess":"ssh"}]`, "", ": on a second address: ssh", fortigate.Medium, "Not judged: interface port1"},
+		"second, without any":   {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":""}]`, "set secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nnext\nend\n", "", "", ""},
+		"second, none there":    {`"secondary-IP":"enable","secondaryip":[]`, "set secondary-IP enable\n", "", "", ""},
+		"second, use unknown":   {strings.Replace(second, `"enable"`, `null`, 1), "", ": on a second address: ssh, http", fortigate.High, ""},
+		"second, taken back":    {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":""}]`, "set secondary-IP enable\nconfig secondaryip\nedit 1\nset allowaccess ssh\nunset allowaccess\nnext\nend\n", "", "", ""},
+		"all three":             {`"allowaccess":"https","ipv6":{"ip6-allowaccess":"telnet"},` + second, "set allowaccess https\nconfig ipv6\nset ip6-allowaccess telnet\nend\n" + secondInFile, ": https; over IPv6: telnet; on a second address: ssh, http", fortigate.High, ""},
+		"IPv6 left out":         {`"allowaccess":"https","ipv6":null`, "", ": https", fortigate.Medium, "ip6-allowaccess of interface port1"},
+		"IPv6 in another form":  {`"ipv6":"ssh"`, "", "", "", "ip6-allowaccess of interface port1"},
+		"the first left out":    {`"allowaccess":null,"ipv6":{"ip6-allowaccess":"ssh"}`, "", ": over IPv6: ssh", fortigate.Medium, "allowaccess of interface port1"},
+		"second left out":       {`"secondary-IP":"enable","secondaryip":null`, "", "", "", "secondaryip of interface port1"},
+		"access left out there": {`"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0"},{"allowaccess":"ssh"}]`, "", ": on a second address: ssh", fortigate.Medium, "secondaryip of interface port1"},
+		"unreadable":            {`"allowaccess":"https","ipv6":{"ip6-allowaccess":"` + strings.Repeat("ssh ", 300) + `"}`, "", ": https", fortigate.Medium, "Not judged: interface port1"},
+	} {
+		conn, m := lab(t, time.Now())
+		if err := m.SetResults(fortigate.PathInterfaces, json.RawMessage(`[{"name":"port1","role":"wan",`+c.api+`}]`)); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reports := map[string]*fortigate.Report{"the device": rep}
+		if c.file != "" {
+			if reports["the backup"], err = reviewBackup(t, backupHead+"config system interface\nedit \"port1\"\nset role wan\n"+c.file+"next\nend\nconfig firewall policy\nend\n"); err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+		}
+		for where, rep := range reports {
+			title, lacks := "", ""
+			var severity checks.Severity
+			for _, f := range rep.Findings {
+				if f.ID == "FGT-010" {
+					title, severity = title+strings.TrimPrefix(f.Title, "Admin access on internet interface port1"), f.Severity
+					// The review doesn't know whether there is an IPv6 address.
+					only, six := strings.HasPrefix(c.found, ": over IPv6") && !strings.Contains(c.found, ";"), strings.Contains(c.found, "over IPv6")
+					if strings.Contains(f.Detail, "has an IPv6 address") != six || strings.Contains(f.Detail, "from the internet on this interface") == only {
+						t.Errorf("%s, %s: %s", name, where, f.Detail)
+					}
+				}
+			}
+			for _, g := range rep.NotChecked {
+				if g.ID == "FGT-010" {
+					lacks += g.Reason
+				}
+			}
+			if title != c.found || severity != c.severity || !strings.Contains(lacks, c.lacks) || (lacks == "") != (c.lacks == "") {
+				t.Errorf("%s, %s: found %q (%s), not checked %q", name, where, title, severity, lacks)
+			}
+		}
+	}
+}
+
 // ended is a context that is over. It counts how often somebody asks.
 type ended struct {
 	context.Context
@@ -493,6 +565,11 @@ func TestBackupRefused(t *testing.T) {
 		"too many names in all":    {backupHead + "config firewall policy\n" + numbered("edit %d\nset srcaddr"+strings.Repeat(" a", 5_000)+"\nnext\n", 101) + "end\n", "its lists have more than 500000 names"},
 		"too long a name":          {strings.Replace(good, "set srcaddr ", "set name "+strings.Repeat("a", 4_097)+"\nset srcaddr ", 1), "more than 4096 bytes"},
 		"too long an entry":        {backupHead + "config system zone\nedit " + strings.Repeat("a", 4_097) + "\n", "more than 4096 bytes"},
+		"a second IP in odd case":  {backupHead + "config system interface\nedit a\nset secondary-ip enable\nnext\nend\n", "is not in the form"},
+		"a second IP twice":        {backupHead + "config system interface\nedit a\nconfig secondaryip\nedit 1\nnext\nedit 1\nnext\nend\nnext\nend\n", "an entry twice"},
+		"IPv6 in odd letters":      {backupHead + "config system interface\nedit a\nconfig IPv6\nend\nnext\nend\n", "is not in the form"},
+		"access in odd letters":    {backupHead + "config system interface\nedit a\nconfig ipv6\nset ip6-Allowaccess ssh\nend\nnext\nend\n", "is not in the form"},
+		"too many second IPs":      {backupHead + "config system interface\nedit a\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_001) + "end\nnext\nedit b\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_000) + "end\nnext\nend\n", "the interfaces have more than 20000 second addresses"},
 		"too large":                {good + strings.Repeat("#", 33<<20), "larger than"},
 	} {
 		rep, err := reviewBackup(t, c.text)
