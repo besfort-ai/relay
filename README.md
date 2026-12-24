@@ -72,8 +72,12 @@ local models too. Then ask:
 Every call is a line in a file on your machine. `besfort audit verify` shows if somebody changed one.
 Denied calls above 20 a minute are counted together.
 
-For a team, connect the relay to a [Besfort server](docs/connect.md). Then people can ask from other
-computers.
+The relay and the AI client run on the same computer, because the client starts the relay. This computer has to
+reach your firewall, in the office or over your VPN. You need no server.
+
+Should your colleagues ask too, but without a key to the firewall on every computer? Then add
+[besfort](https://github.com/besfort-ai/besfort), a server that you host.
+[What you get with and without it](https://github.com/besfort-ai/besfort#with-the-server-or-without-it)
 
 ## What works today
 
