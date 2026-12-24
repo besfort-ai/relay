@@ -139,6 +139,9 @@ func (ts *Tools) checkDevice(ctx context.Context, device string, check func(cont
 	ctx, cancel := context.WithTimeout(ctx, checkTime)
 	defer cancel()
 	version, err = check(ctx)
+	if caught := (*crash.Error)(nil); errors.As(err, &caught) {
+		ts.opts.Logger.Error("the check of a device crashed", "device", device, "panic", caught.Place)
+	}
 	if len(version) > maxVersion {
 		// To look for secrets in a text of many megabytes can take a minute, and the time limit doesn't end that.
 		return "", errors.New("the device answers with a version that is far too long")

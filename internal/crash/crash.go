@@ -46,3 +46,9 @@ func Where(v any) string {
 	}
 	return fmt.Sprintf("%T at %s", v, where)
 }
+
+// Error is a crash that a connector caught itself, because it happened beside its caller. The
+// caller finds the place in it and writes it to the log.
+type Error struct{ Place string }
+
+func (*Error) Error() string { return "the check crashed" }
