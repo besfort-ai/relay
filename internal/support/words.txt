@@ -595,6 +595,7 @@ policy
 policyid
 pools
 port
+ports
 possible
 pppoe
 prev_hash
