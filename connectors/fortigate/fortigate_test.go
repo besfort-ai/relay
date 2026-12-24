@@ -379,7 +379,8 @@ func TestBrokenHTTP(t *testing.T) {
 
 func TestTimeoutAndCancelAreNamed(t *testing.T) {
 	stop := make(chan struct{})
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	var asked atomic.Int32
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1); <-stop }))
 	defer ts.Close()
 	defer close(stop)
 	sum := sha256.Sum256(ts.Certificate().Raw)
@@ -395,6 +396,30 @@ func TestTimeoutAndCancelAreNamed(t *testing.T) {
 	cancel()
 	if _, err := c.SystemStatus(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want %v", err, context.Canceled)
+	}
+	// The FortiGate got the key and may have refused it.
+	if _, err := c.SystemStatus(t.Context()); !strings.Contains(fmt.Sprint(err), "the relay waits a minute") || asked.Load() != 1 {
+		t.Errorf("the next question: %v after %d requests, want none after the first", err, asked.Load())
+	}
+}
+
+// A FortiGate that wants a certificate of the relay refuses the connection before it reads the key.
+// So nothing holds the next question back.
+func TestAClientCertificateIsWanted(t *testing.T) {
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the key arrived") }))
+	ts.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+	ts.StartTLS()
+	defer ts.Close()
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := c.SystemStatus(t.Context()); !strings.Contains(fmt.Sprint(err), "status: the device refused the encrypted connection") || strings.Contains(err.Error(), "waits") {
+			t.Errorf("%v", err)
+		}
 	}
 }
 
