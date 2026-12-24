@@ -40,15 +40,16 @@ import (
 const password = "right-7Kq2mW9x" // made up for the simulated directory
 
 type lab struct {
-	t    *testing.T
-	dir  *directory.Server
-	conn *activedirectory.Connector
-	pin  string
-	cert []byte
-	url  string
-	slow atomic.Bool  // searches take five seconds
-	full atomic.Bool  // searches end with "too many", and with words of the server
-	open atomic.Int32 // connections
+	t     *testing.T
+	dir   *directory.Server
+	conn  *activedirectory.Connector
+	pin   string
+	cert  []byte
+	url   string
+	slow  atomic.Bool  // searches take five seconds
+	again atomic.Bool  // a long list begins at its start each time
+	full  atomic.Bool  // searches end with "too many", and with words of the server
+	open  atomic.Int32 // connections
 
 	words   atomic.Value // of the server, with answer
 	signIns atomic.Int32 // that reached the server
@@ -100,6 +101,15 @@ func newLab(t *testing.T, people int) *lab {
 		if b.slow.Load() && r.URL.Path == "/search" {
 			time.Sleep(5 * time.Second)
 		}
+		if b.again.Load() && strings.Contains(r.URL.RawQuery, "member") {
+			q := r.URL.Query()
+			for i, a := range q["attribute"] {
+				if strings.HasPrefix(a, "member;range=") {
+					q["attribute"][i] = "member;range=0-*"
+				}
+			}
+			r.URL.RawQuery = q.Encode()
+		}
 		if b.full.Load() && r.URL.Path == "/search" {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte("words of the server"))
@@ -143,6 +153,7 @@ func (l *lab) connect(pin, password string) *activedirectory.Connector {
 	if err != nil {
 		l.t.Fatal(err)
 	}
+	activedirectory.SetNowForTest(conn, directory.Now)
 	return conn
 }
 
@@ -314,7 +325,7 @@ func TestNoPartOfAnAnswerIsUsed(t *testing.T) {
 	}
 	few := l.client(l.pin, password)
 	few.LimitObjects(1) // the domain itself is one
-	if _, err := call[activedirectory.Domain](l, must(activedirectory.New(few)), "get_directory_domain", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "objects, the most the relay reads") {
+	if _, err := call[accounts](l, must(activedirectory.New(few)), "list_directory_users", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "objects, the most the relay reads") {
 		t.Errorf("more objects than the relay reads: %v", err)
 	}
 	l.full.Store(true)
@@ -343,6 +354,11 @@ func TestConnection(t *testing.T) {
 	cfg.Timeout = 900 * time.Millisecond
 	if err := must(activedirectory.NewClient(cfg)).Try(t.Context(), func(*ldap.Conn) error { return nil }); err != nil || !strings.Contains(l.dir.Requests()[len(l.dir.Requests())-1], "seconds=1") {
 		t.Errorf("a short time limit: %v, %q", err, l.dir.Requests())
+	}
+	if ds := l.conn.Devices(); len(ds) != 1 || ds[0].Type != "Active Directory" || ds[0].URL != "ldaps://"+ds[0].Address || ds[0].Address == "" {
+		t.Errorf("what a server hears of it: %+v", ds)
+	} else if v, err := ds[0].Check(t.Context()); err != nil || !strings.HasPrefix(v, "functional level Windows Server ") {
+		t.Errorf("the check says %q, %v", v, err)
 	}
 	for _, c := range []activedirectory.DeviceConfig{
 		{Name: "a", URL: "ldap://dc1.example", User: "u", Password: "p"}, {Name: "a", URL: "ldaps://dc1.example/x", User: "u", Password: "p"},
@@ -724,5 +740,31 @@ func TestWhichDomain(t *testing.T) {
 	}
 	if n := l.signIns.Load(); n != 1 {
 		t.Errorf("%d sign-ins for one good question", n)
+	}
+}
+
+// The list of devices shows an address only when it is a right one.
+func TestAddressInTheList(t *testing.T) {
+	for url, want := range map[string]string{
+		"ldaps://dc1.example": "dc1.example:636", "ldaps://dc1.example:3269/": "dc1.example:3269", "ldaps://[2001:db8::1]": "[2001:db8::1]:636",
+		"ldaps://besfort:hunter22@dc1.example": "", "ldaps://besfort:4815/x@dc1.example": "", "ldaps://besfort:4815?x@dc1.example": "", "ldaps://besfort:4815#x@dc1.example": "",
+		"ldaps://Hunter2?x@dc1.example": "", "ldaps://Hunter2#x@dc1.example": "", "ldaps://Hunter2#": "", "ldaps://Hunter2?": "",
+		"ldaps://Hunter2/x@dc1.example": "", "ldap://dc1.example": "", "dc1.example": "", "ldaps://besfort:hunter%zz@dc1.example": "", "": "",
+	} {
+		cfg := activedirectory.DeviceConfig{Name: "a", URL: url, User: "u", Password: "p", PinSHA256: strings.Repeat("ab", 32)}
+		if _, err := activedirectory.NewClient(cfg); (err == nil) != (want != "") || err != nil && strings.Contains(err.Error(), "hunter") {
+			t.Errorf("%q: %v", url, err)
+		}
+		c, err := activedirectory.New(activedirectory.Unusable(cfg, errors.New("it is not set up")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := ""
+		if want != "" {
+			link = "ldaps://" + want
+		}
+		if d := c.Devices(); len(d) != 1 || d[0].Name != "a" || d[0].Address != want || d[0].URL != link {
+			t.Errorf("%q: the list shows %+v", url, d)
+		}
 	}
 }

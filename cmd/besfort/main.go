@@ -1,9 +1,9 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Command besfort runs the Besfort relay: read-only FortiGate tools for AI clients,
-// as a local MCP server (stdio) or over a connection to a Besfort server, plus a
-// command-line firewall review.
+// Command besfort runs the Besfort relay: read-only tools for FortiGate and Active Directory,
+// for AI clients, as a local MCP server (stdio) or over a connection to a Besfort server, plus
+// a command-line firewall review.
 package main
 
 import (
@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/term"
 
+	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/audit"
@@ -44,7 +45,7 @@ import (
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
-const usage = `besfort: read-only bridge between AI clients and your network devices.
+const usage = `besfort: read-only bridge between AI clients and the devices on your network.
 
 Usage:
   besfort [--config FILE] <command> [arguments]
@@ -242,13 +243,13 @@ func keyFor(system string, root bool) (cred, steps string) {
 
 func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) != 1 {
-		return errors.New("usage: besfort fingerprint https://host[:port]")
+		return errors.New("usage: besfort fingerprint https://host[:port] or ldaps://host[:port]")
 	}
 	pin, cert, err := devicetls.FetchPin(ctx, args[0])
 	if err != nil {
 		return shownError(err)
 	}
-	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate in the FortiGate GUI (System > Certificates) before you put it in pin_sha256.\n",
+	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. On a FortiGate: System > Certificates.\n",
 		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin)
 	return nil
 }
@@ -287,7 +288,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		return fmt.Errorf("%s: cannot store secrets on %s", backend, runtime.GOOS)
 	}
 	if backend == "keychain" {
-		fmt.Fprintln(stderr, "macOS asks for the API token now (it is not shown while you type).")
+		fmt.Fprintln(stderr, "macOS asks for the API token or password now (it is not shown while you type).")
 		return setter.Set(ctx, key, "")
 	}
 	value, err := readSecret(stdin, stderr)
@@ -317,7 +318,7 @@ func notInEnv(system string) string {
 
 func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(stderr, "API token (not shown): ")
+		fmt.Fprint(stderr, "API token or password (not shown): ")
 		b, err := term.ReadPassword(int(f.Fd()))
 		fmt.Fprintln(stderr)
 		return strings.TrimSpace(string(b)), err
@@ -333,10 +334,11 @@ func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 type devices struct {
 	fortigate *fortigate.Connector
 	switches  *switches.Connector
+	directory *activedirectory.Connector
 	broken    []notSetUp
 }
 
-func (d devices) all() []sdk.Connector { return []sdk.Connector{d.fortigate, d.switches} }
+func (d devices) all() []sdk.Connector { return []sdk.Connector{d.fortigate, d.switches, d.directory} }
 
 // loadDevices reads the config and builds the connectors.
 func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, error) {
@@ -353,7 +355,11 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, 
 	if err != nil {
 		return nil, devices{}, err
 	}
-	return cfg, devices{firewalls, sw, broken}, nil
+	domains, err := loadDomains(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, domains, broken}, nil
 }
 
 // notSetUp is a device that the relay can't ask, for example because its password is missing. The
@@ -457,6 +463,27 @@ func switchAccess(ctx context.Context, d config.Switch, res *secrets.Resolver) (
 		missing = err
 	}
 	return access, missing
+}
+
+func loadDomains(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*activedirectory.Connector, error) {
+	var clients []*activedirectory.Client
+	for _, d := range cfg.ActiveDirectory {
+		device := activedirectory.DeviceConfig{
+			Name: d.Name, URL: d.URL, User: d.User,
+			CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+		}
+		var cl *activedirectory.Client
+		var err error
+		if device.Password, err = res.Resolve(ctx, d.Credential); err == nil {
+			cl, err = activedirectory.NewClient(device)
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = activedirectory.Unusable(device, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return activedirectory.New(clients...)
 }
 
 // loadConfig reads the config, and says where the keys of its devices are.
@@ -601,6 +628,15 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 			what = "switch " + shown(*st.Name)
 		}
 		report(d.Name, what, st.Connection, key, nil)
+	}
+	for _, d := range cfg.ActiveDirectory {
+		key := age("Password", d.Credential)
+		dom, err := conn.directory.Overview(ctx, d.Name)
+		if err != nil {
+			report(d.Name, "", "", key, err)
+			continue
+		}
+		report(d.Name, shown("domain "+shown(dom.Domain)+", answered by "+shown(dom.Controller)), "", key, nil)
 	}
 	if failed > 0 {
 		err = fmt.Errorf("%d of %d devices failed", failed, cfg.Devices())

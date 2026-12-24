@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -14,6 +15,7 @@ import (
 // Connector holds the configured domains and offers their tools.
 type Connector struct {
 	clients []*Client
+	now     func() time.Time
 }
 
 // New builds a connector for the given domains.
@@ -25,7 +27,7 @@ func New(clients ...*Client) (*Connector, error) {
 		}
 		seen[c.Name()] = true
 	}
-	return &Connector{clients: clients}, nil
+	return &Connector{clients: clients, now: func() time.Time { return time.Now().UTC() }}, nil
 }
 
 // Name implements sdk.Connector.
@@ -44,7 +46,7 @@ func (c *Connector) client(name string) (*Client, error) {
 
 // DeviceArg is the argument of a tool that needs no other.
 type DeviceArg struct {
-	Device string `json:"device,omitempty" jsonschema:"Name of the domain as configured in the relay. Leave out when only one is configured."`
+	Device string `json:"device,omitempty" jsonschema:"Name of the domain, as list_devices gives it. Leave out when there is only one."`
 }
 
 // with runs f in a signed-in session.
@@ -55,6 +57,9 @@ func with[T any](ctx context.Context, c *Connector, device string, f func(*sessi
 		return none, err
 	}
 	sdk.Asks(ctx, cl.Name())
+	if cl.unusable != nil {
+		return none, cl.unusable
+	}
 	s, end, err := cl.open(ctx)
 	if err != nil {
 		return none, err
@@ -63,6 +68,9 @@ func with[T any](ctx context.Context, c *Connector, device string, f func(*sessi
 	return f(s)
 }
 
+// forDirectories starts the description of every tool here.
+const forDirectories = "Works for Active Directory. "
+
 // Overview reads the domain with its password rules.
 func (c *Connector) Overview(ctx context.Context, device string) (*Domain, error) {
 	return with(ctx, c, device, (*session).domain)
@@ -70,9 +78,9 @@ func (c *Connector) Overview(ctx context.Context, device string) (*Domain, error
 
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
-	return []*sdk.Tool{
+	return append([]*sdk.Tool{
 		sdk.MustTool("get_directory_domain", "Active Directory domain and password rules",
-			"Works for Active Directory. Shows a domain: its name, functional level and the password and lockout rules for everybody.",
+			forDirectories+"Shows a domain: its name, functional level and the password and lockout rules for everybody.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Overview(ctx, a.Device) }),
-	}
+	}, c.lists()...)
 }

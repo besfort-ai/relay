@@ -8,6 +8,7 @@ package activedirectory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -75,7 +76,10 @@ type Client struct {
 	tls     *tls.Config
 	limit   int // bytes the relay reads for one tool call
 	objects int // the same for objects
+	groups  int // groups inside a group that the relay follows
 	now     func() time.Time
+
+	unusable error // why nothing can be asked
 
 	// Only one sign-in at a time: who holds the turn may use what stands below.
 	turn    chan struct{}
@@ -95,11 +99,11 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	fail := func(what string) (*Client, error) {
 		return nil, fmt.Errorf("active directory %s: %s", cfg.Name, what)
 	}
-	u, err := url.Parse(cfg.URL)
+	name, host := cfg.address()
 	switch {
 	case cfg.Name == "":
 		return nil, errors.New("active directory: a domain needs a name")
-	case err != nil || u.Scheme != "ldaps" || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "":
+	case host == "":
 		return fail("url must be just ldaps://host[:port]; LDAP without encryption is not possible")
 	case cfg.User == "" || cfg.Password == "":
 		return fail("user or password is missing") // a domain controller lets a sign-in without a password through as a guest
@@ -108,19 +112,32 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("active directory %s: %w", cfg.Name, err)
 	}
-	t.ServerName = u.Hostname()
-	port := u.Port()
-	if port == "" {
-		port = "636"
-	}
+	t.ServerName = name
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
-	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes, objects: maxObjects, now: time.Now, turn: make(chan struct{}, 1)}, nil
+	return &Client{cfg: cfg, host: host, tls: t, limit: maxAnswerBytes, objects: maxObjects, groups: maxGroups, now: time.Now, turn: make(chan struct{}, 1)}, nil
 }
 
 // Name is the domain's name in the relay.
 func (c *Client) Name() string { return c.cfg.Name }
+
+// Unusable is a domain that can't be asked, for example because its password is missing. It stays
+// in the list of devices, and every question to it ends with this error.
+func Unusable(cfg DeviceConfig, why error) *Client {
+	_, host := cfg.address()
+	return &Client{cfg: DeviceConfig{Name: cfg.Name}, host: host, unusable: why}
+}
+
+// address reads the URL: the name of the server, and the same with the port. It takes nothing else
+// than ldaps://host[:port]. Both are empty for everything else.
+func (cfg DeviceConfig) address() (name, host string) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Scheme != "ldaps" || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || strings.ContainsAny(cfg.URL, "?#") {
+		return "", ""
+	}
+	return u.Hostname(), net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "636"))
+}
 
 // allowed reports whether p is exactly one LDAP message that reads and nothing else.
 func allowed(p []byte) bool {
@@ -197,7 +214,8 @@ type session struct {
 	root *ldap.Entry
 	base string // the domain, such as DC=example,DC=lan
 
-	objects int // found so far
+	members map[string][]Account // what direct found, by group
+	objects int                  // found so far
 }
 
 // open connects and signs in. The caller calls close.
@@ -210,7 +228,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.Error(err))
 	}
 	g := &gate{Conn: conn, limit: c.limit}
-	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true)}
+	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true), members: map[string][]Account{}}
 	s.ldap.SetTimeout(c.cfg.Timeout)
 	s.ldap.Start()
 	if err := s.signIn(); err != nil {

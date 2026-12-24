@@ -21,6 +21,9 @@ func SignedIn(conn net.Conn, limit int) net.Conn {
 	return g
 }
 
+// SetNowForTest sets the connector's clock.
+func SetNowForTest(c *Connector, now time.Time) { c.now = func() time.Time { return now } }
+
 // Allowed is the check of everything the relay sends.
 var Allowed = allowed
 
@@ -29,6 +32,9 @@ func (c *Client) Limit(bytes int) { c.limit = bytes }
 
 // LimitObjects sets how many objects the relay reads for one tool call.
 func (c *Client) LimitObjects(n int) { c.objects = n }
+
+// LimitGroups sets how many groups inside a group the relay follows.
+func (c *Client) LimitGroups(n int) { c.groups = n }
 
 // Limits are the numbers of bytes and objects that the relay reads for one tool call.
 func (c *Client) Limits() (bytes, objects int) { return c.limit, c.objects }
