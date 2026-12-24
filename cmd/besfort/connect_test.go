@@ -464,6 +464,12 @@ func TestRunAfterConnectingAnew(t *testing.T) {
 	}
 	s.wantEnd(r, 1, "connected anew")
 	s.cli(1, `("relay-2\nConnected")`, "status")
+
+	c.CA = "damaged"
+	if err := replaceFile(connectionPath(s.cfg), c); err != nil {
+		t.Fatal(err)
+	}
+	s.wantEnd(s.start(), 4, "certificate authority of the server is damaged") // starting again does not help
 }
 
 // A second relay on the same computer leaves the first one alone, also with the same audit file.

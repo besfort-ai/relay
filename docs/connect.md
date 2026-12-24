@@ -25,10 +25,12 @@ besfort connect https://besfort.example.com CODE
 | Option | What it does |
 |---|---|
 | `--name NAME` | the name people see on the server, otherwise the name of this computer |
-| `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one. The relay keeps a copy, so connect it again when the authority changes |
+| `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one. The relay keeps a copy, so when the authority changes, run `besfort disconnect` and connect it again |
 
 The certificate is always checked. Behind a proxy, set `HTTPS_PROXY` for this command
-and for the service.
+and for the service. An address with `http://localhost` works only for a server on the same computer,
+and there is no certificate then. Use it only on a computer that nobody else uses, because another
+user could take the server's place while it is down.
 
 | System | Where the relay's key is kept | Run `connect` as |
 |---|---|---|

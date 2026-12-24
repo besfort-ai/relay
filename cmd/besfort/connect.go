@@ -298,7 +298,7 @@ func cmdRun(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	}
 	network, err := c.network()
 	if err != nil {
-		return err
+		return errStay{err}
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))

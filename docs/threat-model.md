@@ -116,6 +116,8 @@ can read and change what goes through, if the relay trusts that authority.
   - an `ENC` value under 16 characters inside a longer text
 - The one-time code is an argument of `besfort connect`, so other users of the same computer can
   see it while the command runs. It works once and only for a few minutes.
+- With a server at `http://localhost`, nothing proves to the relay that it is the server. Another user
+  of the same computer could take its place while it is down, and call the read-only tools.
 - Shadow detection compares object names, not IP ranges.
 - The stdio path trusts the local user who starts the relay; there is no sign-in.
   That is the same trust as the AI client running as that user.
