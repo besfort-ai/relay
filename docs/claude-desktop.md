@@ -177,7 +177,7 @@ Codex still send data about how you use them to their makers, unless you switch 
 What the tools need from the model:
 
 - **It can call tools.** Many small models can't, or do it only sometimes. The model's page says "tool use" or "function calling".
-- **Room to read.** The list of tools takes about 9 KB of text, and a page of the review about 11 KB on the simulated FortiGate.
+- **Room to read.** The list of tools takes about 14 KB of text, and a page of the review about 11 KB on the simulated FortiGate.
   Long lists take more. If your model has little room, set `max_result_kb` in the config, for example to 32. A longer
   answer then becomes a note that says to ask for fewer entries.
 

@@ -43,6 +43,9 @@ func (e *entry[T]) lacks(key string, fields ...string) (out []string) {
 	return out
 }
 
+// nameless reports whether an entry of the list has no name.
+func (e *entry[T]) nameless(list string) bool { return e.all[list] != nil && e.without(list) != nil }
+
 // known is nil for a value that the FortiGate left out, so that no answer shows a made-up one.
 func known[V any](v V, field string, notSent []string) *V {
 	if slices.Contains(notSent, field) {
