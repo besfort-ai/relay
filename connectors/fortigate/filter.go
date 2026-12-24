@@ -109,7 +109,7 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 				return nil, nil, &sdk.ArgError{Err: fmt.Errorf("%s: %s has no interface with this name, and no zone with interfaces in it; list_interfaces shows the names of the interfaces", x.name, c.Name())}
 			}
 			names, alone := n.with(x.asked), false
-			if _, port := n.ports[x.asked]; port && !slices.ContainsFunc(names, func(name string) bool { return named[name] || n.inZone(name) }) {
+			if _, port := n.ports[x.asked]; port && n.zones[x.asked] == nil && !slices.ContainsFunc(names, func(name string) bool { return named[name] || n.inZone(name) }) {
 				alone = true
 				notes = append(notes, "No rule and no zone that the relay could read names the interface in "+x.name+". If it is a part of another one, such as a switch, ask for that one.")
 			}
@@ -236,6 +236,9 @@ func (c *Client) network(ctx context.Context, unread func(string, error) error) 
 		}
 		for name, members := range zones {
 			n.partly = n.partly || name == ""
+			if n.zones[name] == nil {
+				n.zones[name] = []string{} // a zone without members is known too
+			}
 			n.zones[name] = append(n.zones[name], members...)
 		}
 	}

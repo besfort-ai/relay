@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"slices"
@@ -334,9 +335,12 @@ func (c *Client) zonesIn(ctx context.Context) (zones map[string][]string, vdom s
 // SDWANZones reads the same for the zones of SD-WAN, which have a place of their own.
 func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 	zones, _, err := c.sdwanZonesIn(ctx)
+	// The review takes a zone in this list for one whose members it knows.
+	maps.DeleteFunc(zones, func(_ string, members []string) bool { return len(members) == 0 })
 	return zones, err
 }
 
+// sdwanZonesIn has the zones without a member too, because a member can come without its zone.
 func (c *Client) sdwanZonesIn(ctx context.Context) (zones map[string][]string, vdom string, err error) {
 	var sdwan struct {
 		// A key without the right for the network gets empty lists here, without a mark. The
@@ -358,6 +362,11 @@ func (c *Client) sdwanZonesIn(ctx context.Context) (zones map[string][]string, v
 		return nil, "", fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read; check that the API admin's profile may read Network", c.name, PathSDWAN)
 	}
 	zones = map[string][]string{}
+	for _, z := range *sdwan.Zones {
+		fields, _ := z.(map[string]any)
+		name, _ := fields["name"].(string) // empty when the FortiGate left it out
+		zones[name] = []string{}
+	}
 	for _, m := range *sdwan.Members {
 		zones[m.Zone] = append(zones[m.Zone], m.Interface)
 	}
