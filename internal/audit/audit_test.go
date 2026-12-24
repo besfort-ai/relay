@@ -197,6 +197,196 @@ func TestReadWhileARelayWrites(t *testing.T) {
 	}
 }
 
+// recordOf makes a file with some events and returns its lines.
+func recordOf(t *testing.T, tools ...string) (path string, lines [][]byte) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) } // so tools of the same length give lines of the same length
+	for _, tool := range tools {
+		if _, err := l.Append(Event{Tool: tool}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, bytes.SplitAfter(bytes.TrimSuffix(b, []byte("\n")), []byte("\n"))
+}
+
+// A last line that is whole but not ended doesn't break the chain, for any of the relays on the file.
+func TestLastLineWithoutAnEnd(t *testing.T) {
+	path, lines := recordOf(t, "a", "b")
+	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var relays []*Log
+	for range 2 {
+		l, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		relays = append(relays, l)
+	}
+	for _, l := range relays {
+		for range 2 {
+			if _, err := l.Append(Event{Tool: "x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n, _, err := VerifyFile(path); err != nil || n != 6 {
+		t.Errorf("%d events, %v, want 6", n, err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("\n\n")) || !bytes.HasSuffix(b, []byte("}\n")) {
+		t.Errorf("empty lines, or no end:\n%s", b)
+	}
+}
+
+// A long file is checked before the lock, so a relay that starts doesn't hold up the others.
+func TestStartReadsWithoutTheLock(t *testing.T) {
+	path, _ := recordOf(t, "a", "b", "c")
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := lock(other.f); err != nil {
+		t.Fatal(err)
+	}
+	defer unlock(other.f)
+	l, err := read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if l.seq != 2 {
+		t.Errorf("read %d events, want 2: all but the last one", l.seq)
+	}
+}
+
+// While a relay starts, another one takes back the last line, and a third one writes there. Its line can
+// have the same length.
+func TestStartWhileALineIsTakenBack(t *testing.T) {
+	for name, tools := range map[string][]string{
+		"another line, as long":      {"a", "c"},
+		"another line, longer":       {"a", strings.Repeat("b", 500)},
+		"another line, as long, one": {"a", "c", "d"},
+		"nothing":                    {"a"},
+		"the first line too":         {"c", "d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, before := recordOf(t, "a", "b")
+			started, err := read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer started.Close()
+			if started.seq != 1 {
+				t.Errorf("%d lines were read early, want all but the last one", started.seq)
+			}
+			_, lines := recordOf(t, tools...)
+			if tools[len(tools)-1] == "c" && len(bytes.Join(lines, nil)) != len(bytes.Join(before, nil)) {
+				t.Fatal("the line isn't as long as the one before, so this shows nothing")
+			}
+			if err := os.WriteFile(path, append(bytes.Join(lines, nil), '\n'), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := started.join(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := started.Append(Event{Tool: "x"}); err != nil {
+				t.Fatal(err)
+			}
+			if n, _, err := VerifyFile(path); err != nil || int(n) != len(tools)+1 {
+				t.Errorf("%d events, %v, want %d", n, err, len(tools)+1)
+			}
+		})
+	}
+}
+
+// The last lines are read only when no other relay is writing.
+func TestStartWaitsForTheWriter(t *testing.T) {
+	path, _ := recordOf(t, "a", "b")
+	started, err := read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Close()
+	writer, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := lock(writer); err != nil {
+		t.Fatal(err)
+	}
+	joined := make(chan error, 1)
+	go func() { joined <- started.join() }()
+	select {
+	case err := <-joined:
+		t.Errorf("it didn't wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
+		unlock(writer)
+		if err := <-joined; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestBeforeLastLine(t *testing.T) {
+	long := strings.Repeat("x", 200<<10)
+	for text, want := range map[string]int{
+		"": 0, "\n": 0, "a": 0, "a\n": 0, "a\nb": 2, "a\nb\n": 2, "a\nb\n\n": 4, "a\r\nb\r\n": 3,
+		long + "\n": 0, long + "\n" + long + "\n": len(long) + 1, "a\n" + long: 2,
+	} {
+		if got := beforeLastLine(strings.NewReader(text), int64(len(text))); got != int64(want) {
+			t.Errorf("%.10q of %d: %d, want %d", text, len(text), got, want)
+		}
+		if got := beforeLastLine(strings.NewReader(text), int64(len(text)+1)); got != 0 {
+			t.Errorf("%.10q, one byte shorter than before: %d, want 0", text, got)
+		}
+	}
+}
+
+func TestReadAPipe(t *testing.T) {
+	path, _ := recordOf(t, "a", "b")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	if _, err := to.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := to.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Whole(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := Verify(r); err != nil || n != 2 {
+		t.Errorf("%d events, %v, want 2", n, err)
+	}
+}
+
 func TestAFolderIsNoAuditFile(t *testing.T) {
 	if _, _, err := VerifyFile(t.TempDir()); err == nil || !strings.Contains(err.Error(), "folder") {
 		t.Errorf("the error: %v", err)

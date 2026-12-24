@@ -81,11 +81,42 @@ type Log struct {
 	seq  int64
 	prev string
 	now  func() time.Time
+	// unended means that the last line is whole, but nothing ends it: an editor saved the file so, or the
+	// computer stopped at that moment.
+	unended bool
 }
 
 // Open opens or creates the audit file at path and checks the whole chain.
 // A broken chain is an error: the relay does not append to a file it cannot trust.
 func Open(path string) (*Log, error) {
+	l, err := read(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.join(); err != nil {
+		return nil, errors.Join(fmt.Errorf("audit: %s: %w (move the file aside to start a new chain)", path, err), l.f.Close())
+	}
+	return l, nil
+}
+
+// join takes the lock for a moment and reads what came after read.
+func (l *Log) join() error {
+	if err := lock(l.f); err != nil {
+		return err
+	}
+	defer unlock(l.f)
+	early := l.size > 0
+	err := l.catchUp()
+	if err != nil && early { // somebody may have changed the file since read
+		l.size, l.seq, l.prev = 0, 0, Genesis
+		err = l.catchUp()
+	}
+	return err
+}
+
+// read opens or creates the file and checks all lines but the last, without the lock. That can take a while
+// with a long file, and other relays go on writing meanwhile.
+func read(path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
@@ -97,14 +128,34 @@ func Open(path string) (*Log, error) {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
 	l := &Log{f: f, prev: Genesis, now: func() time.Time { return time.Now().UTC() }}
-	if err := lock(f); err != nil {
-		return nil, errors.Join(fmt.Errorf("audit: %w", err), f.Close())
-	}
-	defer unlock(f)
-	if err := l.catchUp(); err != nil {
-		return nil, errors.Join(fmt.Errorf("audit: %s: %w (move the file aside to start a new chain)", path, err), f.Close())
+	if info, err := f.Stat(); err == nil {
+		if size := beforeLastLine(f, info.Size()); size > 0 {
+			_ = l.readTo(size) // a mistake in the file shows again under the lock
+		}
 	}
 	return l, nil
+}
+
+// beforeLastLine returns where the last line of the first size bytes begins. The relay that writes the
+// last line can still take it back, and then another line stands there. All others stay. When the file has
+// become shorter than size, that has just happened, and the answer is 0.
+func beforeLastLine(f io.ReaderAt, size int64) int64 {
+	part := make([]byte, 64<<10)
+	for end := size; end > 0; {
+		b := part[:min(end, int64(len(part)))]
+		start := end - int64(len(b))
+		if _, err := f.ReadAt(b, start); err != nil {
+			return 0
+		}
+		if end == size {
+			b = b[:len(b)-1] // the line end of the last line doesn't count
+		}
+		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+			return start + int64(i) + 1
+		}
+		end = start
+	}
+	return 0
 }
 
 // catchUp reads and checks the lines that are new in the file. The caller holds the lock.
@@ -116,11 +167,20 @@ func (l *Log) catchUp() error {
 	if info.Size() < l.size {
 		return errors.New("lines are missing at the end")
 	}
-	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev, func(Event) {})
+	return l.readTo(info.Size())
+}
+
+// readTo reads and checks the file from where it was read last up to size.
+func (l *Log) readTo(size int64) error {
+	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, size-l.size), l.seq, l.prev, func(Event) {})
 	if err != nil {
 		return err
 	}
-	l.size, l.seq, l.prev = info.Size(), seq, prev
+	last := make([]byte, 1)
+	if _, err := l.f.ReadAt(last, size-1); err != nil {
+		return err
+	}
+	l.size, l.seq, l.prev, l.unended = size, seq, prev, last[0] != '\n'
 	return nil
 }
 
@@ -150,6 +210,9 @@ func (l *Log) Append(e Event) (Event, error) {
 	}
 	e.Hash = h
 	var line bytes.Buffer
+	if l.unended { // or both events would stand on one line, which nobody accepts
+		line.WriteByte('\n')
+	}
 	enc := json.NewEncoder(&line)
 	enc.SetEscapeHTML(false) // or each "<" takes six bytes. The hash is the same either way.
 	if err := enc.Encode(e); err != nil {
@@ -164,7 +227,7 @@ func (l *Log) Append(e Event) (Event, error) {
 		// No half line, or the next one would break the chain.
 		return e, fmt.Errorf("audit: %w", errors.Join(err, l.f.Truncate(l.size)))
 	}
-	l.size, l.seq, l.prev = l.size+size, e.Seq, e.Hash
+	l.size, l.seq, l.prev, l.unended = l.size+size, e.Seq, e.Hash, false
 	return e, nil
 }
 
@@ -258,28 +321,37 @@ func VerifyFile(path string) (int64, string, error) {
 // Whole is what an audit file holds now. A relay may be writing a line at this moment, so it waits a
 // little for the end of that line. It takes no lock, so nobody who reads can hold up a relay.
 func Whole(f *os.File) (io.Reader, error) {
+	size, err := whole(f)
+	if err != nil || size < 0 {
+		return f, err
+	}
+	return io.LimitReader(f, size), nil
+}
+
+// whole is the size of what Whole reads, or -1 for a pipe, which has none.
+func whole(f *os.File) (int64, error) {
 	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		info, err := f.Stat()
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		if info.IsDir() {
-			return nil, errors.New("this is a folder. Name the file in it, mostly audit.jsonl")
+			return 0, errors.New("this is a folder. Name the file in it, mostly audit.jsonl")
 		}
-		if !info.Mode().IsRegular() { // a pipe has no size
-			return f, nil
+		if !info.Mode().IsRegular() {
+			return -1, nil
 		}
 		last := []byte{'\n'}
 		if info.Size() > 0 {
 			if _, err := f.ReadAt(last, info.Size()-1); errors.Is(err, io.EOF) {
 				last[0] = 0 // a relay has just taken back half a line
 			} else if err != nil {
-				return nil, err
+				return 0, err
 			}
 		}
 		// Half a line that stays is for the reader to report.
 		if last[0] == '\n' || time.Now().After(end) {
-			return io.LimitReader(f, info.Size()), nil
+			return info.Size(), nil
 		}
 	}
 }
