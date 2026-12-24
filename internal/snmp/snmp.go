@@ -4,7 +4,8 @@
 // Package snmp reads values from network devices over SNMP. It knows the three requests that
 // read (Get, GetNext and GetBulk) and has no code for the one that changes something.
 //
-// It speaks SNMPv2c, which sends the community and all answers readable over the network.
+// The normal way is SNMPv3 with sign-in and encryption. SNMPv2c works too, but it sends the
+// community and all answers readable over the network. SNMPv1 does not work.
 package snmp
 
 import (
@@ -15,6 +16,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,13 +30,20 @@ var (
 // Config says how to reach one device.
 type Config struct {
 	Address string // host[:port]. The usual port is 161
-	// Community is what the device wants to hear before it answers. It is no real protection.
+
+	// For SNMPv3. Auth is sha224, sha256, sha384 or sha512, Priv is aes128 or aes256.
+	User, AuthPassword, PrivPassword string
+	Auth, Priv                       string
+
+	// Community switches to SNMPv2c, which protects nothing.
 	Community string
-	Timeout   time.Duration // for one request, with everything that is sent again
+
+	Timeout time.Duration // for one request, with everything that is sent again
 }
 
 const (
 	attempts       = 3
+	minPassword    = 8 // RFC 3414, section 11.2
 	defaultTimeout = 10 * time.Second
 	maxRows        = 500_000  // in one session
 	maxBytes       = 64 << 20 // in one session
@@ -47,6 +56,9 @@ type Client struct {
 	cfg      Config
 	maxRows  int
 	maxBytes int
+
+	mu     sync.Mutex
+	engine *engine // nil until the device was asked for it
 }
 
 // NewClient checks the config. It does not contact the device.
@@ -60,11 +72,30 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultTimeout
 	}
-	if cfg.Community == "" {
-		return nil, errors.New("the community is missing")
+	if cfg.Community != "" {
+		if cfg.User != "" || cfg.AuthPassword != "" || cfg.PrivPassword != "" {
+			return nil, errors.New("set a user with passwords for SNMPv3, or a community for SNMPv2c, not both")
+		}
+		return newClient(cfg), nil
 	}
-	return &Client{cfg: cfg, maxRows: maxRows, maxBytes: maxBytes}, nil
+	d, known := digests[cfg.Auth]
+	size := keySizes[cfg.Priv]
+	switch {
+	case cfg.User == "" || len(cfg.User) > 32:
+		return nil, errors.New("SNMPv3 needs a user, with at most 32 characters")
+	case !known:
+		return nil, errors.New("the sign-in must be sha224, sha256, sha384 or sha512")
+	case size == 0:
+		return nil, errors.New("the encryption must be aes128 or aes256")
+	case d.new().Size() < size:
+		return nil, errors.New("aes256 needs sha256, sha384 or sha512 for the sign-in")
+	case len(cfg.AuthPassword) < minPassword || len(cfg.PrivPassword) < minPassword:
+		return nil, fmt.Errorf("SNMPv3 needs two passwords with at least %d characters", minPassword)
+	}
+	return newClient(cfg), nil
 }
+
+func newClient(cfg Config) *Client { return &Client{cfg: cfg, maxRows: maxRows, maxBytes: maxBytes} }
 
 // Session is one run of questions to a device. It must not be used by several goroutines at once.
 type Session struct {
@@ -147,8 +178,11 @@ func (s *Session) ask(r request) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	message := wrap(tagSequence, integer(1), octets([]byte(s.c.cfg.Community)), pdu)
-	return exchange(s, message, func(in []byte) ([]Row, error) { return s.readV2(in, r.id) })
+	if s.c.cfg.Community != "" {
+		message := wrap(tagSequence, integer(1), octets([]byte(s.c.cfg.Community)), pdu)
+		return exchange(s, message, func(in []byte) ([]Row, error) { return s.readV2(in, r.id) })
+	}
+	return s.askV3(r.id, pdu)
 }
 
 // errNotMine is a reason to go on, which never leaves this package.

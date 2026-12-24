@@ -5,11 +5,13 @@ package snmp
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,6 +32,12 @@ func TestRealServer(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "test.conf")
 	text := fmt.Sprintf("agentaddress udp:%s\nsysName real\nrocommunity readable 127.0.0.1\n", address)
+	for _, user := range []string{"SHA-224 AES", "SHA-256 AES", "SHA-256 AES-256", "SHA-384 AES-256", "SHA-512 AES-256"} {
+		var auth, priv string
+		_, _ = fmt.Sscan(user, &auth, &priv)
+		text += fmt.Sprintf("createUser %s%s %s %q %s %q\nrouser %s%s authpriv\n", auth, priv, auth, first, priv, second, auth, priv)
+	}
+	text += fmt.Sprintf("createUser readable SHA-256 %q\nrouser readable auth\n", first)
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +57,37 @@ func TestRealServer(t *testing.T) {
 		want = append(want, l.Name)
 	}
 	slices.Sort(want)
-	c, err := NewClient(Config{Address: address, Community: "readable", Timeout: 10 * time.Second})
-	if err != nil {
-		t.Fatal(err)
+	for _, cfg := range []Config{
+		{Community: "readable"},
+		{User: "SHA-224AES", Auth: "sha224", Priv: "aes128"},
+		{User: "SHA-256AES", Auth: "sha256", Priv: "aes128"},
+		{User: "SHA-256AES-256", Auth: "sha256", Priv: "aes256"},
+		{User: "SHA-384AES-256", Auth: "sha384", Priv: "aes256"},
+		{User: "SHA-512AES-256", Auth: "sha512", Priv: "aes256"},
+	} {
+		cfg.Address, cfg.Timeout = address, 10*time.Second
+		if cfg.User != "" {
+			cfg.AuthPassword, cfg.PrivPassword = first, second
+		}
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run(cfg.Auth+cfg.Priv+cfg.Community, func(t *testing.T) { asksServer(t, c, want) })
 	}
-	asksServer(t, c, want)
+	mistakes := maps.Clone(wrong)
+	mistakes["does not allow this user"] = func(c *Config) { c.User = "readable" }
+	for text, change := range mistakes {
+		cfg := Config{Address: address, User: "SHA-256AES", Auth: "sha256", AuthPassword: first, Priv: "aes128", PrivPassword: second, Timeout: time.Second}
+		change(&cfg)
+		c, err := NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := open(t, c).Get(MustOID("1.3.6.1.2.1.1.5.0")); err == nil || !strings.Contains(err.Error(), text) {
+			t.Errorf("got %v, want %q", err, text)
+		}
+	}
 }
 
 // asksServer reads the server's name, its interfaces and everything else it has.
