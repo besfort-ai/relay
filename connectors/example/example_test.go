@@ -19,14 +19,19 @@ import (
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
+// community is a secret that looks like any other word. The shared checks cannot recognize it, so
+// TestAnswers looks that no answer holds it.
+const community = "made-up-word"
+
 // The simulated device answers like the real one, with made-up data. It refuses a wrong
 // credential, as the real one does.
 func simulate(credential string) (connectortest.Simulation, error) {
 	answers := map[string]string{
-		"/api/ports": `{"ports":[{"name":"port1","up":true,"comment":"to the office"},{"name":"port2","up":false}]}`,
+		"/api/ports":  `{"ports":[{"name":"port1","up":true,"comment":"to the office","reads_with":"` + community + `"},{"name":"port2","up":false}]}`,
+		"/api/status": `{"version":"1.0"}`,
 	}
 	return connectortest.Simulation{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		answer, there := answers[r.URL.Path]
+		answer, there := answers[r.URL.RequestURI()] // with what stands after a ?, such as the page
 		switch {
 		case r.Header.Get("Authorization") != "Bearer "+credential:
 			w.WriteHeader(http.StatusUnauthorized)
@@ -76,6 +81,7 @@ func TestAnswers(t *testing.T) {
 			`{"device":"dev","ports":[{"name":"a","up":true},{"name":"b","up":false},{"name":"c"}]}`},
 		{"/api/ports", `{"ports":[{"name":"a","up":true},{"name":"b","up":false},{"name":"c"}]}`, `{"only_up":true}`,
 			`{"device":"dev","ports":[{"name":"a","up":true}]}`},
+		{"/api/ports", `{"ports":[{"name":"a","reads_with":"` + community + `"}]}`, `{}`, `{"device":"dev","ports":[{"name":"a"}]}`},
 		{"/api/ports", `{"ports":[]}`, `{}`, `{"device":"dev","ports":[]}`},
 		{"/api/ports", `{}`, `{}`, ""},
 		{"/api/ports", `{"ports":[{"na`, `{}`, ""},

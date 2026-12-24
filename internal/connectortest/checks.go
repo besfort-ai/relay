@@ -79,7 +79,6 @@ func (s *suite) checkSecrets() {
 	if l == nil {
 		return
 	}
-	defer l.close()
 	for _, t := range l.conn.Tools() {
 		about, _ := json.Marshal([]any{t.Name, t.Title, t.Description, t.InputSchema})
 		s.look(t.Name, "", result{text: string(about)}, "")
@@ -91,6 +90,9 @@ func (s *suite) checkSecrets() {
 		l.log.take()
 		res := l.call(&call{tool: "list_devices", args: `{}`})
 		s.look("list_devices", "", res, l.log.take())
+		s.checkDevices(l) // closes it
+	} else {
+		l.close()
 	}
 
 	var plants []plant
@@ -230,10 +232,13 @@ func (s *suite) checkReadOnly() {
 		switch {
 		case r.method != http.MethodGet:
 			s.failf(r.tool, "sends %s %s to the device", r.method, r.path)
-		case !slices.Contains(s.h.ReadPaths, r.path):
+		case r.tool != deviceCheck && !slices.Contains(s.h.ReadPaths, r.path):
 			s.failf(r.tool, "reads %s, which is not in ReadPaths", r.path)
 		case r.override:
 			s.failf(r.tool, "sends a body or a method header with GET %s", r.path)
+		}
+		if r.tool == deviceCheck {
+			continue
 		}
 		query, err := url.ParseQuery(r.query)
 		named := err == nil
