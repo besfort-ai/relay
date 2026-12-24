@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -89,13 +90,17 @@ func TestSharedSecrets(t *testing.T) {
 	}
 }
 
-// A long text takes no longer for each word when it has many words.
+// A long text takes no longer for each word when it has many words. One eight times as long may take about eight
+// times as long, and not 64 times. So a busy computer doesn't matter.
 func TestLongText(t *testing.T) {
 	for _, part := range []string{"token:", "token: a ", "set password policy ", "a://b:c ", "bearer x ", "sk-a-b-c-d-e-f-g-h-i ", "password=" + removedSecret} {
-		begin := time.Now()
-		Text(t.Context(), strings.Repeat(part, 100_000/len(part)))
-		if took := time.Since(begin); took > 10*time.Second { // it takes a small part of one
-			t.Errorf("%q many times took %s", part, took)
+		takes := func(size int) time.Duration {
+			begin := time.Now()
+			Text(t.Context(), strings.Repeat(part, size/len(part)))
+			return time.Since(begin)
+		}
+		if short, long := takes(12_500), takes(100_000); long > 24*short+time.Second {
+			t.Errorf("%q many times: 12,500 bytes take %s, 100,000 take %s", part, short, long)
 		}
 	}
 }
@@ -113,16 +118,75 @@ func TestCheckEndsInTime(t *testing.T) {
 		"some fields":  map[string]any{"a": strings.Repeat("a%3D", 4<<20), "b": 1, "c": 2, "d": 3},
 		"a field name": map[string]int{strings.Repeat("a%3D", 4<<20): 1},
 	} {
-		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		// A small part of it, checked to the end, says how fast this computer is.
+		some := part(t, v)
 		begin := time.Now()
+		if _, err := Check(some, 0); err != nil {
+			t.Errorf("%s, a small part: %v", what, err)
+		}
+		all := parts * time.Since(begin)
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		begin = time.Now()
 		if res, err := CheckContext(ctx, v, 0); !errors.Is(err, ErrTime) || res != nil {
 			t.Errorf("%s: %v", what, err)
 		}
-		if took := time.Since(begin); took > 10*time.Second { // to the end it takes much longer
-			t.Errorf("%s: the check went on for %s", what, took)
+		if took := time.Since(begin); took > time.Second+all/16 {
+			t.Fatalf("%s: the check went on for %s, and to the end it takes about %s", what, took, all)
 		}
 		stop()
 	}
+	// The look for instructions comes last, so a call that is over seldom gets there.
+	over, stop := context.WithCancel(t.Context())
+	stop()
+	if !looksLikeInstruction(over, "a harmless text") {
+		t.Error("the look for instructions goes on after the end of the call")
+	}
+}
+
+const parts = 500
+
+// part returns a small part of v: of a long text, or of the entries of a long list or object.
+func part(t *testing.T, v any) any {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	text := func(s string) string {
+		if len(s) > 1<<20 {
+			return s[:len(s)/parts]
+		}
+		return s
+	}
+	var some func(any) any
+	some = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			return text(v)
+		case []any:
+			if len(v) > parts {
+				v = v[:len(v)/parts]
+			}
+			for i := range v {
+				v[i] = some(v[i])
+			}
+			return v
+		case map[string]any:
+			names, out := slices.Sorted(maps.Keys(v)), map[string]any{}
+			if len(names) > parts {
+				names = names[:len(names)/parts]
+			}
+			for _, name := range names {
+				out[text(name)] = some(v[name])
+			}
+			return out
+		}
+		return v
+	}
+	return some(tree)
 }
 
 // overAfter is a context that is over after it was asked some times.
@@ -376,9 +440,7 @@ func TestCut(t *testing.T) {
 // Only the start of a long text goes out, so the rest costs no time.
 func TestCutOfALongText(t *testing.T) {
 	const secret = "ENC c2VjcmV0c2VjcmV0c2VjcmV0"
-	begin := time.Now()
 	for in, want := range map[string]string{
-		"name " + strings.Repeat("a%3D", 8<<20):                    "name a%3Da…",
 		secret + strings.Repeat(" x", 1<<20):                       removedSecret,
 		strings.Repeat("\u200b", maxLook/3-3) + secret:             removedSecret, // cut in two where the look ends
 		strings.Repeat("\u200b", maxLook/3-3) + "a name, and more": removedSecret,
@@ -387,8 +449,17 @@ func TestCutOfALongText(t *testing.T) {
 			t.Errorf("Cut(%.20q…) = %q, want %q", in, got, want)
 		}
 	}
-	if took := time.Since(begin); took > 10*time.Second {
-		t.Errorf("it took %s", took)
+	takes := func(size int) time.Duration {
+		in := "name " + strings.Repeat("a%3D", size/4)
+		begin := time.Now()
+		if got := Cut(in, 10); got != "name a%3Da…" {
+			t.Errorf("Cut(%.20q…) = %q", in, got)
+		}
+		return time.Since(begin)
+	}
+	// The short one has a fixed length, so this also notices when the look at a long text grows.
+	if short, long := takes(16<<10), takes(32<<20); long > 24*short+time.Second {
+		t.Errorf("a text of 16 KB takes %s, one of 32 MB %s", short, long)
 	}
 }
 
