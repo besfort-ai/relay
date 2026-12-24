@@ -6,20 +6,17 @@
 package config
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/besfort-ai/relay/internal/secrets"
 )
@@ -254,6 +251,13 @@ func DefaultPath() string {
 	return filepath.Join(dir, "besfort", "relay", "config.json")
 }
 
+// errControl is for a path such as "C:\new\test", which JSON reads as a line break and a tab.
+var errControl = errors.New(`in a path, \ has to stand twice, as in "C:\\Besfort\\audit.jsonl"`)
+
+func hasControl(path string) bool {
+	return strings.ContainsFunc(path, unicode.IsControl)
+}
+
 // Load reads and checks a config file. Unknown fields are an error, so a
 // mistyped option or a pasted token is caught.
 func Load(path string) (*Config, error) {
@@ -261,31 +265,39 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var c Config
-	if err := dec.Decode(&c); err != nil {
+	if err := decode(b, &c); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
-	if err := once(b); err != nil {
-		return nil, fmt.Errorf("config %s: %w", path, err)
+	if hasControl(c.AuditFile) {
+		return nil, fmt.Errorf("config %s: audit_file: %w", path, errControl)
 	}
 	if c.AuditFile == "" {
 		c.AuditFile = filepath.Join(filepath.Dir(path), "audit.jsonl")
 	} else if !filepath.IsAbs(c.AuditFile) {
 		c.AuditFile = filepath.Join(filepath.Dir(path), c.AuditFile)
 	}
-	var files []*string
+	caFile := func(kind, name string, i int, file *string) error {
+		if hasControl(*file) {
+			return fmt.Errorf("config %s: %s: ca_file: %w", path, which(kind, name, i), errControl)
+		}
+		if *file != "" && !filepath.IsAbs(*file) {
+			*file = filepath.Join(filepath.Dir(path), *file)
+		}
+		return nil
+	}
 	for i := range c.FortiGate {
-		files = append(files, &c.FortiGate[i].CAFile)
+		if err := caFile("fortigate", c.FortiGate[i].Name, i, &c.FortiGate[i].CAFile); err != nil {
+			return nil, err
+		}
 	}
 	for i := range c.ActiveDirectory {
-		files = append(files, &c.ActiveDirectory[i].CAFile)
-	}
-	for _, f := range files {
-		if *f != "" && !filepath.IsAbs(*f) {
-			*f = filepath.Join(filepath.Dir(path), *f)
+		if err := caFile("active_directory", c.ActiveDirectory[i].Name, i, &c.ActiveDirectory[i].CAFile); err != nil {
+			return nil, err
 		}
+	}
+	if c.OpenBao != nil && hasControl(c.OpenBao.CAFile) || c.Infisical != nil && hasControl(c.Infisical.CAFile) {
+		return nil, fmt.Errorf("config %s: ca_file of the server with the keys: %w", path, errControl)
 	}
 	if c.OpenBao != nil && c.OpenBao.CAFile != "" && !filepath.IsAbs(c.OpenBao.CAFile) {
 		c.OpenBao.CAFile = filepath.Join(filepath.Dir(path), c.OpenBao.CAFile)
@@ -299,53 +311,12 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
-// once refuses a field that is there twice, and anything after the config. Go would take the
-// second list of devices, fill its gaps from the first one, and not say a word about it.
-func once(b []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	var value func(where string) error
-	value = func(where string) error {
-		t, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		switch t {
-		case json.Delim('['):
-			for i := 0; dec.More(); i++ {
-				if err := value(fmt.Sprintf("%s[%d]", where, i)); err != nil {
-					return err
-				}
-			}
-		case json.Delim('{'):
-			var seen []string
-			for dec.More() {
-				t, err := dec.Token()
-				if err != nil {
-					return err
-				}
-				name, _ := t.(string)
-				// Go takes "Switches" for "switches".
-				if slices.ContainsFunc(seen, func(s string) bool { return strings.EqualFold(s, name) }) {
-					return fmt.Errorf("%s is there twice: keep one, and put all its entries into it", strings.TrimPrefix(where+"."+name, "."))
-				}
-				seen = append(seen, name)
-				if err := value(strings.TrimPrefix(where+"."+name, ".")); err != nil {
-					return err
-				}
-			}
-		default:
-			return nil
-		}
-		_, err = dec.Token() // the end of the list or of the object
-		return err
+// which names a device in a message: by its name only when it has the form of a name. Anything else could be a key somebody pasted.
+func which(kind, name string, i int) string {
+	if nameRE.MatchString(name) {
+		return fmt.Sprintf("%s %q", kind, name)
 	}
-	if err := value(""); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("there is more text after the last bracket of the config: remove it, or put it inside")
-	}
-	return nil
+	return fmt.Sprintf("%s number %d", kind, i+1)
 }
 
 // Validate checks the values.
@@ -372,7 +343,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: name must be lowercase letters, digits, dash or underscore", where))
 		}
 		if seen[name] {
-			errs = append(errs, fmt.Errorf("%s: name %q used twice", where, name))
+			errs = append(errs, fmt.Errorf("%s: name used twice", where))
 		}
 		seen[name] = true
 	}
@@ -392,10 +363,10 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, f := range c.FortiGate {
-		check(fmt.Sprintf("fortigate[%d]", i), f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		check(which("fortigate", f.Name, i), f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
 	}
 	for i, s := range c.Switches {
-		where := fmt.Sprintf("switches[%d]", i)
+		where := which("switch", s.Name, i)
 		checkName(where, s.Name)
 		all := []error{s.validate()}
 		for _, ref := range []string{s.AuthCredential, s.PrivCredential, s.CommunityCredential} {
@@ -407,10 +378,12 @@ func (c *Config) Validate() error {
 	}
 	users := map[string]bool{}
 	for i, a := range c.ActiveDirectory {
-		where := fmt.Sprintf("active_directory[%d]", i)
+		where := which("active_directory", a.Name, i)
 		check(where, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
 		if a.User == "" {
 			errs = append(errs, fmt.Errorf("%s: user is missing", where))
+		} else if hasControl(a.User) {
+			errs = append(errs, fmt.Errorf(`%s: user: \ has to stand twice, as in "OFFICE\\besfort"`, where))
 		}
 		// The relay stops after a wrong password, but it counts for each entry.
 		if user := strings.ToLower(a.User); user != "" && users[user] {

@@ -102,7 +102,7 @@ func TestInfisical(t *testing.T) {
 		rest + `,"path":"../x"`:                                     "path may hold only",
 		rest + `,"path":"a//b"`:                                     "path may hold only",
 		rest + `,"pin_sha256":"x","ca_file":"y"`:                    "not both",
-		rest + `,"client_secret":"hunter2"`:                         "unknown field",
+		rest + `,"client_secret":"hunter2"`:                         "know the setting",
 		strings.Replace(rest, "6f1c-made-up", "", 1):                "project_id is missing",
 		strings.Replace(rest, "prod", "a b", 1):                     "environment is missing, or holds",
 		strings.Replace(rest, `"client_id":"9a2b-made-up",`, "", 1): "client_id is missing",
@@ -169,7 +169,7 @@ func TestOpenBao(t *testing.T) {
 		`"url":"https://bao","credential":"env:X","mount":"/secret"`:              "mount may hold only",
 		`"url":"https://bao","credential":"env:X","namespace":"a b"`:              "namespace may hold only",
 		`"url":"https://bao","credential":"env:X","pin_sha256":"x","ca_file":"y"`: "not both",
-		`"url":"https://bao","credential":"env:X","token":"hunter2"`:              "unknown field",
+		`"url":"https://bao","credential":"env:X","token":"hunter2"`:              "know the setting",
 	} {
 		if _, err := Load(write(t, `{"openbao":{`+part+`},`+device+`}`)); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%s: %v", part, err)
@@ -184,12 +184,12 @@ func TestSwitches(t *testing.T) {
 		t.Fatalf("%+v, %v", c, err)
 	}
 	for body, want := range map[string]string{
-		`{` + good + `},{` + good + `}`: `switches[1]: name "sw1" used twice`,
-		`{"name":"fw1","address":"10.0.0.2","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`: `switches[0]: name "fw1" used twice`,
+		`{` + good + `},{` + good + `}`: `switch "sw1": name used twice`,
+		`{"name":"fw1","address":"10.0.0.2","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`: `switch "fw1": name used twice`,
 		`{"name":"a","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:                        "address is missing",
 		`{"name":"a","address":"1","user":"b","auth_credential":"env:A"}`:                                    "priv_credential is missing",
 		`{"name":"a","address":"1"}`: "user is missing",
-		`{"name":"A 1","address":"1","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:                 "switches[0]: name must be lowercase",
+		`{"name":"A 1","address":"1","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:                 "switch number 1: name must be lowercase",
 		`{"name":"a","address":"https://10.0.0.2","user":"b","auth_credential":"env:A","priv_credential":"env:P"}`:    "address must be only",
 		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C","auth":"sha512"}`: "remove it",
 		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C","priv":"aes256"}`: "remove it",
@@ -197,7 +197,7 @@ func TestSwitches(t *testing.T) {
 		`{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true}`:                                                "community_credential is missing",
 		`{` + good + `,"community_credential":"env:C"}`:                                                               "allow_unencrypted_snmp_v2c",
 		`{` + good + `,"allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}`:                             "remove it",
-		`{` + good + `,"password":"a-long-password"}`:                                                                 "unknown field",
+		`{` + good + `,"password":"a-long-password"}`:                                                                 "know the setting",
 		// The relay's own key is never sent to a switch.
 		`{"name":"a","address":"1","user":"b","auth_credential":"dpapi:besfort-relay","priv_credential":"env:P"}`:     "relay's own key",
 		`{"name":"a","address":"1","user":"b","auth_credential":"env:A","priv_credential":"systemd:besfort-relay-2"}`: "relay's own key",
@@ -216,11 +216,11 @@ func TestAFieldThatIsThereTwice(t *testing.T) {
 	const open = `{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}`
 	const fw = `{"name":"fw1","url":"https://10.0.0.1","credential":"env:X"}`
 	for body, want := range map[string]string{
-		`{"switches":[` + open + `],"switches":[{"name":"b","address":"2"}]}`:                       ": switches is there twice",
-		`{"switches":[` + open + `],"Switches":[{"name":"b","address":"2"}]}`:                       ": Switches is there twice",
-		`{"fortigate":[` + fw + `],"calls_per_minute":5,"fortigate":[]}`:                            ": fortigate is there twice",
-		`{"fortigate":[` + fw + `,{"name":"b","url":"https://1","name":"c","credential":"env:X"}]}`: ": fortigate[1].name is there twice",
-		`{"fortigate":[` + fw + `]}{"switches":[` + open + `]}`:                                     "more text after the last bracket",
+		`{"switches":[` + open + `],"switches":[{"name":"b","address":"2"}]}`:                       `"switches" stands here for the second time: keep one`,
+		`{"switches":[` + open + `],"Switches":[{"name":"b","address":"2"}]}`:                       `"Switches" stands here for the second time: keep one`,
+		`{"fortigate":[` + fw + `],"calls_per_minute":5,"fortigate":[]}`:                            `"fortigate" stands here for the second time: keep one`,
+		`{"fortigate":[` + fw + `,{"name":"b","url":"https://1","name":"c","credential":"env:X"}]}`: `"name" stands here for the second time: keep one`,
+		`{"fortigate":[` + fw + `]}{"switches":[` + open + `]}`:                                     "something stands behind the last bracket",
 	} {
 		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\n got %v\nwant %s", body, err, want)
