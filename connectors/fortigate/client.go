@@ -325,6 +325,11 @@ func (c *Client) get(ctx context.Context, path string, results any) (*envelope, 
 			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w; please open an issue and name the FortiOS version", c.name, path, jsonError(wrong))
 		}
 	}
+	// FortiOS ignores a parameter it doesn't know and answers as if all was well. The interfaces and
+	// the status belong to the whole device, so their answers don't have to name this VDOM.
+	if c.vdom != "" && env.VDOM != c.vdom && path != PathInterfaces && path != PathSystemStatus {
+		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate did not answer for the VDOM in the settings; check vdom there, also capital and small letters", c.name, path)
+	}
 	return &env, nil
 }
 
