@@ -101,7 +101,9 @@ func TestDevicesAndSinceWhen(t *testing.T) {
 			{"fw", answers("long", nil), true, 7 * time.Minute, "long", "", "öö…"},
 			{"fw", answers("secret", nil), true, 7 * time.Minute, "secret", "", "removed by relay: secret"},
 			{"fw", answers("crash", nil), true, 7 * time.Minute, "crash", "", ""},
-			{"other", answers("v8\u202e", nil), true, 12 * time.Minute, "v8", "", ""},
+			{"fw", answers(strings.Repeat("v", 1000), nil), true, 7 * time.Minute, strings.Repeat("v", 120) + "…", "", ""},
+			{"fw", answers(strings.Repeat("v", 1001), nil), false, 13 * time.Minute, strings.Repeat("v", 120) + "…", "far too long", ""}, // like one that doesn't answer
+			{"other", answers("v8\u202e", nil), true, 14 * time.Minute, "v8", "", ""},
 		} {
 			c.devices = nil
 			c.set(step.name, step.check)
