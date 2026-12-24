@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -61,6 +62,8 @@ Commands:
                        writes its messages to relay.log next to its default config
   status               show whether the relay is connected
   disconnect           delete the relay's key and forget the server
+  audit [--last N] [--day YYYY-MM-DD] [--device N] [--refused] [FILE]
+                       show the last calls, and check the audit file on the way
   audit verify [FILE]  check the hash chain of the audit file
   version              print the version
 
@@ -88,6 +91,12 @@ func (q quietLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// commands are the ones in the switch of run.
+var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "connect", "run", "status", "disconnect", "audit", "version", "help"}
+
+// alone are the commands that take nothing. The others look at what stands behind them by themselves.
+var alone = []string{"init", "check", "mcp", "status", "disconnect", "version"}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
 	log.SetOutput(quietLog{stderr})
@@ -96,7 +105,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfgPath := global.String("config", config.DefaultPath(), "config file")
 	showVersion := global.Bool("version", false, "print the version")
 	global.Usage = func() { fmt.Fprintf(stderr, usage, config.DefaultPath()) }
-	if err := global.Parse(args); err != nil {
+	if err := global.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
 		return 2
 	}
 	rest := global.Args()
@@ -105,6 +116,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if len(rest) == 0 {
 		global.Usage()
+		return 2
+	}
+	// Whoever asks a command for help wants nothing done. A command that doesn't exist stays an error.
+	if slices.Contains(commands, rest[0]) && slices.ContainsFunc(rest[1:], func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
+		rest = []string{"help"}
+	}
+	if len(rest) > 1 && slices.Contains(alone, rest[0]) {
+		fmt.Fprintf(stderr, "error: besfort %s takes nothing behind it, so nothing was done. --config belongs before the command: besfort --config FILE %[1]s\n", rest[0])
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -499,27 +518,4 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 		return nil
 	}
 	return err
-}
-
-func cmdAudit(cfgPath string, args []string, stdout io.Writer) error {
-	if len(args) == 0 || args[0] != "verify" || len(args) > 2 {
-		return errors.New("usage: besfort audit verify [FILE]")
-	}
-	path := ""
-	if len(args) == 2 {
-		path = args[1]
-	} else {
-		cfg, err := config.Load(cfgPath)
-		if err != nil {
-			return err
-		}
-		path = cfg.AuditFile
-	}
-	n, last, err := audit.VerifyFile(path)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	fmt.Fprintf(stdout, "%s: %d events, chain intact. Last hash %s\n", path, n, last)
-	fmt.Fprintln(stdout, "This can't show that events at the end are gone, or that somebody wrote the file anew. Keep the number and the hash on another computer: that event must still have that hash later.")
-	return nil
 }

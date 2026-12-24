@@ -11,6 +11,7 @@ besfort check
 
 | What you see | Why | What to do |
 |---|---|---|
+| macOS or Windows warns you, or refuses to start it | The programs have no signature from Apple or Microsoft | [Check that it is the file we built](start.md#1-download). Then allow it. macOS: System Settings > Privacy & Security > [Open Anyway](https://support.apple.com/en-us/102445). Windows: right-click the downloaded zip, Properties, tick Unblock, and [unpack and copy it again](start.md#2-unpack) |
 | `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
 | `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
@@ -25,7 +26,7 @@ besfort check
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
-| `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux) |
+| `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux). Do you only want to try the relay? Then do [step 4 of the start](start.md#4-tell-the-relay-about-your-fortigate) as your normal user, not as root |
 | `HTTP 401: token refused` | The key is old or wrong, its admin is off, the FortiGate doesn't expect this computer, or it is just starting | Compare the admin's trusted hosts with the address of this computer. Over a VPN it is often another one. After a start of the FortiGate, wait until it is up, then restart the relay |
 | `HTTP 429` | The FortiGate blocks this computer for a while | Wait. [How long, and why](fortigate-setup.md#4-check) |
 | `HTTP 403: permission denied` | The admin's profile can't read this area | [Compare the profile](fortigate-setup.md#1-admin-profile) |
@@ -68,6 +69,20 @@ On Linux, a key that you typed into a terminal is only there. Start the client i
 
 ## The record of calls
 
+`besfort audit` shows the last 20 calls: when, what was asked and by whom, which device, and why a call was refused or failed.
+
+| Option | What it shows |
+|---|---|
+| `--last 100` | the last 100 calls |
+| `--day 2026-12-24` | the calls of one day, in the time zone of this computer |
+| `--device fw1` | the calls to one device |
+| `--refused` | only the calls that the relay refused |
+
+They work together, and a file can stand behind them, for example one that you put aside: `besfort audit --refused old.jsonl`.
+A refused call didn't get to a device, so `--device` leaves most of them out. Long texts are cut in this list, the file
+has all of them. What looks like a secret is left out. As a service, the relay keeps its record where only root or an
+administrator can read it, so open a terminal as one of them.
+
 `line 5: hash does not match its content` means that somebody or something changed the audit file. The relay then
 doesn't start, because the record would no longer prove anything.
 
@@ -82,8 +97,13 @@ An [older version of the relay](connect.md#3-look-move-disconnect) can say the s
 
 | What you see | Why | What to do |
 |---|---|---|
-| `certificate signed by unknown authority` | The server's certificate comes from your own authority, or something else answers, for example a company proxy | Find out who made the certificate. Only when it is your own authority, name it with [`--ca-file`](connect.md#1-connect) |
-| `the server cannot be reached` | The address is wrong, or this computer needs a proxy | Open the address in a browser on this computer. For a proxy, set `HTTPS_PROXY` |
+| `certificate signed by unknown authority` | The server's certificate comes from your own authority, or something else answers, for example a company proxy. The message names the authority | Find out whose it is. Only when it is your own authority, name it with [`--ca-file`](connect.md#1-connect). For a proxy, [read this](connect.md#behind-a-company-proxy) |
+| `the server cannot be reached` | The address is wrong, the server is off, or this computer needs a proxy. The rest of the message says what the relay saw | Open the address in a browser on this computer. For a proxy, [name it](connect.md#behind-a-company-proxy) |
+| `the proxy wants a sign-in` | `HTTPS_PROXY` has no name and password, or wrong ones. Or the proxy wants a Windows sign-in, which the relay doesn't know | [Write both into it](connect.md#behind-a-company-proxy), or ask for an exception for this computer |
+| `HTTPS_PROXY is not written as` | A character in the name or the password would be read as something else | [Write it with `%`](connect.md#behind-a-company-proxy) |
+| `the proxy did not reach the server either` | The proxy works, but the server is off, or the proxy doesn't know its address | Look whether the server runs. Then ask the people who run the proxy whether it can find the address |
+| `the proxy does not let the relay through`, `does not pass WebSocket connections` | The proxy blocks the address or this kind of connection | Ask the people who run the proxy to allow WebSocket connections to the address of the server |
+| `something on the way cut the connection`, again and again after the same time | A proxy or firewall ends long connections | Ask for an exception for the address of the server |
 | `this code is wrong, was used already or has expired` | A code works once and only for a few minutes | Get a new one on the page "Relay" |
 | `this relay is not known to the server` | Somebody removed it there, or connected another computer. The server has one relay for each organization, and the new one takes the place | First find out whether another computer is connected now. Connecting this one again ends the other one. Then `besfort disconnect`, and connect it with a new code |
 | `another relay connected with the same key` | `besfort run` was started twice, for example by hand next to the service, or the computer was copied | Stop one of the two. Only one computer can be connected. A new code for a second one ends the first |

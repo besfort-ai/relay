@@ -7,7 +7,7 @@
 | `list_interfaces` | `cmdb/system/interface` | Topology, roles, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
-| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean |
+| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
@@ -56,6 +56,7 @@ The review also looks into address objects and groups. If those in a list of a p
 the list counts like `all`, whatever they are called. If they hold half of all IPv4 addresses or more, or about half
 of the IPv6 addresses in use, or the relay can't tell, `not_checked` names the policy. For some sources something else
 decides which addresses they hold, such as a list from the internet or the addresses of a country. They count as a few addresses, and a note names them.
+If the groups hold so many names that this would take long, the review doesn't look into all of them. `not_checked` then names the policies that it can't judge because of that.
 
 A policy can apply under a further condition, such as a group of users, a tag or an end date. If it would be a finding
 without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.

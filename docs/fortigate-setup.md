@@ -29,7 +29,7 @@ four to Read:
 | WAN Opt & Cache | None |
 | WiFi & Switch | None |
 
-Below the areas, "Permit usage of CLI commands" is on in a new profile, seen on 7.4.14. Fortinet describes
+Leave "Permit usage of CLI commands" below the areas as it is. It is on in a new profile, seen on 7.4.14. Fortinet describes
 it for the [command line of the FortiGate](https://docs.fortinet.com/document/fortigate/7.4.5/administration-guide/294491/administrator-profiles)
 and writes that these options are off by default. So a profile that you make with the commands below probably
 has them off. The relay does not use the command line, but it was not tried with this switched off.
@@ -57,16 +57,21 @@ System > Administrators > Create New > REST API Admin:
 - CORS Allow Origin: off, as it is by default
 - **Trusted Hosts, under "Restrict login to trusted hosts": the IP address of the machine that runs
   the relay.** Required. It is off by default: switch it on and enter the address in the form
-  `192.0.2.10/32`. A stolen token is then useless from anywhere else.
+  `192.0.2.10/32`. A stolen token is then useless from anywhere else. `ipconfig` on Windows and `ip addr` on Linux
+  show the address of a computer, on macOS it is in System Settings > Network, in the details of the connection. Over a
+  VPN the FortiGate can see another one.
 - Virtual domains: the VDOM to read (usually `root`). Only there when the FortiGate has virtual domains
 
-FortiOS shows the token once. Store it on the relay machine right away:
+FortiOS shows the token once. Do you come from [the start page](start.md)? Then leave that window open and go on there
+with step 4.
 
-```sh
-besfort secret set keychain:fortigate-fw1   # macOS
-besfort secret set dpapi:fortigate-fw1      # Windows, see below
-besfort secret set systemd:fortigate-fw1    # Linux with systemd 251 or newer, as root
-```
+Otherwise store the token on the relay machine right away:
+
+| System | Command |
+|---|---|
+| macOS | `besfort secret set keychain:fortigate-fw1` |
+| Windows, see below | `besfort secret set dpapi:fortigate-fw1` |
+| Linux with systemd 251 or newer, as root | `besfort secret set systemd:fortigate-fw1` |
 
 To try the relay on Linux in a terminal, without root, give it the token for this session only. `besfort init`
 writes `env:FGT_KEY` into the config for that:

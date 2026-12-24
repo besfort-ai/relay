@@ -116,7 +116,7 @@ func (l *Log) catchUp() error {
 	if info.Size() < l.size {
 		return errors.New("lines are missing at the end")
 	}
-	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev)
+	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, info.Size()-l.size), l.seq, l.prev, func(Event) {})
 	if err != nil {
 		return err
 	}
@@ -248,12 +248,52 @@ func VerifyFile(path string) (int64, string, error) {
 		return 0, "", err
 	}
 	defer f.Close()
-	return Verify(f)
+	r, err := Whole(f)
+	if err != nil {
+		return 0, "", err
+	}
+	return Verify(r)
+}
+
+// Whole is what an audit file holds now. A relay may be writing a line at this moment, so it waits a
+// little for the end of that line. It takes no lock, so nobody who reads can hold up a relay.
+func Whole(f *os.File) (io.Reader, error) {
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			return nil, errors.New("this is a folder. Name the file in it, mostly audit.jsonl")
+		}
+		if !info.Mode().IsRegular() { // a pipe has no size
+			return f, nil
+		}
+		last := []byte{'\n'}
+		if info.Size() > 0 {
+			if _, err := f.ReadAt(last, info.Size()-1); errors.Is(err, io.EOF) {
+				last[0] = 0 // a relay has just taken back half a line
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		// Half a line that stays is for the reader to report.
+		if last[0] == '\n' || time.Now().After(end) {
+			return io.LimitReader(f, info.Size()), nil
+		}
+	}
+}
+
+// Read hands every event of a stream of audit lines to see, oldest first. It checks each line
+// before, so see never gets one from behind a break in the chain.
+func Read(r io.Reader, see func(Event)) error {
+	_, _, err := verify(r, 0, Genesis, see)
+	return err
 }
 
 // Verify checks a stream of audit lines.
 func Verify(r io.Reader) (int64, string, error) {
-	n, last, err := verify(r, 0, Genesis)
+	n, last, err := verify(r, 0, Genesis, func(Event) {})
 	if err == nil && n == 0 {
 		last = ""
 	}
@@ -276,8 +316,8 @@ func holdsOnly(line string, e Event) bool {
 	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
-// verify checks lines that follow event number n, which has the hash prev.
-func verify(r io.Reader, n int64, prev string) (int64, string, error) {
+// verify checks lines that follow event number n, which has the hash prev, and hands each good one to see.
+func verify(r io.Reader, n int64, prev string, see func(Event)) (int64, string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	line := n
@@ -308,6 +348,7 @@ func verify(r io.Reader, n int64, prev string) (int64, string, error) {
 			return n, prev, fmt.Errorf("line %d: holds something that is not part of the event (the line was changed)", line)
 		}
 		n, prev = e.Seq, e.Hash
+		see(e)
 	}
 	return n, prev, sc.Err()
 }

@@ -19,7 +19,7 @@ import (
 type AddressObject struct {
 	ranges   []addressRange // of a subnet or a range, and none for a name or a country
 	members  []string       // of a group
-	excludes bool           // the group leaves some of its members out again
+	excludes bool           // the group leaves some of its members out again, or may do so
 	unclear  bool           // the FortiGate left something out, or the relay can't read it
 
 	scattered float64 // how many addresses fit a wildcard with holes, such as 10.0.0.5 255.0.0.255
@@ -52,9 +52,13 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		Member  []nameRef `json:"member"`
 		Exclude string    `json:"exclude"`
 	}]
-	if _, err := c.get(ctx, groupPath, &groups); err != nil {
+	answer, err := c.get(ctx, groupPath, &groups)
+	if err != nil {
 		return nil, err
 	}
+	// Groups for IPv6 can leave members out only from FortiOS 7.4 on, so an older one doesn't send the field.
+	m := versionText.FindStringSubmatch(answer.Version)
+	never := six && m != nil && older(m[1], "7.4")
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no address object at all, not even its own, so they could not be read; check that the API admin's profile may read Firewall", c.name, path)
 	}
@@ -90,7 +94,8 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		out[e.raw.Name] = o
 	}
 	for _, g := range groups {
-		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: g.raw.Exclude == "enable", unclear: g.without("member") != nil || g.raw.Name == ""}
+		excludes := g.raw.Exclude != "disable" && (!never || g.raw.Exclude != "") // without a clear answer it may
+		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
 	}
 	return out, nil
 }
@@ -133,9 +138,15 @@ type addressBook struct {
 	six     bool
 	objects map[string]AddressObject // nil when nobody read them
 	names   map[string]summary
-	lists   map[string]answer
-	steps   int // how many names it went through, for the tests
+	lists   map[string]whole
+	steps   int  // how many names it went through
+	limit   int  // it stops looking into groups after that many
+	stopped bool // from then on it can't tell what is in a name that it doesn't know yet
 }
+
+// maxSteps is how many names a review looks at in the groups, for IPv4 and for IPv6 each. That
+// takes about two seconds. 5,000 policies that each have two groups of 20 of their own need 210,000.
+const maxSteps = 2_000_000
 
 // elsewhere are names whose addresses are decided outside of the objects, such as a list from the
 // internet or the addresses of a country.
@@ -171,8 +182,11 @@ const (
 	many6 = 1 << (128 - 10)
 )
 
-func newAddressBook(objects map[string]AddressObject, six bool) *addressBook {
-	return &addressBook{six: six, objects: objects, names: map[string]summary{}, lists: map[string]answer{}}
+func newAddressBook(objects map[string]AddressObject, six bool, limit int) *addressBook {
+	if limit == 0 {
+		limit = maxSteps
+	}
+	return &addressBook{limit: limit, six: six, objects: objects, names: map[string]summary{}, lists: map[string]whole{}}
 }
 
 func (b *addressBook) many() float64 {
@@ -182,12 +196,18 @@ func (b *addressBook) many() float64 {
 	return many4
 }
 
-// holdsAll says whether the objects together hold every address. "Can't tell" also means a large
-// part of them. The names in others count as a few addresses. Once ctx is over the answer is of no
-// use.
-func (b *addressBook) holdsAll(ctx context.Context, list []string) (result answer, others elsewhere) {
+// whole says whether a list holds every address. "Can't tell" also means a large part of them, and
+// then maybe says whether it can be all.
+type whole struct {
+	answer
+	maybe bool
+}
+
+// holdsAll looks at the objects together. The names in others count as a few addresses. Once ctx is
+// over the answer is of no use.
+func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole, others elsewhere) {
 	if b.objects == nil {
-		return no, others
+		return whole{}, others
 	}
 	size, unclear := 0.0, false
 	for _, name := range list {
@@ -202,7 +222,7 @@ func (b *addressBook) holdsAll(ctx context.Context, list []string) (result answe
 		others.more = others.more || one.elsewhere.more
 	}
 	if unclear {
-		result = cantTell
+		result = whole{cantTell, true}
 	}
 	if size < b.many() { // so they don't hold everything together either
 		return result, others
@@ -213,9 +233,11 @@ func (b *addressBook) holdsAll(ctx context.Context, list []string) (result answe
 		h := b.collect(ctx, list)
 		switch {
 		case everyAddress(h.sure):
-			known = yes
+			known.answer = yes
 		case h.unclear, h.size(b.six) >= b.many():
-			known = cantTell
+			// Of a wildcard with holes only the number of addresses is known, so with one the sum decides.
+			all := h.scattered > 0 && h.size(b.six) >= 2*many4
+			known = whole{cantTell, h.unclear || all || everyAddress(slices.Concat(h.sure, h.atMost))}
 		}
 		b.lists[key] = known
 	}
@@ -233,7 +255,7 @@ type held struct {
 
 // collect goes through the names and through everything in them, each at most twice: for sure, and
 // as part of a group that leaves something out. So the order makes no difference, and a group can
-// be inside itself.
+// be inside itself. When the limit is reached, what it returns is unclear.
 func (b *addressBook) collect(ctx context.Context, list []string) (h held) {
 	type step struct {
 		name         string
@@ -250,13 +272,17 @@ func (b *addressBook) collect(ctx context.Context, list []string) (h held) {
 			h.unclear = true
 			return h
 		}
+		if b.steps >= b.limit {
+			b.stopped, h.unclear = true, true
+			return h
+		}
+		b.steps++
 		s := steps[i]
 		before, again := seen[s.name]
 		if again && (before || !s.sure) {
 			continue
 		}
 		seen[s.name] = s.sure
-		b.steps++
 		o, ok := b.objects[s.name]
 		switch {
 		case !ok && (nameless || s.member):
@@ -383,7 +409,7 @@ func (p Policy) lookInside(ctx context.Context, v4, v6 *addressBook) (_ Policy, 
 			others.add(found.names...)
 			others.more = others.more || found.more
 		}
-		switch result {
+		switch result.answer {
 		case yes:
 			shown := checks.Names((*list)[:min(len(*list), 5)])
 			if len(*list) > 5 {
@@ -394,7 +420,10 @@ func (p Policy) lookInside(ctx context.Context, v4, v6 *addressBook) (_ Policy, 
 			}
 			*list = []string{"all"}
 		case cantTell:
-			p.unclearLists = append(p.unclearLists, l.field)
+			// Everything but half of the addresses is open for sure.
+			if !p.negates(l.field) || result.maybe {
+				p.unclearLists = append(p.unclearLists, l.field)
+			}
 		}
 	}
 	return p, others

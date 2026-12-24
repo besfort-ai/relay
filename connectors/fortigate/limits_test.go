@@ -42,7 +42,9 @@ func TestLimitedPolicy(t *testing.T) {
 		{"IPv6 from an internet service only", noSource + `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}],"internet-service6-src":"enable"`, ``, "FGT-001 2", "", `"other_limits":["internet-service6-src"]`},
 		{"IPv6 to an internet service only", noSource + `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}],"internet-service6":"enable"`, ``, "FGT-001 2", "", `"other_limits":["internet-service6"]`},
 		{"addresses to that don't count", `"internet-service":"enable"`, ``, "FGT-001 2", "", ""},
-		{"a device of the fabric", `"from":"branch"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["from: branch"]`},
+		{"a device of the fabric", `"fabric-policy":{"from":"branch","to":""}`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["fabric-policy: from branch"]`},
+		{"two devices of the fabric", `"fabric-policy":{"from":"branch","to":"office","new":"Sesame"}`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["fabric-policy: from branch, new, to office"]`},
+		{"no device of the fabric", `"fabric-policy":{"from":"","to":""}`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", ""},
 		{"from IPv4 to IPv6, as in Fortinet's guide", `"nat46":"enable","dstaddr":[{"name":"vip46"}],"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 2", "FGT-001", `"other_limits":["nat46"]`},
 		{"from IPv6 to IPv4", `"nat64":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["nat64"]`},
 		{"IPv4 from everywhere, IPv6 from one network", `"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", ""},
@@ -166,7 +168,7 @@ func TestUnknownPolicyField(t *testing.T) {
 		limited bool
 	}{
 		{"new-match", "Sesame", true}, {"internet-service6-new", "Sesame", true}, {"internet-service6-src-new", "enable", true}, {"internet-service-new", "enable", true}, {"new-match", []map[string]string{{"name": "Sesame"}}, true}, {"new-match", "enable", true}, {"new-match", 7, true},
-		{"new-match", map[string]string{"x": "Sesame"}, true}, {"new-match", true, true}, {"new-match", "disable", false}, {"new-match", "", false},
+		{"new-match", map[string]string{"x": "Sesame"}, true}, {"new-match", map[string]string{"x": "", "y": "disable"}, false}, {"new-match", true, true}, {"new-match", "disable", false}, {"new-match", "", false},
 		{"new-match", 0, false}, {"new-match", []any{}, false}, {"new-match", nil, false}, {"new-match", false, false}, {"new-match", map[string]string{}, false},
 		{"webfilter-profile", "strict", false}, {"tcp-mss-sender", 1400, false},
 	} {
@@ -200,8 +202,9 @@ func TestFieldsThatLimitNothing(t *testing.T) {
 	const always = `"uuid":"00000000-0000-51f1-0000-000000000001","uuid-idx":15849,"ztna-tags-match-logic":"or","reputation-direction":"destination","reputation-direction6":"destination",
 		"firewall-session-dirty":"check-all","policy-behaviour-type":"standard","ip-version-type":"ipv4","anti-replay":"enable","geoip-match":"physical-location","inspection-mode":"flow",
 		"profile-type":"single","profile-protocol-options":"default","ssl-ssh-profile":"no-inspection","auto-asic-offload":"enable","np-acceleration":"enable","wanopt-detection":"active","wanopt-passive-opt":"default",
-		"nat":"enable","port-preserve":"enable","vlan-cos-fwd":255,"vlan-cos-rev":255,"outbound":"enable","natip":"0.0.0.0 0.0.0.0","match-vip":"enable","comments":"x"`
-	const often = `"utm-status":"enable","av-profile":"x","webfilter-profile":"x","ips-sensor":"x","application-list":"x","dnsfilter-profile":"x","file-filter-profile":"x","dlp-profile":"x",
+		"nat":"enable","port-preserve":"enable","vlan-cos-fwd":255,"vlan-cos-rev":255,"outbound":"enable","natip":"0.0.0.0 0.0.0.0","match-vip":"enable","comments":"x",
+		"policy-offload":"enable","cgn-resource-quota":16,"cgn-session-quota":16777215`
+	const often = `"utm-status":"enable","av-profile":"x","webfilter-profile":"x","ips-sensor":"x","llm-profile":"x","application-list":"x","dnsfilter-profile":"x","file-filter-profile":"x","dlp-profile":"x",
 		"emailfilter-profile":"x","waf-profile":"x","voip-profile":"x","traffic-shaper":"x","traffic-shaper-reverse":"x","per-ip-shaper":"x","ippool":"enable","poolname":[{"name":"x"}],
 		"fixedport":"enable","session-ttl":"300","tcp-mss-sender":1400,"tcp-mss-receiver":1400,"label":"x","global-label":"x","logtraffic-start":"enable","capture-packet":"enable",
 		"schedule-timeout":"enable","block-notification":"enable","diffserv-forward":"enable","diffservcode-forward":"001010","custom-log-fields":[{"field-id":"x"}],"replacemsg-override-group":"x"`

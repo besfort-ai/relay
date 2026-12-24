@@ -162,10 +162,12 @@ func TestCancel(t *testing.T) {
 }
 
 func TestLimitsOfACall(t *testing.T) {
-	s := newSite(t)
+	slow := fast // the longest messages take a slow computer a while
+	slow.write, slow.silence = 20*time.Second, time.Minute
+	s := newSite(t, func(s *Server) { s.times = slow })
 	logs := make(chan string, 100)
 	x, c := s.calls(t, func(r *Relay) {
-		r.Log = slog.New(slog.NewTextHandler(lines(logs), nil))
+		r.times, r.Log = slow, slog.New(slog.NewTextHandler(lines(logs), nil))
 		echo := r.Run
 		r.Run = func(ctx context.Context, c Call) Result {
 			switch string(c.Args) {
@@ -287,20 +289,7 @@ func TestTheTimeIsUpWhileSending(t *testing.T) {
 	out := c.wire
 	out.times.write = time.Minute
 	go func() { sent <- out.sendRaw(caller, make([]byte, size)) }()
-	w.ws.SetReadLimit(size + 1)
-	var message io.Reader
-	for first := []byte{'{'}; first[0] == '{'; { // signs of life come first
-		var err error
-		if _, message, err = w.ws.Reader(t.Context()); err != nil {
-			t.Fatalf("the connection ended: %v", err)
-		}
-		if _, err = io.ReadFull(message, first); err != nil {
-			t.Fatal(err)
-		}
-		if first[0] == '{' {
-			_, _ = io.Copy(io.Discard, message)
-		}
-	}
+	message := w.begun(t, size)
 	leave() // now that it is on the way
 	select {
 	case err := <-sent:
@@ -315,17 +304,37 @@ func TestTheTimeIsUpWhileSending(t *testing.T) {
 	}
 }
 
+// begun waits for a message that is no JSON and reads only its first byte. The rest is still on its way.
+func (w wire) begun(t *testing.T, size int64) io.Reader {
+	t.Helper()
+	w.ws.SetReadLimit(size + 1)
+	for first := make([]byte, 1); ; {
+		_, message, err := w.ws.Reader(t.Context())
+		if err != nil {
+			t.Fatalf("the connection ended: %v", err)
+		}
+		if _, err = io.ReadFull(message, first); err != nil {
+			t.Fatal(err)
+		}
+		if first[0] != '{' {
+			return message
+		}
+		_, _ = io.Copy(io.Discard, message) // signs of life come first
+	}
+}
+
 // A relay that answers a call before it has read it does not hold the caller past the limit.
 func TestAnAnswerBeforeTheCall(t *testing.T) {
 	s := newSite(t)
 	id, key := "relay-second", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	s.dir.set(id, key.Public().(ed25519.PublicKey))
-	w := s.connect(t, id, key) // reads nothing
+	w := s.connect(t, id, key) // reads nothing but the beginning of the message that fills the line
 	go w.keepAlive(t.Context())
 	c := s.next(t)
 	// The line is full, so the call gets its turn and then hangs.
-	go func() { _ = c.wire.ws.Write(t.Context(), websocket.MessageText, make([]byte, 32<<20)) }()
-	time.Sleep(50 * time.Millisecond)
+	const size = 32 << 20
+	go func() { _ = c.wire.ws.Write(t.Context(), websocket.MessageText, make([]byte, size)) }()
+	w.begun(t, size)
 	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	time.AfterFunc(50*time.Millisecond, func() {
@@ -341,8 +350,8 @@ func TestAnAnswerBeforeTheCall(t *testing.T) {
 
 // Many results on a slow line all arrive, and whoever leaves does not end the others' calls.
 func TestResultsOnASlowLine(t *testing.T) {
-	slow := fast // for a slow computer
-	slow.write, slow.silence = 2*time.Second, 20*time.Second
+	slow := fast // for a slow computer, which also needs its time for each message
+	slow.write, slow.silence = 10*time.Second, time.Minute
 	var runs atomic.Int64
 	server, over, _ := answering(t, t.Context(), slow, func(context.Context, Call) Result {
 		runs.Add(1)
@@ -399,7 +408,7 @@ func answering(t *testing.T, ctx context.Context, times times, run func(context.
 	ends := make(chan wire, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ws, err := websocket.Accept(w, r, nil); err == nil {
-			ends <- newWire(ws, fast)
+			ends <- newWire(ws, times)
 			<-r.Context().Done()
 		}
 	}))

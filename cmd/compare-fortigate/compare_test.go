@@ -125,7 +125,7 @@ func TestSame(t *testing.T) {
 	limited := json.RawMessage(`{"policyid":1,"action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"fsso-groups":[{"name":"CN=IT"}],
 		"internet-service":"enable","internet-service-custom":[{"name":"own"}],"internet-service-src":"enable","internet-service-src-fortiguard":[{"name":"Tor"}],
 		"internet-service6":"enable","internet-service6-src":"enable","internet-service6-src-group":[{"name":"six"}],"internet-service6-negate":"enable",
-		"match-vip-only":"enable","reputation-minimum":3,"reputation-minimum6":"4","sgt-check":"enable","sgt":[{"id":5},{"id":6}],"tos":"0x10","tos-negate":"enable","from":"a","to":"b","ztna-destination":[{"name":"wiki"}],"ztna-ems-tag-negate":"enable","ztna-tags-match-logic":"or","src-vendor-mac":[{"id":7},{"id":8}],"tos-mask":"0xf0","vlan-filter":"1-5",
+		"match-vip-only":"enable","reputation-minimum":3,"reputation-minimum6":"4","sgt-check":"enable","sgt":[{"id":5},{"id":6}],"tos":"0x10","tos-negate":"enable","fabric-policy":{"from":"a","to":"b","more":"enable"},"ztna-destination":[{"name":"wiki"}],"ztna-ems-tag-negate":"enable","ztna-tags-match-logic":"or","src-vendor-mac":[{"id":7},{"id":8}],"tos-mask":"0xf0","vlan-filter":"1-5",
 		"ztna-device-ownership":"enable","ztna-ems-tag":[{"name":"a"},{"name":"b"}],"ztna-ems-tag-secondary":[{"name":"c"}],"ztna-ems-tag6":[{"name":"d"}],"ztna-geo-tag":[{"name":"e"}],
 		"policy-expiry":"enable","policy-expiry-date":"2027-01-31 00:00:00"}`)
 	for _, policies := range []any{
@@ -279,6 +279,45 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// The key may not read one address, or the FortiGate leaves a part of it out. The rest is compared as
+// always, and the end names what was not.
+func TestOnePartUnread(t *testing.T) {
+	const sdwan = "/api/v2/cmdb/system/sdwan"
+	for _, x := range []struct{ path, answer, unread string }{
+		{fortigate.PathSystemStatus, "", "monitor/system/status"},
+		{fortigate.PathInterfaces, "", "cmdb/system/interface"},
+		{sdwan, "", "cmdb/system/sdwan"},
+		{sdwan, `{}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":null,"members":[]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[{"name":"virtual-wan-link"}]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[],"members":[]}`, "cmdb/system/sdwan"},
+		{sdwan, `{"zone":[{"name":"virtual-wan-link"}],"members":[]}`, ""},
+	} {
+		m, d, ask := lab(t)
+		if x.answer == "" {
+			m.Hidden[x.path] = true
+		} else if err := m.SetResults(x.path, json.RawMessage(x.answer)); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		n, err := again(&out, false, func(w io.Writer) (seen, error) { return compare(t.Context(), w, d, ask, "") })
+		if n != 0 || (err == nil) != (x.unread == "") || x.unread != "" && !strings.Contains(out.String(), "left out these values: "+x.unread+"\n") {
+			t.Errorf("%s %s: %d, %v\n%s", x.path, x.answer, n, err, out.String())
+		}
+	}
+
+	// Refused only while the FortiGate is read for the second time: nobody can tell what the relay got.
+	m, d, ask := lab(t)
+	later := func(ctx context.Context, tool string) ([]string, string, error) {
+		pages, failed, err := ask(ctx, tool)
+		m.Hidden["/api/v2/cmdb/system/zone"] = tool == "list_vpn_tunnels" // the last one that is asked
+		return pages, failed, err
+	}
+	if _, err := compare(t.Context(), io.Discard, d, later, ""); !errors.Is(err, errChanged) || !strings.HasPrefix(err.Error(), "cmdb/system/zone: ") {
+		t.Errorf("refused in between: %v", err)
+	}
+}
+
 // When something can't be read, the tool has to say why, and the review has to name each check it
 // left out. Here a relay that does so is right, and one that leaves a part of it out is not.
 func TestMissingRight(t *testing.T) {
@@ -303,19 +342,26 @@ func TestMissingRight(t *testing.T) {
 		"SD-WAN, no zone": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathSDWAN, object{"zone": []any{}, "members": []any{}})
 		}, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
-		"addresses, 403":      {func(m *fortios.Server) { m.Hidden[fortigate.PathAddresses] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
-		"address groups, 403": {func(m *fortios.Server) { m.Hidden[fortigate.PathAddrGroups] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/addrgrp"},
-		"addresses, none":     {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathAddresses, []object{}) }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		"addresses, 403":      {func(m *fortios.Server) { m.Hidden[fortigate.PathAddresses] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
+		"address groups, 403": {func(m *fortios.Server) { m.Hidden[fortigate.PathAddrGroups] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/addrgrp"},
+		"addresses, none":     {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathAddresses, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
 		"addresses, 403, only a destination": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "server"}}}})
 			m.Hidden[fortigate.PathAddresses] = true
 		}, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		"addresses, 403, two policies with the same names": {func(m *fortios.Server) {
+			one := object{"policyid": 1, "srcaddr": []object{{"name": "LAN"}}, "dstaddr": []object{{"name": "all"}}}
+			two := maps.Clone(one)
+			two["policyid"] = 2
+			_ = m.SetResults(fortigate.PathPolicies, []object{one, two})
+			m.Hidden[fortigate.PathAddresses] = true
+		}, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
 		"IPv6 addresses, none": {func(m *fortios.Server) {
 			over6(t, m, "srv6")
 			_ = m.SetResults(fortigate.PathAddresses6, []object{})
-		}, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address6"},
-		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address6"},
-		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/addrgrp6"},
+		}, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address6"},
+		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address6"},
+		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/addrgrp6"},
 		"no policies":              {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009", ""},
 		"counters, 403":            {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 		"counters, wrong values":   {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
@@ -400,19 +446,21 @@ func TestMoving(t *testing.T) {
 		field              string
 		got, before, after any
 		different          int
+		unclear            int
 	}{
-		{"hit_count", 4, 5, 7, 1}, {"hit_count", 5, 5, 7, 0}, {"hit_count", 6, 5, 7, 0}, {"hit_count", 7, 5, 7, 0}, {"hit_count", 8, 5, 7, 1},
-		{"hit_count", nil, 5, 7, 1}, {"hit_count", 0, nil, nil, 1}, {"hit_count", nil, nil, 1, 0}, {"hit_count", 1, nil, 1, 0}, {"hit_count", 2, nil, 1, 1},
-		{"last_used", "1970-01-01T00:00:00Z", nil, nil, 1},
-		{"bytes_in", 900, 800, 10, 0}, {"bytes_in", 5, 800, 10, 0}, {"bytes_in", 500, 800, 10, 1}, // it started again
-		{"active_sessions", 9, 5, 4, 0}, {"active_sessions", nil, 5, 4, 1}, {"active_sessions", 9, 5, 5, 1},
-		{"up_selectors", 1, 0, 2, 0}, {"up_selectors", 1, 0, 0, 1}, {"status", "enable", "disable", "deny", 1},
-		{"name", "b", "a", "b", 0}, {"name", "c", "a", "b", 1},
+		{"hit_count", 4, 5, 7, 1, 0}, {"hit_count", 5, 5, 7, 0, 0}, {"hit_count", 6, 5, 7, 0, 0}, {"hit_count", 7, 5, 7, 0, 0}, {"hit_count", 8, 5, 7, 1, 0},
+		{"hit_count", nil, 5, 7, 1, 0}, {"hit_count", 0, nil, nil, 1, 0}, {"hit_count", nil, nil, 1, 0, 0}, {"hit_count", 1, nil, 1, 0, 0}, {"hit_count", 2, nil, 1, 1, 0},
+		{"last_used", "1970-01-01T00:00:00Z", nil, nil, 1, 0},
+		{"bytes_in", 900, 800, 10, 0, 1}, {"bytes_in", 5, 800, 10, 0, 1}, {"bytes_in", 500, 800, 10, 1, 0}, {"bytes_in", 800, 800, 10, 0, 0}, {"bytes_in", 10, 800, 10, 0, 0}, {"bytes_in", nil, 800, 10, 1, 0}, // it started again
+		{"bytes_in", 900, 800, nil, 1, 0}, {"bytes_in", 5, nil, -1, 1, 0}, {"mtu", 900, 800, 10, 1, 0}, // it is gone, it was not there, and it is no counter
+		{"active_sessions", 9, 5, 4, 0, 1}, {"active_sessions", nil, 5, 4, 1, 0}, {"active_sessions", 9, 5, 5, 1, 0},
+		{"up_selectors", 1, 0, 2, 0, 1}, {"up_selectors", 1, 0, 0, 1, 0}, {"status", "enable", "disable", "deny", 1, 0},
+		{"name", "b", "a", "b", 0, 0}, {"name", "c", "a", "b", 1, 0},
 	} {
 		r.seen, r.moved = seen{}, x.before != x.after
 		r.object("", object{x.field: x.got}, object{x.field: x.before}, object{x.field: x.after})
-		if len(r.different) != x.different {
-			t.Errorf("%+v: %v", x, r.different)
+		if len(r.different) != x.different || r.unclear != x.unclear {
+			t.Errorf("%+v: %v, %d unclear", x, r.different, r.unclear)
 		}
 	}
 }
@@ -465,8 +513,15 @@ func TestLooksAgain(t *testing.T) {
 		"one in every look, and a value moves":        {[]seen{places("a"), places("a"), {[]string{"a"}, 1, nil}}, 1, "<nil>"},
 		"refused":                                     {[]seen{{unread: []string{"x", "y"}}}, 0, "not everything was compared: x, y;"},
 		"refused, and one in every look":              {[]seen{{[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}, {[]string{"a"}, 0, []string{"x"}}}, 1, "<nil>"},
+		"refused, and a value moves in every look":    {[]seen{{unclear: 1, unread: []string{"x"}}, {unclear: 1, unread: []string{"x"}}, {unclear: 1, unread: []string{"x"}}}, 0, errMoves.Error()},
+		"refused in the first look only":              {[]seen{{unclear: 1, unread: []string{"x"}}, {}}, 0, "<nil>"},
 	} {
-		n, err := again(io.Discard, false, func(io.Writer) (seen, error) { p := x.looks[0]; x.looks = x.looks[1:]; return p, nil })
+		var out strings.Builder
+		refused := x.looks[len(x.looks)-1].unread
+		n, err := again(&out, false, func(io.Writer) (seen, error) { p := x.looks[0]; x.looks = x.looks[1:]; return p, nil })
+		if strings.Contains(out.String(), "Not compared") != (refused != nil) || !strings.Contains(out.String(), strings.Join(refused, ", ")) {
+			t.Errorf("%s, refused %v: %s", name, refused, out.String())
+		}
 		if n != x.n || !strings.Contains(fmt.Sprint(err), x.err) || len(x.looks) != 0 {
 			t.Errorf("%s: %d, %v, %d looks too few", name, n, err, len(x.looks))
 		}
@@ -691,6 +746,23 @@ func TestOtherVersion(t *testing.T) {
 		}
 	}
 	m.LeaveOut = nil
+	for _, version := range []string{"v7.6.8", "v8.0.3"} {
+		m.Version = version
+		m.LeaveOut = map[string][]string{fortigate.PathServices: {"udplite-portrange"}}
+		if n, out := check(t, d, ask, labFindings); n != 0 {
+			t.Errorf("%s without the ports of UDP-Lite: %d\n%s", version, n, out)
+		}
+		m.LeaveOut = nil
+		if n, out := check(t, d, ask, labFindings); n != 0 {
+			t.Errorf("%s: %d\n%s", version, n, out)
+		}
+	}
+	members := []object{{"name": "a"}, {"name": "b"}}
+	must("", m.SetResults(fortigate.PathAddrGroups, []object{{"name": "g", "member": members, "exclude": "enable", "exclude-member": members[1:]}, {"name": "h", "member": members, "exclude": "disable", "exclude-member": members[1:]},
+		{"name": "i", "member": members, "exclude": "enable"}, {"name": "j", "member": members, "exclude": "enable", "exclude-member": []object{{}}}, {"name": "k", "member": members, "exclude": nil}, {"name": "l", "member": members, "exclude": "maybe"}}))
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("groups that leave members out: %d\n%s", n, out)
+	}
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "", "logtraffic": ""}})) // sent, but empty: FortiOS means deny and utm
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("empty fields: %d\n%s", n, out)
@@ -715,7 +787,7 @@ func TestOtherVersion(t *testing.T) {
 func TestUnknownPolicyField(t *testing.T) {
 	m, d, ask := lab(t)
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "new-match": "x", "newer-match": []object{{"name": "y"}}, "newest": "enable",
-		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "zero": 0}}))
+		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "part": object{"x": "", "y": "disable"}, "zero": 0, "fabric-policy": object{"from": "", "to": ""}}}))
 	if n, out := check(t, d, ask, ""); n != 0 {
 		t.Errorf("unknown fields: %d\n%s", n, out)
 	}

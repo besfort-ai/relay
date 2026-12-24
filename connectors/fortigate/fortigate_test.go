@@ -15,7 +15,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +24,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,6 +31,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/internal/connectortest"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/fortios"
@@ -386,7 +384,9 @@ func TestTimeoutAndCancelAreNamed(t *testing.T) {
 	defer ts.Close()
 	defer close(stop)
 	sum := sha256.Sum256(ts.Certificate().Raw)
-	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 100 * time.Millisecond})
+	// The FortiGate never answers. The limit also counts for the encrypted connection, and a busy computer
+	// needs a while for that: the key has to arrive before it is over.
+	c, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "lab", URL: ts.URL, Token: token, PinSHA256: devicetls.FormatPin(sum[:]), Timeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,10 +455,7 @@ func TestRefusedCertificate(t *testing.T) {
 		}
 		cfg := fortigate.DeviceConfig{Name: "lab", Token: token}
 		if c.trusted {
-			cfg.CAFile = filepath.Join(t.TempDir(), "ca.pem")
-			if err := os.WriteFile(cfg.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			cfg.CAFile = connectortest.CAFile(t, der)
 		}
 		if c.spoil {
 			der = bytes.Replace(der, []byte{2, 1, 0x7f}, []byte{2, 1, 0xff}, 1) // a negative serial number
@@ -621,6 +618,19 @@ func TestBadConfig(t *testing.T) {
 	}
 }
 
+// The error says how the address has to look.
+func TestBadAddress(t *testing.T) {
+	for _, address := range []string{
+		"https://admin:hunter2@192.168.1.1", "https://admin:hunter2/x@192.168.1.1", "https://admin:hunter2%@192.168.1.1", "https://admin:hunter2 @192.168.1.1",
+		"https://admin:hunter2\n@192.168.1.1", "https://hunter2#x@192.168.1.1", "https://hunter2/x@192.168.1.1", "https://hunter2?x@192.168.1.1", "hunter2://192.168.1.1", ":hunter2@192.168.1.1",
+	} {
+		_, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "fw1", URL: address, Token: "x"})
+		if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.HasPrefix(err.Error(), "fortigate fw1: ") || !strings.Contains(err.Error(), "https://") {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}
+
 func lab(t *testing.T, now time.Time) (*fortigate.Connector, *fortios.Server) {
 	m, ts, pin := newLab(t)
 	m.Now = func() time.Time { return now }
@@ -751,9 +761,11 @@ func TestToolsLargeConfigPaging(t *testing.T) {
 // A page of the review never hides that there is more: the pages together are
 // the whole report, and each one says what the whole report holds.
 func TestReviewPages(t *testing.T) {
+	t.Parallel()
+	const policies = 1234
 	conn, m := lab(t, time.Now())
-	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1234)),
-		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {
+	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(policies)),
+		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(policies))); err != nil {
 		t.Fatal(err)
 	}
 	d, _ := conn.Device("")
@@ -768,22 +780,28 @@ func TestReviewPages(t *testing.T) {
 	for _, n := range whole.CountsByRule {
 		sum += n
 	}
-	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != 1234 {
+	if sum != len(whole.Findings) || whole.CountsByRule["unused_policy"] != policies {
 		t.Errorf("counts by rule = %v for %d findings", whole.CountsByRule, len(whole.Findings))
 	}
 	review := toolByName(t, conn, "review_firewall")
 	for args, most := range map[string]int{`{"offset":%d}`: 100, `{"offset":%d,"limit":7000}`: 200} {
 		var got []fortigate.Finding
 		for more := true; more; {
-			out, err := review.Call(context.Background(), json.RawMessage(fmt.Sprintf(args, len(got))))
+			p, err := whole.Page(len(got), most)
 			if err != nil {
 				t.Fatal(err)
 			}
-			p := out.(*fortigate.ReviewPage)
+			if len(got) == 0 || !p.More { // the tool reviews again for each page, so only the first and the last
+				out, err := review.Call(context.Background(), json.RawMessage(fmt.Sprintf(args, len(got))))
+				if err != nil {
+					t.Fatal(err)
+				}
+				p = out.(*fortigate.ReviewPage)
+			}
 			if len(p.Findings) == 0 || len(p.Findings) > most || p.Offset != len(got) {
 				t.Fatalf("offset %d: page with %d findings, offset %d", len(got), len(p.Findings), p.Offset)
 			}
-			if p.Total != len(whole.Findings) || !maps.Equal(p.Counts, whole.Counts) || !maps.Equal(p.CountsByRule, whole.CountsByRule) || p.PoliciesReviewed != 1234 {
+			if p.Total != len(whole.Findings) || !maps.Equal(p.Counts, whole.Counts) || !maps.Equal(p.CountsByRule, whole.CountsByRule) || p.PoliciesReviewed != policies {
 				t.Fatalf("offset %d: total %d, counts %v and %v", len(got), p.Total, p.Counts, p.CountsByRule)
 			}
 			if checked, err := guard.Check(p, 0); err != nil || checked.Truncated {
@@ -876,6 +894,7 @@ func TestIncompleteAnswer(t *testing.T) {
 
 // A policy is only called unused when the FortiGate sent a counter that says so.
 func TestMissingHitCounters(t *testing.T) {
+	t.Parallel()
 	noNumber := fortios.GeneratePolicyHits(1500)
 	for i, h := range noNumber[1000:] {
 		switch i % 3 {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,39 +47,42 @@ func TestAddressObjectsThatHoldEverything(t *testing.T) {
 		want    string // in the finding
 		unclear bool
 	}{
-		"all":                          {nil, nil, []string{"all"}, "", false},
-		"another name":                 {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"net0"}, "Its sources (net0) hold every address.", false},
-		"next to a small one":          {[]string{lan, subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"LAN", "net0"}, "Its sources (LAN, net0) hold every address.", false},
-		"any address with that mask":   {[]string{subnet("net0", "10.1.2.3 0.0.0.0")}, nil, []string{"net0"}, "(net0)", false},
-		"a range":                      {[]string{span("r", "0.0.0.0", "255.255.255.255")}, nil, []string{"r"}, "(r)", false},
-		"a wildcard":                   {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.0 0.0.0.0"}`}, nil, []string{"w"}, "(w)", false},
-		"two halves":                   {[]string{high, low}, nil, []string{"high", "low"}, "(high, low)", false},
-		"two halves that overlap":      {[]string{high, span("r", "0.0.0.0", "200.0.0.0")}, nil, []string{"high", "r"}, "(high, r)", false},
-		"a group with all":             {[]string{subnet("all", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "all")}, []string{"g"}, "(g)", false},
-		"halves in groups in a group":  {[]string{low, high}, []string{group("g", "", "l", "h"), group("l", "", "low"), group("h", "", "high", "g")}, []string{"g"}, "(g)", false},
-		"six names":                    {[]string{low, high, lan}, nil, []string{"LAN", "1", "2", "3", "low", "high"}, "(LAN, 1, 2, 3, low, …)", false},
-		"small":                        {[]string{lan}, nil, []string{"LAN"}, "", false},
-		"a group of small ones":        {[]string{lan, web}, []string{group("g", "", "LAN", "web")}, []string{"g"}, "", false},
-		"a group in itself":            {nil, []string{group("g", "", "g")}, []string{"g"}, "", false},
-		"a name that is no object":     {nil, nil, []string{"feed"}, "", false},
-		"a country":                    {[]string{`{"name":"CH","type":"geography","country":"CH"}`}, nil, []string{"CH"}, "", false},
-		"a name":                       {[]string{`{"name":"n","type":"fqdn","fqdn":"example.com","subnet":"0.0.0.0 0.0.0.0"}`}, nil, []string{"n"}, "", false},
-		"a quarter twice":              {[]string{subnet("q", "0.0.0.0 192.0.0.0"), subnet("same", "0.0.0.0 192.0.0.0")}, nil, []string{"q", "same"}, "", false},
-		"the devices of the Fabric":    {[]string{subnet("FABRIC_DEVICE", "0.0.0.0 0.0.0.0")}, nil, []string{"FABRIC_DEVICE"}, "", true},
-		"the login page":               {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", true},
-		"the login page in a group":    {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "FIREWALL_AUTH_PORTAL_ADDRESS")}, []string{"g"}, "", true},
-		"the login page, and all":      {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0"), subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS", "net0"}, "net0) hold every", false},
-		"the login page with a value":  {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "192.0.2.10 255.255.255.255")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", false},
-		"one half":                     {[]string{low}, nil, []string{"low"}, "", true},
-		"all but private":              {private, nil, []string{"a", "b", "c", "d"}, "", true},
-		"all without some":             {[]string{subnet("net0", "0.0.0.0 0.0.0.0"), lan}, []string{group("g", excluding, "net0")}, []string{"g"}, "", true},
-		"small without some":           {[]string{lan, web}, []string{group("g", excluding, "LAN", "web")}, []string{"g"}, "", false},
-		"two that leave out the other": {nil, []string{group("g", excluding, "h"), group("h", excluding, "g")}, []string{"g"}, "", false},
-		"an object without a value":    {[]string{`{"name":"o","type":"ipmask"}`}, nil, []string{"o"}, "", true},
-		"an object without a type":     {[]string{`{"name":"o","subnet":"10.0.0.0 255.0.0.0"}`}, nil, []string{"o"}, "", true},
-		"a mask with holes":            {[]string{subnet("o", "0.0.0.0 0.0.0.1")}, nil, []string{"o"}, "", true},
-		"a group without its members":  {nil, []string{`{"name":"g"}`}, []string{"g"}, "", true},
-		"unclear next to everything":   {[]string{low, high}, []string{`{"name":"g"}`}, []string{"g", "low", "high"}, "(g, low, high)", false},
+		"all":                         {nil, nil, []string{"all"}, "", false},
+		"another name":                {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"net0"}, "Its sources (net0) hold every address.", false},
+		"next to a small one":         {[]string{lan, subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"LAN", "net0"}, "Its sources (LAN, net0) hold every address.", false},
+		"any address with that mask":  {[]string{subnet("net0", "10.1.2.3 0.0.0.0")}, nil, []string{"net0"}, "(net0)", false},
+		"a range":                     {[]string{span("r", "0.0.0.0", "255.255.255.255")}, nil, []string{"r"}, "(r)", false},
+		"a wildcard":                  {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.0 0.0.0.0"}`}, nil, []string{"w"}, "(w)", false},
+		"two halves":                  {[]string{high, low}, nil, []string{"high", "low"}, "(high, low)", false},
+		"two halves that overlap":     {[]string{high, span("r", "0.0.0.0", "200.0.0.0")}, nil, []string{"high", "r"}, "(high, r)", false},
+		"a group with all":            {[]string{subnet("all", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "all")}, []string{"g"}, "(g)", false},
+		"halves in groups in a group": {[]string{low, high}, []string{group("g", "", "l", "h"), group("l", "", "low"), group("h", "", "high", "g")}, []string{"g"}, "(g)", false},
+		"six names":                   {[]string{low, high, lan}, nil, []string{"LAN", "1", "2", "3", "low", "high"}, "(LAN, 1, 2, 3, low, …)", false},
+		"small":                       {[]string{lan}, nil, []string{"LAN"}, "", false},
+		"a group of small ones":       {[]string{lan, web}, []string{group("g", "", "LAN", "web")}, []string{"g"}, "", false},
+		"a group in itself":           {nil, []string{group("g", "", "g")}, []string{"g"}, "", false},
+		"a name that is no object":    {nil, nil, []string{"feed"}, "", false},
+		"a country":                   {[]string{`{"name":"CH","type":"geography","country":"CH"}`}, nil, []string{"CH"}, "", false},
+		"a name":                      {[]string{`{"name":"n","type":"fqdn","fqdn":"example.com","subnet":"0.0.0.0 0.0.0.0"}`}, nil, []string{"n"}, "", false},
+		"a quarter twice":             {[]string{subnet("q", "0.0.0.0 192.0.0.0"), subnet("same", "0.0.0.0 192.0.0.0")}, nil, []string{"q", "same"}, "", false},
+		"the devices of the Fabric":   {[]string{subnet("FABRIC_DEVICE", "0.0.0.0 0.0.0.0")}, nil, []string{"FABRIC_DEVICE"}, "", true},
+		"the login page":              {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", true},
+		"the login page in a group":   {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0")}, []string{group("g", "", "FIREWALL_AUTH_PORTAL_ADDRESS")}, []string{"g"}, "", true},
+		"the login page, and all":     {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "0.0.0.0 0.0.0.0"), subnet("net0", "0.0.0.0 0.0.0.0")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS", "net0"}, "net0) hold every", false},
+		"the login page with a value": {[]string{subnet("FIREWALL_AUTH_PORTAL_ADDRESS", "192.0.2.10 255.255.255.255")}, nil, []string{"FIREWALL_AUTH_PORTAL_ADDRESS"}, "", false},
+		"one half":                    {[]string{low}, nil, []string{"low"}, "", true},
+		"all but private":             {private, nil, []string{"a", "b", "c", "d"}, "", true},
+		"all without some":            {[]string{subnet("net0", "0.0.0.0 0.0.0.0"), lan}, []string{group("g", excluding, "net0")}, []string{"g"}, "", true},
+		"all, and nobody knows whether without some":   {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, []string{group("g", `,"exclude":null`, "net0")}, []string{"g"}, "", true},
+		"all, with a value that nobody knows":          {[]string{subnet("net0", "0.0.0.0 0.0.0.0")}, []string{group("g", `,"exclude":"maybe"`, "net0")}, []string{"g"}, "", true},
+		"small, and nobody knows whether without some": {[]string{lan, web}, []string{group("g", `,"exclude":null`, "LAN", "web")}, []string{"g"}, "", false},
+		"small without some":                           {[]string{lan, web}, []string{group("g", excluding, "LAN", "web")}, []string{"g"}, "", false},
+		"two that leave out the other":                 {nil, []string{group("g", excluding, "h"), group("h", excluding, "g")}, []string{"g"}, "", false},
+		"an object without a value":                    {[]string{`{"name":"o","type":"ipmask"}`}, nil, []string{"o"}, "", true},
+		"an object without a type":                     {[]string{`{"name":"o","subnet":"10.0.0.0 255.0.0.0"}`}, nil, []string{"o"}, "", true},
+		"a mask with holes":                            {[]string{subnet("o", "0.0.0.0 0.0.0.1")}, nil, []string{"o"}, "", true},
+		"a group without its members":                  {nil, []string{`{"name":"g"}`}, []string{"g"}, "", true},
+		"unclear next to everything":                   {[]string{low, high}, []string{`{"name":"g"}`}, []string{"g", "low", "high"}, "(g, low, high)", false},
 
 		"quarters, first in groups that leave something out": {quarters, three, []string{"x", "y", "z", "w", "q1", "q2", "q3", "q4"}, "(x, y, z, w, q1, …)", false},
 		"quarters, then in such groups":                      {quarters, three, []string{"q1", "q2", "q3", "q4", "x", "y", "z"}, "(q1, q2, q3, q4, x, …)", false},
@@ -136,6 +140,54 @@ func TestAddressObjectsThatHoldEverything(t *testing.T) {
 		}
 		if got := notJudged(rep); got != x.unclear {
 			t.Errorf("IPv6, %s: not judged is %t, want %t: %+v", name, got, x.unclear, rep.NotChecked)
+		}
+	}
+}
+
+// Before 7.4 a FortiGate has no groups for IPv6 that leave members out, so it doesn't send the field for
+// them. For IPv4 the setting exists since 6.2.
+func TestGroupsWithoutTheFieldExclude(t *testing.T) {
+	for _, x := range []struct {
+		version    string
+		six, known bool
+		exclude    string // as JSON, empty when it isn't sent
+	}{
+		{"v7.4.14", false, false, ""}, {"v7.4.14", false, false, `null`}, {"v7.4.14", false, false, `""`}, {"v7.4.14", false, false, `"maybe"`}, {"v7.4.14", false, true, `"disable"`},
+		{"v7.4.14", true, false, ""}, {"v7.4.14", true, false, `null`}, {"v7.4.14", true, false, `""`}, {"v7.4.14", true, false, `"maybe"`}, {"v7.4.14", true, true, `"disable"`},
+		{"v7.2.11", false, false, ""}, {"v7.2.11", true, true, ""}, {"v7.2.11", true, true, `null`}, {"v7.2.11", true, false, `"maybe"`}, {"v7.2.11", true, false, `"enable"`},
+		{"v8.0.0", false, false, ""}, {"v8.0.0", true, false, ""}, {"", false, false, ""}, {"", true, false, ""},
+	} {
+		conn, m := lab(t, time.Now())
+		m.Version = x.version
+		path, groupPath, field, object, server := fortigate.PathAddresses, fortigate.PathAddrGroups, "", `{"name":"net0","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`, `{"name":"server","type":"ipmask","subnet":"192.0.2.10 255.255.255.255"}`
+		if x.six {
+			path, groupPath, field, object, server = fortigate.PathAddresses6, fortigate.PathAddrGroups6, "6", `{"name":"net0","type":"ipprefix","ip6":"::/0"}`, `{"name":"server","type":"ipprefix","ip6":"2001:db8::1/128"}`
+		}
+		group := `{"name":"g","member":[{"name":"net0"}]`
+		if x.exclude == "" {
+			m.LeaveOut = map[string][]string{groupPath: {"exclude", "exclude-member"}}
+		} else {
+			group += `,"exclude":` + x.exclude
+		}
+		if err := errors.Join(m.SetResults(path, raw(object, server)), m.SetResults(groupPath, raw(group+`}`))); err != nil {
+			t.Fatal(err)
+		}
+		// From the group to a server, and from everywhere to everything but the group. That is nothing when it leaves nobody out.
+		for lists, open := range map[string]bool{
+			`"srcaddr` + field + `":[{"name":"g"}],"dstaddr` + field + `":[{"name":"server"}]`:                                     true,
+			`"srcaddr` + field + `":[{"name":"all"}],"dstaddr` + field + `":[{"name":"g"}],"dstaddr` + field + `-negate":"enable"`: false,
+		} {
+			if err := m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all",`+lists+`}`)); err != nil {
+				t.Fatal(err)
+			}
+			d, _ := conn.Device("")
+			rep, err := conn.Review(t.Context(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found := opensRDP(rep) != ""; found != (x.known && open) || notJudged(rep) == x.known {
+				t.Errorf("%+v, %s: found %t, not checked %v", x, lists, found, rep.NotChecked)
+			}
 		}
 	}
 }
@@ -253,14 +305,21 @@ func addressesUnread(t *testing.T, rep *fortigate.Report, reason string) {
 	t.Helper()
 	notes := strings.Join(rep.Notes, " ")
 	_, why, _ := strings.Cut(notes, "The address objects could not be read. The reason: ")
-	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name"); n != 3 || !strings.Contains(why, reason) {
-		t.Errorf("%d of 3 checks say that the address objects are missing, want %q: %+v %q", n, reason, rep.NotChecked, notes)
+	want := 3
+	if rep.PoliciesReviewed > 1 { // one policy alone can't hide another one
+		want = 4
+	}
+	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet."); n != want || !strings.Contains(why, reason) {
+		t.Errorf("%d of %d checks say that the address objects are missing, want %q: %+v %q", n, want, reason, rep.NotChecked, notes)
+	}
+	if said := strings.Contains(fmt.Sprint(rep.NotChecked), "A policy that names such a one can hide later ones."); said != (want == 4) {
+		t.Errorf("%d policies, and the check for hidden ones says that the address objects are missing: %t", rep.PoliciesReviewed, said)
 	}
 }
 
 // A file without address objects, or with more than the relay reads, still gets a review.
 func TestBackupWithoutAddresses(t *testing.T) {
-	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nend\n"
+	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nedit 2\nnext\nend\n"
 	const net0 = "config firewall address\nedit net0\nnext\nend\n"
 	names := strings.Repeat(" a", 5_001)
 	for name, x := range map[string]struct{ parts, reason string }{
@@ -276,6 +335,19 @@ func TestBackupWithoutAddresses(t *testing.T) {
 			continue
 		}
 		addressesUnread(t, rep, x.reason)
+	}
+
+	// The same names are the same addresses, whatever they hold, so this one is hidden for sure.
+	same := strings.Replace(policy, "edit 2\n", "edit 2\nset srcaddr net0\nset dstaddr server\n", 1)
+	for p, hidden := range map[string]bool{policy: false, same: true, strings.Replace(policy, "edit 2\nnext\n", "", 1): false} {
+		rep, err := reviewBackup(t, backupHead+p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addressesUnread(t, rep, "has nothing in a part")
+		if found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-006" }); found != hidden {
+			t.Errorf("found a hidden policy: %t, want %t: %+v", found, hidden, rep.Findings)
+		}
 	}
 }
 
@@ -333,6 +405,43 @@ func TestSourcesDecidedElsewhere(t *testing.T) {
 	}
 }
 
+// A policy for "everything but" some addresses is open, unless these may be all there are.
+func TestEverythingBut(t *testing.T) {
+	low, high := `{"name":"low","type":"ipmask","subnet":"0.0.0.0 128.0.0.0"}`, `{"name":"high","type":"ipmask","subnet":"128.0.0.0 128.0.0.0"}`
+	group := func(more string, members ...string) string {
+		return `{"name":"g","member":` + refList(members) + more + `}`
+	}
+	const excluding = `,"exclude":"enable","exclude-member":[{"name":"LAN"}]`
+	for name, x := range map[string]struct {
+		objects, groups []string
+		but             []string
+		open, unclear   bool
+	}{
+		"a small network":                 {[]string{`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`}, nil, []string{"LAN"}, true, false},
+		"half":                            {[]string{low}, nil, []string{"low"}, true, false},
+		"more than half":                  {[]string{low, `{"name":"r","type":"iprange","start-ip":"100.0.0.0","end-ip":"255.255.255.254"}`}, nil, []string{"low", "r"}, true, false},
+		"half, and a country":             {[]string{low, `{"name":"CH","type":"geography","country":"CH"}`}, nil, []string{"low", "CH"}, true, false},
+		"a group with half, without some": {[]string{low}, []string{group(excluding, "low")}, []string{"g"}, true, false},
+		"everything":                      {[]string{low, high}, nil, []string{"low", "high"}, false, false},
+		"everything, without some":        {[]string{low, high}, []string{group(excluding, "low", "high")}, []string{"g"}, false, true},
+		"half, and half without some":     {[]string{low, high}, []string{group(excluding, "high")}, []string{"low", "g"}, false, true},
+		"a member that is no object":      {[]string{low}, []string{group("", "gone")}, []string{"g"}, false, true},
+		"half, and such a member":         {[]string{low}, []string{group("", "low", "gone")}, []string{"g"}, false, true},
+		"half, and a small wildcard":      {[]string{low, `{"name":"w","type":"wildcard","wildcard":"10.0.0.5 255.0.0.255"}`}, nil, []string{"low", "w"}, true, false},
+		"a wildcard that holds half":      {[]string{`{"name":"w","type":"wildcard","wildcard":"0.0.0.1 0.0.0.1"}`}, nil, []string{"w"}, true, false},
+		"half, and a wildcard with holes": {[]string{low, `{"name":"w","type":"wildcard","wildcard":"0.0.0.1 0.0.0.1"}`}, nil, []string{"low", "w"}, false, true},
+	} {
+		rep := reviewSources(t, x.objects, x.groups, nil, nil, `"srcaddr":[{"name":"all"}],"dstaddr":`+refList(x.but)+`,"dstaddr-negate":"enable"`)
+		if open, unclear := opensRDP(rep) != "", notJudged(rep); open != x.open || unclear != x.unclear {
+			t.Errorf("%s: open %t, want %t; not judged %t, want %t: %v", name, open, x.open, unclear, x.unclear, rep.NotChecked)
+		}
+	}
+	rep := reviewSources(t, nil, nil, []string{`{"name":"internet","type":"ipprefix","ip6":"2000::/3"}`}, nil, `"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"internet"}],"dstaddr6-negate":"enable"`)
+	if opensRDP(rep) == "" || notJudged(rep) {
+		t.Errorf("IPv6: %v", rep.NotChecked)
+	}
+}
+
 // Groups in groups, and many policies with the same large group, take no long time. Whoever ends the
 // call ends the work too.
 func TestLongChainsOfGroups(t *testing.T) {
@@ -358,13 +467,109 @@ func TestLongChainsOfGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	if steps := fortigate.LookInsideForTest(t.Context(), list, objects); steps > 2*many+2*len(list) || time.Since(began) > 20*time.Second {
+	if steps := fortigate.LookInsideForTest(t.Context(), list, objects, 0); steps < many || steps > 2*many+2*len(list) || time.Since(began) > 20*time.Second {
 		t.Errorf("%d steps in %s", steps, time.Since(began))
 	}
 	stopped, cancel := context.WithCancel(t.Context())
 	cancel()
-	if steps := fortigate.LookInsideForTest(stopped, list, objects); steps != 0 {
+	if steps := fortigate.LookInsideForTest(stopped, list, objects, 0); steps != 0 {
 		t.Errorf("%d steps after the end of the call", steps)
+	}
+
+	// The limit holds with many different groups too.
+	for i := range list {
+		list[i].Sources = []string{fmt.Sprintf("g%d", i)}
+	}
+	if steps := fortigate.LookInsideForTest(t.Context(), list, objects, 100_000); steps != 100_000 {
+		t.Errorf("%d steps, the limit is 100000", steps)
+	}
+}
+
+// With too much in the groups the review still says what it knows, and that it didn't look at all.
+func TestTooMuchInGroups(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	groups := raw(`{"name":"first","member":[{"name":"half"},{"name":"net0"}]}`, `{"name":"second","member":[{"name":"half"},{"name":"net0"}]}`)
+	objects := raw(`{"name":"net0","type":"ipmask","subnet":"0.0.0.0 0.0.0.0"}`, `{"name":"half","type":"ipmask","subnet":"0.0.0.0 128.0.0.0"}`)
+	if err := errors.Join(m.SetResults(fortigate.PathAddrGroups, groups), m.SetResults(fortigate.PathAddresses, objects)); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	book, err := d.AddressObjects(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := func(id int, group string) fortigate.Policy {
+		return fortigate.Policy{ID: id, Enabled: true, Action: "accept", From: []string{"wan"}, To: []string{"lan"}, Sources: []string{group}, Destinations: []string{"server"}, Services: []string{"RDP"}, Schedule: "always"}
+	}
+	in := fortigate.ReviewInput{Now: time.Now(), Policies: []fortigate.Policy{policy(1, "first"), policy(2, "second"), policy(3, "first")}, Addresses: book,
+		Interfaces: []fortigate.Interface{{Name: "wan", Role: "wan"}, {Name: "lan"}}}
+	needed := fortigate.LookInsideForTest(t.Context(), in.Policies, book, 0)
+	for _, x := range []struct {
+		limit   int
+		found   string // policies of FGT-003
+		all     bool
+		unclear string
+	}{{0, "123", true, ""}, {needed, "123", true, ""}, {needed - 1, "13", false, "policy 2"}, {needed / 2, "13", false, "policy 2"}, {1, "", false, "policies 1, 2, 3"}} {
+		rep := fortigate.Review(fortigate.LimitForTest(in, x.limit))
+		var found string
+		for _, f := range rep.Findings {
+			if f.ID == "FGT-003" {
+				found += strconv.Itoa(f.PolicyID)
+			}
+		}
+		var gaps []string
+		for _, g := range rep.NotChecked {
+			if g.ID == "FGT-003" && !strings.Contains(g.Reason, "Not judged: "+x.unclear+". How open") {
+				t.Errorf("limit %d of %d: %s", x.limit, needed, g.Reason)
+			}
+			if strings.Contains(g.Reason, "too many names in the address groups") {
+				gaps = append(gaps, g.ID)
+			}
+		}
+		slices.Sort(gaps)
+		want := []string{"FGT-001", "FGT-002", "FGT-003", "FGT-006"}
+		if x.all {
+			want = nil
+		}
+		if found != x.found || !slices.Equal(gaps, want) || strings.Contains(strings.Join(rep.Notes, " "), "did not look into all of them") == x.all {
+			t.Errorf("limit %d of %d: found in %q, want %q, not checked %v\n%v", x.limit, needed, found, x.found, gaps, rep.Notes)
+		}
+	}
+	// What a policy keeps out can be everything, so without a look into the group nobody knows whether it opens anything.
+	if err := m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"first"}],"dstaddr-negate":"enable","service":[{"name":"RDP"}]}`,
+		`{"policyid":2,"status":"enable","action":"accept","srcaddr":[{"name":"all"}],"dstaddr":[{"name":"first"}],"dstaddr-negate":"enable","service":[{"name":"HTTPS"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if in.Policies, err = d.Policies(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range in.Policies {
+		in.Policies[i].From, in.Policies[i].To, in.Policies[i].Schedule = []string{"wan"}, []string{"lan"}, "always"
+	}
+	for limit, want := range map[int]string{0: "", 1: "Not judged: policy 1. How open"} {
+		rep := fortigate.Review(fortigate.LimitForTest(in, limit))
+		var gaps string
+		for _, g := range rep.NotChecked {
+			if g.ID == "FGT-003" {
+				gaps += g.Reason
+			}
+		}
+		if opensRDP(rep) != "" || !strings.Contains(gaps, want) || strings.Contains(gaps, "Not judged: polic") != (want != "") {
+			t.Errorf("limit %d: found %q, not judged %q", limit, opensRDP(rep), gaps)
+		}
+	}
+	// A name counts each time it is looked at, also when it was seen before.
+	in.Policies = []fortigate.Policy{policy(1, "first")}
+	in.Policies[0].Sources = []string{"first", "second"}
+	if steps := fortigate.LookInsideForTest(t.Context(), in.Policies, book, 0); steps != 13 { // each group alone 3, both together 6, and the destination
+		t.Errorf("%d steps, want 13", steps)
+	}
+	// One policy can't hide another, and the limit counts for IPv6 too.
+	in.Policies = []fortigate.Policy{policy(1, "server")}
+	in.Policies[0].Sources6, in.Addresses6 = []string{"first"}, book
+	rep := fortigate.Review(fortigate.LimitForTest(in, 2))
+	if s := fmt.Sprint(rep.NotChecked); !strings.Contains(s, "too many names") || strings.Contains(s, "can hide later ones") {
+		t.Error(s)
 	}
 }
 

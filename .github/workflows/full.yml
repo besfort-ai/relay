@@ -29,11 +29,12 @@ jobs:
       - run: go mod verify
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
-      - run: go test -race -count=1 ./...
+      - run: go test -race -count=1 -timeout 30m ./...
       - name: Fuzz parsers (short)
         run: |
           go test -run=NONE -fuzz=FuzzCheck -fuzztime=20s ./internal/guard
           go test -run=NONE -fuzz=FuzzIPMaskToPrefix -fuzztime=10s ./connectors/fortigate
+          go test -run=NONE -fuzz=FuzzBackup -fuzztime=10s ./connectors/fortigate
           go test -run=NONE -fuzz=FuzzParse -fuzztime=20s ./pkg/link
       - name: Cross-build
         run: |
@@ -53,7 +54,7 @@ jobs:
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
-          install-mode: binary
+          install-mode: goinstall # built from source, which Go checks against its public list of checksums
 
   security:
     name: vulnerabilities and licences
@@ -68,11 +69,14 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - run: scripts/third-party-notices.sh --check
 
+  # Macs with an Apple chip are short at GitHub, and a job often gets none. So the tests run on an
+  # Intel Mac here. release.yml runs them on an Apple chip too. This is a stopgap: GitHub takes
+  # macos-15-intel away on 29 November 2027 (https://github.com/actions/runner-images/issues/15456).
   other-os:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

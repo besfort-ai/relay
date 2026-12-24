@@ -13,6 +13,7 @@ import (
 )
 
 func TestConnector(t *testing.T) {
+	t.Parallel()
 	connectortest.Run(t, connectortest.Harness{
 		Simulate: func(credential string) (connectortest.Simulation, error) {
 			m, err := fortios.New(credential)

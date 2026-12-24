@@ -310,6 +310,7 @@ func TestMissingField(t *testing.T) {
 		{"get_firewall_rule_hits", fortigate.PathPolicyHits, "hit_count", `"hit_count":0`},
 		{"list_address_objects", fortigate.PathAddresses, "type", `"kind":"subnet"`},
 		{"list_address_objects", fortigate.PathAddrGroups, "member", `"members"`},
+		{"list_address_objects", fortigate.PathAddrGroups, "exclude", "excluded_members"},
 		{"list_service_objects", fortigate.PathServices, "protocol", `"protocol":`},
 		{"list_vpn_tunnels", fortigate.PathVPNIPsec, "proxyid", `"up_selectors"`},
 		{"list_vpn_tunnels", fortigate.PathVPNIPsec, "rgwy", `"remote_gateway"`},
@@ -329,6 +330,10 @@ func TestMissingField(t *testing.T) {
 	}
 	m.LeaveOut = nil
 	m.Version = ""
+	group := func(more map[string]any) any {
+		more["name"], more["member"] = "g", named("a", "b", "c")
+		return list(more)
+	}
 	for _, c := range []struct {
 		tool, path string
 		result     any
@@ -339,6 +344,11 @@ func TestMissingField(t *testing.T) {
 		{"list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": list(map[string]string{"status": "up"})}), `"outgoing_bytes","p2name"]`},
 		{"list_vpn_tunnels", fortigate.PathVPNIPsec, list(map[string]any{"name": "x", "proxyid": []any{}}), `"not_sent":["rgwy","incoming_bytes","outgoing_bytes"]`},
 		{"list_firewall_rules", fortigate.PathPolicies, list(map[string]any{"policyid": 1, "srcaddr": list(map[string]string{"name": "all"}, map[string]string{})}), `"not_sent":["srcaddr"`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": named("b", "c")}), `"members":["a","b","c"],"excluded_members":["b","c"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "disable", "exclude-member": named("b", "c")}), `"members":["a","b","c"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "maybe", "exclude-member": named("b", "c")}), `"members":["a","b","c"],"not_sent":["exclude"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": nil}), `"members":["a","b","c"],"not_sent":["exclude-member"]}`},
+		{"list_address_objects", fortigate.PathAddrGroups, group(map[string]any{"exclude": "enable", "exclude-member": list(map[string]string{"name": "b"}, map[string]string{})}), `"excluded_members":["b"],"not_sent":["exclude-member"]}`},
 	} {
 		if err := m.SetResults(c.path, c.result); err != nil {
 			t.Fatal(err)

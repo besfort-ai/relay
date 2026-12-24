@@ -11,8 +11,8 @@ their name, address, firmware version, whether they answer, and if not, why. The
 
 ## 1. Connect
 
-On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. First copy the program
-to where root and the service find it:
+On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. With the
+[start guide](start.md) the program is where root and the service find it. If you built it with Go, copy it there first:
 
 ```sh
 install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
@@ -34,10 +34,9 @@ besfort connect https://besfort.example.com CODE
 | `--name NAME` | the name people see on the server, otherwise the name of this computer |
 | `--ca-file FILE` | your own certificate authority (PEM), if the server's certificate comes from one. The relay keeps a copy, so when the authority changes, run `besfort disconnect` and connect it again |
 
-The certificate is always checked. Behind a proxy, set `HTTPS_PROXY` for this command
-and for the service. An address with `http://localhost` works only for a server on the same computer,
-and there is no certificate then. Use it only on a computer that nobody else uses, because another
-user could take the server's place while it is down.
+The certificate is always checked. Behind a company proxy, read [this](#behind-a-company-proxy) first. An address with
+`http://localhost` works only for a server on the same computer, and there is no certificate then. Use it only on a
+computer that nobody else uses, because another user could take the server's place while it is down.
 
 | System | Where the relay's key is kept | Run `connect` as |
 |---|---|---|
@@ -45,18 +44,91 @@ user could take the server's place while it is down.
 | Windows | encrypted file (DPAPI) that only Administrators and the service can open | Administrator |
 | macOS | your keychain | yourself |
 
+### Behind a company proxy
+
+Best is a rule that lets this computer reach the address of your Besfort server directly, or at least a proxy that
+doesn't open this traffic. A proxy that opens it can read all questions and answers, and can ask questions itself.
+Your devices' tokens don't go this way, and the tools only read.
+
+**1. Name the proxy.** The relay takes it from `HTTPS_PROXY`, the command `connect` as well as the service. On Linux,
+put it into a file that only root can read, because it can hold a password. `besfort init` has made the folder:
+
+```sh
+install -m 600 /dev/null /etc/besfort/relay/proxy.env
+nano /etc/besfort/relay/proxy.env
+```
+
+Write this line, without `NAME:PASSWORD@` when the proxy wants no sign-in. The quotation marks are part of it:
+
+```sh
+HTTPS_PROXY='http://NAME:PASSWORD@proxy.example.com:8080'
+```
+
+In the name and in the password, only the letters a to z, digits and `-` `.` `_` `~` can stay as they are. Everything else
+has to be written with `%`, for example `%40` for `@` and `%5C` for the `\` in `DOMAIN\user`. This command asks for a text,
+shows nothing while you type, and prints it the right way:
+
+```sh
+python3 -c 'import getpass, urllib.parse as u; print(u.quote(getpass.getpass("Text: "), safe=""))'
+```
+
+Then connect like this:
+
+```sh
+( set -a; . /etc/besfort/relay/proxy.env; besfort connect https://besfort.example.com CODE )
+```
+
+For the service, add this line below `[Service]` when you run `systemctl edit besfort` in step 2:
+
+```ini
+EnvironmentFile=/etc/besfort/relay/proxy.env
+```
+
+On Windows and macOS, set `HTTPS_PROXY` in the terminal before `connect`. In PowerShell,
+`[uri]::EscapeDataString((Read-Host))` writes a text the right way. On Windows, the service needs `HTTPS_PROXY` as an
+environment variable of the system. Everybody on the computer can read that one, so don't put a password into it.
+
+The relay knows only the simple sign-in with a name and a password. For a proxy that wants a Windows sign-in (NTLM or
+Kerberos), ask for an exception for this computer.
+
+**2. Does the proxy open the traffic?** Then `connect` says `certificate signed by unknown authority` and names the
+authority. Ask the people who run the proxy whether this is theirs, and for its certificate as a PEM file. Pass it
+with `--ca-file`. From then on, the relay takes only certificates from this authority for the server. When the proxy
+stops opening the traffic, disconnect and connect again without it. If the computer already trusts the proxy's
+authority, you see no message at all.
+
+**3. WebSocket.** The relay keeps one connection open all the time. The proxy has to pass WebSocket connections to the
+address of the server, and shouldn't end them after a while. `besfort status` says when it doesn't.
+
+For your devices the relay never uses a proxy. If something between the relay and a device opens the traffic, the
+certificate no longer fits, and the relay says so. Then this path needs an exception. Don't change `pin_sha256` for
+it.
+
 ## 2. Keep it running
 
 `besfort run` stays connected until you stop it, and comes back by itself after a cut.
 
 ### Linux
 
-Needs systemd 251 or newer. Get [besfort.service](../service/besfort.service), and give the
-service its own user, which can read the config and nothing else:
+Needs systemd 251 or newer. The service gets a user of its own, `besfort`. First look whether somebody on this
+computer has that name already:
+
+```sh
+getent passwd besfort; getent group besfort
+```
+
+If this shows nothing, go on. If the first line has `Besfort relay` in it, both lines are the relay's own, from an earlier
+setup. Go on too, and `useradd` will say that the user exists already. That is fine.
+
+Otherwise the name belongs to somebody else. Then take another name, such as `besfort-relay`, for the user and the group in all
+commands of this page, and add `User=besfort-relay` and `Group=besfort-relay` below `[Service]` when you run
+`systemctl edit besfort` further down. The service itself keeps its name.
+
+Get [besfort.service](../service/besfort.service), and give the service its user, which can read the config and nothing else:
 
 ```sh
 curl -fo /etc/systemd/system/besfort.service https://raw.githubusercontent.com/besfort-ai/relay/main/service/besfort.service
-useradd --system --no-create-home --shell /usr/sbin/nologin besfort
+useradd --system --no-create-home --shell /usr/sbin/nologin --comment "Besfort relay" besfort
 chown -R root:besfort /etc/besfort
 chmod 750 /etc/besfort
 chmod 2750 /etc/besfort/relay
@@ -64,7 +136,7 @@ chmod 640 /etc/besfort/relay/*.json
 ```
 
 In `config.json` set `"audit_file": "/var/lib/besfort/audit.jsonl"`, the only place the
-service can write to. A device's `ca_file` must be readable for the group `besfort`.
+service can write to. A device's `ca_file` must be readable for the group of the service.
 
 Tell the service which device tokens it may read. Run `systemctl edit besfort` and write this
 between the two comments at the top, with one `LoadCredentialEncrypted` line for each token:
@@ -126,9 +198,20 @@ This is not the record of the calls. That one is the audit file.
 - `besfort status` says that the relay is not running, but its service was started: its
   [log](#where-the-relay-writes-what-happens) says why it stops.
 - On Windows the relay does not use a config in `%ProgramData%\Besfort\relay` that belongs to somebody
-  else on the computer or that they can change. The message says what to do.
+  else on the computer or that they can change. The service, and a terminal opened with "Run as administrator",
+  hold to the same for a config, a `ca_file` and a `--ca-file` in any other folder. In a new folder right below `C:\`,
+  others can change your files. So keep what the service uses in `%ProgramData%\Besfort\relay`. The message says
+  what to do.
+- To look at the files in `%ProgramData%\Besfort`, use a terminal opened with "Run as administrator". When you
+  click "Continue" in Explorer, your own account gets the right to change them, and the relay refuses the folder. To
+  put a file there, copy it. A file that you move keeps the rights from its old folder.
+- The service doesn't know you. So it refuses a config in your own profile, and a `ca_file` that your own account
+  can change, also when the same config works in your terminal.
+- Keep the audit file of the service in `%ProgramData%\Besfort\relay`. In another folder the relay doesn't check who
+  can change it.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
+- To move the relay to another computer, follow [this guide](move.md).
 - Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
   version can write something into a line that the older one doesn't know. The older one then takes the file for
   changed and doesn't start. Keep the file: the newer version can still check it.
@@ -153,8 +236,18 @@ rm -r /etc/systemd/system/besfort.service /etc/systemd/system/besfort.service.d
 systemctl daemon-reload
 rm -r /usr/local/bin/besfort /etc/besfort/relay /var/lib/besfort
 rmdir /etc/besfort
-userdel besfort
 ```
+
+Remove the user of the service. If you took another name in step 2, put it into the first line. This deletes the user only
+if it has the mark from step 2, so nobody else's account:
+
+```sh
+SERVICE_USER=besfort
+getent passwd "$SERVICE_USER" | grep ':Besfort relay:' && userdel "$SERVICE_USER"
+```
+
+If this shows nothing, the user was made with an older version of this page, or it belongs to somebody else. Look at it
+yourself before you delete it.
 
 The device tokens are still there. Delete the file of each one, with the NAME from step 2:
 
@@ -196,7 +289,9 @@ The calls you made before stay in the audit file of the relay. They are not copi
 ## What was tried
 
 On Ubuntu 26.04, with encrypted systemd credentials and a FortiGate virtual machine (7.4.14): the
-service, `connect`, `check`, `run` and `status`. `disconnect` was tried with a simulated FortiGate.
-Not tried: getting the program and the service file with the commands above, step 4 as a whole, and
-everything on Windows and macOS. If a step doesn't work, please
+service, `connect`, `check`, `run` and `status`. Then all steps for Linux up to the removal, with another
+user name for the service, a simulated FortiGate and a small test server.
+Behind a company proxy: `connect`, `run` and `status` with simulated proxies on one computer. They opened the traffic,
+wanted a sign-in, blocked the address, passed no WebSocket or cut the connection. Not with a real proxy or the service.
+Not tried: everything on Windows and macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

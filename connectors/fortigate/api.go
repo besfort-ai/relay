@@ -566,6 +566,7 @@ type Address struct {
 	Kind      string   `json:"kind"`
 	Value     string   `json:"value,omitempty"`
 	Members   []string `json:"members,omitempty"`
+	Excluded  []string `json:"excluded_members,omitempty"` // what the group leaves out again
 	Interface string   `json:"interface,omitempty"`
 	Comment   string   `json:"comment,omitempty"`
 	NotSent   []string `json:"not_sent,omitempty"` // fields the FortiGate left out
@@ -589,9 +590,11 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		return nil, err
 	}
 	var groups []entry[struct {
-		Name    string    `json:"name"`
-		Member  []nameRef `json:"member"`
-		Comment string    `json:"comment"`
+		Name          string    `json:"name"`
+		Member        []nameRef `json:"member"`
+		Exclude       string    `json:"exclude"`
+		ExcludeMember []nameRef `json:"exclude-member"`
+		Comment       string    `json:"comment"`
 	}]
 	if _, err := c.get(ctx, PathAddrGroups, &groups); err != nil {
 		return nil, err
@@ -630,7 +633,16 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		out = append(out, Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)})
+		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)}
+		switch g.raw.Exclude {
+		case "disable":
+		case "enable":
+			a.Excluded = names(g.raw.ExcludeMember)
+			a.NotSent = append(a.NotSent, g.without("exclude-member")...)
+		default: // left out, or a value that nobody knows
+			a.NotSent = append(a.NotSent, "exclude")
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }
@@ -646,6 +658,7 @@ type Service struct {
 	TCP      string   `json:"tcp,omitempty"`
 	UDP      string   `json:"udp,omitempty"`
 	SCTP     string   `json:"sctp,omitempty"`
+	UDPLite  string   `json:"udp_lite,omitempty"` // since FortiOS 7.6
 	Members  []string `json:"members,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Comment  string   `json:"comment,omitempty"`
@@ -663,6 +676,7 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		TCP      string   `json:"tcp-portrange"`
 		UDP      string   `json:"udp-portrange"`
 		SCTP     string   `json:"sctp-portrange"`
+		UDPLite  string   `json:"udplite-portrange"`
 		Category string   `json:"category"`
 		Comment  string   `json:"comment"`
 	}]
@@ -680,7 +694,7 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 	out := make([]Service, 0, len(raw))
 	for _, e := range raw {
 		r := e.raw
-		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, Category: r.Category, Comment: r.Comment}
+		s := Service{NotSent: e.notSent("name", "protocol"), Name: r.Name, Kind: "service", Protocol: r.Protocol, TCP: r.TCP, UDP: r.UDP, SCTP: r.SCTP, UDPLite: r.UDPLite, Category: r.Category, Comment: r.Comment}
 		// The FortiGate sends these fields for other services too, where they mean nothing.
 		switch r.Protocol {
 		case "IP":
@@ -695,6 +709,9 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		default:
 			if strings.HasPrefix(r.Protocol, "TCP") {
 				s.NotSent = append(s.NotSent, e.notSent("tcp-portrange", "udp-portrange", "sctp-portrange")...)
+				if strings.Contains(r.Protocol, "UDP-Lite") {
+					s.NotSent = append(s.NotSent, e.notSent("udplite-portrange")...)
+				}
 			}
 		}
 		out = append(out, s)

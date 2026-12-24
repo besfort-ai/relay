@@ -54,6 +54,10 @@ func TestAuditFileOfTheService(t *testing.T) {
 			write(t, path, "")
 			secrets.Allow(t, path, "D:P(A;;FA;;;BA)(A;;FW;;;BU)")
 		}, file},
+		{"others can change it through its folder", func(t *testing.T, path string) {
+			write(t, path, "")
+			secrets.Allow(t, filepath.Dir(path), "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)")
+		}, folder},
 		{"a link to a file of the service", func(t *testing.T, path string) {
 			target := filepath.Join(t.TempDir(), "target")
 			write(t, target, "")
@@ -111,16 +115,20 @@ func TestCAFileOfTheService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const admins, advice = "S-1-5-32-544", "copy it next to the config under a new name"
+	const admins, advice = "S-1-5-32-544", `copy it into %ProgramData%\Besfort\relay under a new name`
+	const closed = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
 	other := t.TempDir()
-	for _, c := range []struct{ name, folder, owner, want string }{
-		{"of the service", dir, admins, ""},
-		{"of somebody else", dir, users, advice},
-		{"a link", dir, "", advice},
-		{"of an Administrator in another folder", other, admins, ""},
-		{"of somebody else in another folder", other, users, advice},
+	for _, c := range []struct{ name, folder, owner, rights, want string }{
+		{"of the service", dir, admins, "", ""},
+		{"of somebody else", dir, users, "", advice},
+		{"a link", dir, "", "", advice},
+		{"of an Administrator in another folder", other, admins, closed, ""},
+		{"that others can read, in another folder", other, admins, closed + "(A;;FR;;;BU)", ""},
+		{"that others can change, in another folder", other, admins, closed + "(A;;FW;;;BU)", advice},
+		{"of somebody else in another folder", other, users, closed, advice},
 		// The service runs as another account, so a check in a terminal must say it, too.
-		{"of the person who asks, in another folder", other, me.User.Sid.String(), advice},
+		{"of the person who asks, in another folder", other, me.User.Sid.String(), closed, advice},
+		{"that the person who asks can change, in another folder", other, admins, closed + "(A;;FA;;;" + me.User.Sid.String() + ")", advice},
 	} {
 		path := filepath.Join(c.folder, strings.ReplaceAll(c.name, " ", "-")+".pem")
 		if c.owner == "" {
@@ -131,6 +139,9 @@ func TestCAFileOfTheService(t *testing.T) {
 		} else {
 			write(t, path, authority(t))
 			secrets.GiveTo(t, path, secrets.SID(t, c.owner))
+			if c.rights != "" {
+				secrets.Allow(t, path, c.rights)
+			}
 		}
 		_, err := devicetls.Config("", path)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "besfort init")) {

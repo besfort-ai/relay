@@ -13,15 +13,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -34,6 +31,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
+	"github.com/besfort-ai/relay/internal/connectortest"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/mock/directory"
@@ -327,11 +325,7 @@ func TestConnection(t *testing.T) {
 	if _, err := call[activedirectory.Domain](l, l.connect(l.pin, "wrong"), "get_directory_domain", `{}`); err == nil || !strings.Contains(err.Error(), "refuses the account") {
 		t.Errorf("a wrong password: %v", err)
 	}
-	own := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(own, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: l.cert}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := activedirectory.DeviceConfig{Name: "office", URL: l.url, User: directory.User, Password: password, CAFile: own, Timeout: time.Second}
+	cfg := activedirectory.DeviceConfig{Name: "office", URL: l.url, User: directory.User, Password: password, CAFile: connectortest.CAFile(t, l.cert), Timeout: time.Second}
 	c := must(activedirectory.NewClient(cfg))
 	if err := c.Try(t.Context(), func(*ldap.Conn) error { return nil }); err != nil {
 		t.Errorf("an own certificate authority: %v", err)

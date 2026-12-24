@@ -183,7 +183,10 @@ func (s *suite) check(name string, run func(*suite)) []Problem {
 
 // failf records a problem once.
 func (s *suite) failf(tool, format string, args ...any) {
-	p := Problem{Check: s.current, Tool: tool, Message: fmt.Sprintf(format, args...)}
+	s.add(Problem{Check: s.current, Tool: tool, Message: fmt.Sprintf(format, args...)})
+}
+
+func (s *suite) add(p Problem) {
 	if !slices.Contains(s.problems, p) {
 		s.problems = append(s.problems, p)
 	}
@@ -213,6 +216,7 @@ func setup(h Harness, dir, folder string) (*suite, []Problem) {
 			var mu sync.Mutex // a connector may send several requests at once
 			var fields []field
 			var addresses []string
+			var refused string
 			empty := false
 			l.device.setAnswer(func(w http.ResponseWriter, r *http.Request, real answer) {
 				v, _ := decode(real.body)
@@ -223,6 +227,7 @@ func setup(h Harness, dir, folder string) (*suite, []Problem) {
 				if !slices.Contains(addresses, address) {
 					addresses = append(addresses, address)
 				}
+				noteRefused(&refused, r, real)
 				eachValue(v, "", func(name string, old any) any {
 					if f := (field{address, name}); !slices.Contains(fields, f) {
 						fields = append(fields, f)
@@ -234,7 +239,9 @@ func setup(h Harness, dir, folder string) (*suite, []Problem) {
 			before := l.device.count()
 			res := l.call(c)
 			if res.failed {
-				s.failf(t.Name, "called with %s, the simulated device answers, but the tool fails: %s", a, res.text)
+				mu.Lock()
+				s.failf(t.Name, "called with %s, the tool fails: %s%s", a, strings.TrimSpace(res.text), refused)
+				mu.Unlock()
 			}
 			if asked := l.device.count() > before; asked == c.local {
 				s.failf(t.Name, "asks the device: %v, listed in Local: %v", asked, c.local)
@@ -248,6 +255,27 @@ func setup(h Harness, dir, folder string) (*suite, []Problem) {
 			mu.Unlock()
 			slices.SortFunc(c.fields, func(a, b field) int { return strings.Compare(a.String(), b.String()) })
 			s.calls = append(s.calls, c)
+		}
+	}
+	if lister, ok := l.conn.(sdk.DeviceLister); ok {
+		l.device.setTool(deviceCheck)
+		for _, d := range lister.Devices() {
+			if d.Check == nil {
+				continue
+			}
+			var mu sync.Mutex
+			var refused string
+			l.device.setAnswer(func(w http.ResponseWriter, r *http.Request, real answer) {
+				mu.Lock()
+				defer mu.Unlock()
+				noteRefused(&refused, r, real)
+				real.write(w)
+			})
+			if res := askDevice(d); res.failed {
+				mu.Lock()
+				s.failf(deviceCheck, "fails, although the device is healthy: %s%s", strings.TrimSpace(res.text), refused)
+				mu.Unlock()
+			}
 		}
 	}
 	if len(l.tools) == 0 {
@@ -264,6 +292,13 @@ func setup(h Harness, dir, folder string) (*suite, []Problem) {
 		}
 	}
 	return s, s.problems
+}
+
+// noteRefused keeps the first request that the healthy device refused, for the message.
+func noteRefused(first *string, r *http.Request, real answer) {
+	if real.code >= http.StatusBadRequest && *first == "" {
+		*first = fmt.Sprintf(". The device answered %s %s with %d", r.Method, r.URL.RequestURI(), real.code)
+	}
 }
 
 type labOptions struct {
@@ -333,9 +368,13 @@ func (l *lab) close() {
 		_ = l.client.Close()
 	}
 	l.device.close()
-	for _, r := range l.device.seen() {
-		if !slices.Contains(l.suite.requests, r) {
-			l.suite.requests = append(l.suite.requests, r)
+	l.suite.remember(l.device.seen())
+}
+
+func (s *suite) remember(requests []request) {
+	for _, r := range requests {
+		if !slices.Contains(s.requests, r) {
+			s.requests = append(s.requests, r)
 		}
 	}
 }

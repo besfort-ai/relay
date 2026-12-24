@@ -127,6 +127,8 @@ type ReviewInput struct {
 	Now             time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
+
+	maxSteps int // see addressBook, zero means the usual limit
 }
 
 // Review runs the read-only firewall review. It never talks to the device.
@@ -261,7 +263,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	}
 	var unresolved []string // policies from the internet with services nobody can look into
 	in.Policies = slices.Clone(in.Policies)
-	v4, v6 := newAddressBook(in.Addresses, false), newAddressBook(in.Addresses6, true)
+	v4, v6 := newAddressBook(in.Addresses, false, in.maxSteps), newAddressBook(in.Addresses6, true, in.maxSteps)
 	var decidedElsewhere elsewhere
 	for i, p := range in.Policies {
 		if err := ctx.Err(); err != nil {
@@ -602,7 +604,20 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
 		}
+		if len(in.Policies) > 1 {
+			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet. A policy that names such a one can hide later ones.", neverApplies)
+		}
 		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
+	}
+	if v4.stopped || v6.stopped {
+		const why = "There are too many names in the address groups to look at all of them. Not judged: whether every group holds the whole internet."
+		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
+			r.alsoGap(why, c)
+		}
+		if len(in.Policies) > 1 {
+			r.alsoGap(why+" A policy that names such a one can hide later ones.", neverApplies)
+		}
+		r.Notes = append(r.Notes, "There are too many names in the address groups to look at all of them. The review did not look into all of them, and `not_checked` names the policies that it can't judge because of that.")
 	}
 	if others := decidedElsewhere; others.names != nil {
 		some := checks.Names(others.names)

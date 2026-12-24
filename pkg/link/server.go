@@ -5,6 +5,7 @@ package link
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -124,16 +125,54 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request) {
 		c.end = end
 		s.open.enter(c)
 		defer s.open.leave(c)
-		err = c.hello(ctx, s.times.first)
+		if err = c.hello(ctx, s.times.first); errors.Is(err, ErrMessage) {
+			c.refuse(ErrNotTaken)
+		}
 	}
 	if err != nil {
-		s.Log.WarnContext(ctx, "a relay was refused", "err", err)
+		log := s.Log
+		if c != nil {
+			log = log.With("relay", c.Relay)
+			err = cmp.Or(c.replacedBy(), err)
+		}
+		log.WarnContext(ctx, "a relay was refused", "err", err)
 		return
 	}
 	go c.wire.keepAlive(ctx)
-	go c.receive(ctx, s.times.silence)
+	go s.listen(ctx, c)
 	s.Connected(ctx, c)
 }
+
+// listen takes the relay's messages until the connection ends, and writes into the log why it
+// did. The texts are the relay's own: what the other end sent does not belong there unchecked.
+func (s *Server) listen(ctx context.Context, c *Conn) {
+	defer c.Close()
+	closed, err := c.receive(ctx, s.times.silence)
+	if errors.Is(err, ErrMessage) {
+		s.Log.WarnContext(ctx, "the connection to a relay ended", "relay", c.Relay, "err", err)
+		c.refuse(ErrNotTaken)
+		return
+	}
+	c.Close()
+	why := c.replacedBy()
+	switch {
+	case why != nil:
+		err = why
+	case c.wire.notRead():
+		err = errNotRead
+	case closed:
+		return // this end closed it
+	case !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrSilent):
+		err = errGone
+	}
+	s.Log.WarnContext(ctx, "the connection to a relay ended", "relay", c.Relay, "err", err)
+}
+
+var (
+	errGone = errors.New("the relay stopped, or the network between them broke off")
+	// A relay that comes back before this end noticed that it was gone takes its own place.
+	errTaken = errors.New("a newer connection with the same key took its place: the relay came back, or a second one uses its key")
+)
 
 // meet finds out who is there. Everything up to then is small and quick.
 func (s *Server) meet(ctx context.Context, w wire) (*Conn, error) {
@@ -188,10 +227,10 @@ func (s *seats) enter(c *Conn) {
 	s.taken[c.Relay] = c
 	s.mu.Unlock()
 	if before != nil {
-		late := time.AfterFunc(200*time.Millisecond, before.Close) // the new one waits meanwhile
-		defer late.Stop()
-		_ = before.wire.send(context.Background(), message{Kind: kindRefused, Reason: reasonOf(ErrReplaced)})
-		before.Close()
+		before.mu.Lock()
+		before.replaced = true
+		before.mu.Unlock()
+		before.refuse(ErrReplaced) // the new one waits meanwhile
 	}
 }
 
@@ -219,6 +258,8 @@ type Conn struct {
 	over    bool
 	devices []Device
 	told    time.Time // when the relay last sent them
+
+	replaced bool // a newer connection of the same relay ends this one
 }
 
 // hello welcomes the relay and takes what it says about itself.
@@ -238,13 +279,34 @@ func (c *Conn) hello(ctx context.Context, wait time.Duration) error {
 	return nil
 }
 
+// replacedBy says that a newer connection took this one's place, if one did.
+func (c *Conn) replacedBy() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.replaced {
+		return errTaken
+	}
+	return nil
+}
+
 // Close ends the connection.
 func (c *Conn) Close() {
 	c.end(ErrDisconnected)
 	_ = c.wire.ws.CloseNow()
 }
 
-func (c *Conn) receive(ctx context.Context, silence time.Duration) {
+// refuse tells the relay why and ends the connection, after a moment also when nobody reads it.
+func (c *Conn) refuse(why error) {
+	late := time.AfterFunc(200*time.Millisecond, c.Close)
+	defer late.Stop()
+	_ = c.wire.send(context.Background(), message{Kind: kindRefused, Reason: reasonOf(why)})
+	c.Close()
+}
+
+// receive gives every answer to the call that waits for it, and says why it stopped, and whether
+// this end had closed the connection. A call that hears of the end can be what closes it, so
+// receive looks before it tells them.
+func (c *Conn) receive(ctx context.Context, silence time.Duration) (closed bool, err error) {
 	defer func() {
 		c.mu.Lock()
 		c.over = true
@@ -253,12 +315,11 @@ func (c *Conn) receive(ctx context.Context, silence time.Duration) {
 			delete(c.waiting, id)
 		}
 		c.mu.Unlock()
-		c.Close()
 	}()
 	for {
 		m, err := c.wire.receive(ctx, silence)
 		if err != nil {
-			return
+			return ctx.Err() != nil, err
 		}
 		if m.Kind == kindDevices {
 			c.keepDevices(m.Devices)
@@ -344,7 +405,7 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 	go func() {
 		err := c.wire.sendRaw(ctx, data)
 		if err != nil && !errors.Is(err, errNotSent) {
-			c.Close()
+			_ = c.wire.ws.CloseNow() // not Close: this end didn't want it, so listen says why
 		}
 		sent <- err == nil
 	}()

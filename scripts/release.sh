@@ -3,21 +3,24 @@
 # SHA256SUMS. The same commit and number always give the same files. It uploads
 # nothing and sets no tag.
 # Usage: scripts/release.sh v0.1.0
+# It runs all checks first. With "without-checks" behind the number it only builds: release.yml runs
+# the checks in another job, so that their tools don't run where the files are made.
 # shellcheck shell=bash
 
 # Only the commit may decide what is in the files, not the computer. So the script starts itself again
 # with an empty environment. It begins as sh, because bash would first run what BASH_ENV names.
-if [ "${2:-}" != again ]; then
+if [ "${1:-}" != again ]; then
   exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" ${GOPATH:+GOPATH="$GOPATH"} ${GOCACHE:+GOCACHE="$GOCACHE"} \
-    ${GOMODCACHE:+GOMODCACHE="$GOMODCACHE"} ${GOPROXY:+GOPROXY="$GOPROXY"} bash "$0" "${1:-}" again
+    ${GOMODCACHE:+GOMODCACHE="$GOMODCACHE"} ${GOPROXY:+GOPROXY="$GOPROXY"} bash "$0" again "${1:-}" "${2:-}"
 fi
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-number="$1" form='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+number="$2" checks="$3" form='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 stop() { echo "No release: $1" >&2; exit 1; }
 [[ "$number" =~ $form ]] || stop "the version must look like v0.1.0, not \"$number\"."
+[[ -z "$checks" || "$checks" == without-checks ]] || stop "\"$checks\" is not known, only without-checks."
 
 # The home folder can have settings too. Of those only four count: where Go keeps modules and its
 # cache, and where it loads modules from. It checks them against go.sum.
@@ -43,8 +46,10 @@ git checkout --quiet --detach "$commit"
 GOTOOLCHAIN="go$(go list -m -f '{{.GoVersion}}')"
 export GOTOOLCHAIN
 
-make check
-[[ -z "$(git status --porcelain --untracked-files=all --ignored)" ]] || stop "the tests left files behind."
+if [[ -z "$checks" ]]; then
+  make check
+  [[ -z "$(git status --porcelain --untracked-files=all --ignored)" ]] || stop "the tests left files behind."
+fi
 
 here=$(go env GOHOSTOS)/$(go env GOHOSTARCH)
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
