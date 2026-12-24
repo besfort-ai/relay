@@ -68,10 +68,13 @@ func (e entry) missing(names ...string) (out []any) {
 }
 
 // nameless is missing for lists of names: an entry without its name counts too.
-func (e entry) nameless(names ...string) (out []any) {
+func (e entry) nameless(names ...string) []any { return e.empty("name", names...) }
+
+// empty is nameless for lists whose entries have their value in another field.
+func (e entry) empty(key string, names ...string) (out []any) {
 	for _, n := range names {
 		list, _ := e.raw[n].([]any)
-		if e.raw[n] == nil || slices.ContainsFunc(list, func(x any) bool { o, ok := x.(object); return ok && (o["name"] == nil || o["name"] == "") }) {
+		if e.raw[n] == nil || slices.ContainsFunc(list, func(x any) bool { o, ok := x.(object); return ok && (o[key] == nil || o[key] == "") }) {
 			out = append(out, n)
 		}
 	}
@@ -81,16 +84,7 @@ func (e entry) nameless(names ...string) (out []any) {
 func (e entry) on(name string) bool { return e.text(name) == "enable" }
 
 // names are the names of the objects in a list.
-func (e entry) names(field string) []any {
-	var out []any
-	list, _ := e.get(field).([]any)
-	for _, x := range list {
-		if o, ok := x.(object); ok && o["name"] != nil && o["name"] != "" {
-			out = append(out, o["name"])
-		}
-	}
-	return out
-}
+func (e entry) names(field string) []any { return e.each(field, "name") }
 
 // number is nil when the FortiGate sent none.
 func (e entry) number(name string) any {
@@ -199,6 +193,8 @@ var lists = []struct {
 	}}}, "id"},
 	{"list_address_objects", []source{{"cmdb/firewall/address", address}, {"cmdb/firewall/addrgrp", addressGroup}}, ""},
 	{"list_service_objects", []source{{"cmdb/firewall.service/custom", service}, {"cmdb/firewall.service/group", group}}, ""},
+	{"list_nat_rules", []source{{"cmdb/firewall/vip", forward(false)}, {"cmdb/firewall/vipgrp", natGroup(false)}, {"cmdb/firewall/ippool", pool(false)},
+		{"cmdb/firewall/vip6", forward(true)}, {"cmdb/firewall/vipgrp6", natGroup(true)}, {"cmdb/firewall/ippool6", pool(true)}}, ""},
 	{"list_vpn_tunnels", []source{{"monitor/vpn/ipsec", tunnel}}, ""},
 }
 
@@ -393,6 +389,168 @@ func addressGroup(e entry) object {
 	}
 	g["not_sent"] = left
 	return g
+}
+
+func natGroup(six bool) func(entry) object {
+	return func(e entry) object {
+		left := append(e.missing("name"), e.nameless("member")...)
+		if !six {
+			left = append(left, e.missing("interface")...)
+		}
+		return object{"kind": "group", "not_sent": left, "name": e.text("name"), "interfaces": some(e.text("interface")), "members": e.names("member"), "comment": e.text("comments")}
+	}
+}
+
+func pool(six bool) func(entry) object {
+	return func(e entry) object {
+		p := object{"kind": "pool", "name": e.text("name"), "type": e.text("type"), "comment": e.text("comments"), "not_sent": e.missing("name", "startip", "endip")}
+		if !six {
+			p["not_sent"] = append(e.missing("name", "startip", "endip"), e.missing("type")...)
+		}
+		if first, last := e.text("startip"), e.text("endip"); first == last {
+			p["outside"] = some(first)
+		} else if e.missing("startip", "endip") == nil {
+			p["outside"] = some(first + "-" + last)
+		}
+		return p
+	}
+}
+
+// each gives one value of every object in a list.
+func (e entry) each(field, value string) (all []any) {
+	list, _ := e.get(field).([]any)
+	for _, x := range list {
+		if o, ok := x.(object); ok && o[value] != nil && o[value] != "" {
+			all = append(all, o[value])
+		}
+	}
+	return all
+}
+
+// addresses are a list of ranges, or one text, as for IPv6.
+func (e entry) addresses(field string) []any {
+	if text, ok := e.get(field).(string); ok {
+		return some(text)
+	}
+	return e.each(field, "range")
+}
+
+// targets takes out what stands for "no target".
+func targets(all []any) (out []any) {
+	for _, x := range all {
+		if x != "::" && x != "0.0.0.0" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func forward(six bool) func(entry) object {
+	return func(e entry) object {
+		kind := e.text("type")
+		f := object{"kind": "forward", "name": e.text("name"), "type": kind, "interfaces": some(e.text("extintf")), "services": e.names("service"),
+			"only_from": e.addresses("src-filter"), "only_via": e.each("srcintf-filter", "interface-name"), "comment": e.text("comment")}
+		left := append(e.missing("name", "type"), e.empty("range", "src-filter")...)
+		if !six {
+			left = append(left, append(e.missing("status", "extintf"), append(e.nameless("service"), e.empty("interface-name", "srcintf-filter")...)...)...)
+			f["enabled"] = e.known("status", e.text("status") != "disable")
+		}
+		if list, _ := e.get("extaddr").([]any); len(list) > 0 {
+			f["outside"], left = e.names("extaddr"), append(left, e.nameless("extaddr")...)
+		} else {
+			f["outside"] = some(e.text("extip"))
+			if unknown := e.missing("extaddr"); !six && len(unknown) > 0 {
+				left = append(left, unknown...)
+				if e.text("extip") == "0.0.0.0" {
+					f["outside"] = some("")
+				}
+			}
+			left = append(left, e.missing("extip")...)
+		}
+		if kind == "server-load-balance" || kind == "access-proxy" {
+			f["protocol"], left = e.text("server-type"), append(left, e.missing("server-type")...)
+			if f["protocol"] != "ip" {
+				f["outside_ports"], left = e.text("extport"), append(left, e.missing("extport")...)
+			}
+			if kind == "server-load-balance" {
+				list, all := e.servers(six)
+				if f["servers"] = list; !all || e.raw["realservers"] == nil {
+					left = append(left, "realservers")
+				}
+			}
+			f["not_sent"] = left
+			return f
+		}
+
+		// Each kind of target: the switch for it, where it stands and what the relay calls it.
+		type target struct{ on, address, port, shown string }
+		usual, cross := target{"nat44", "mappedip", "mappedport", "inside"}, target{"nat46", "ipv6-mappedip", "ipv6-mappedport", "inside_ipv6"}
+		if six {
+			usual.on, cross = "nat66", target{"nat64", "ipv4-mappedip", "ipv4-mappedport", "inside_ipv4"}
+		}
+		var used []target
+		if kind == "fqdn" {
+			f["inside"], left = some(e.text("mapped-addr")), append(left, e.missing("mapped-addr")...)
+			used = append(used, usual)
+		} else {
+			left = append(left, e.missing(usual.on, cross.on)...)
+			if e.text(usual.on) != "disable" {
+				f["inside"], left = targets(e.addresses("mappedip")), append(left, e.empty("range", "mappedip")...)
+				used = append(used, usual)
+			}
+			if e.on(cross.on) {
+				used = append(used, cross)
+				if six {
+					left = append(left, e.missing("embedded-ipv4-address")...)
+				}
+				if six && e.on("embedded-ipv4-address") {
+					f[cross.shown] = some("the last 32 bits of the outside address")
+				} else {
+					f[cross.shown], left = targets(some(e.text(cross.address))), append(left, e.missing(cross.address)...)
+				}
+			}
+		}
+		left = append(left, e.missing("portforward")...)
+		if e.on("portforward") {
+			f["protocol"], left = e.text("protocol"), append(left, e.missing("protocol")...)
+			if f["protocol"] != "icmp" {
+				f["outside_ports"], left = e.text("extport"), append(left, e.missing("extport")...)
+				for _, t := range used {
+					f[t.shown+"_ports"], left = e.text(t.port), append(left, e.missing(t.port)...)
+				}
+			}
+		}
+		f["not_sent"] = left
+		return f
+	}
+}
+
+// servers also says whether each of them has its address, its port and its status.
+func (e entry) servers(six bool) (servers []any, all bool) {
+	all = true
+	list, _ := e.get("realservers").([]any)
+	for _, x := range list {
+		o, _ := x.(object)
+		s := entry{raw: o, used: map[string]bool{}}
+		one, field := object{}, "ip"
+		if kind := s.text("type"); kind == "address" {
+			field = "address"
+		} else if kind == "" && !six { // nobody knows which of the two fields counts
+			field = ""
+		}
+		if known := targets(some(s.text(field))); known != nil {
+			one["address"] = known[0]
+		}
+		if s.count("port") > 0 {
+			one["port"] = s.text("port")
+		}
+		if status := s.text("status"); status != "" {
+			one["status"] = status
+		}
+		all = all && one["address"] != nil && s.number("port") != nil && one["status"] != nil
+		servers = append(servers, one)
+	}
+	return servers, all
 }
 
 func service(e entry) object {

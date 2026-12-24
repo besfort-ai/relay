@@ -27,12 +27,15 @@ func (e *entry[T]) UnmarshalJSON(b []byte) error {
 
 // without is notSent for lists of names. An entry without its name counts too, because nobody
 // knows then what the list holds.
-func (e *entry[T]) without(fields ...string) (out []string) {
+func (e *entry[T]) without(fields ...string) []string { return e.lacks("name", fields...) }
+
+// lacks is without for lists whose entries have their value in another field than name.
+func (e *entry[T]) lacks(key string, fields ...string) (out []string) {
 	for _, f := range fields {
 		list, _ := e.all[f].([]any)
 		if e.all[f] == nil || slices.ContainsFunc(list, func(x any) bool {
 			o, ok := x.(map[string]any)
-			return ok && (o["name"] == nil || o["name"] == "")
+			return ok && (o[key] == nil || o[key] == "")
 		}) {
 			out = append(out, f)
 		}

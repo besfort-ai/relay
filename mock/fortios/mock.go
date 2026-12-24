@@ -42,6 +42,12 @@ var fixtureFiles = map[string]string{
 	"/api/v2/cmdb/firewall.service/group":    "firewall.service_group.json",
 	"/api/v2/cmdb/firewall.schedule/onetime": "firewall.schedule_onetime.json",
 	"/api/v2/cmdb/firewall.schedule/group":   "firewall.schedule_group.json",
+	"/api/v2/cmdb/firewall/vip":              "firewall_vip.json",
+	"/api/v2/cmdb/firewall/vipgrp":           "firewall_vipgrp.json",
+	"/api/v2/cmdb/firewall/ippool":           "firewall_ippool.json",
+	"/api/v2/cmdb/firewall/vip6":             "firewall_vip6.json",
+	"/api/v2/cmdb/firewall/vipgrp6":          "firewall_vipgrp6.json",
+	"/api/v2/cmdb/firewall/ippool6":          "firewall_ippool6.json",
 	"/api/v2/monitor/vpn/ipsec":              "vpn_ipsec.json",
 }
 

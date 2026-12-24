@@ -1,0 +1,3 @@
+[
+  {"name": "Web-6", "id": 0, "comment": "", "type": "static-nat", "src-filter": [], "extip": "2001:db8::10", "mappedip": "2001:db8:1::10", "portforward": "enable", "protocol": "tcp", "extport": "443", "mappedport": "8443", "ipv4-mappedip": "0.0.0.0", "realservers": [], "server-type": "", "nat66": "enable", "nat64": "disable", "embedded-ipv4-address": "disable", "ipv4-mappedport": "0"}
+]
