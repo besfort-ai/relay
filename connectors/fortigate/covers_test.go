@@ -97,6 +97,7 @@ func lets(p Policy, x packet) bool {
 // "Hidden" is only said when it is so for every packet. And a policy that is hidden in this world
 // is never passed over in silence: the answer is yes, or can't tell.
 func TestHidesAgainstEveryPacket(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(1, 2)) // the same pairs every time
 	pick := func(all ...string) []string {
 		return slices.DeleteFunc(all, func(string) bool { return r.IntN(3) > 0 })
