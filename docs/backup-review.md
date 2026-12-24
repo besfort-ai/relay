@@ -44,8 +44,8 @@ setting of a policy it doesn't know, it takes the name and not the value.
 The relay reads up to 32 MB, 20,000 policies, interfaces or other entries of one kind,
 5,000 names in one line and 500,000 names in all lists together. No name or value may be longer than 4,096 bytes. With more
 than that there is no report, and the text says which limit it was. Only for addresses
-the review goes on without them, and says so: it reads up to 50,000 objects or groups of a
-kind, and 500,000 names in the groups. A review of
+the review goes on without them, and says so if a policy needs them: it reads up to 50,000 objects
+or groups of a kind, and 500,000 names in the groups. A review of
 20,000 policies can take minutes. Ctrl-C stops it within seconds.
 
 ## What a backup can't show
