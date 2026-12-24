@@ -500,6 +500,20 @@ func numbered(format string, n int) string {
 	return out.String()
 }
 
+// A file just at the limits that the guide names is read, whatever counts for the answers of a device.
+func TestBackupAtTheLimits(t *testing.T) {
+	c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+"config system interface\n"+numbered("edit port%d\nnext\n", 20_000)+"end\n"+
+		"config firewall policy\n"+numbered("edit %d\nset srcintf port1\nset dstintf port2\nset action accept\nset srcaddr LAN\nset dstaddr all\nset service HTTPS DNS\nset schedule always\nset logtraffic all\nset nat enable\nnext\n", 20_000)+"end\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies, err := c.Policies(t.Context())
+	interfaces, err2 := c.Interfaces(t.Context())
+	if err != nil || err2 != nil || len(policies) != 20_000 || len(interfaces) != 20_000 {
+		t.Errorf("%d policies, %d interfaces, %v, %v", len(policies), len(interfaces), err, err2)
+	}
+}
+
 func FuzzBackup(f *testing.F) {
 	f.Add("config system interface\nedit \"a\"\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr \"all\" \"b\\\"c\"\nunset status\nnext\nend\n")
 	f.Add("config firewall policy\nedit 1\nset comments \"a\nend\n\"\nnext\nend\n")

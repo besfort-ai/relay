@@ -308,8 +308,10 @@ func (c *Client) decode(path string, status int, body []byte, results any) (*env
 	if status != http.StatusOK {
 		return nil, c.failed(&APIError{Device: c.name, Path: path, Status: status})
 	}
-	if err := tooMany(body); err != nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, err)
+	if c.backup == nil { // a backup file has its own limits
+		if err := tooMany(body); err != nil {
+			return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, err)
+		}
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
