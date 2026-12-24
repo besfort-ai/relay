@@ -163,6 +163,12 @@ func (c slowConnector) Tools() []*sdk.Tool {
 			panic("password=hunter2hunter2")
 		case "large":
 			return strings.Repeat("x", link.MaxResult*3/4), nil
+		case "hard to check":
+			if c.started != nil {
+				c.started <- true
+			}
+			slow := strings.Repeat("a%3D", 8<<20)
+			return map[string]string{"a": slow, "b": slow, "c": "x", "d": "y"}, nil
 		}
 		c.started <- true
 		<-ctx.Done()
@@ -247,6 +253,45 @@ func TestTheTimeLimitIsNoResult(t *testing.T) {
 	res := tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(`{"do":"answer late"}`)})
 	if e := log.last(t, 1); !res.Failed || e.Outcome != audit.Failed || !strings.Contains(e.Error, "time limit") {
 		t.Errorf("%+v, %+v", res, e)
+	}
+}
+
+// What can't be checked for secrets in time doesn't go out, and the caller reads why.
+func TestTheCheckHasALimit(t *testing.T) {
+	log := &memAudit{}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log, CheckTime: 50 * time.Millisecond}, slowConnector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := tools.RunLink(t.Context(), link.Call{Tool: "slow", Args: json.RawMessage(`{"do":"hard to check"}`)})
+	if e := log.last(t, 1); !res.Failed || len(res.Texts) != 1 || !strings.Contains(res.Texts[0], "Ask for less") || e.Outcome != audit.Failed || e.ResultSHA256 != "" || !strings.Contains(e.Error, "checked for secrets") {
+		t.Errorf("%.300v, %+v", res, e)
+	}
+}
+
+// When nobody waits any more, the check ends too.
+func TestACanceledCheckEnds(t *testing.T) {
+	log := &memAudit{}
+	slow := slowConnector{started: make(chan bool, 1)}
+	tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, slow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan link.Result, 1)
+	go func() {
+		done <- tools.RunLink(ctx, link.Call{Tool: "slow", Args: json.RawMessage(`{"do":"hard to check"}`)})
+	}()
+	<-slow.started
+	time.Sleep(time.Second)
+	cancel()
+	select {
+	case res := <-done:
+		if e := log.last(t, 1); !res.Failed || e.Outcome != audit.Canceled || e.ResultSHA256 != "" {
+			t.Errorf("%.300v, %+v", res, e)
+		}
+	case <-time.After(20 * time.Second): // the limit of the check itself is a minute
+		t.Error("the check goes on")
 	}
 }
 

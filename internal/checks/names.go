@@ -5,6 +5,7 @@ package checks
 
 import (
 	"cmp"
+	"context"
 	"regexp"
 	"strings"
 
@@ -48,9 +49,10 @@ func NoNames(s string) string { return strings.TrimSpace(marked.ReplaceAllString
 
 // Sentence returns a text without its marks. If the guard would take it out, the names it
 // objects to are left out, and when that is not enough, every name is. The guard says so in the
-// result, as for everything else it removes.
-func Sentence(s string) string {
-	why := func(s string) string { _, reason := guard.Text(marks.Replace(s)); return reason }
+// result, as for everything else it removes. When ctx is over first, the text comes back as it is,
+// and the guard must not let it out.
+func Sentence(ctx context.Context, s string) string {
+	why := func(s string) string { _, reason := guard.Text(ctx, marks.Replace(s)); return reason }
 	whole := why(s)
 	for _, leaveOut := range []func(name string) string{
 		func(string) string { return "" },

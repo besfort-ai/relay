@@ -41,6 +41,7 @@ type Options struct {
 	Audit          Auditor
 	MaxResultBytes int
 	CallsPerMinute int
+	CheckTime      time.Duration // to look for secrets in one result, a minute if not set
 	Logger         *slog.Logger
 }
 
@@ -89,6 +90,9 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	}
 	if opts.CallsPerMinute <= 0 {
 		opts.CallsPerMinute = 60
+	}
+	if opts.CheckTime <= 0 {
+		opts.CheckTime = time.Minute
 	}
 	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
 	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
@@ -278,7 +282,10 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 	}
 	if err != nil {
 		msg := failed(err)
-		if withheld {
+		switch {
+		case errors.Is(err, guard.ErrTime):
+			msg = "The relay could not check this result for secrets in time, so it withheld it. Ask for less: use a smaller limit, or a filter if the tool has one."
+		case withheld:
 			msg = "The relay could not check this result, so it withheld it."
 		}
 		return finish(true, msg)
@@ -321,7 +328,9 @@ func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxByte
 	if err != nil {
 		return nil, false, err
 	}
-	res, err = guard.Check(out, maxBytes)
+	ctx, stop := context.WithTimeout(ctx, ts.opts.CheckTime)
+	defer stop()
+	res, err = guard.CheckContext(ctx, out, maxBytes)
 	return res, err != nil, err
 }
 

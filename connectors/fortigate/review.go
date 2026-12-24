@@ -651,13 +651,16 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.alsoGap("Not judged: whether encrypted traffic is inspected in "+these("policy", unread)+". The relay does not read what is set in there.", notInspected)
 	}
 	for i, f := range r.Findings {
-		r.Findings[i].Object, r.Findings[i].Title, r.Findings[i].Detail = checks.Sentence(f.Object), checks.Sentence(f.Title), checks.Sentence(f.Detail)
+		r.Findings[i].Object, r.Findings[i].Title, r.Findings[i].Detail = checks.Sentence(ctx, f.Object), checks.Sentence(ctx, f.Title), checks.Sentence(ctx, f.Detail)
 	}
 	for i, g := range r.NotChecked {
-		r.NotChecked[i].Reason = checks.Sentence(g.Reason)
+		r.NotChecked[i].Reason = checks.Sentence(ctx, g.Reason)
 	}
 	for i, n := range r.Notes {
-		r.Notes[i] = checks.Sentence(n)
+		r.Notes[i] = checks.Sentence(ctx, n)
+	}
+	if err := ctx.Err(); err != nil { // sentences are missing then
+		return nil, err
 	}
 	return r, nil
 }

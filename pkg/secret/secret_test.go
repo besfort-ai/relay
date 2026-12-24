@@ -4,6 +4,8 @@
 package secret_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,20 @@ func TestField(t *testing.T) {
 		if secret.Field(f) {
 			t.Errorf("a field called %q holds no secret", f)
 		}
+	}
+}
+
+func TestInContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	if found, err := secret.InContext(ctx, "password=x7Kq2mW9"); !found || err != nil {
+		t.Errorf("a secret: %v, %v", found, err)
+	}
+	if found, err := secret.InContext(ctx, "nothing"); found || err != nil {
+		t.Errorf("no secret: %v, %v", found, err)
+	}
+	cancel()
+	if found, err := secret.InContext(ctx, "nothing"); found || !errors.Is(err, context.Canceled) {
+		t.Errorf("not looked at: %v, %v", found, err)
 	}
 }
 
