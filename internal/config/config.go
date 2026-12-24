@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"runtime"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/secrets"
 )
 
 // Config is the relay's config file.
@@ -126,6 +128,9 @@ func (c *Config) Validate() error {
 		}
 		if f.Credential == "" {
 			errs = append(errs, fmt.Errorf("%s: credential is missing", where))
+		}
+		if err := secrets.ForDevice(f.Credential); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 		if f.PinSHA256 != "" && f.CAFile != "" {
 			errs = append(errs, fmt.Errorf("%s: set pin_sha256 or ca_file, not both", where))

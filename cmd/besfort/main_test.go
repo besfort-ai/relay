@@ -448,6 +448,46 @@ func TestSecretSetDoesNotRepeatTheToken(t *testing.T) {
 	}
 }
 
+// The address of a device is only a line in the config, so the relay's own key never goes there.
+func TestDeviceDoesNotGetTheRelaysKey(t *testing.T) {
+	old, oldBeat := openStores, beat
+	t.Cleanup(func() { openStores, beat = old, oldBeat })
+	keys := t.TempDir()
+	useFolder(keys)
+	var sent []string
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Header.Get("Authorization"))
+	}))
+	defer ts.Close()
+	cfg := writeConfig(t, ts, "lab")
+	body, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, own := range map[string]bool{
+		"keychain:besfort-relay": true, "dpapi:Besfort-RELAY": true, "systemd:besfort-relay-abc": true, "dpapi:besfort-relays-fw1": false,
+	} {
+		sent = nil
+		_, name, _ := strings.Cut(ref, ":")
+		path := filepath.Join(keys, name)
+		if err := os.WriteFile(path, []byte("made-up-key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, bytes.Replace(body, []byte("env:BESFORT_LAB_TOKEN"), []byte(ref), 1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, errOut, code := runCLI(t, "--config", cfg, "check")
+		if code == 0 || own != strings.Contains(errOut, "under another name") || own != (len(sent) == 0) {
+			t.Errorf("check with %s: %d %s, sent %q", ref, code, errOut, sent)
+		}
+		var out, setErr bytes.Buffer
+		code = run([]string{"secret", "set", ref}, strings.NewReader("new-token\n"), &out, &setErr)
+		if after, _ := os.ReadFile(path); own != (code != 0) || own != (string(after) == "made-up-key") {
+			t.Errorf("secret set %s: %d %s, now %q", ref, code, setErr.String(), after)
+		}
+	}
+}
+
 func TestSecretSetSaysWhoCanReadIt(t *testing.T) {
 	old := openStores
 	t.Cleanup(func() { openStores = old })

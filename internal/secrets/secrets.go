@@ -53,6 +53,20 @@ var errBadKey = errors.New("this name can't be used for a credential")
 
 var keyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
+// RelayKey is the name of the relay's own key. The service file loads the key under it. When it
+// is taken, the key gets a name that begins with it and a dash.
+const RelayKey = "besfort-relay"
+
+// ForDevice refuses a reference to a relay's own key. A device gets its credential sent, and the
+// key stays on this computer. Windows takes upper case for the same name.
+func ForDevice(ref string) error {
+	_, key, _ := strings.Cut(strings.ToLower(ref), ":")
+	if key == RelayKey || strings.HasPrefix(key, RelayKey+"-") {
+		return fmt.Errorf("the name %s, also with a dash and more behind it, is for the relay's own key: keep the token of the device under another name, for example fortigate-fw1", RelayKey)
+	}
+	return nil
+}
+
 // Resolver maps backend names to stores.
 type Resolver struct {
 	stores map[string]Store
