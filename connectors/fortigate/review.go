@@ -602,6 +602,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
 		}
+		if len(in.Policies) > 1 {
+			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet. A policy that names such a one can hide later ones.", neverApplies)
+		}
 		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
 	}
 	if others := decidedElsewhere; others.names != nil {
@@ -832,15 +835,19 @@ func (in ReviewInput) policyLabel(i int) string {
 	return label
 }
 
+// inMarkdown is for a text that can hold something from the device. It stays on its line, and can
+// neither hide what comes after it, nor hide an address behind other words, nor show a picture.
+var inMarkdown = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "<", "&lt;", "](", "]&#40;")
+
 // Markdown renders the report for people, for the command-line review.
 func (r *Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Firewall review: %s\n\n", r.Device)
+	fmt.Fprintf(&b, "# Firewall review: %s\n\n", inMarkdown.Replace(r.Device))
 	switch {
 	case r.Hostname != "":
-		fmt.Fprintf(&b, "Device %s, firmware %s. ", r.Hostname, r.Firmware)
+		fmt.Fprintf(&b, "Device %s, firmware %s. ", inMarkdown.Replace(r.Hostname), inMarkdown.Replace(r.Firmware))
 	case r.Firmware != "": // a backup of one VDOM may have no host name
-		fmt.Fprintf(&b, "Firmware %s. ", r.Firmware)
+		fmt.Fprintf(&b, "Firmware %s. ", inMarkdown.Replace(r.Firmware))
 	}
 	fmt.Fprintf(&b, "Generated %s. %d policies", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed)
 	if r.PoliciesEnabled != nil {
@@ -864,18 +871,18 @@ func (r *Report) Markdown() string {
 	}
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
-			strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail, reasons[f.ID], f.Recommendation)
+			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, inMarkdown.Replace(f.Detail), reasons[f.ID], f.Recommendation)
 	}
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Not checked, or not completely\n\n")
 		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, g.Reason)
+			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, inMarkdown.Replace(g.Reason))
 		}
 		b.WriteString("\n")
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", n)
+		fmt.Fprintf(&b, "- %s\n", inMarkdown.Replace(n))
 	}
 	return b.String()
 }

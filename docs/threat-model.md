@@ -1,7 +1,9 @@
 # Threat model
 
-One page. Scope: the relay as a local MCP server with read-only FortiGate tools.
-The [connection to a server](#connection-to-a-besfort-server) has its own section.
+Scope: the relay with its read-only FortiGate tools, as a local MCP server, and `besfort review` with
+a connected FortiGate or a [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
+[connection to a server](#connection-to-a-besfort-server) have sections of their own. The repository also
+holds code for switches and Active Directory. No config can turn it on yet, so it isn't part of this page.
 
 ## What we protect
 
@@ -30,15 +32,44 @@ not trusted either: a comment field can carry text written for the model.
 | Threat | Control in code | Test |
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
-| Token leaks to the model or logs | Token only in OS store; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
+| Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
 | Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, API key, token, SNMP community), however the name is written, from results. From any text in results and errors it removes `ENC` values, PEM private keys, bearer tokens, signed tokens (JWT), keys of AWS, GitHub, GitLab, Slack and `sk-` keys, addresses with a password in them, and what stands behind a name, such as `password=...`, also from the names of fields. It removes invisible characters first, checks exactly what goes out, and nothing changes it afterwards | `TestStripsSecrets`, `TestSharedSecrets`, `TestText`, `TestOutputStaysTheSame`, `TestChecksFieldNames`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
 | Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did. When only a name in a sentence of the relay is the reason, it removes the name and says so in the same way | `TestRemovesInstructions`, `TestChecksFieldNames`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall`, `TestReviewSaysWhatItLeftOut` |
 | Man in the middle between relay and FortiGate | Certificate pinned by SHA-256 or own CA, with neither of them checked with the authorities the computer trusts; no skip-verify option; no proxy; no redirects | `TestPinMismatch`, `TestNoPinNoCA` |
 | Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
+| An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
+| A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 | Text from a device or its certificate steers the terminal of the person who runs `besfort` | `check`, `fingerprint` and `review` pass device text through the guard. No command that prints for people prints control characters; `mcp` speaks JSON to the AI client | `TestCheckOutputIsChecked`, `TestFingerprintOutputIsChecked`, `TestReviewOutputHasNoControls` |
+
+## The relay's own files
+
+Other people can have an account on the same computer. They must not read a token, and they must not
+choose which device or certificate the relay trusts.
+
+| Threat | Control in code | Test |
+|---|---|---|
+| Another user reads a token | It is never in the config. macOS: the Keychain of the person. Windows: encrypted with DPAPI, in a folder that only this person can open, or for the service only Administrators and the system itself. Linux service: encrypted by `systemd-creds` in a folder that only root can open, and systemd hands it to the service alone | `TestWindowsPlaces` for Windows. Linux: [`besfort.service`](../service/besfort.service). No test shows it for macOS |
+| Another user finds the token of an older version, which stored it more openly on Windows | The relay doesn't use that copy. It says to make a new token. Storing it deletes the old copy, or says that it is still there and how to delete it | `TestOldCopy` |
+| Another user on Windows gives the service a config, a CA or an audit file of their own | The service closes its own folder for everybody else. It uses a config or a CA from another folder only when it belongs to Administrators or the system. It uses an audit file in its own folder only when it belongs to them and nobody else can change it | `TestConfigOfTheService`, `TestMakeFolderCloses`, `TestCAFileOfTheService`, `TestAuditFileOfTheService`, `TestAnotherFolder` |
+| A fault in the relay is used to get at the computer | On Linux the service has an account of its own without special rights. It can write only into its own state folder, and doesn't see the home folders | [`besfort.service`](../service/besfort.service) |
+
+On macOS and Linux the relay creates its folder for its own user only. It doesn't check who else can
+change a folder or a file that was there before.
+
+## A backup file
+
+`besfort review --backup` reads a file from a FortiGate. Somebody else may have written it.
+
+| Threat | Control in code | Test |
+|---|---|---|
+| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
+| A made-up file keeps the relay busy or fills the memory | 32 MB, 20,000 entries of a kind (50,000 for addresses), 5,000 names in a line, 500,000 names in all lists, 4,096 bytes for a name or value. Beyond that, the relay refuses the file. With too many address objects or members of their groups, it leaves out only these, and says so if a policy needs them. Ctrl-C stops a review | `TestBackupAtTheLimits`, `TestBackupWithoutAddresses`, `TestBackupReviewStops` |
+| A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show | `TestBackupRefused`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
+
+Nothing proves that a backup is complete or comes from your FortiGate. The review says what is in the file.
 
 ## Connection to a Besfort server
 

@@ -27,6 +27,8 @@ A policy field that the relay doesn't know, for example from a newer FortiOS, st
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.
 
+A call may take two minutes. Then the relay stops it and says so. `besfort review` has no such limit.
+
 The AI gets the findings in pages. Every page also says how many findings there
 are in all, by severity and by kind, so nobody takes one page for the whole
 picture. If a page is too large for the AI, it gets a short note instead that says

@@ -41,6 +41,7 @@ type Options struct {
 	Audit          Auditor
 	MaxResultBytes int
 	CallsPerMinute int
+	CallTime       time.Duration // for a whole call on this computer, [link.MaxLimit] if not set
 	CheckTime      time.Duration // to look for secrets in one result, a minute if not set
 	Logger         *slog.Logger
 }
@@ -90,6 +91,9 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	}
 	if opts.CallsPerMinute <= 0 {
 		opts.CallsPerMinute = 60
+	}
+	if opts.CallTime <= 0 {
+		opts.CallTime = link.MaxLimit
 	}
 	if opts.CheckTime <= 0 {
 		opts.CheckTime = time.Minute
@@ -159,6 +163,8 @@ func (ts *Tools) Server() *mcp.Server {
 			if req.Params != nil {
 				args = req.Params.Arguments
 			}
+			ctx, stop := context.WithTimeout(ctx, ts.opts.CallTime)
+			defer stop()
 			out := ts.call(ctx, t, args, audit.Event{Client: clientName(req)}, ts.opts.MaxResultBytes)
 			res := &mcp.CallToolResult{IsError: out.Failed}
 			for _, text := range out.Texts {
@@ -204,6 +210,9 @@ func (a *asked) device() string {
 	}
 	return guard.Cut(a.devices[0], 120)
 }
+
+var errTime = errors.New("the time limit of the call is over, so the relay stopped it. If the tool has a filter, use it. " +
+	"A smaller limit does not make a review faster: \"besfort review\" in a terminal has no time limit")
 
 // maxArgs is how long the arguments of a call can be in the audit file. Longer ones are refused, so
 // that no call runs whose line doesn't say what was asked.
@@ -277,8 +286,9 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, ev aud
 		}
 		return finish(true, "The call was canceled.")
 	}
-	if err == nil && ctx.Err() != nil {
-		err = errors.New("the time limit of the call is over")
+	if ctx.Err() != nil {
+		// Whatever error comes with it, for example a device that seems slow: the relay has stopped the work.
+		withheld, err = false, errTime
 	}
 	if err != nil {
 		msg := failed(err)

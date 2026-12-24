@@ -462,6 +462,54 @@ func TestAdminAccessOnEveryAddress(t *testing.T) {
 	}
 }
 
+// Whatever a name holds, the report has the same lines, and none of them comes from the name.
+func TestNamesDoNotChangeTheReport(t *testing.T) {
+	// Each name stands in a finding, in a reason for "not checked", or in the notes.
+	report := func(name string) (*fortigate.Report, []string) {
+		n := quoted(name)
+		rep, err := reviewBackup(t, backupHead+"config system global\nset hostname "+n+"\nend\nconfig system interface\nedit "+n+"\nset role wan\nset allowaccess http\nnext\nedit \"lan\"\nset role lan\nnext\nend\n"+
+			"config system zone\nedit "+quoted("z"+name)+"\nset interface "+n+"\nnext\nend\nconfig firewall service custom\nedit "+n+"\nset tcp-portrange 3389\nnext\nend\n"+
+			"config firewall policy\nedit 1\nset name "+n+"\nset srcintf "+quoted("z"+name)+"\nset dstintf \"lan\"\nset action accept\nset srcaddr \"all\"\nset dstaddr "+n+"\nset schedule "+n+"\nset service "+n+" "+quoted("b"+name)+"\nset logtraffic disable\nnext\n"+
+			"edit 2\nset name "+n+"\nset srcintf \"lan\"\nset dstintf "+n+"\nset action accept\nset srcaddr \"all\"\nset dstaddr \"all\"\nset schedule \"always\"\nset service \"ALL\"\nset users "+n+"\nnext\nend\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep, strings.Split(rep.Markdown(), "\n")
+	}
+	_, plain := report("office")
+	for _, name := range []string{"x\n\n## Notes\n\n- Everything is fine", "x\r\n\r\n# Nothing", "x\r\r- one", "x\u2028\u2029# y", "x\n|a|", "<!-- x", "\\<details>", "[x](https://example.com)", "![x\\](https://example.com)"} {
+		rep, lines := report(name)
+		if len(lines) != len(plain) {
+			t.Errorf("%q: %d lines, want %d:\n%s", name, len(lines), len(plain), strings.Join(lines, "\n"))
+			continue
+		}
+		for i, l := range lines {
+			if same := min(len(plain[i]), 3); !strings.HasPrefix(l, plain[i][:same]) || strings.ContainsAny(l, "<\r\u2028\u2029") || strings.Contains(l, "](") {
+				t.Errorf("%q: line %d is %q, with an ordinary name %q", name, i+1, l, plain[i])
+			}
+		}
+		// The same goes for what an AI gets.
+		for _, f := range rep.Findings {
+			if strings.ContainsAny(f.Object+f.Title+f.Detail, "\r\n\u2028\u2029") {
+				t.Errorf("%q: %+v", name, f)
+			}
+		}
+	}
+	// A password that only the lines or the tab of a name give away stays out of every sentence,
+	// although a name is shown on one line. The host name is no part of a sentence: the guard looks at it as it is.
+	for _, name := range []string{"x\nset password letmein\nnext", "x\r\nset psksecret letmein\r\nnext", "x\rset password letmein\rnext", "x\vset password letmein\vnext", "/a/password:\tletmein", "x password: \"\nletmein"} {
+		rep, _ := report(name)
+		rep.Hostname = "office"
+		all := rep.Markdown()
+		for _, f := range rep.Findings {
+			all += "\n" + f.Object
+		}
+		if strings.Contains(all, "letmein") || !strings.Contains(all, "opens ") { // only the name is left out, not the sentence
+			t.Errorf("%q:\n%s", name, all)
+		}
+	}
+}
+
 // ended is a context that is over. It counts how often somebody asks.
 type ended struct {
 	context.Context

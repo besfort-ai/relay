@@ -144,6 +144,7 @@ This is not the record of the calls. That one is the audit file.
   changed and doesn't start. Keep the file: the newer version can still check it.
 
 If the server removed the relay, `besfort run` ends and says so. Connect it with a new code.
+More messages, and what to do: [the connection to a server](problems.md#the-connection-to-a-server)
 
 ## 4. Remove it from Linux
 
