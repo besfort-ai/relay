@@ -221,6 +221,9 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if err != nil {
 		return err
 	}
+	if err := secrets.ForDevice(args[1]); err != nil {
+		return err
+	}
 	store, ok := openStores().Store(backend)
 	if !ok {
 		return secrets.ErrBackend

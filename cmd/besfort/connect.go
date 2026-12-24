@@ -102,9 +102,6 @@ func replaceFile(path string, content any) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// The service file loads the key under this name.
-const usualKey = "besfort-relay"
-
 // keyStore is the place for the relay's own key on this system.
 func keyStore() (backend string, store secrets.Keeper, err error) {
 	backend = map[string]string{"darwin": "keychain", "windows": "dpapi", "linux": "systemd"}[runtime.GOOS]
@@ -152,7 +149,7 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 		return err
 	}
 	// A name that is taken belongs to a relay with another config, or to a device.
-	key := usualKey
+	key := secrets.RelayKey
 	if taken, err := store.Has(ctx, key); err != nil {
 		return fmt.Errorf("the code was not used, because the place for the relay's key cannot be read: %w", err)
 	} else if taken {
@@ -180,8 +177,8 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 		return errors.Join(fmt.Errorf("the connection could not be kept, so get a new code: %w", err), store.Delete(ctx, key))
 	}
 	fmt.Fprintf(stdout, "This relay is now known to %s as %q.\nStart it with besfort run, or restart its service.\n", address, *name)
-	if backend == "systemd" && key != usualKey {
-		fmt.Fprintf(stdout, "Its service needs the line LoadCredentialEncrypted=%s, because %s is taken.\n", key, usualKey)
+	if backend == "systemd" && key != secrets.RelayKey {
+		fmt.Fprintf(stdout, "Its service needs the line LoadCredentialEncrypted=%s, because %s is taken.\n", key, secrets.RelayKey)
 	}
 	return nil
 }

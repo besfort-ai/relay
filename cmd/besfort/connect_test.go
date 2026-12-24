@@ -461,7 +461,7 @@ func TestRunAfterConnectingAnew(t *testing.T) {
 func TestConnectASecondRelay(t *testing.T) {
 	s := newBesfortServer(t)
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
-	path := filepath.Join(s.keys, usualKey)
+	path := filepath.Join(s.keys, secrets.RelayKey)
 	first, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

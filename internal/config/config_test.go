@@ -39,6 +39,7 @@ func TestRejects(t *testing.T) {
 		"bad name":        `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
 		"duplicate":       `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
 		"no credential":   `{"fortigate":[{"name":"a","url":"https://1"}]}`,
+		"relay's own key": `{"fortigate":[{"name":"a","url":"https://1","credential":"dpapi:besfort-relay"}]}`,
 		"pin and ca":      `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
 		"rate":            `{"calls_per_minute":100000,"fortigate":[]}`,
 	}

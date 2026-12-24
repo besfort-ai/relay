@@ -497,6 +497,28 @@ func TestKeyStaysHere(t *testing.T) {
 	}
 }
 
+// The relay's own key goes to no device, also when its name is in the config.
+func TestRelaysKeyStaysHere(t *testing.T) {
+	var reached atomic.Int32
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer ts.Close()
+	dir := t.TempDir()
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	cfg := filepath.Join(dir, "config.json")
+	for name, content := range map[string]string{
+		"besfort-relay": "made-up-key",
+		"config.json":   fmt.Sprintf(`{"fortigate":[{"name":"fw1","url":%q,"credential":"systemd:besfort-relay","pin_sha256":%q}]}`, ts.URL, hex.EncodeToString(sum[:])),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := run(t.Context(), cfg, "", "", dir, ""); err == nil || !strings.Contains(err.Error(), "under another name") || reached.Load() != 0 {
+		t.Errorf("%v, reached %d times", err, reached.Load())
+	}
+}
+
 // The key never goes out unencrypted.
 func TestAddress(t *testing.T) {
 	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
