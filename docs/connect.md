@@ -157,7 +157,8 @@ device stays.
 
 1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
    better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
-   for each device, with this computer's address under Trusted Hosts.
+   for each device, with this computer's address under Trusted Hosts. When it works, delete the old API admin
+   on the device.
 2. On Linux, first copy the program as in [step 1](#1-connect), run `besfort init` as root, put the content of
    your config into the file it names, and do steps 2 and 3 as root. On Linux and Windows, store the token
    again even on the same computer: the service has a
@@ -165,7 +166,10 @@ device stays.
    place on this computer: `systemd:fortigate-fw1` on Linux, `dpapi:fortigate-fw1` on Windows,
    `keychain:fortigate-fw1` on macOS.
 3. [Connect](#1-connect) the relay and [keep it running](#2-keep-it-running).
-4. In your AI client, take out the relay and add the server's address. In Claude Code:
+4. In your AI client, take out the relay and add the server's address. Not every client that starts a relay can
+   [connect to a server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md#for-the-person-who-runs-the-server).
+   In Claude Code, in the folder where you added the relay (the new line counts for this folder only, or
+   everywhere with `--scope user`):
 
    ```sh
    claude mcp remove besfort
