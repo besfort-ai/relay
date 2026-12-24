@@ -32,7 +32,8 @@ func TestChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := l.Append(Event{Tool: "x", Access: "read", Decision: Denied, Outcome: Failed})
+	signs := strings.Repeat("<&>", 1000)
+	e, err := l.Append(Event{Tool: "x", Access: "read", Args: json.RawMessage(`{"name":"` + signs + `"}`), Decision: Denied, Outcome: Failed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +44,18 @@ func TestChain(t *testing.T) {
 	n, last, err := VerifyFile(path)
 	if err != nil || n != 4 || last != e.Hash {
 		t.Fatalf("verify = %d %s %v", n, last, err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(b, []byte(signs)) {
+		t.Errorf("the line is longer than what was asked, or %v", err)
+	}
+	// Older versions wrote these signs as \u003c and so on. Their files stay valid.
+	older := strings.NewReplacer("<", `\u003c`, "&", `\u0026`, ">", `\u003e`).Replace(string(b))
+	if err := os.WriteFile(path, []byte(older), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := VerifyFile(path); err != nil || n != 4 {
+		t.Errorf("a file of an older version: %d, %v", n, err)
 	}
 	if runtime.GOOS != "windows" {
 		st, _ := os.Stat(path)
