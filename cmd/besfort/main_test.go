@@ -119,6 +119,46 @@ func TestCheckWithoutADevice(t *testing.T) {
 	}
 }
 
+func TestKeyAge(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		stored time.Time
+		want   string
+	}{
+		{time.Time{}, ""},
+		{now.Add(-time.Hour), "    Key stored on 24 Dec 2026\n"},
+		{now.Add(-oldKey*24*time.Hour + time.Minute), "    Key stored on 27 Jun 2026\n"},
+		{now.Add(-oldKey * 24 * time.Hour), "    Key stored on 27 Jun 2026, 180 days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n"},
+		{now.AddDate(1, 0, 0), "    Key stored on 24 Dec 2027\n"}, // the clock of the computer was wrong once
+	} {
+		if got := keyAge(c.stored, now); got != c.want {
+			t.Errorf("stored %v: %q, want %q", c.stored, got, c.want)
+		}
+	}
+}
+
+// oldStore holds the key of the simulated FortiGate for a year.
+type oldStore struct{ key string }
+
+func (s oldStore) Get(context.Context, string) (string, error) { return s.key, nil }
+func (oldStore) Stored(context.Context, string) (time.Time, error) {
+	return time.Now().AddDate(-1, 0, 0), nil
+}
+
+// An old key is worth a line, but the check goes on as before. A device that refuses its key gets
+// the line too.
+func TestCheckSaysHowOldAKeyIs(t *testing.T) {
+	before := openStores
+	t.Cleanup(func() { openStores = before })
+	cfg := labConfig(t)
+	for key, want := range map[string]int{"lab-token": 0, "another-token": 1} {
+		openStores = func() *secrets.Resolver { return secrets.NewResolver().With("env", oldStore{key}) }
+		if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != want || strings.Count(out, "Key stored on ") != 1 || !strings.Contains(out, "Time for a new one") {
+			t.Errorf("%s: %d %s %s", key, code, out, errOut)
+		}
+	}
+}
+
 // A backup file needs no settings, and a file that can't be read gives no report.
 func TestReviewBackup(t *testing.T) {
 	dir := t.TempDir()

@@ -99,6 +99,11 @@ in its unit ([example](../service/besfort.service)).
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the key from
 there.
 
+`besfort check` says on which day the relay stored a key, and from 180 days on it advises a new one. Nothing stops
+working because of that. With `env:` and with a key from OpenBao or Infisical it doesn't know the day. On Linux it
+doesn't know it either for a key that an older version stored, and after a change by hand with `systemd-creds` it still
+shows the older day. Store the key again with `besfort secret set`, then the day is right.
+
 ## 3. Certificate
 
 FortiGates usually present a self-signed certificate. Pin it:

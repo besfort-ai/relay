@@ -335,6 +335,22 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigat
 	return cfg, conn, nil
 }
 
+// oldKey is the age in days from which on the check advises a new key.
+const oldKey = 180
+
+// keyAge is the line about the age of a device's key. It is empty when nobody knows when the key was
+// stored. An old key is no fault, so the check doesn't fail because of it.
+func keyAge(stored, now time.Time) string {
+	if stored.IsZero() {
+		return ""
+	}
+	line := "    Key stored on " + stored.Local().Format("2 Jan 2006")
+	if days := int(now.Sub(stored).Hours() / 24); days >= oldKey {
+		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n", line, days)
+	}
+	return line + "\n"
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -344,6 +360,7 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	if len(cfg.FortiGate) == 0 {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
+	res := openStores()
 	failed := 0
 	for _, d := range cfg.FortiGate {
 		cl, _ := conn.Device(d.Name)
@@ -351,6 +368,7 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		if err != nil {
 			failed++
 			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, shownError(err))
+			fmt.Fprint(stdout, keyAge(res.Stored(ctx, d.Credential), time.Now()))
 			continue
 		}
 		build := ""
@@ -361,6 +379,7 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		if st.VersionNote != "" {
 			fmt.Fprintf(stdout, "    %s\n", shown(st.VersionNote))
 		}
+		fmt.Fprint(stdout, keyAge(res.Stored(ctx, d.Credential), time.Now()))
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))

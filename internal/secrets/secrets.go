@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Store resolves one kind of credential reference.
@@ -43,6 +44,12 @@ type Keeper interface {
 	Has(ctx context.Context, key string) (bool, error)
 	// Delete deletes a secret. Deleting one that is not there is no error.
 	Delete(ctx context.Context, key string) error
+}
+
+// Dated is a store that knows since when a secret is in it.
+type Dated interface {
+	// Stored returns when the secret under key was stored. A zero time means that nobody knows.
+	Stored(ctx context.Context, key string) (time.Time, error)
 }
 
 // ErrNotFound means the backend has no secret under that key.
@@ -130,6 +137,24 @@ func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("credential in %s: the secret is empty", backend)
 	}
 	return v, nil
+}
+
+// Stored returns when the secret that a reference points to was stored. A zero time means that nobody
+// knows: not every place remembers it.
+func (r *Resolver) Stored(ctx context.Context, ref string) time.Time {
+	backend, key, err := Parse(ref)
+	if err != nil {
+		return time.Time{}
+	}
+	s, ok := r.stores[backend].(Dated)
+	if !ok {
+		return time.Time{}
+	}
+	at, err := s.Stored(ctx, key)
+	if err != nil {
+		return time.Time{} // the date is only a hint, so a missing one is never an error
+	}
+	return at
 }
 
 // Store returns the backend with that name.
