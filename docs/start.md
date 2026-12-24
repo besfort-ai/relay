@@ -14,6 +14,8 @@ Take the file for your system from the [latest release](https://github.com/besfo
 | Mac with an Intel chip | `macos-amd64.tar.gz` |
 | Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM) |
 
+On Linux you can also take a [package](linux-packages.md), `.deb` or `.rpm`.
+
 In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.1.0-windows-amd64.zip`.
 
 Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.49 or

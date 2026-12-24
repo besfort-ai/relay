@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Command pack puts a folder into an archive next to it: .zip for Windows, .tar.gz for
-// the others. The archive has nothing of this computer in it, no owner and no other times.
+// the others. From a folder for Linux it also makes a .deb and an .rpm package. The files have
+// nothing of this computer in them, no owner and no other times.
 //
 //	go run ./scripts/pack FOLDER UNIXTIME
 package main
@@ -28,11 +29,18 @@ func main() {
 	}
 	seconds, err := strconv.ParseInt(os.Args[2], 10, 64)
 	if err == nil {
-		err = pack(filepath.Clean(os.Args[1]), time.Unix(seconds, 0).UTC())
+		err = all(filepath.Clean(os.Args[1]), time.Unix(seconds, 0).UTC())
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func all(folder string, at time.Time) error {
+	if err := pack(folder, at); err != nil || !strings.Contains(filepath.Base(folder), "-linux-") {
+		return err
+	}
+	return packages(folder, at)
 }
 
 func pack(folder string, at time.Time) error {
