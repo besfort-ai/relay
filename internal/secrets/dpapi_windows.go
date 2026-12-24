@@ -24,6 +24,7 @@ type dpapiStore struct{}
 
 var (
 	errOnlyAdmin = errors.New("only an Administrator can do this: open the terminal with \"Run as administrator\"")
+	errLink      = errors.New("it is a file or a link to another folder")
 	errOthers    = errors.New("other people on this computer could read this secret, so the relay does not use it. " +
 		"Make a new key on the device and store it with \"besfort secret set\". For the relay's own key, run \"besfort disconnect\" and connect it again")
 )
@@ -37,8 +38,11 @@ type place struct {
 	open  string // how to get a terminal that stores here
 }
 
+// programData is a variable for the tests.
+var programData = func() (string, error) { return windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0) }
+
 func servicePlace() (place, error) {
-	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	base, err := programData()
 	return place{
 		dir: filepath.Join(base, "Besfort", "relay", "secrets"),
 		// Administrators and SYSTEM. The computer's key encrypts, because an Administrator stores
@@ -279,7 +283,7 @@ func (p place) lock() error {
 		return err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errors.New("it is a file or a link to another folder")
+		return errLink
 	}
 	sd, err := windows.SecurityDescriptorFromString(p.rights("OICI"))
 	if err != nil {

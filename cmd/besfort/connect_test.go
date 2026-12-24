@@ -490,7 +490,7 @@ func TestConnectASecondRelay(t *testing.T) {
 	s.cli(0, "Disconnected", "disconnect")
 	s.wantEnd(r, 1, "was disconnected")
 	s.cfg = firstCfg
-	s.cli(0, "Connected since", "status")
+	s.status(0, "Connected since")
 	if after, _ := os.ReadFile(path); !bytes.Equal(first, after) {
 		t.Error("the key of the first relay has changed")
 	}

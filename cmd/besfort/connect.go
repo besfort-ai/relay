@@ -56,8 +56,11 @@ func connectionPath(cfgPath string) string {
 }
 
 func loadConnection(cfgPath string) (c connection, err error) {
-	b, err := os.ReadFile(connectionPath(cfgPath))
+	b, err := secrets.ReadFile(connectionPath(cfgPath))
 	if errors.Is(err, os.ErrNotExist) {
+		if note := secrets.ServiceOnly(); note != "" {
+			return c, fmt.Errorf("%w. %s", errNotConnected, note)
+		}
 		return c, errNotConnected
 	}
 	if err != nil {
@@ -157,7 +160,7 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	}
 	c.Key = backend + ":" + key
 	// The code works once. So find out before whether both places can be written.
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+	if err := secrets.MakeFolder(filepath.Dir(cfgPath)); err != nil {
 		return err
 	}
 	probe := connectionPath(cfgPath) + ".new"

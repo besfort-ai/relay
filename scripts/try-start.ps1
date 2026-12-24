@@ -21,7 +21,6 @@ $address = '127.0.0.1:8443'
 $programs = 'C:\Program Files\Besfort'
 $program = "$programs\besfort.exe"
 $settings = "$env:ProgramData\Besfort"
-$config = "$settings\relay\config.json"
 $name = 'besfort-try'
 
 function Test-Admin {
@@ -54,7 +53,9 @@ if ($Part) {
     if (Test-Admin) { throw 'this user has admin rights' }
     Write-Output "Signed in as $([Environment]::UserName), without admin rights."
     $key = [IO.File]::ReadAllText("$Work\key")
+    # The config and the secrets of this user. The folder in ProgramData is for the service.
     $stored = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Besfort'
+    $config = "$stored\relay\config.json"
 
     if ($Part -eq 'setup') {
         Step 'init'
@@ -83,13 +84,12 @@ if ($Part) {
     }
 
     if (-not (Test-Key "$Work\key")) { throw 'the search does not find the key where it is' }
-    foreach ($folder in "$settings\relay", $stored) {
-        $files = @(Get-ChildItem $folder -Recurse -File -Force)
-        if (-not $files) { throw "there are no files in $folder" }
-        foreach ($file in $files) { if (Test-Key $file.FullName) { throw "the key can be read in $($file.FullName)" } }
-        Remove-Item $folder -Recurse -Force
-        Write-Output "Removed $folder"
-    }
+    if (Test-Path "$settings\relay") { throw "a normal user made $settings\relay" }
+    $files = @(Get-ChildItem $stored -Recurse -File -Force)
+    if (-not $files) { throw "there are no files in $stored" }
+    foreach ($file in $files) { if (Test-Key $file.FullName) { throw "the key can be read in $($file.FullName)" } }
+    Remove-Item $stored -Recurse -Force
+    Write-Output "Removed $stored"
     exit 0
 }
 

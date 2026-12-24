@@ -13,7 +13,8 @@ their name, address, firmware version and whether they answer. Their credentials
 
 Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
 `besfort check` must work; on Linux you run it in step 2. On Windows, do everything on this page
-in a terminal opened with "Run as administrator", also storing the device tokens.
+in a terminal opened with "Run as administrator", also `besfort init` and storing the device tokens:
+the service has its own config in `%ProgramData%\Besfort\relay`, closed for everybody else.
 In Besfort, open the page "Relay" and click "Connect a relay". It shows a command with a code that works
 once. Run it on the computer with the relay:
 
@@ -100,6 +101,8 @@ If the relay ever ends, Windows starts it again within five minutes. While it ru
 - `besfort status` says whether the relay is connected and since when.
 - On Windows the relay may say that other people could read its key. An older version stored it that
   way. Then disconnect it, remove it on the server too, and connect it again.
+- On Windows the relay does not use a config in `%ProgramData%\Besfort\relay` that belongs to somebody
+  else on the computer or that they can change. The message says what to do.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
 - To move to another server, disconnect and connect again, then restart the service.
 
