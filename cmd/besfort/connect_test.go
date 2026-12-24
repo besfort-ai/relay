@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/secrets"
 	"github.com/besfort-ai/relay/mock/fortios"
 	"github.com/besfort-ai/relay/pkg/link"
@@ -160,9 +161,10 @@ func newBesfortServer(t *testing.T) *besfortServer {
 	if err := os.WriteFile(s.ca, ca, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before, beatBefore := openStores, beat
+	before, beatBefore, serviceOnlyBefore := openStores, beat, serviceOnly
+	serviceOnly = func() string { return "" }
 	useFolder(s.keys)
-	t.Cleanup(func() { openStores, beat = before, beatBefore })
+	t.Cleanup(func() { openStores, beat, serviceOnly = before, beatBefore, serviceOnlyBefore })
 	return s
 }
 
@@ -217,9 +219,27 @@ func (s *besfortServer) start() *relay {
 	if err := r.Start(); err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { _ = r.Process.Kill() })
-	go func() { _ = r.Wait(); r.done <- r.ProcessState.ExitCode() }()
+	state, ended := s.state(), make(chan struct{})
+	s.t.Cleanup(func() { // on Windows the status file isn't in the folder of the test
+		_ = r.Process.Kill()
+		<-ended
+		_ = os.Remove(state)
+	})
+	go func() { _ = r.Wait(); r.done <- r.ProcessState.ExitCode(); close(ended) }()
 	return r
+}
+
+// state is where the relay with this config keeps its status file, or "" without a connection.
+func (s *besfortServer) state() string {
+	c, err := loadConnection(s.cfg)
+	if err != nil {
+		return ""
+	}
+	cfg, err := config.Load(s.cfg)
+	if err != nil {
+		return ""
+	}
+	return statePath(cfg, c.Relay)
 }
 
 func (s *besfortServer) wantEnd(r *relay, code int, says string) {
@@ -267,10 +287,21 @@ func TestConnectRunDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.cli(1, "not running", "status")
+	// A person who can't see the service hears that, and not that it isn't running.
+	serviceOnly = func() string { return "only the service" }
+	s.cli(1, "only the service", "status")
+	serviceOnly = func() string { return "" }
 
 	first := s.start()
 	c := s.next()
 	s.status(0, "Connected since")
+	state := s.state()
+	if _, err := os.Stat(state); err != nil {
+		t.Errorf("the status file: %v", err)
+	}
+	if beside := filepath.Dir(state) == filepath.Dir(s.cfg); beside == (runtime.GOOS == "windows") {
+		t.Errorf("the status file is in %s, the audit file in %s", filepath.Dir(state), filepath.Dir(s.cfg))
+	}
 	devices, _ := c.Devices()
 	for end := time.Now().Add(10 * time.Second); len(devices) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		devices, _ = c.Devices()
