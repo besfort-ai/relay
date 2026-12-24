@@ -94,7 +94,7 @@ besfort status
 Start `besfort run` with the Task Scheduler, in PowerShell as Administrator:
 
 ```powershell
-$run = New-ScheduledTaskAction -Execute "C:\Program Files\Besfort\besfort.exe" -Argument "run"
+$run = New-ScheduledTaskAction -Execute "C:\Program Files\Besfort\besfort.exe" -Argument "run --log"
 $start = (New-ScheduledTaskTrigger -AtStartup),
   (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5))
 $who = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount
@@ -105,13 +105,26 @@ Start-ScheduledTask -TaskName "Besfort relay"
 
 If the relay ever ends, Windows starts it again within five minutes. While it runs, nothing happens.
 
+### Where the relay writes what happens
+
+- **Linux:** in the journal of the service, `journalctl -u besfort`.
+- **Windows:** in `%ProgramData%\Besfort\relay\relay.log`, because of `run --log` above. Read it in a terminal
+  opened with "Run as administrator". Above 10 MB, the next start of the relay begins a new file and keeps the
+  last one as `relay.log.old`. A task that you made without `--log` keeps no messages. Stop it with
+  `Stop-ScheduledTask -TaskName "Besfort relay"`, then run the commands above again, with `-Force` after
+  `Register-ScheduledTask`.
+- **macOS:** in the terminal where `besfort run` runs. With `besfort run --log`, in
+  `~/Library/Application Support/besfort/relay/relay.log`.
+
+This is not the record of the calls. That one is the audit file.
+
 ## 3. Look, move, disconnect
 
 - `besfort status` says whether the relay is connected and since when.
 - On Windows the relay may say that other people could read its key. An older version stored it that
   way. Then disconnect it, remove it on the server too, and connect it again.
-- `besfort status` says on Windows that the relay is not running, but its service was started: run
-  `besfort run` in a terminal opened with "Run as administrator" to see why it stops.
+- `besfort status` says that the relay is not running, but its service was started: its
+  [log](#where-the-relay-writes-what-happens) says why it stops.
 - On Windows the relay does not use a config in `%ProgramData%\Besfort\relay` that belongs to somebody
   else on the computer or that they can change. The message says what to do.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.

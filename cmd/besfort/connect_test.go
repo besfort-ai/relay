@@ -211,10 +211,11 @@ type relay struct {
 	done chan int
 }
 
-func (s *besfortServer) start() *relay {
+func (s *besfortServer) start(options ...string) *relay {
 	s.t.Helper()
-	r := &relay{Cmd: exec.Command(os.Args[0], "--config", s.cfg, "run"), done: make(chan int, 1)}
-	r.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1", "BESFORT_TEST_KEYS="+s.keys)
+	r := &relay{Cmd: exec.Command(os.Args[0], append([]string{"--config", s.cfg, "run"}, options...)...), done: make(chan int, 1)}
+	r.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1", "BESFORT_TEST_KEYS="+s.keys,
+		"BESFORT_TEST_LOG="+filepath.Join(filepath.Dir(s.cfg), "relay.log"))
 	r.Stdout, r.Stderr = &r.out, &r.out
 	if err := r.Start(); err != nil {
 		s.t.Fatal(err)
@@ -341,7 +342,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 	_ = killed.Process.Kill()
 	s.status(1, "not running")
 
-	last := s.start()
+	last := s.start("--log")
 	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
@@ -360,6 +361,12 @@ func TestConnectRunDisconnect(t *testing.T) {
 	})
 	s.cli(0, "Disconnected from "+s.url, "disconnect")
 	s.wantEnd(last, 1, "was disconnected")
+	messages, err := os.ReadFile(filepath.Join(filepath.Dir(s.cfg), "relay.log"))
+	for _, want := range []string{"connected to the server", "the relay ended", "was disconnected"} {
+		if err != nil || !bytes.Contains(messages, []byte(want)) {
+			t.Errorf("relay.log without %q: %v %s", want, err, messages)
+		}
+	}
 	s.cli(1, "not connected to a server", "status")
 	if left, _ := os.ReadDir(s.keys); len(left) != 0 {
 		t.Error("the relay's key is still there")
@@ -658,4 +665,51 @@ func TestAnAuthorityThatNoLongerFits(t *testing.T) {
 	}
 	s.start()
 	s.status(1, hint)
+}
+
+// The Windows service has no other place for its messages.
+func TestLogFile(t *testing.T) {
+	path, before := filepath.Join(t.TempDir(), "relay", "relay.log"), logPath
+	logPath = func() string { return path }
+	t.Cleanup(func() { logPath = before })
+	run := func(starts int) {
+		t.Helper()
+		if _, errOut, code := runCLI(t, "--config", labConfig(t), "run", "--log"); code != 4 || !strings.Contains(errOut, "run besfort connect") {
+			t.Fatalf("besfort run --log: %d %s", code, errOut)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := bytes.Split(bytes.TrimSpace(b), []byte("\n"))
+		var last struct{ Time, Error string }
+		if err := json.Unmarshal(lines[len(lines)-1], &last); err != nil || last.Time == "" || !strings.Contains(last.Error, "run besfort connect") || len(lines) != starts {
+			t.Errorf("the log after %d starts: %v %s", starts, err, b)
+		}
+	}
+	run(1)
+	run(2)
+	if err := os.Truncate(path, maxLog+1); err != nil {
+		t.Fatal(err)
+	}
+	run(1)
+	if old, err := os.Stat(path + ".old"); err != nil || old.Size() != maxLog+1 {
+		t.Errorf("the log before: %v %v", old, err)
+	}
+	// When the long file can't get another name, the relay goes on in it.
+	if err := errors.Join(os.Remove(path+".old"), os.MkdirAll(filepath.Join(path+".old", "x"), 0o700), os.Truncate(path, maxLog+1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := runCLI(t, "--config", labConfig(t), "run", "--log"); code != 4 {
+		t.Errorf("with a log that stays: %d %s", code, errOut)
+	}
+	if now, err := os.Stat(path); err != nil || now.Size() <= maxLog+1 {
+		t.Errorf("the log that stays: %v %v", now, err)
+	}
+	if _, errOut, code := runCLI(t, "run", "--logs"); code != 1 || !strings.Contains(errOut, "not defined") {
+		t.Errorf("a wrong option: %d %s", code, errOut)
+	}
+	if _, errOut, code := runCLI(t, "run", "now"); code != 1 || !strings.Contains(errOut, "usage") {
+		t.Errorf("a word too many: %d %s", code, errOut)
+	}
 }
