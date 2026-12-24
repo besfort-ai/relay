@@ -71,7 +71,6 @@ area
 argument
 arguments
 as
-aside
 ask
 asked
 asks
@@ -83,13 +82,11 @@ auth
 auth/approle
 auth_credential
 authority
-available
 away
 azure
 azureadkerberos
 azureadssoacc
 back
-backend
 backup
 be
 because
@@ -350,7 +347,6 @@ have
 hello
 helps
 here
-hex
 hexadecimal
 hides
 hit
@@ -434,6 +430,7 @@ limits
 line
 lines
 link
+linux
 list
 list_address_objects
 list_directory_groups
@@ -461,6 +458,7 @@ looks
 lower
 lowercase
 mac
+macos
 made
 make
 manage
@@ -491,6 +489,7 @@ middle
 minute
 minutes
 missing
+mistake
 mistakes
 model
 models
@@ -842,6 +841,7 @@ utc
 valid
 value
 values
+variable
 variables
 vdom
 verify

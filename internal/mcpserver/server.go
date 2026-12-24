@@ -365,7 +365,7 @@ func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxByte
 	defer func() {
 		if v := recover(); v != nil {
 			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", crash.Where(v))
-			res, withheld, err = nil, false, errors.New("the tool crashed")
+			res, withheld, err = nil, false, errors.New("the tool crashed. This is a mistake in the relay: please report it at https://github.com/besfort-ai/relay/issues, with the line from the relay's log")
 		}
 	}()
 	out, err := t.Call(ctx, args)

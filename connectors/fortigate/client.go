@@ -154,13 +154,13 @@ func Unusable(cfg DeviceConfig, why error) *Client {
 func (cfg DeviceConfig) address() (*url.URL, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil { // the error of Go says it in words that only developers know
-		return nil, fmt.Errorf("fortigate %s: the url can't be read; it must be just https://host[:port]", cfg.Name)
+		return nil, fmt.Errorf("fortigate %s: the url can't be read; it must be just https://host[:port], for example https://192.0.2.1:8443", cfg.Name)
 	}
 	if u.Scheme != "https" {
 		return nil, fmt.Errorf("fortigate %s: url must start with https://", cfg.Name)
 	}
 	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port]", cfg.Name)
+		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port], without anything behind it such as /login", cfg.Name)
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }

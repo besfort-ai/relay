@@ -142,7 +142,7 @@ func Open(path string) (*Log, error) {
 		return nil, err
 	}
 	if err := l.join(); err != nil {
-		return nil, errors.Join(fmt.Errorf("audit: %s: %w (move the file aside to start a new chain)", path, err), l.f.Close())
+		return nil, errors.Join(fmt.Errorf("audit: %s: %w. Stop every relay on this computer and move the file to another folder. Keep it, because it is a record. The relay then starts a new one", path, err), l.f.Close())
 	}
 	return l, nil
 }

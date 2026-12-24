@@ -76,7 +76,7 @@ func ParsePin(s string) (string, error) {
 	p := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(s))
 	b, err := hex.DecodeString(p)
 	if err != nil || len(b) != sha256.Size {
-		return "", errors.New("pin_sha256 must be 64 hex characters (SHA-256 of the certificate)")
+		return "", errors.New("pin_sha256 must be the fingerprint of the certificate, 64 digits and letters from A to F: \"besfort fingerprint\" with the address shows it")
 	}
 	return p, nil
 }

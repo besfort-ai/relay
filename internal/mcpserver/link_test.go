@@ -377,7 +377,7 @@ func TestCrashAndSize(t *testing.T) {
 	slow := slowConnector{}
 	c := linked(t, opts, slow)
 	res, err := ask(t.Context(), c, "slow", `{"do":"crash"}`)
-	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || e.Error != "the tool crashed" {
+	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || !strings.HasPrefix(e.Error, "the tool crashed. ") {
 		t.Errorf("crash: %+v, %v, %+v", res, err, e)
 	}
 	says := func(crashes int) {

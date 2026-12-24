@@ -233,3 +233,16 @@ func TestAFieldThatIsThereTwice(t *testing.T) {
 		t.Errorf("a good config: %+v, %v", c, err)
 	}
 }
+
+// A key that somebody pasted as the name of a device is in no message, whatever else is missing.
+func TestAKeyInPlaceOfTheName(t *testing.T) {
+	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense"} {
+		_, err := Load(write(t, `{"`+kind+`":[{"name":"Hunter2 Secret\u001b[31m"}]}`))
+		if err == nil || !strings.Contains(err.Error(), "name must be") || strings.Contains(err.Error(), "Hunter2") || strings.Contains(err.Error(), "\x1b") {
+			t.Errorf("%s: %q", kind, err)
+		}
+	}
+	if _, err := Load(write(t, `{"fortigate":[{"name":"branch","url":"https://192.0.2.1"}]}`)); err == nil || !strings.Contains(err.Error(), "keychain:branch") {
+		t.Errorf("a right name: %v", err)
+	}
+}
