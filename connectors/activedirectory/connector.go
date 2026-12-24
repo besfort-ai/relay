@@ -71,8 +71,8 @@ func (c *Connector) Overview(ctx context.Context, device string) (*Domain, error
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
-		sdk.MustTool("ad_get_domain", "Active Directory domain and password rules",
-			"Shows an Active Directory domain: its name, functional level and the password and lockout rules for everybody.",
+		sdk.MustTool("get_directory_domain", "Active Directory domain and password rules",
+			"Works for Active Directory. Shows a domain: its name, functional level and the password and lockout rules for everybody.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Overview(ctx, a.Device) }),
 	}
 }
