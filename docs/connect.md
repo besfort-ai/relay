@@ -106,8 +106,8 @@ device stays.
 1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
    better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
    for each device, with this computer's address under Trusted Hosts.
-2. On Linux, first copy the program to `/usr/local/bin/besfort`, copy the config to `/etc/besfort/relay/`, and do the
-   rest as root. On Linux and Windows, store the token again even on the same computer: the service has a
+2. On Linux, first copy the program to `/usr/local/bin/besfort`, copy the config to `/etc/besfort/relay/`, and do
+   steps 2 and 3 as root. On Linux and Windows, store the token again even on the same computer: the service has a
    place of its own ([FortiGate](fortigate-setup.md#2-rest-api-admin)). In the config, `credential` names the
    place on this computer: `systemd:fortigate-fw1` on Linux, `dpapi:fortigate-fw1` on Windows,
    `keychain:fortigate-fw1` on macOS.
