@@ -444,5 +444,6 @@ func cmdAudit(cfgPath string, args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	fmt.Fprintf(stdout, "%s: %d events, chain intact. Last hash %s\n", path, n, last)
+	fmt.Fprintln(stdout, "This can't show that events at the end are gone, or that somebody wrote the file anew. Keep the number and the hash on another computer: that event must still have that hash later.")
 	return nil
 }

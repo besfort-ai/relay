@@ -8,6 +8,7 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -221,6 +222,22 @@ func Verify(r io.Reader) (int64, string, error) {
 	return n, last, err
 }
 
+// holdsOnly reports whether a line says what its event says and nothing more. The hash covers the
+// event, and reading an event skips names it doesn't know and all but the last of a double one.
+func holdsOnly(line string, e Event) bool {
+	again, err := json.Marshal(e)
+	if err != nil {
+		return false
+	}
+	if line == string(again) {
+		return true
+	}
+	// The order of the names may differ, as it does for the hash.
+	a, errA := jcs.Transform([]byte(line))
+	b, errB := jcs.Transform(again)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
 // verify checks lines that follow event number n, which has the hash prev.
 func verify(r io.Reader, n int64, prev string) (int64, string, error) {
 	sc := bufio.NewScanner(r)
@@ -248,6 +265,9 @@ func verify(r io.Reader, n int64, prev string) (int64, string, error) {
 		}
 		if h != e.Hash {
 			return n, prev, fmt.Errorf("line %d: hash does not match its content (the line was changed)", line)
+		}
+		if !holdsOnly(text, e) {
+			return n, prev, fmt.Errorf("line %d: holds something that is not part of the event (the line was changed)", line)
 		}
 		n, prev = e.Seq, e.Hash
 	}
