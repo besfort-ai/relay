@@ -81,7 +81,10 @@ func loadConnection(cfgPath string) (c connection, err error) {
 // authority reads the certificates of a PEM file. The relay keeps them itself, because whoever can
 // change the file later could pretend to be the server. A private key in the file stays there.
 func authority(file string) (string, error) {
-	rest, err := os.ReadFile(file)
+	rest, err := secrets.ReadFile(file)
+	if errors.Is(err, secrets.ErrForeign) {
+		return "", fmt.Errorf("%s: %w, so the relay does not use it. Check what is in it. Then copy it under a new name into a folder in your own profile, and pass the copy", file, secrets.ErrForeign)
+	}
 	if err != nil {
 		return "", err
 	}

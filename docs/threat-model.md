@@ -120,6 +120,9 @@ can read and change what goes through, if the relay trusts that authority.
     user name with a comma or an apostrophe
   - what follows a name that reads like that of a computer, as in `secrets.example.com: hunter2`
   - an `ENC` value under 16 characters inside a longer text
+- On Windows the relay asks who owns a file and who can change it. For a file on a share, the server of
+  the share gives the answer, and a removable drive can come from another computer where somebody else is the
+  Administrator. Keep the config and `ca_file` on a drive of the computer itself.
 - The one-time code is an argument of `besfort connect`, so other users of the same computer can
   see it while the command runs. It works once and only for a few minutes.
 - With a server at `http://localhost`, nothing proves to the relay that it is the server. Another user
