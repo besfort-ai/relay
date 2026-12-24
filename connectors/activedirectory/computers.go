@@ -16,6 +16,10 @@ import (
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
+// soon is how many days before the end of the free updates the relay begins to say so. A new server
+// takes a company months.
+const soon = 180
+
 // supportEnd is when Microsoft stops free updates for a system. The first match counts.
 var supportEnd = []struct{ system, end string }{
 	{"Windows 2000", "2010-07-13"}, {"Windows Server 2003", "2015-07-14"}, {"Windows Server 2008", "2020-01-14"}, {"Windows Server 2012", "2023-10-10"},
@@ -57,8 +61,12 @@ func supportEnds(system, version string) (end string, judged bool) {
 // judge says whether the system of a computer still gets free updates.
 func (a *Account) judge(now time.Time) {
 	end, known := supportEnds(a.System, a.SystemVersion)
-	if a.SupportUnsure = !known; known && now.Format(time.DateOnly) > end {
+	switch a.SupportUnsure = !known; {
+	case !known:
+	case now.Format(time.DateOnly) > end:
 		a.SupportEnded = end
+	case now.AddDate(0, 0, soon).Format(time.DateOnly) >= end:
+		a.SupportEnds = end
 	}
 }
 
@@ -89,14 +97,14 @@ func unjudged(ctx context.Context, all []Account) (notes []string) {
 type ComputerArgs struct {
 	PageArgs
 	Search       string `json:"search,omitempty" jsonschema:"Only computers with this text in the name or the system, for example Windows Server 2016."`
-	OldSystem    bool   `json:"old_system,omitempty" jsonschema:"Only computers with a Windows that gets no more free updates."`
+	OldSystem    bool   `json:"old_system,omitempty" jsonschema:"Only computers with a Windows that gets no more free updates, or gets them for at most 180 more days."`
 	InactiveDays int    `json:"inactive_days,omitempty" jsonschema:"Only computers that have not signed in for this many days. At most 36500."`
 }
 
 // listComputers is the tool for them.
 func (c *Connector) listComputers() *sdk.Tool {
 	return sdk.MustTool("list_directory_computers", "List Active Directory computers",
-		forDirectories+"Lists computers with their Windows and last sign-in, sorted by name, in pages. support_ended is the last day with free updates from Microsoft; paid ones can go on longer. For Windows 10 it is that of its last version; older versions ended earlier. The relay can't tell for Windows 11 and some others: support_unknown. Filters: text, old systems, inactive for some days.",
+		forDirectories+"Lists computers with their Windows and last sign-in, sorted by name, in pages. support_ended is the last day with free updates from Microsoft, and support_ends the same when it comes within 180 days; paid ones can go on longer. For Windows 10 it is that of its last version; older versions ended earlier. The relay can't tell for Windows 11 and some others: support_unknown. Filters: text, old systems, inactive for some days.",
 		sdk.Read, func(ctx context.Context, a ComputerArgs) (any, error) {
 			if err := tooManyDays(a.InactiveDays); err != nil {
 				return nil, err
@@ -111,7 +119,7 @@ func (c *Connector) listComputers() *sdk.Tool {
 				}
 				notes := slices.Concat([]string{noteSignIn}, unreadable(all), unjudged(ctx, all))
 				all = slices.DeleteFunc(all, func(p Account) bool {
-					return a.OldSystem && p.SupportEnded == "" || a.InactiveDays > 0 && !p.inactive(a.InactiveDays, c.now())
+					return a.OldSystem && p.SupportEnded == "" && p.SupportEnds == "" || a.InactiveDays > 0 && !p.inactive(a.InactiveDays, c.now())
 				})
 				return page(s.c.Name(), all, a.PageArgs, notes...)
 			})

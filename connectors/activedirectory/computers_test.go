@@ -64,6 +64,31 @@ func TestComputers(t *testing.T) {
 			t.Errorf("%q on the day after %s: %+v", c.system, c.ends, p)
 		}
 	}
+	// The relay says it half a year before, and on the last day the updates still come.
+	for _, c := range []struct{ system, day, ended, ends string }{
+		{"Windows Server 2016 Standard", "2026-07-15", "", ""},
+		{"Windows Server 2016 Standard", "2026-07-16", "", "2027-01-12"},
+		{"Windows Server 2016 Standard", "2027-01-12", "", "2027-01-12"},
+		{"Windows Server 2016 Standard", "2027-01-13", "2027-01-12", ""},
+		{"Windows 10 Pro", "2025-10-14", "", "2025-10-14"},
+	} {
+		day, err := time.Parse(time.DateOnly, c.day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activedirectory.SetNowForTest(l.conn, day.Add(12*time.Hour))
+		l.dir.Set("CN=PC01,CN=Computers,"+directory.Base, "operatingSystem", c.system)
+		p := must(call[accounts](l, l.conn, "list_directory_computers", `{"search":"PC01","old_system":true}`))
+		if c.ended+c.ends == "" {
+			if p.Total != 0 {
+				t.Errorf("%s on %s counts as old", c.system, c.day)
+			}
+			continue
+		}
+		if p.Total != 1 || p.Items[0].SupportEnded != c.ended || p.Items[0].SupportEnds != c.ends {
+			t.Errorf("%s on %s: %+v", c.system, c.day, p.Items)
+		}
+	}
 	activedirectory.SetNowForTest(l.conn, directory.Now)
 
 	// The names of the systems come from the computers themselves.

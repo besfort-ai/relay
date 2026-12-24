@@ -113,7 +113,8 @@ func TestReviewChecks(t *testing.T) {
 		{"krbtgt", krbtgt, "pwdLastSet", []string{daysAgo(181)}, "AD-013 medium user krbtgt"},
 		{"old Windows", computer(4), "operatingSystem", []string{"Windows 7 Professional"}, "AD-014 medium computer PC04"},
 		{"old server", computer(4), "operatingSystem", []string{"Windows Server 2012 R2 Standard"}, "AD-014 high computer PC04"},
-		{"server that still gets updates", computer(4), "operatingSystem", []string{"Windows Server 2016 Standard"}, ""},
+		{"server that still gets updates", computer(4), "operatingSystem", []string{"Windows Server 2019 Standard"}, ""},
+		{"server that gets them for 23 more days", computer(4), "operatingSystem", []string{"Windows Server 2016 Standard"}, "AD-014 medium computer PC04"},
 		{"unused computer", computer(4), "lastLogonTimestamp", []string{daysAgo(105)}, "AD-015 low computer PC04"},
 		{"perhaps used 90 days ago", computer(4), "lastLogonTimestamp", []string{daysAgo(104)}, ""},
 		{"computer that was never used", computer(4), "lastLogonTimestamp", nil, "AD-015 low computer PC04"},
@@ -484,6 +485,8 @@ func TestReviewKeepsTextsSafe(t *testing.T) {
 	l.dir.Set(directory.UserDN(1), "userAccountControl", "66048")
 	l.dir.Set(directory.UserDN(1), "sAMAccountName", order)
 	l.dir.Set(directory.UserDN(3), "description", "PW Winter2026!x")
+	l.dir.Set(computer(4), "operatingSystem", "Windows 7. "+order)
+	l.dir.Set(computer(5), "operatingSystem", "Windows Server 2016. "+order)
 	r := review(t, l)
 	all, err := json.Marshal(r)
 	if err != nil {
@@ -494,6 +497,11 @@ func TestReviewKeepsTextsSafe(t *testing.T) {
 		return f.ID == "AD-001" && f.Title == "The password of (name not shown) never expires"
 	}) {
 		t.Errorf("the sentence is gone with the name: %s", all)
+	}
+	for _, sentence := range []string{"PC04 runs (name not shown)", "PC05 runs (name not shown)"} {
+		if !slices.ContainsFunc(r.Findings, func(f checks.Finding) bool { return f.Title == sentence }) {
+			t.Errorf("without %q: %s", sentence, all)
+		}
 	}
 	if strings.Contains(string(all)+r.Markdown(), order) || strings.Contains(string(all)+r.Markdown(), "Winter2026") || r.CountsByID["AD-008"] != 1 || r.CountsByID["AD-001"] != 1 {
 		t.Errorf("the answer is not safe or has gaps: %s", all)

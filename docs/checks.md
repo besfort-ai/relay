@@ -275,9 +275,9 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 - Fine to leave: Never for long. But don't change it twice in a hurry: that breaks all sign-ins until people and services sign in again.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password)
 
-### AD-014: A computer runs a Windows without free updates
+### AD-014: A computer runs a Windows without free updates, or soon without
 
-- Severity: medium, high for a server
+- Severity: medium, high for a server that already gets none
 - Example: A file server that runs Windows Server 2012 R2, or one with a version whose free updates end within half a year.
 - Why it matters: New security holes in it stay open, and they are public. Microsoft sells updates for some versions for a while longer; the directory does not say who bought them.
 - What to do: Install a newer Windows or replace the computer. If it has to stay, keep it away from the rest of the network.

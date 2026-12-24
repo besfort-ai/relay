@@ -41,6 +41,7 @@ type Account struct {
 	System        string     `json:"system,omitempty"`
 	SystemVersion string     `json:"system_version,omitempty"`
 	SupportEnded  string     `json:"support_ended,omitempty"`
+	SupportEnds   string     `json:"support_ends,omitempty"`
 	SupportUnsure bool       `json:"support_unknown,omitempty"` // nobody knows here whether it still gets updates
 	DomainControl bool       `json:"domain_controller,omitempty"`
 	sid           []byte
