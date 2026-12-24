@@ -62,8 +62,12 @@ func TestText(t *testing.T) {
 	// Signs of an address, or brackets, over and over: each could be the start of a name.
 	for _, s := range []string{"%5D", "%255D", "%2525252525255D", "a%5D", "a]", `a\`} {
 		begin := time.Now()
-		if secret.In(strings.Repeat(s, 256<<10/len(s))); time.Since(begin) > 30*time.Second {
-			t.Errorf("%q over and over takes %s", s, time.Since(begin))
+		secret.In(strings.Repeat(s, 8<<10/len(s)))
+		short := time.Since(begin)
+		// Eight times as long may take about eight times as long, and not 64 times. A busy computer doesn't matter then.
+		begin = time.Now()
+		if secret.In(strings.Repeat(s, 64<<10/len(s))); time.Since(begin) > 24*short+time.Second {
+			t.Errorf("%q over and over: 8 KB take %s, 64 KB take %s", s, short, time.Since(begin))
 		}
 	}
 	for _, s := range secrettest.Forms {
