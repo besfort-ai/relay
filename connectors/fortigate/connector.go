@@ -288,9 +288,9 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if herr != nil {
 		hits = nil
 	}
-	// Without them the review knows only FortiOS's own services by name.
-	services, err := d.Services(ctx)
-	if err != nil {
+	// Without them the review recognizes only some of FortiOS's own risky services by name.
+	services, verr := d.Services(ctx)
+	if verr != nil {
 		services = nil
 	}
 	// Each object can hold the whole internet, whatever its name is.
@@ -309,7 +309,7 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	return review(ctx, ReviewInput{
 		FromBackup: d.backup != nil,
 		Addresses:  addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
-		Device: d.Name(), Status: status, Policies: policies, Services: services, Hits: hits,
+		Device: d.Name(), Status: status, Policies: policies, Services: services, ServicesUnread: verr, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, Now: c.now(),
 	})
 }
