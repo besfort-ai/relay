@@ -58,8 +58,9 @@ Commands:
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
   mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
-  connect [--name NAME] [--ca-file FILE] https://SERVER CODE
-                       connect this relay to a Besfort server, with a one-time code from there
+  connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
+                       connect this relay to a Besfort server, with a one-time code from
+                       there; --key-in-file is for a container
   run [--log]          keep the relay connected until you stop it, with --log it
                        writes its messages to relay.log next to its default config
   status               show whether the relay is connected
@@ -252,6 +253,8 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	switch backend {
 	case "openbao":
 		return errors.New("openbao: the relay only reads there. Store the key with OpenBao's own program or page, in the field \"token\"")
+	case "file":
+		return errors.New("file: the relay only reads there, and nothing encrypts it. Give the key to the container as a secret of Docker, Podman or Kubernetes")
 	case "infisical":
 		return errors.New("infisical: the relay only reads there. Store the key with Infisical's own program or page")
 	}
