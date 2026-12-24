@@ -302,3 +302,110 @@ func TestDescriptions(t *testing.T) {
 		}
 	}
 }
+
+// How old the last sign-in in the directory can be is a setting of the domain.
+func TestHowOftenSignInsArePassedOn(t *testing.T) {
+	const (
+		setting = "msDS-LogonTimeSyncInterval"
+		quota   = "ms-DS-MachineAccountQuota"
+		rare    = "This domain passes on sign-ins from one domain controller to the others only every "
+		off     = "This domain does not pass on sign-ins from one domain controller to the others"
+		hidden  = "The relay can't tell how often this domain passes on sign-ins: msDS-LogonTimeSyncInterval and ms-DS-MachineAccountQuota have no value, or"
+	)
+	for name, c := range map[string]struct {
+		change map[string][]string // of the domain
+		days   int
+		why    string
+	}{
+		"not set":                       {nil, 14, ""},
+		"every day":                     {map[string][]string{setting: {"1"}}, 1, ""},
+		"twice a year":                  {map[string][]string{setting: {"180"}}, 180, ""},
+		"a year":                        {map[string][]string{setting: {"365"}}, 365, ""},
+		"more than a year":              {map[string][]string{setting: {"366"}}, 0, rare + "366 days"},
+		"the largest number":            {map[string][]string{setting: {"2147483647"}}, 0, rare + "2147483647 days"},
+		"set, and the other one hidden": {map[string][]string{setting: {"30"}, quota: nil}, 30, ""},
+		"off":                           {map[string][]string{setting: {"0"}}, 0, off},
+		"hidden":                        {map[string][]string{quota: nil}, 0, hidden},
+		"no number":                     {map[string][]string{setting: {"often"}}, 0, hidden},
+		"below zero":                    {map[string][]string{setting: {"-1"}}, 0, hidden},
+	} {
+		l := newLab(t, 40)
+		for attribute, values := range c.change {
+			l.dir.Set(directory.Base, attribute, values...)
+		}
+		// Two people and two computers around the limit of 90 days, and one of each who is not known to have signed in.
+		date := func(dn string, days int) {
+			l.dir.Set(dn, "lastLogonTimestamp", directory.FileTime(directory.Now.AddDate(0, 0, -days)))
+		}
+		pc := func(i int) string { return fmt.Sprintf("CN=PC%02d,CN=Computers,%s", i, directory.Base) }
+		for i := range 40 {
+			date(directory.UserDN(i), 1)
+		}
+		for i := range 24 {
+			date(pc(i+1), 1)
+		}
+		date(directory.UserDN(1), 90+c.days)
+		date(directory.UserDN(2), 91+c.days)
+		date(pc(1), 90+c.days)
+		date(pc(2), 91+c.days)
+		l.dir.Set(directory.UserDN(3), "lastLogonTimestamp")
+		l.dir.Set(pc(3), "lastLogonTimestamp")
+
+		for _, tool := range []string{"list_directory_users", "list_directory_computers"} {
+			p := must(call[accounts](l, l.conn, tool, `{"search":"3"}`))
+			says := fmt.Sprintf("last_sign_in can be up to %d days too old", c.days)
+			if c.why != "" {
+				says = c.why
+			}
+			if !strings.HasPrefix(p.Notes[0], says) || c.why != "" && strings.Contains(p.Notes[0], "14 days") {
+				t.Errorf("%s: %s says %q", name, tool, p.Notes[0])
+			}
+			for _, a := range p.Items {
+				if never := a.Name == "user3" || a.Name == "PC03"; a.SignInUnknown != (never && c.why != "") || (a.LastSignIn == nil) != never {
+					t.Errorf("%s: %s has %+v", name, tool, a)
+				}
+			}
+			p, err := call[accounts](l, l.conn, tool, `{"inactive_days":90}`)
+			switch {
+			case c.why != "":
+				if err == nil || !strings.Contains(err.Error(), c.why) || !strings.Contains(err.Error(), "inactive_days has no answer here") {
+					t.Errorf("%s: %s with inactive_days: %v", name, tool, err)
+				}
+			case err != nil || p.Total != 2:
+				t.Errorf("%s: %s with inactive_days: %v, %d", name, tool, err, p.Total)
+			}
+		}
+		for tool, args := range map[string]string{"list_privileged_accounts": `{}`, "get_directory_group_members": `{"group":"Office"}`} {
+			p := must(call[accounts](l, l.conn, tool, args))
+			if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, "14 days") != (c.days == 14) || !strings.Contains(notes, c.why) {
+				t.Errorf("%s: %s says %q", name, tool, p.Notes)
+			}
+		}
+		if p := must(call[accounts](l, l.conn, "list_directory_users", `{"never_signed_in":true}`)); (p.Total == 1) != (c.why == "") {
+			t.Errorf("%s: %d never signed in", name, p.Total)
+		}
+
+		r, err := l.conn.Review(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := map[string]bool{}
+		for _, g := range r.NotChecked {
+			open[g.ID] = strings.Contains(g.Reason, "sign-ins")
+		}
+		for _, id := range []string{"AD-006", "AD-007", "AD-015"} {
+			want := 1
+			if c.why != "" {
+				want = 0
+			} else if id == "AD-015" {
+				want = 2
+			}
+			if open[id] != (c.why != "") || r.CountsByID[id] != want {
+				t.Errorf("%s: %s has %d findings, want %d, open: %v", name, id, r.CountsByID[id], want, open[id])
+			}
+		}
+		if notes := strings.Join(r.Notes, "\n"); strings.Contains(notes, fmt.Sprintf("only when the directory says %d days", 90+c.days)) != (c.why == "") {
+			t.Errorf("%s: the review says %q", name, notes)
+		}
+	}
+}

@@ -103,7 +103,17 @@ itself, before it leaves the relay.
 
 ## Good to know
 
-- `last_sign_in` can be up to 14 days too old. That is how Active Directory passes it on.
+- `last_sign_in` can be too old, because domain controllers rarely tell each other about sign-ins. How much is a
+  setting of the domain, `msDS-LogonTimeSyncInterval`. Without a value it is 14 days, and the answer says the number.
+  The relay counts nobody as unused who may have signed in since then.
+- **Is that setting 0 or more than 365, or can't the relay tell?** Then nobody can tell who is unused. The review says
+  so, and a filter for unused accounts gives an error instead of a list.
+- To tell a setting without a value from a hidden one, the relay looks at `ms-DS-MachineAccountQuota`, which has a value
+  in every new domain. If somebody has cleared it, set `msDS-LogonTimeSyncInterval` to 14. That is what Windows does
+  anyway, and then the relay sees it. If only `msDS-LogonTimeSyncInterval` is hidden from the relay's account, the
+  relay says 14 days.
+- After somebody made the setting smaller, or turned it on again after 0, a date stays as old as it was until the next
+  sign-in. For that long, the relay can call somebody unused who isn't.
 - The relay says "never signed in" only when the domain controller says so. Some domains hide sign-in dates from
   ordinary accounts, and a domain controller doesn't always know about sign-ins at another one. Then the answer has
   `sign_in_unknown` and says for how many accounts. Such an account may be in use every day.

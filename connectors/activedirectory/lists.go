@@ -5,6 +5,7 @@ package activedirectory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -55,10 +56,64 @@ type Page[T any] struct {
 	Notes  []string `json:"notes,omitempty"`
 }
 
-const (
-	noteSignIn = "last_sign_in can be up to 14 days too old, because domain controllers rarely tell each other. A user or computer without it never signed in, unless sign_in_unknown is there. Groups, built-in identities and accounts of other domains never have it."
-	maxDays    = 36500
-)
+const maxDays = 36500
+
+// maxAge is the most days that a last sign-in can be too old and still say something. With more, somebody would
+// count as unused only after more than a year.
+const maxAge = 365
+
+// signInAge says how much too old a last sign-in in the directory can be.
+type signInAge struct {
+	days int
+	why  string // why nobody can tell. Then a date says nothing about whether somebody is still here.
+}
+
+// signInAge reads the setting of the domain. Domain controllers pass on a new sign-in only when the one they
+// know is older than this. It is 14 days when nobody set it.
+func (s *session) signInAge() *signInAge {
+	if s.signIns != nil {
+		return s.signIns
+	}
+	const attribute, always = "msDS-LogonTimeSyncInterval", "ms-DS-MachineAccountQuota"
+	s.signIns = &signInAge{why: "The relay can't tell how often this domain passes on sign-ins: " + attribute + " and " + always + " have no value, or the relay's account may not read them."}
+	// An error stays such a gap. When the connection is broken, the next question ends with an error anyway.
+	_ = s.search(s.base, ldap.ScopeBaseObject, "(objectClass=*)", []string{attribute, always}, func(e *ldap.Entry) error {
+		n, set, err := number(e, attribute)
+		// A setting without a value looks like one that the account may not read. The other one has a value in
+		// every new domain. An account that can't see it may not read the settings of the domain.
+		_, sees, _ := number(e, always)
+		switch {
+		case err != nil || n < 0 || !set && !sees:
+		case !set:
+			s.signIns = &signInAge{days: 14}
+		case n == 0:
+			s.signIns = &signInAge{why: "This domain does not pass on sign-ins from one domain controller to the others (" + attribute + " is 0)."}
+		case n > maxAge:
+			s.signIns = &signInAge{why: fmt.Sprintf("This domain passes on sign-ins from one domain controller to the others only every %d days (%s), so the dates say too little.", n, attribute)}
+		default:
+			s.signIns = &signInAge{days: int(n)}
+		}
+		return nil
+	})
+	return s.signIns
+}
+
+// note explains the dates of a list.
+func (a *signInAge) note() string {
+	const others = " Groups, built-in identities and accounts of other domains never have it."
+	if a.why != "" {
+		return a.why + " So last_sign_in can be much too old, and nobody can tell here who is unused. An account without it can be in use, too." + others
+	}
+	return fmt.Sprintf("last_sign_in can be up to %d days too old, because domain controllers rarely tell each other. inactive_days takes that into account. A user or computer without it never signed in, unless sign_in_unknown is there.", a.days) + others
+}
+
+// filter is an error when nobody can tell who has not signed in for some days.
+func (a *signInAge) filter(days int) error {
+	if days > 0 && a.why != "" {
+		return errors.New(a.why + " So inactive_days has no answer here. Leave it out to see the dates that are known.")
+	}
+	return nil
+}
 
 // tooManyDays is an error for a number of days that makes no sense.
 func tooManyDays(days int) error {
@@ -111,16 +166,17 @@ func containing(text string, attributes ...string) string {
 	return f + ")"
 }
 
-// inactive reports whether somebody has surely not signed in for this many days.
-func (a Account) inactive(days int, now time.Time) bool {
+// inactive reports whether somebody has surely not signed in for this many days. The date in the directory can
+// be tooOld days too old.
+func (a Account) inactive(days, tooOld int, now time.Time) bool {
 	if a.SignInUnknown {
 		return false
 	}
 	last := a.LastSignIn
 	if last == nil {
-		last = a.Created
+		last, tooOld = a.Created, 0
 	}
-	return last == nil || now.Sub(*last) > time.Duration(days)*24*time.Hour
+	return last == nil || now.Sub(*last).Hours() > float64(days+tooOld)*24
 }
 
 // lists are the tools that answer with a list.
@@ -142,14 +198,18 @@ func (c *Connector) lists() []*sdk.Tool {
 					return nil, err
 				}
 				return with(ctx, c, a.Device, func(s *session) (any, error) {
+					age := s.signInAge()
+					if err := age.filter(a.InactiveDays); err != nil {
+						return nil, err
+					}
 					all, err := s.accounts("(&(sAMAccountType=805306368)" + containing(a.Search, "sAMAccountName", "displayName", "userPrincipalName") + ")")
 					if err != nil {
 						return nil, err
 					}
-					notes := append([]string{noteSignIn}, unreadable(all)...)
+					notes := append([]string{age.note()}, unreadable(all)...)
 					all = slices.DeleteFunc(all, func(u Account) bool {
 						return a.Disabled != nil && (u.Disabled == nil || *u.Disabled != *a.Disabled) || a.Locked && !u.Locked || a.NeverSigned && (u.LastSignIn != nil || u.SignInUnknown) ||
-							a.InactiveDays > 0 && !u.inactive(a.InactiveDays, c.now()) || a.NeverExpires && !u.NeverExpires
+							a.InactiveDays > 0 && !u.inactive(a.InactiveDays, age.days, c.now()) || a.NeverExpires && !u.NeverExpires
 					})
 					return page(s.c.Name(), all, a.PageArgs, notes...)
 				})
@@ -188,7 +248,7 @@ func (c *Connector) lists() []*sdk.Tool {
 					for i, m := range members {
 						each[i] = m.Account
 					}
-					return page(s.c.Name(), members, a.PageArgs, append([]string{noteSignIn}, unreadable(each)...)...)
+					return page(s.c.Name(), members, a.PageArgs, append([]string{s.signInAge().note()}, unreadable(each)...)...)
 				})
 			}),
 		c.listAdmins(),

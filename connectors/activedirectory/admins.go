@@ -158,7 +158,7 @@ func (c *Connector) listAdmins() *sdk.Tool {
 				if len(empty) > 0 {
 					notes = append(notes, nobodyIn(empty))
 				}
-				notes = slices.Concat(notes, []string{noteSignIn}, unreadable(each))
+				notes = slices.Concat(notes, []string{s.signInAge().note()}, unreadable(each))
 				return page(s.c.Name(), all, a, notes...)
 			})
 		})

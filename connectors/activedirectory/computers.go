@@ -110,6 +110,10 @@ func (c *Connector) listComputers() *sdk.Tool {
 				return nil, err
 			}
 			return with(ctx, c, a.Device, func(s *session) (any, error) {
+				age := s.signInAge()
+				if err := age.filter(a.InactiveDays); err != nil {
+					return nil, err
+				}
 				all, err := s.accounts("(&(objectCategory=computer)" + containing(a.Search, "sAMAccountName", "operatingSystem") + ")")
 				if err != nil {
 					return nil, err
@@ -117,9 +121,9 @@ func (c *Connector) listComputers() *sdk.Tool {
 				for i := range all {
 					all[i].judge(c.now())
 				}
-				notes := slices.Concat([]string{noteSignIn}, unreadable(all), unjudged(ctx, all))
+				notes := slices.Concat([]string{age.note()}, unreadable(all), unjudged(ctx, all))
 				all = slices.DeleteFunc(all, func(p Account) bool {
-					return a.OldSystem && p.SupportEnded == "" && p.SupportEnds == "" || a.InactiveDays > 0 && !p.inactive(a.InactiveDays, c.now())
+					return a.OldSystem && p.SupportEnded == "" && p.SupportEnds == "" || a.InactiveDays > 0 && !p.inactive(a.InactiveDays, age.days, c.now())
 				})
 				return page(s.c.Name(), all, a.PageArgs, notes...)
 			})

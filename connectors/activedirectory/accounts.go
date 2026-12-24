@@ -93,7 +93,8 @@ var accountAttributes = []string{
 	"dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 }
 
-func account(e *ldap.Entry) (Account, error) {
+// account reads one entry. A missing date means "never" only when the domain passes on sign-ins.
+func (s *session) account(e *ldap.Entry) (Account, error) {
 	text := e.GetEqualFoldAttributeValue
 	a := Account{
 		Name: strings.TrimSuffix(text("sAMAccountName"), "$"), DisplayName: text("displayName"), SignInName: text("userPrincipalName"), DN: e.DN,
@@ -146,7 +147,7 @@ func account(e *ldap.Entry) (Account, error) {
 	if a.PwdLastSet, err = fileTime(e, "pwdLastSet"); err != nil {
 		return a, err
 	}
-	// The first is copied between domain controllers, but can be 14 days old. The second is
+	// The first is copied between domain controllers, but can be days old (signInAge). The second is
 	// exact, but only for the domain controller that answers.
 	if a.LastSignIn, err = fileTime(e, "lastLogonTimestamp"); err != nil {
 		return a, err
@@ -162,7 +163,7 @@ func account(e *ldap.Entry) (Account, error) {
 	// relay's account may not read them, or this domain controller doesn't know.
 	_, copied, _ := number(e, "lastLogonTimestamp")
 	_, own, _ := number(e, "lastLogon")
-	a.SignInUnknown = a.signsIn() && !copied && !own
+	a.SignInUnknown = a.signsIn() && (!copied && !own || a.LastSignIn == nil && s.signInAge().why != "")
 	if v := text("whenCreated"); v != "" {
 		t, err := time.Parse("20060102150405.0Z", v)
 		if err != nil {
@@ -227,7 +228,7 @@ func looksLikePassword(word string) bool {
 func (s *session) accounts(filter string) ([]Account, error) {
 	all := []Account{}
 	err := s.search(s.base, ldap.ScopeWholeSubtree, filter, accountAttributes, func(e *ldap.Entry) error {
-		a, err := account(e)
+		a, err := s.account(e)
 		all = append(all, a)
 		return err
 	})

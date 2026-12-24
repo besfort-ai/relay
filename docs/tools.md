@@ -157,9 +157,10 @@ A check the relay can't answer is never shown as fine. The report starts with th
 and the reason, for example that the relay's account may not read something, or that a member of an
 admin group belongs to another domain. `besfort review` then ends with exit code 3.
 
-The last sign-in in the directory can be up to 14 days too old. So an account counts as not used
-for 90 days only when the directory says 104. A description that may hold a password is never
-shown, only the name of the account.
+The last sign-in in the directory can be too old, in most domains by up to 14 days. So an account counts as
+not used for 90 days only when the directory says 104. When the domain has another number, the relay takes that
+one. When the domain doesn't pass on sign-ins, or does so less than once a year, or the relay can't read the
+number, these checks have no answer. A description that may hold a password is never shown, only the name of the account.
 
 ## Safety rules in the code
 
