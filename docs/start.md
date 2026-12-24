@@ -16,8 +16,8 @@ Take the file for your system from the [latest release](https://github.com/besfo
 
 In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.1.0-windows-amd64.zip`.
 
-Check that it is the file we built. With a current [GitHub CLI](https://cli.github.com) that you are signed in to, in
-the folder of the download:
+Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.49 or
+newer that you are signed in to, in the folder of the download:
 
 ```sh
 gh attestation verify FILE --repo besfort-ai/relay
@@ -36,8 +36,11 @@ with `.tar`, switch off "Open safe files after downloading" in its settings and 
 
 ## 2. Unpack
 
-**Windows,** in PowerShell opened with "Run as administrator". Put your own name for `YOU`, and `FOLDER` is the name of
-the file without `.zip`:
+**Windows:** first right-click the zip, choose Properties, and tick Unblock if it is there. Windows marks files from the
+internet, and stops programs with that mark.
+
+Then open PowerShell with "Run as administrator". `YOU` is the account that downloaded the file, and `FOLDER` is the name
+of the file without `.zip`:
 
 ```powershell
 cd "C:\Users\YOU\Downloads"
@@ -47,7 +50,11 @@ Copy-Item .\FOLDER\besfort.exe "C:\Program Files\Besfort"
 ```
 
 Close that window. For the next steps use a normal PowerShell, and write
-`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`.
+`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`. The first command of step 4 is then:
+
+```powershell
+& "C:\Program Files\Besfort\besfort.exe" init
+```
 
 **macOS and Linux,** in the folder of the download. `FOLDER` is the name of the file without `.tar.gz`:
 
@@ -62,8 +69,8 @@ The files for Windows and macOS have no signature from Microsoft or Apple, so bo
 the first start. Check the file as in step 1 before you go on.
 
 - macOS: open System Settings > Privacy & Security, scroll down and click
-  [Open Anyway](https://support.apple.com/en-us/102445). Then run the command again.
-- Windows: right-click the downloaded zip, choose Properties, tick Unblock, and do step 2 again.
+  [Open Anyway](https://support.apple.com/en-us/102445). Then run `besfort --version` again.
+- Windows: did you tick Unblock before you unpacked the zip? If not, do it now, and then the whole step 2 again.
 
 ## 3. Create a key on the FortiGate
 
@@ -76,7 +83,11 @@ to the FortiGate.
 
 ## 4. Tell the relay about your FortiGate
 
-Put the address of your FortiGate in place of `https://192.168.1.99`:
+**On Linux, do this as your normal user,** not as root and without `sudo`. For root, `init` prepares the
+[service](connect.md) instead, and the next steps don't fit.
+
+Put the address of your FortiGate in place of `https://192.168.1.99`, the way you type it in the browser. If there is a port
+in it, it belongs to it, as in `https://192.168.1.99:8443`:
 
 ```sh
 besfort init
@@ -87,10 +98,20 @@ besfort fingerprint https://192.168.1.99
 certificate. Compare it with the FortiGate itself: System > Settings says which certificate it uses,
 and System > Certificates > View Details shows its fingerprint.
 
-When both are the same, open the config file and change two lines:
+When both are the same, open the config file:
+
+| System | Command |
+|---|---|
+| Windows (PowerShell) | `notepad "$env:LOCALAPPDATA\Besfort\relay\config.json"` |
+| macOS | `nano "$HOME/Library/Application Support/besfort/relay/config.json"` |
+| Linux | `nano ~/.config/besfort/relay/config.json` |
+
+Change two lines. The quotation marks and the commas stay as they are:
 
 - `url`: the address of your FortiGate
-- `pin_sha256`: the fingerprint
+- `pin_sha256`: the fingerprint, which is all that `fingerprint` shows behind `SHA-256:`, with the colons
+
+In `nano`, Ctrl+O and Enter save the file, and Ctrl+X closes it.
 
 ## 5. Store the key and check
 
@@ -106,15 +127,14 @@ besfort secret set keychain:fortigate-fw1
 & "C:\Program Files\Besfort\besfort.exe" secret set dpapi:fortigate-fw1
 ```
 
-**Linux:** a stored key can only be read by a service. To try the relay in a terminal, give it the key for
-this session only. `besfort init` has set the config up for that. Run this, paste the key and press Enter. Nothing
-appears while you paste:
+**Linux:** in a terminal, the relay takes the key from this terminal and stores it nowhere. So you enter it again in each new
+one. Run this, paste the key and press Enter. Nothing appears while you paste:
 
 ```sh
 read -rs FGT_KEY && export FGT_KEY
 ```
 
-To keep it running on Linux, [connect it to a server](connect.md).
+To keep it running on Linux, set it up as a service and [connect it to a server](connect.md). The service has a stored key.
 
 **Then, on every system:**
 
@@ -135,11 +155,13 @@ This runs on your computer, without any AI.
 
 ## 7. Ask your assistant
 
-For Claude Code on macOS:
+For Claude Code on macOS and Linux:
 
 ```sh
 claude mcp add besfort -- /usr/local/bin/besfort mcp
 ```
+
+On Linux, start `claude` in the terminal where you entered the key.
 
 For Claude Desktop, Windows and other clients, see [Connect an AI client](claude-desktop.md). Then ask:
 "What should we fix first on our firewall?"
@@ -149,9 +171,10 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 ## Remove it
 
 1. Take it out of your AI client, for Claude Code with `claude mcp remove besfort`. Then delete the program: on macOS and
-   Linux `sudo rm /usr/local/bin/besfort`, on Windows the folder `C:\Program Files\Besfort`.
+   Linux `sudo rm /usr/local/bin/besfort`, on Windows the folder `C:\Program Files\Besfort`. The download and the
+   unpacked folder hold a copy of it, so delete them too.
 2. Delete the folder `besfort` in the path that `init` named (on Windows `%LOCALAPPDATA%\Besfort`). It holds the
    config and, if you didn't move it, the audit file. Copy that one first if you want to keep it.
 3. Delete the stored key. On Windows it was in the folder of step 2. On macOS, open Keychain Access and search
-   for `besfort`.
+   for `besfort`. On Linux nothing was stored: close the terminal.
 4. Delete the API admin on the FortiGate.
