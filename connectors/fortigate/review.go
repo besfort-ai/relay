@@ -675,7 +675,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if len(l) > 1 {
 			hide = " hide"
 		}
-		r.alsoGap("Not judged: whether "+these("policy", l)+hide+" later ones. The names don't tell, or it may apply only under a further condition or until a date: see users, negated, internet services, other_limits and expires in the list of policies.", neverApplies)
+		r.alsoGap("Not judged: whether "+these("policy", l)+hide+" later ones. The names don't tell, or it may apply only under a further condition or until a date: see users, negated, internet services, other_limits and expires in the list of policies, and the address objects.", neverApplies)
 	}
 	if in.Hits != nil {
 		r.Notes = append(r.Notes, "Hit counters start again after a reboot, so \"no hits\" is only meaningful on a device that has run for a while.")

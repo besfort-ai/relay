@@ -19,6 +19,7 @@ func TestSideCovers(t *testing.T) {
 	list := func(names ...string) side { return side{names: names} }
 	not := func(names ...string) side { return side{names: names, negated: true} }
 	service := func(names ...string) side { return side{names: names, internet: true} }
+	unclear := func(names ...string) side { return side{names: names, unclear: true} }
 	for i, x := range []struct {
 		a, b side
 		want answer
@@ -39,6 +40,14 @@ func TestSideCovers(t *testing.T) {
 		{not("LAN"), not("LAN", "DMZ"), yes},
 		{not("LAN", "DMZ"), not("LAN"), cantTell}, // DMZ may be a part of LAN
 		{not("LAN"), service("LAN"), cantTell},    // the same name, but two different things
+		{unclear("feed"), list("LAN"), cantTell},  // it may stand for everything
+		{unclear("feed"), list("all"), cantTell},
+		{unclear("feed"), not("LAN"), cantTell},
+		{unclear("feed"), service("Tor"), cantTell},
+		{unclear("feed"), list("feed"), yes},
+		{list("LAN"), unclear("feed"), no},
+		{side{names: []string{"feed"}, unclear: true, negated: true}, list("all"), no},
+		{side{names: []string{"feed"}, unclear: true, negated: true}, list("feed"), no},
 		{service("Tor"), list("all"), no},
 		{service("Tor"), service("Mail"), no},
 		{service("Tor"), service("Tor"), cantTell}, // one may be FortiGuard's and one your own
@@ -222,6 +231,16 @@ func TestLongLists(t *testing.T) {
 		if got := x.a.covers(x.b, "all"); got != x.want {
 			t.Errorf("%s: %d, want %d", name, got, x.want)
 		}
+	}
+	// For one name against a long list, a map of the list would take much longer than a look at each.
+	long, short := side{names: list(0, many)}, side{names: []string{"server"}}
+	not := side{names: long.names, negated: true}
+	if n := testing.AllocsPerRun(1, func() {
+		if long.covers(short, "all") != no || not.covers(short, "all") != cantTell {
+			t.Error("a name that is not in the list")
+		}
+	}); n > 10 {
+		t.Errorf("one name against a long list made %v things in memory", n)
 	}
 	// Half of the services of a policy are harmless, the other half is unknown.
 	p := Policy{Sources: []string{"all"}, Destinations: []string{"server"}, Services: list(0, many)}
