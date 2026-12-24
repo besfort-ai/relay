@@ -90,10 +90,14 @@ type ReviewArgs struct {
 
 // PolicyArgs filters list_firewall_rules.
 type PolicyArgs struct {
-	Device   string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
-	PolicyID int    `json:"rule_id,omitempty" jsonschema:"Return only the rule (policy) with this ID."`
-	Offset   int    `json:"offset,omitempty" jsonschema:"Skip this many rules. Default 0."`
-	Limit    int    `json:"limit,omitempty" jsonschema:"Return at most this many rules. Default 100, at most 500."`
+	Device        string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	PolicyID      int    `json:"rule_id,omitempty" jsonschema:"Return only the rule (policy) with this ID."`
+	From          string `json:"from_interface,omitempty" jsonschema:"Only rules for traffic that comes in on this interface or zone."`
+	To            string `json:"to_interface,omitempty" jsonschema:"Only rules for traffic that goes out on this interface or zone."`
+	SourceIP      string `json:"source_ip,omitempty" jsonschema:"Only rules for traffic from this IP address. Both addresses must be IPv4, or both IPv6."`
+	DestinationIP string `json:"destination_ip,omitempty" jsonschema:"Only rules for traffic to this IP address."`
+	Offset        int    `json:"offset,omitempty" jsonschema:"Skip this many rules. Default 0."`
+	Limit         int    `json:"limit,omitempty" jsonschema:"Return at most this many rules. Default 100, at most 500."`
 }
 
 // Page is a slice of a longer list.
@@ -165,15 +169,21 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return d.interfacesInZones(ctx, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_firewall_rules", "List firewall rules",
-			forFortiGates+"Firewall rules (policies) in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. "+readNotes,
+			forFortiGates+"Firewall rules (policies) in the order the FortiGate checks them: interfaces, addresses, services, action, logging, NAT and security profiles. ssl_inspection names the profile for encrypted traffic: with no-inspection or certificate-inspection the FortiGate doesn't look into it, so antivirus and IPS don't see what is inside, for example in HTTPS. With profile_group, that group holds all profiles, and this tool can't say what is in it. A policy applies only when everything in it fits, other_limits included, and only until expires. To find the rules for certain traffic, use the filters: they look into groups, ranges and zones, and keep a rule in doubt with unsure. "+readNotes,
 			sdk.Read, func(ctx context.Context, a PolicyArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
+				if err := a.check(); err != nil {
+					return nil, err
+				}
 				all, err := d.Policies(ctx)
 				if err != nil {
 					return nil, err
+				}
+				if a.filters() {
+					return d.rulesFor(ctx, all, a)
 				}
 				if a.PolicyID != 0 {
 					for _, p := range all {

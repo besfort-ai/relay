@@ -168,6 +168,8 @@ type Interface struct {
 	NotSent     []string `json:"not_sent,omitempty"` // fields the FortiGate left out
 
 	accessUnread bool // one of the lists of admin access is a text that can't be split into names
+	// parts are the ports of an aggregate or redundant interface. "" stands for one without a name.
+	parts []string
 }
 
 // SecondAddress is a further IPv4 address of an interface.
@@ -189,6 +191,9 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 		AllowAccess string `json:"allowaccess"`
 		VDOM        string `json:"vdom"`
 		Description string `json:"description"`
+		Member      []struct {
+			Name string `json:"interface-name"`
+		} `json:"member"`
 	}]
 	if _, err := c.get(ctx, PathInterfaces, &raw); err != nil {
 		return nil, err
@@ -216,8 +221,15 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 				left = append(left, "secondaryip")
 			}
 		}
+		var parts []string
+		for _, m := range r.Member {
+			parts = append(parts, m.Name)
+		}
+		if e.notSent("member") != nil {
+			parts = append(parts, "")
+		}
 		out = append(out, Interface{
-			NotSent: left, AdminAccess6: access6, SecondAddresses: second,
+			parts: parts, NotSent: left, AdminAccess6: access6, SecondAddresses: second,
 			Name: r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
 			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: access, accessUnread: !read || !read6,
 			VDOM: r.VDOM, Description: r.Description,
@@ -390,6 +402,7 @@ type Policy struct {
 	Negated          bool     `json:"negated,omitempty"`
 	OtherLimits      []string `json:"other_limits,omitempty"` // what else has to be true for the policy to apply
 	Expires          string   `json:"expires,omitempty"`      // the policy ends then
+	Unsure           []string `json:"unsure,omitempty"`       // the filters of which nobody can tell whether the policy fits
 
 	NotSent []string `json:"not_sent,omitempty"` // fields the FortiGate left out: unknown, not off
 

@@ -24,6 +24,7 @@ type AddressObject struct {
 
 	scattered float64 // how many addresses fit a wildcard with holes, such as 10.0.0.5 255.0.0.255
 	elsewhere bool    // something outside of the object decides which addresses it holds
+	few       bool    // it holds a few addresses that nobody can name here, such as those of a DNS name
 }
 
 type addressRange struct{ from, to netip.Addr }
@@ -80,7 +81,8 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 			if r, ok = prefixRange(e.raw.Wildcard); !ok {
 				o.scattered, ok = wildcard(e.raw.Wildcard)
 			}
-		case "fqdn", "wildcard-fqdn", "mac", "interface-subnet": // a few addresses
+		case "fqdn", "wildcard-fqdn", "mac", "interface-subnet":
+			o.few = true
 		case "dynamic", "geography", "sdn", "route-tag", "template":
 			o.elsewhere = true
 		default: // a kind that the relay doesn't know, or the FortiGate left it out
@@ -250,6 +252,7 @@ type held struct {
 	atMost    []addressRange // of groups that leave something out again. Nobody works out here what is left.
 	scattered float64        // how many addresses fit a wildcard with holes
 	unclear   bool
+	few       bool // see AddressObject
 	elsewhere elsewhere
 }
 
@@ -290,7 +293,7 @@ func (b *addressBook) collect(ctx context.Context, list []string) (h held) {
 		case !ok || o.elsewhere:
 			h.elsewhere.add(s.name)
 		}
-		h.unclear = h.unclear || o.unclear
+		h.unclear, h.few = h.unclear || o.unclear, h.few || o.few
 		if s.sure {
 			h.sure = append(h.sure, o.ranges...)
 		} else {
