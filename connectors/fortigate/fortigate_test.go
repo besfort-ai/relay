@@ -746,6 +746,7 @@ func TestToolsLargeConfigPaging(t *testing.T) {
 // A page of the review never hides that there is more: the pages together are
 // the whole report, and each one says what the whole report holds.
 func TestReviewPages(t *testing.T) {
+	t.Parallel()
 	conn, m := lab(t, time.Now())
 	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1234)),
 		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {
@@ -871,6 +872,7 @@ func TestIncompleteAnswer(t *testing.T) {
 
 // A policy is only called unused when the FortiGate sent a counter that says so.
 func TestMissingHitCounters(t *testing.T) {
+	t.Parallel()
 	noNumber := fortios.GeneratePolicyHits(1500)
 	for i, h := range noNumber[1000:] {
 		switch i % 3 {

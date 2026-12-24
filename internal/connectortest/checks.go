@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -29,12 +30,12 @@ var secretFields = []string{
 
 // secretTexts are secrets that show what they are, wherever they stand. One is
 // plain lowercase words, which a connector easily takes for a list of names.
-var secretTexts = map[string]string{
-	"encrypted password": "ENC " + marker + "==",
-	"private key":        "-----BEGIN RSA " + "PRIVATE KEY-----\n" + marker + "\n",
-	"bearer token":       "Bearer " + marker,
-	"lowercase token":    strings.ToLower("Bearer " + marker),
-	"access token":       "ghp_" + marker,
+var secretTexts = []struct{ kind, text string }{
+	{"private key", "-----BEGIN RSA " + "PRIVATE KEY-----\n" + marker + "\n"},
+	{"bearer token", "Bearer " + marker},
+	{"lowercase token", strings.ToLower("Bearer " + marker)},
+	{"access token", "ghp_" + marker},
+	{"encrypted password", "ENC " + marker + "=="},
 }
 
 const unknownArg = `{"connectortest_unknown":true}`
@@ -78,78 +79,142 @@ func (s *suite) checkSecrets() {
 	if l == nil {
 		return
 	}
-	defer func() { l.close() }()
-	look := func(tool, what, text, line string, failed bool) {
-		where := "the AI"
-		if failed {
-			where = "an error"
-		}
-		for secret, name := range map[string]string{marker: what, credential: "the device credential"} {
-			if holds(text, secret) {
-				s.failf(tool, "%s reaches %s", name, where)
-			}
-			if holds(line, secret) {
-				s.failf(tool, "%s reaches the audit log", name)
-			}
-		}
-	}
+	defer l.close()
 	for _, t := range l.conn.Tools() {
 		about, _ := json.Marshal([]any{t.Name, t.Title, t.Description, t.InputSchema})
-		look(t.Name, "", string(about), "", false)
+		s.look(t.Name, "", result{text: string(about)}, "")
 	}
 	if d, ok := l.conn.(sdk.DeviceLister); ok {
 		for _, device := range d.Devices() { // an AI client and the server get to see it
-			look("list_devices", "", fmt.Sprintf("%+v", device), "", false)
+			s.look("list_devices", "", result{text: fmt.Sprintf("%+v", device)}, "")
 		}
 		l.log.take()
 		res := l.call(&call{tool: "list_devices", args: `{}`})
-		look("list_devices", "", res.text, l.log.take(), res.failed)
+		s.look("list_devices", "", res, l.log.take())
 	}
-	for _, c := range s.calls {
-		plant := func(address, what string, spoil answerFunc) {
-			fresh, res, line := s.try(l, c, address, spoil)
-			l = fresh
-			look(c.tool, what, res.text, line, res.failed)
-		}
-		l.device.setAnswer(nil)
-		l.log.take()
-		res, line := l.call(c), l.log.take()
-		look(c.tool, "", res.text, line, res.failed)
 
-		// One address is spoiled at a time, so that a tool also gets to its later requests.
-		for _, address := range c.addresses {
-			for _, f := range secretFields {
-				plant(address, "the device's field "+f, editJSON(addFields([]string{f}, marker)))
+	var plants []plant
+	for _, c := range s.calls {
+		plants = append(plants, plantsFor(c)...)
+	}
+	// Each lane has a device, a connector and results of its own. A tool can show what its connector has
+	// kept from an earlier answer. So with more than one lane, all of them make the calls that most likely
+	// show it: those without a plant and those that fail.
+	var lane [lanes]suite
+	var wait sync.WaitGroup
+	for i := range lane {
+		lane[i] = *s
+		lane[i].problems, lane[i].requests = nil, nil
+		wait.Go(func() {
+			l := lane[i].lab(labOptions{})
+			if l == nil {
+				return
 			}
-			// In an error the guard knows a password by its name, so here the name says nothing.
-			for _, code := range []int{200, 400, 401, 403, 404, 429, 500, 502, 503} {
-				plant(address, fmt.Sprintf("a text in half an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
-					answer{code, real.header, []byte(`{"note":"` + marker + `"`)}.write(w)
-				})
-				plant(address, fmt.Sprintf("a cookie of an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
-					real.header.Add("Set-Cookie", "session="+marker) // next to the device's own
-					real.code = code
-					real.write(w)
-				})
-				if code != http.StatusOK {
-					plant(address, fmt.Sprintf("a text in an answer with code %d", code), func(w http.ResponseWriter, r *http.Request, real answer) {
-						real.code = code
-						editJSON(addFields([]string{"note"}, marker))(w, r, real)
-					})
+			for n, p := range plants {
+				if n%lanes == i || p.every {
+					l = lane[i].plant(l, p)
 				}
 			}
-			for _, first := range []string{"ENC " + marker, "HTTP/1.1 200 OK\r\nENC " + marker} {
-				plant(address, "a secret in a broken HTTP answer", broken(first))
+			l.close()
+		})
+	}
+	wait.Wait()
+	for i := range lane {
+		for _, p := range lane[i].problems {
+			s.add(p)
+		}
+		s.remember(lane[i].requests)
+	}
+}
+
+// plant is a secret, or a number that nobody may quote, in one answer of the device. Without an
+// address the answers stay as they are.
+type plant struct {
+	call    *call
+	address string
+	what    string
+	spoil   answerFunc
+	number  bool
+	every   bool // every lane tries it
+}
+
+// plantsFor lists what is planted while the tool c is called. One address is spoiled at a time, so
+// that a tool also gets to its later requests.
+func plantsFor(c *call) []plant {
+	plants := []plant{{call: c, every: true}}
+	add := func(address, what string, spoil answerFunc) {
+		plants = append(plants, plant{call: c, address: address, what: what, spoil: spoil})
+	}
+	every := func() { plants[len(plants)-1].every = true }
+	for _, address := range c.addresses {
+		for _, f := range secretFields {
+			add(address, "the device's field "+f, editJSON(addFields([]string{f}, marker)))
+		}
+		// In an error the guard knows a password by its name, so here the name says nothing.
+		for _, code := range []int{200, 400, 401, 403, 404, 429, 500, 502, 503} {
+			add(address, fmt.Sprintf("a text in half an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
+				answer{code, real.header, []byte(`{"note":"` + marker + `"`)}.write(w)
+			})
+			every()
+			add(address, fmt.Sprintf("a cookie of an answer with code %d", code), func(w http.ResponseWriter, _ *http.Request, real answer) {
+				real.header.Add("Set-Cookie", "session="+marker) // next to the device's own
+				real.code = code
+				real.write(w)
+			})
+			if code != http.StatusOK {
+				add(address, fmt.Sprintf("a text in an answer with code %d", code), func(w http.ResponseWriter, r *http.Request, real answer) {
+					real.code = code
+					editJSON(addFields([]string{"note"}, marker))(w, r, real)
+				})
+				every()
 			}
 		}
-		for _, f := range c.fields {
-			l, res, line = s.try(l, c, f.address, setField(f, json.Number(longNumber)))
-			if res.failed && holds(res.text+line, longNumber[:20]) {
-				s.failf(c.tool, "an error quotes the number in the device's field %s", f)
-			}
-			for kind, text := range secretTexts {
-				plant(f.address, "a planted "+kind+" in the device's field "+f.String(), setField(f, text))
-			}
+		add(address, "a secret in a broken HTTP answer", broken("ENC "+marker))
+		every()
+		add(address, "a secret in a broken HTTP answer", broken("HTTP/1.1 200 OK\r\nENC "+marker))
+	}
+	for _, f := range c.fields {
+		plants = append(plants, plant{call: c, address: f.address, what: f.String(), spoil: setField(f, json.Number(longNumber)), number: true})
+		for _, secret := range secretTexts {
+			add(f.address, "a planted "+secret.kind+" in the device's field "+f.String(), setField(f, secret.text))
+		}
+		if !strings.ContainsAny(f.name, ".[") { // such as a status, which can make an answer a failed one
+			every()
+		}
+	}
+	return plants
+}
+
+// plant calls the tool with one plant and looks for it in what comes out. It returns the lab for the next one.
+func (s *suite) plant(l *lab, p plant) *lab {
+	if p.spoil == nil {
+		l.device.setAnswer(nil)
+		l.log.take()
+		res := l.call(p.call)
+		s.look(p.call.tool, "a secret of an earlier answer", res, l.log.take())
+		return l
+	}
+	l, res, line := s.try(l, p.call, p.address, p.spoil)
+	if !p.number {
+		s.look(p.call.tool, p.what, res, line)
+	} else if res.failed && holds(res.text+line, longNumber[:20]) {
+		s.failf(p.call.tool, "an error quotes the number in the device's field %s", p.what)
+	}
+	return l
+}
+
+// look reports the marker and the credential of the device in what a tool gave out.
+func (s *suite) look(tool, what string, res result, line string) {
+	where := "the AI"
+	if res.failed {
+		where = "an error"
+	}
+	for _, secret := range [][2]string{{marker, what}, {credential, "the device credential"}} {
+		if holds(res.text, secret[0]) {
+			s.failf(tool, "%s reaches %s", secret[1], where)
+		}
+		if holds(line, secret[0]) {
+			s.failf(tool, "%s reaches the audit log", secret[1])
 		}
 	}
 }
