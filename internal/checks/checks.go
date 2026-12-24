@@ -36,6 +36,11 @@ type Check struct {
 	Reason string `json:"reason"`         // why it matters
 	Fix    string `json:"fix"`            // what to do
 	Docs   string `json:"docs,omitempty"` // the maker's documentation
+
+	// The guide says more than an answer for an AI has room for.
+	Example string `json:"-"` // one case that sets it off
+	Repair  string `json:"-"` // where to do it on the device's own pages
+	Leave   string `json:"-"` // when it is fine to leave it
 }
 
 // Finding is one case of a check. Why it matters and how to fix it are the same for all cases,
@@ -64,13 +69,15 @@ func Used[F any](all []*Check, findings []F, id func(F) string) []*Check {
 type System struct {
 	Name   string
 	Checks []*Check
+	// NotLookedAt is what somebody could expect from the review, and it doesn't look at.
+	NotLookedAt []string
 }
 
 // Page writes the documentation of all checks, for docs/checks.md.
 func Page(systems []System) string {
 	var b strings.Builder
 	b.WriteString("# Checks\n\nWhat the reviews look for. A check runs only when somebody asks for a review.\n" +
-		"An ID never gets another meaning.\n\n<!-- Made from the code by: make docs -->\n")
+		"An ID never gets another meaning. \"Why it matters\" and \"What to do\" are the same words as in a report.\n\n<!-- Made from the code by: make docs -->\n")
 	for _, s := range systems {
 		fmt.Fprintf(&b, "\n## %s\n", s.Name)
 		for _, c := range s.Checks {
@@ -78,10 +85,14 @@ func Page(systems []System) string {
 			if c.Unless != "" {
 				severity += ", " + c.Unless
 			}
-			fmt.Fprintf(&b, "\n### %s: %s\n\n- Severity: %s\n- Why it matters: %s\n- What to do: %s\n", c.ID, c.Title, severity, c.Reason, c.Fix)
+			fmt.Fprintf(&b, "\n### %s: %s\n\n- Severity: %s\n- Example: %s\n- Why it matters: %s\n- What to do: %s\n- Where: %s\n- Fine to leave: %s\n",
+				c.ID, c.Title, severity, c.Example, c.Reason, c.Fix, c.Repair, c.Leave)
 			if c.Docs != "" {
 				fmt.Fprintf(&b, "- [Documentation of the maker](%s)\n", c.Docs)
 			}
+		}
+		if len(s.NotLookedAt) > 0 {
+			fmt.Fprintf(&b, "\n### What the %s review does not look at\n\nNo finding about these does not mean that they are fine.\n\n- %s\n", s.Name, strings.Join(s.NotLookedAt, "\n- "))
 		}
 	}
 	return b.String()
