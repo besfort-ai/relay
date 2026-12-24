@@ -81,9 +81,54 @@ func (ts *Tools) instructions() string {
 type Tools struct {
 	opts    Options
 	limiter *rate.Limiter
+	rooms   chan struct{}
 	list    []*tool
 	denied  denied
 	devices devices
+}
+
+// maxRooms is how many calls work on a large answer at the same time. With 5,000 firewall rules, one of
+// them takes about 100 MB.
+const maxRooms = 4
+
+// room is the place of one call in rooms.
+type room struct {
+	turn chan struct{} // for one at a time; who waits for it also stops with the call
+	has  bool
+	over bool
+}
+
+// enter waits for a place. Questions of the same call share it.
+func (ts *Tools) enter(ctx context.Context, r *room) error {
+	select {
+	case r.turn <- struct{}{}:
+		defer func() { <-r.turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if r.over {
+		return context.Canceled // the call has its answer already, and nobody would give the place back
+	}
+	if r.has {
+		return nil
+	}
+	select {
+	case ts.rooms <- struct{}{}:
+		r.has = true
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// leave gives the place back. The context of the call is over by then, so nobody waits in enter.
+func (ts *Tools) leave(r *room) {
+	r.turn <- struct{}{}
+	defer func() { <-r.turn }()
+	if r.over = true; r.has {
+		r.has = false
+		<-ts.rooms
+	}
 }
 
 // atOnce is the part of the calls of a minute that can come at the same time: a sixth.
@@ -103,7 +148,7 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	if opts.CheckTime <= 0 {
 		opts.CheckTime = time.Minute
 	}
-	ts := &Tools{opts: opts}
+	ts := &Tools{opts: opts, rooms: make(chan struct{}, maxRooms)}
 	count := 0
 	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
@@ -247,8 +292,10 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 
 	var about asked
 	var outside atomic.Bool
+	place := room{turn: make(chan struct{}, 1)}
+	defer ts.leave(&place)
 	ctx, stop := context.WithCancel(context.WithValue(ctx, onlyKey{}, only))
-	defer stop()
+	defer stop() // before leave, so that nobody waits for a place any more then
 	ctx = sdk.OnAsks(ctx, func(device string) {
 		about.note(device)
 		if !only.has(device) { // before the connector asks it
@@ -256,6 +303,8 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 			stop()
 		}
 	})
+
+	ctx = sdk.OnRoom(ctx, func() error { return ts.enter(ctx, &place) })
 
 	finish := func(isError bool, texts ...string) link.Result {
 		ev.Device = about.device()

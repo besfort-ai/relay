@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // ErrIncomplete says that a part of a device's answer is missing. What is left
@@ -29,6 +30,9 @@ var ErrIncomplete = errors.New("the answer is not complete")
 
 // maxResponseBytes caps what the relay reads from a FortiGate in one call.
 const maxResponseBytes = 32 << 20
+
+// largeAnswer is from where on an answer waits for its turn, see [sdk.Room]. It is about 70 firewall rules.
+const largeAnswer = 64 << 10
 
 // An answer full of small entries takes far more memory than its text, so these have a limit too.
 // There is room for 6,000 policies with 250 values and 50 objects each, such as the names in a list.
@@ -287,6 +291,12 @@ func (c *Client) get(ctx context.Context, path string, results any) (_ *envelope
 	answered = true
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
+	}
+	if len(body) > largeAnswer {
+		if err := sdk.Room(ctx); err != nil {
+			t.settled = true // the FortiGate is not the reason
+			return nil, fmt.Errorf("fortigate %s: GET %s: the relay was busy with other large answers: %w", c.name, path, err)
+		}
 	}
 	return c.decode(t, path, resp.StatusCode, body, results)
 }
