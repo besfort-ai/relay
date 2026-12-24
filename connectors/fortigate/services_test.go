@@ -6,6 +6,7 @@ package fortigate_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,12 @@ func TestOwnServicesOpenToTheInternet(t *testing.T) {
 		}
 		if (c.found == "") != (found == "") || !strings.Contains(found, c.found) || (c.notChecked == "") != (notChecked == "") || !strings.Contains(notChecked, c.notChecked) {
 			t.Errorf("%s: found %q, not checked %q", c.services, found, notChecked)
+		}
+		note := slices.ContainsFunc(r.Notes, func(n string) bool {
+			return strings.HasPrefix(n, "The services could not be read") && strings.Contains(n, "The reason: ") && strings.Contains(n, "HTTP 403")
+		})
+		if note != m.Hidden[fortigate.PathServices] {
+			t.Errorf("%s: the notes say why the services could not be read: %t. %q", c.services, note, r.Notes)
 		}
 	}
 }

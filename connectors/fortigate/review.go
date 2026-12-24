@@ -117,9 +117,9 @@ type ReviewInput struct {
 	// InterfacesUnread is true when the key may not read them.
 	InterfacesUnread bool
 	Zones            map[string][]string // the interfaces in each zone
-	// ZonesUnread, SDWANUnread and HitsUnread say why the zones, those of SD-WAN or the hit
-	// counters could not be read.
-	ZonesUnread, SDWANUnread, HitsUnread error
+	// ZonesUnread, SDWANUnread, HitsUnread and ServicesUnread say why the zones, those of SD-WAN,
+	// the hit counters or the services could not be read.
+	ZonesUnread, SDWANUnread, HitsUnread, ServicesUnread error
 	// ScheduleEnds is what the client's ScheduleEnds returns, and SchedulesUnread why that is not
 	// complete.
 	ScheduleEnds    map[string]time.Time
@@ -586,6 +586,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			some = append(some, "and others")
 		}
 		r.Notes = append(r.Notes, "Policies let these sources in: "+strings.Join(some, ", ")+". Which addresses they hold is decided outside of the address objects, such as in a list from the internet or of a country. The review took each for a few addresses.")
+	}
+	if in.ServicesUnread != nil {
+		r.Notes = append(r.Notes, "The services could not be read, so of those open to the internet the review recognizes only some of FortiOS's own risky ones by name, such as RDP and SSH. The reason: "+in.ServicesUnread.Error()+".")
 	}
 	if in.SchedulesUnread != nil {
 		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
