@@ -124,6 +124,15 @@ Thursday, 2026-12-24
 	}
 }
 
+func TestAuditOfAFolder(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"audit", dir}, {"audit", "verify", dir}} {
+		if out, errOut, code := runCLI(t, args...); code != 1 || out != "" || !strings.Contains(errOut, dir+": this is a folder") {
+			t.Errorf("%v: %d %q %q", args, code, out, errOut)
+		}
+	}
+}
+
 // What stands before a break in the chain is shown. What comes after it could be anything.
 func TestAuditStopsAtABreak(t *testing.T) {
 	path := record(t, time.Now(), audit.Event{Tool: "first"}, audit.Event{Tool: "second"}, audit.Event{Tool: "third"})

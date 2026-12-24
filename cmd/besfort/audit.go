@@ -65,7 +65,11 @@ func cmdAudit(cfgPath string, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	broken := audit.Read(f, want.see)
+	r, err := audit.Whole(f)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	broken := audit.Read(r, want.see)
 	want.print(stdout, path)
 	if broken != nil {
 		return fmt.Errorf("%s: %w. The list ends before that line, and nothing from there on can be trusted", path, broken)
