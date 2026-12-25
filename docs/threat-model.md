@@ -1,8 +1,8 @@
 # Threat model
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches and Active Directory, the container, the extension for Claude Desktop, a relay for AI clients on Linux that runs
-as another user, and a server that lets an AI client read only some of the devices.
+switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
+Linux, and a server that lets an AI client read only some of the devices.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
 a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
