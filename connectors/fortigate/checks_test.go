@@ -116,7 +116,7 @@ func TestEveryCheck(t *testing.T) {
 		"FGT-001": {policy(func(p *fortigate.Policy) { p.Sources, p.Services, p.To = all, []string{"ALL"}, []string{"dmz"} }),
 			policy(func(p *fortigate.Policy) { p.Sources, p.Services, p.To = all, []string{"HTTPS"}, []string{"dmz"} }), "high"},
 		"FGT-002": {policy(func(p *fortigate.Policy) { p.Sources, p.Services = all, []string{"ALL"} }),
-			policy(func(p *fortigate.Policy) { p.Services = []string{"ALL"} }), "medium"},
+			policy(func(p *fortigate.Policy) { p.Services, p.To = []string{"ALL"}, []string{"dmz"} }), "medium"},
 		"FGT-003": {policy(func(p *fortigate.Policy) {
 			p.From, p.To, p.Sources, p.Services = []string{out}, []string{in}, all, []string{"RDP"}
 		}),

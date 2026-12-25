@@ -144,13 +144,28 @@ func (p Policy) ports(six bool) side {
 }
 
 // open says whether the policy lets everybody in, to everywhere and on every port. IPv4 and IPv6
-// have lists of their own, and one of them is enough.
-func (p Policy) open() answer {
-	result := no
+// have lists of their own, and one of them is enough. every says that its services open every port
+// together, whatever they are called. some is the same for a policy that has a source, but not all.
+func (p Policy) open(every bool) (all, some answer) {
+	all, some = no, no
 	for _, six := range []bool{false, true} {
-		result = max(result, min(p.src(six).open("all"), p.dst(six).open("all"), p.ports(six).open("ALL")))
+		from, ports := p.src(six), p.ports(six)
+		wide := ports.open("ALL")
+		if every && !ports.negated {
+			wide = yes
+		}
+		wide = min(wide, p.dst(six).open("all"))
+		all = max(all, min(from.open("all"), wide))
+		switch {
+		case from.nothing("all"), !from.internet && !from.negated && !slices.ContainsFunc(from.names, func(n string) bool { return n != "none" }):
+			// It is for nobody.
+		case from.negated && from.unclear: // what is kept out may be everybody
+			some = max(some, min(cantTell, wide))
+		default:
+			some = max(some, wide)
+		}
 	}
-	return result
+	return all, some
 }
 
 // letsIn says whether the policy opens one of these services to everybody, and where that leads. A

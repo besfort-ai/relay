@@ -9,6 +9,8 @@ You open no port. The relay's key is made on this computer and never leaves it.
 The server's page can show your devices: once a minute the relay checks them and tells the server
 their name, address, firmware version, whether they answer, and if not, why. Their credentials stay with the relay.
 
+Does the relay have to run in Docker? Then follow [its own guide](container.md) instead of this page.
+
 ## 1. Connect
 
 On Linux, do steps 1 to 4 as root, also `besfort init` and storing the device tokens. With the

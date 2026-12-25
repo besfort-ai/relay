@@ -133,9 +133,12 @@ func TestAuditOfAFolder(t *testing.T) {
 	}
 }
 
+// noon keeps the lines of a test on one day, whenever it runs.
+var noon = time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+
 // What stands before a break in the chain is shown. What comes after it could be anything.
 func TestAuditStopsAtABreak(t *testing.T) {
-	path := record(t, time.Now(), audit.Event{Tool: "first"}, audit.Event{Tool: "second"}, audit.Event{Tool: "third"})
+	path := record(t, noon, audit.Event{Tool: "first"}, audit.Event{Tool: "second"}, audit.Event{Tool: "third"})
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +163,7 @@ func TestAuditShowsNoControlsAndNoSecrets(t *testing.T) {
 		who := &audit.Party{ID: "1", Name: text}
 		return audit.Event{Tool: text, Args: args, Device: text, Client: text, Person: who, Connection: who, Decision: "x", Outcome: text, Reason: text, Error: text}
 	}
-	path := record(t, time.Now(), bad("a\nb"+controls), bad(secret), bad(strings.Repeat("long ", 1000)))
+	path := record(t, noon, bad("a\nb"+controls), bad(secret), bad(strings.Repeat("long ", 1000)))
 	out, errOut, code := runCLI(t, "audit", path)
 	if code != 0 {
 		t.Fatalf("%d %s", code, errOut)

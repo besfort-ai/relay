@@ -321,6 +321,14 @@ func TestConnectRunDisconnect(t *testing.T) {
 	if res, err := ask(c, t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after the review: %v %+v", err, res)
 	}
+	// The server can keep a call to some of the devices.
+	for name, refused := range map[string]bool{"lab": false, "other": true} {
+		res, err := c.Call(t.Context(), link.Call{Tool: "get_device_status", Args: json.RawMessage(`{"device":"lab"}`), Only: []string{name},
+			Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
+		if err != nil || res.Failed != refused {
+			t.Errorf("a call for %s only: %v %+v", name, err, res)
+		}
+	}
 	s.cli(0, "", "audit", "verify")
 
 	s.down.Store(true)
@@ -346,7 +354,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
-	s.lines(4)
+	s.lines(6)
 	key, err := os.ReadFile(filepath.Join(s.keys, "besfort-relay"))
 	if err != nil {
 		t.Fatal(err)
@@ -595,6 +603,82 @@ func TestConnectSparesTheCode(t *testing.T) {
 	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
 	s.cli(1, "not connected to a server", "status")
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+}
+
+// Somebody copied the whole folder from another computer, or the folder of the keys isn't mounted.
+// disconnect is the way out, but it must not say that it deleted the key.
+func TestDisconnectWhenTheKeyIsNotThere(t *testing.T) {
+	s := newBesfortServer(t)
+	other := map[string]string{"linux": "keychain", "darwin": "dpapi", "windows": "systemd"}[runtime.GOOS]
+	working := openStores
+	t.Cleanup(func() { openStores = working })
+	openStores = func() *secrets.Resolver {
+		store, _ := secrets.NewResolver().Store(other)
+		return working().With(other, store)
+	}
+	mine := filepath.Join(s.keys, secrets.RelayKey) // of another relay on this computer
+	if err := os.WriteFile(mine, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	t.Setenv("BESFORT_SECRETS", empty)
+	own := map[string]string{"linux": "systemd", "darwin": "keychain", "windows": "dpapi"}[runtime.GOOS]
+	const gone = secrets.RelayKey + "-gone"
+	for place, want := range map[string]string{
+		other:  "Its key is kept in " + other + ", which this system doesn't have, so it is on another computer.",
+		own:    "But there was no key " + gone + " in " + own + " here.",
+		"file": "But there was no key " + gone + " in the folder " + empty + ". Is it in another folder?",
+	} {
+		if err := replaceFile(connectionPath(s.cfg), connection{Server: s.url, Relay: "r", Name: "n", Key: place + ":" + gone}); err != nil {
+			t.Fatal(err)
+		}
+		s.cli(0, "Disconnected from "+s.url+". "+want, "disconnect")
+		s.cli(1, "not connected to a server", "status")
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Errorf("the key of another relay is gone: %v", err)
+	}
+}
+
+// In a container no system keeps the relay's key. It becomes a file, only when somebody asks for it.
+func TestKeyInAFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such files on Windows")
+	}
+	s := newBesfortServer(t)
+	folder := t.TempDir()
+	t.Setenv("BESFORT_SECRETS", folder)
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, "the code was not used, because this computer cannot keep the connection: others on this computer can open the folder "+folder, "connect", "--key-in-file", "--ca-file", s.ca, s.url, "good-code")
+	if n := s.requests.Load(); n != 0 {
+		t.Errorf("the server got %d requests", n)
+	}
+	if err := os.Chmod(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, "the relay only reads there", "secret", "set", "file:fw1")
+	key := filepath.Join(folder, secrets.RelayKey)
+	s.cli(0, "in the file "+key+", and nothing encrypts it", "connect", "--key-in-file", "--ca-file", s.ca, s.url, "good-code")
+	if left, err := os.ReadDir(s.keys); len(left) != 0 || err != nil {
+		t.Errorf("a key is in the place of this system too: %v, %v", left, err)
+	}
+	s.start()
+	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
+		t.Errorf("a call: %v %+v", err, res)
+	}
+	s.cli(0, "Disconnected from "+s.url+". The relay's key is deleted", "disconnect")
+	if _, err := os.Stat(key); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the key after the end: %v", err)
+	}
+
+	// Without the option it goes to the place of this system.
+	s.code = "next-code"
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "next-code")
+	if left, err := os.ReadDir(folder); len(left) != 0 || err != nil {
+		t.Errorf("a key in the folder that nobody asked for: %v, %v", left, err)
+	}
 }
 
 // newCertificate is signed by parent, or by itself when parent is nil.

@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -809,7 +810,7 @@ func TestReviewPages(t *testing.T) {
 			}
 			got, more = append(got, p.Findings...), p.More
 		}
-		if !slices.Equal(got, whole.Findings) {
+		if !reflect.DeepEqual(got, whole.Findings) {
 			t.Errorf("%s: the pages hold %d findings and differ from the report with %d", args, len(got), len(whole.Findings))
 		}
 	}
