@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -393,6 +394,12 @@ func openLog(path string) (*os.File, error) {
 	return secrets.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
+// findingKey is the secret behind the fingerprints of findings. It comes from the relay's own key, so
+// that there is no second secret to store. A relay that is connected anew has another one.
+func findingKey(own []byte) ([]byte, error) {
+	return hkdf.Key(sha256.New, own, nil, "besfort fingerprints of findings", sha256.Size)
+}
+
 // keepConnected keeps the relay connected until it is stopped, disconnected or refused for good.
 func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	c, err := loadConnection(cfgPath)
@@ -429,8 +436,12 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 		return err
 	}
 	defer log.Close() // after Connect has returned, so that stopped calls still get their line
+	findings, err := findingKey(raw)
+	if err != nil {
+		return err
+	}
 	tools, err := mcpserver.NewTools(mcpserver.Options{
-		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.CallsPerMinute, Logger: logger,
+		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.CallsPerMinute, Logger: logger, FindingKey: findings,
 	}, loaded.all()...)
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/link"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // maxLinkResult leaves room for the notice about removed texts.
@@ -34,6 +35,9 @@ func (ts *Tools) Link() ([]link.Tool, error) {
 // one. It fits [link.Relay.Run].
 func (ts *Tools) RunLink(ctx context.Context, c link.Call) link.Result {
 	if t := ts.find(c.Tool); t != nil {
+		if c.Objects && len(ts.opts.FindingKey) > 0 {
+			ctx = sdk.WithFingerprint(ctx, ts.opts.FindingKey)
+		}
 		return ts.call(ctx, t, c.Args, c.Only, who(c), min(ts.opts.MaxResultBytes, maxLinkResult))
 	}
 	ts.RefusedLink(c, link.ErrUnknownTool)
