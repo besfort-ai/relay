@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the image of docs/container.md and goes through the guide with a simulated FortiGate and a
-# small server, all in throwaway containers. It needs Docker and the internet, and uploads nothing.
+# small server, all in throwaway containers. It needs Docker and the internet, and uploads nothing. Podman does
+# too, when a program called docker starts it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,7 +9,9 @@ name=besfort-try-$$ tools=debian:13
 work=$(mktemp -d)
 asroot() { docker run --rm --network none -v "$work/srv:/srv" "$tools" sh -c "$1"; }
 clean() {
-  docker rm -f "$name-server" "$name-fortigate" "$name-relay" >/dev/null 2>&1 || true
+  # The server is last: the others use its network, and Podman keeps a container that another one uses.
+  docker rm -f "$name-relay" "$name-fortigate" >/dev/null 2>&1 || true
+  docker rm -f "$name-server" >/dev/null 2>&1 || true
   docker rmi "$name" >/dev/null 2>&1 || true
   asroot 'rm -rf /srv/besfort' || true
   rm -rf "$work"

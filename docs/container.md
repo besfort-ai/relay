@@ -115,6 +115,18 @@ few tries. So run `docker compose down` first, correct the secret, and then star
 The record of all calls is `/srv/besfort/record/audit.jsonl`. Keep it, also when you take the container away. As root, with the
 `relay` of step 3, `relay audit` shows the last calls.
 
+### With Podman
+
+The page works with Podman too, as root: write `podman` instead of `docker` in each command. For step 4 you also need Docker
+Compose, which `podman compose` starts, and `systemctl enable --now podman.socket`. Two things are different:
+
+- **After a restart of the computer** Podman starts only containers with `restart: always`, and only with this service. So
+  change `restart: unless-stopped` in `compose.yaml` to `restart: always`, and run
+  `systemctl enable podman-restart`.
+- **Fedora, Red Hat and others with SELinux** don't let a container into a folder that isn't marked for it. Podman marks it when
+  `:Z` stands behind the folder, such as `/srv/besfort/record:/var/lib/besfort:Z`, or `:ro,Z` where `:ro` is. Nobody has tried that
+  with the relay yet.
+
 ## 5. Update, go back, remove
 
 - **Update:** give the old image a second name with `docker tag besfort-relay besfort-relay:old`. Then build the new one as in step 1,
@@ -142,5 +154,6 @@ that one.
 With [scripts/try-container.sh](../scripts/try-container.sh): the image, the check, `connect` with its warnings, a relay that runs
 with folders it can only read, a restart, and `disconnect`. All of it on one computer with Docker without root rights, a simulated FortiGate
 and a small test server. Docker Compose was tried too, with other
-folders. **Not tried:** Podman, Kubernetes, ARM, a vault, and a Docker that runs as root. If something doesn't work,
+folders. The same script and step 4 also ran with Podman 5.7.0 as root on Ubuntu 26.04, without a restart of the computer. **Not tried:**
+Podman without root rights or with SELinux, Kubernetes, ARM, a vault, and a Docker that runs as root. If something doesn't work,
 please [open an issue](https://github.com/besfort-ai/relay/issues).
