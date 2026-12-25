@@ -1,7 +1,7 @@
 # Threat model
 
-This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, the container, and a
-server that lets an AI client read only some of the devices.
+This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, the container, the extension
+for Claude Desktop, and a server that lets an AI client read only some of the devices.
 
 Scope: the relay with its read-only FortiGate tools, as a local MCP server, and `besfort review` with
 a connected FortiGate or a [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
