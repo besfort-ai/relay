@@ -500,12 +500,12 @@ func TestOneSwitchForBothVersionsOfIP(t *testing.T) {
 			leads     map[string]string // where RDP is open to everybody
 			doubt     map[string]bool
 		}{
-			{`"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"LAN6"}],"dstaddr-negate":"enable"`, "set srcaddr6 all\nset dstaddr6 LAN6\nset dstaddr-negate enable\n",
+			{`"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"LAN6"}],"dstaddr-negate":"enable"`, "set srcaddr6 \"all\"\nset dstaddr6 \"LAN6\"\nset dstaddr-negate enable\n",
 				map[string]string{one: "everything but LAN6", both: "LAN6"}, nil},
-			{`"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}],"srcaddr-negate":"enable"`, "set srcaddr6 LAN6\nset dstaddr6 all\nset srcaddr-negate enable\n",
+			{`"srcaddr6":[{"name":"LAN6"}],"dstaddr6":[{"name":"all"}],"srcaddr-negate":"enable"`, "set srcaddr6 \"LAN6\"\nset dstaddr6 \"all\"\nset srcaddr-negate enable\n",
 				nil, map[string]bool{one: true}},
 			// Without addresses for IPv6 the policy isn't for IPv6 at all.
-			{`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"LAN"}],"dstaddr-negate":"enable"`, "set srcaddr all\nset dstaddr LAN\nset dstaddr-negate enable\n",
+			{`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"LAN"}],"dstaddr-negate":"enable"`, "set srcaddr \"all\"\nset dstaddr \"LAN\"\nset dstaddr-negate enable\n",
 				map[string]string{one: "everything but LAN", both: "everything but LAN"}, nil},
 		} {
 			conn, m := lab(t, time.Now())

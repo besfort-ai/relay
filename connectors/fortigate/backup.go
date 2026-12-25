@@ -226,7 +226,7 @@ type level struct {
 }
 
 // inPolicy is a part of a policy that the relay doesn't read. It counts as a field with a value as soon as
-// something in it is set, because an empty one limits nothing.
+// something in it is set or taken back, because an empty one limits nothing.
 type inPolicy struct {
 	policy map[string]any
 	name   string
@@ -314,7 +314,7 @@ func (b *backup) read(text []byte) error {
 			next := level{name: top.name, edit: true}
 			top.in.filled()
 			if top.name != "" {
-				if r.bare && slices.Contains(adminParts, top.name) { // a stored password or key can stand there when a piece of the file is missing
+				if !r.isName(words, 1) || r.plain[1] && slices.Contains(adminParts, top.name) {
 					return wrong
 				}
 				if top.names[words[1]] {
@@ -329,9 +329,6 @@ func (b *backup) read(text []byte) error {
 				}
 				if len(words[1]) > maxValue {
 					return tooMuch(line, longText, maxValue, "bytes")
-				}
-				if slices.Contains(adminParts, top.name) && strings.ContainsAny(words[1], "\r\n") { // it went on over the next lines
-					return wrong
 				}
 				if next.entry, err = b.add(top.name, words[1]); err != nil {
 					return wrong
@@ -376,6 +373,9 @@ func (b *backup) read(text []byte) error {
 			}
 			if top.isSwitch(words[1]) {
 				b.switches[words[1]] = words[2]
+			}
+			if (top.reads(words[1]) || top.name == "system global" && words[1] == "hostname") && (slices.Contains(backupParts[top.name].lists, words[1]) || nameFields.MatchString(words[1])) && !r.isName(words, 2) {
+				return wrong
 			}
 			if strings.Join(words[2:], "") != "" { // a file leaves defaults out, so even "disable" can be a limit
 				top.in.filled()
@@ -556,6 +556,9 @@ var twoWords = regexp.MustCompile(`^(ip|subnet|wildcard|trusthost\d+|ipv4-trusth
 // Fields with any number of words, besides the lists of names.
 var manyWords = regexp.MustCompile(`^((ip6-)?allowaccess|(tcp|udp|udplite|sctp)-portrange|apply-to)$`)
 
+// Fields with a name in them, besides the lists of names.
+var nameFields = regexp.MustCompile(`^(name|hostname|alias|vdom|schedule|category|interface|zone|accprofile|application-list|ips-sensor|profile-group|(av|webfilter|ssl-ssh)-profile)$`)
+
 // fits reports whether a field that the relay reads has no more words than its value can have. A line
 // that has lost its end goes on with the next one, and that can hold a value that nobody may see.
 func (l level) fits(field string, value []string) bool {
@@ -662,13 +665,13 @@ type backupLines struct {
 	// twice is true when the last line has a second "set" that is not in quotes. FortiOS puts every
 	// text in quotes, so there an end of a line is missing.
 	twice bool
-	// bare is true when the second word of the last line has no quotes.
-	bare bool
+	// plain says for each word of the last line whether it has no quotes.
+	plain []bool
 }
 
 // next returns the words of the next line that has some, and nil at the end of the file.
 func (r *backupLines) next() (words []string, line int, err error) {
-	line, r.twice, r.bare = r.line, false, false
+	line, r.twice, r.plain = r.line, false, r.plain[:0]
 	for r.at < len(r.text) {
 		switch c := r.text[r.at]; {
 		case c == '\n':
@@ -694,7 +697,7 @@ func (r *backupLines) next() (words []string, line int, err error) {
 			if r.at < len(r.text) && !strings.ContainsRune(" \t\n", rune(r.text[r.at])) {
 				return nil, line, badBackup("line %d is not in the form of a backup. %s", line, howToSave)
 			}
-			words = append(words, word)
+			words, r.plain = append(words, word), append(r.plain, false)
 		default:
 			n := bytes.IndexAny(r.text[r.at:], " \t\n\"")
 			if n < 0 {
@@ -707,13 +710,24 @@ func (r *backupLines) next() (words []string, line int, err error) {
 			if word == "''" { // how FortiOS writes an empty value
 				word = ""
 			}
-			r.bare = r.bare || len(words) == 1
 			r.twice = r.twice || len(words) > 1 && (word == "set" || word == "unset")
-			words = append(words, word)
+			words, r.plain = append(words, word), append(r.plain, true)
 			r.at += n
 		}
 	}
 	return words, line, nil
+}
+
+// isName reports whether all words of the last line, beginning with this one, are written like names. FortiOS puts
+// each name in quotes, and none goes on over two lines. Numbers and empty values have no quotes. Anything else
+// means that the file is damaged, and then nobody knows what the word is.
+func (r *backupLines) isName(words []string, first int) bool {
+	for i := first; i < len(words); i++ {
+		if r.plain[i] && strings.Trim(words[i], "0123456789") != "" || strings.ContainsAny(words[i], "\r\n") {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *backupLines) quoted() (string, bool) {

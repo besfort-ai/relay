@@ -589,7 +589,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", in.policyLabel(k))
 			if earlier.Action != p.Action {
 				sev = High
-				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", checks.Name(earlier.Action), checks.Name(p.Action))
+				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", actionName(earlier.Action), actionName(p.Action))
 			}
 			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
 			f.Severity = sev
@@ -1206,4 +1206,12 @@ func zonesReason(zones, sdwan error) string {
 		return zones.Error()
 	}
 	return zones.Error() + ". The reason for those of SD-WAN: " + sdwan.Error()
+}
+
+// actionName is the action of a policy for a text. In a damaged backup file anything can stand there.
+func actionName(action string) string {
+	if slices.Contains([]string{"accept", "deny", "ipsec"}, action) {
+		return action
+	}
+	return "another one"
 }

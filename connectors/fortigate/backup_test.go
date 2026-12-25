@@ -251,13 +251,13 @@ func TestBackupInternetServices(t *testing.T) {
 			for second, want := range map[string]bool{"Tor": false, "Botnet": true} { // the same name twice may be the same
 				policies := ""
 				for i, name := range []string{"Botnet", second} {
-					policies += fmt.Sprintf("edit %d\nset srcintf a\nset dstintf b\nset action accept\nset schedule always\nset service ALL\n", i+1)
+					policies += fmt.Sprintf("edit %d\nset srcintf \"a\"\nset dstintf \"b\"\nset action accept\nset schedule \"always\"\nset service \"ALL\"\n", i+1)
 					for _, side := range []string{"srcaddr", "dstaddr", "srcaddr6", "dstaddr6"} {
 						if strings.HasSuffix(side, "6") == strings.Contains(list, "6") {
-							policies += "set " + side + " all\n"
+							policies += "set " + side + " \"all\"\n"
 						}
 					}
-					policies += "set " + list + " enable\nset " + list + end + " " + name + "\nnext\n"
+					policies += "set " + list + " enable\nset " + list + end + " \"" + name + "\"\nnext\n"
 				}
 				rep, err := reviewBackup(t, backupHead+"config system interface\nend\nconfig firewall policy\n"+policies+"end\n")
 				if err != nil {
@@ -530,14 +530,27 @@ func TestAdminAccessOnEveryAddress(t *testing.T) {
 func TestNamesDoNotChangeTheReport(t *testing.T) {
 	// Each name stands in a finding, in a reason for "not checked", or in the notes.
 	report := func(name string) (*fortigate.Report, []string) {
-		n := quoted(name)
-		rep, err := reviewBackup(t, backupHead+"config system global\nset hostname "+n+"\nend\nconfig system interface\nedit "+n+"\nset role wan\nset allowaccess http\nnext\nedit \"lan\"\nset role lan\nnext\nend\n"+
-			"config system zone\nedit "+quoted("z"+name)+"\nset interface "+n+"\nnext\nend\nconfig firewall service custom\nedit "+n+"\nset tcp-portrange 3389\nnext\nend\n"+
-			"config firewall policy\nedit 1\nset name "+n+"\nset srcintf "+quoted("z"+name)+"\nset dstintf \"lan\"\nset action accept\nset srcaddr \"all\"\nset dstaddr "+n+"\nset schedule "+n+"\nset service "+n+" "+quoted("b"+name)+"\nset logtraffic disable\nnext\n"+
-			"edit 2\nset name "+n+"\nset srcintf \"lan\"\nset dstintf "+n+"\nset action accept\nset srcaddr \"all\"\nset dstaddr \"all\"\nset schedule \"always\"\nset service \"ALL\"\nset users "+n+"\nnext\nend\n")
+		conn, m := lab(t, time.Now())
+		q := func(name string) string { b, _ := json.Marshal(name); return string(b) }
+		n, z := q(name), q("z"+name)
+		policy := func(id, name, from, to, dst, schedule, service, log string) string {
+			return `{"policyid":` + id + `,"status":"enable","action":"accept","name":` + name + `,"srcintf":[{"name":` + from + `}],"dstintf":[{"name":` + to + `}],"srcaddr":[{"name":"all"}],"dstaddr":[{"name":` + dst + `}],"schedule":` + schedule + `,"service":[` + service + `],"logtraffic":"` + log + `"`
+		}
+		if err := errors.Join(
+			m.SetResults(fortigate.PathInterfaces, raw(`{"name":`+n+`,"role":"wan","status":"up","allowaccess":"http"}`, `{"name":"lan","role":"lan","status":"up","allowaccess":""}`)),
+			m.SetResults(fortigate.PathZones, raw(`{"name":`+z+`,"interface":[{"interface-name":`+n+`}]}`)),
+			m.SetResults(fortigate.PathServices, raw(`{"name":`+n+`,"protocol":"TCP/UDP/SCTP","tcp-portrange":"3389"}`)),
+			m.SetResults(fortigate.PathPolicies, raw(policy("1", n, z, `"lan"`, n, n, `{"name":`+n+`},{"name":`+q("b"+name)+`}`, "disable")+`}`,
+				policy("2", n, `"lan"`, n, `"all"`, `"always"`, `{"name":"ALL"}`, "utm")+`,"users":[{"name":`+n+`}]}`)),
+		); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := conn.Device("")
+		rep, err := conn.Review(t.Context(), d)
 		if err != nil {
 			t.Fatal(err)
 		}
+		rep.Hostname = name
 		return rep, strings.Split(rep.Markdown(), "\n")
 	}
 	_, plain := report("office")
@@ -639,7 +652,7 @@ func TestBackupRefused(t *testing.T) {
 		"empty":                    {"", "doesn't begin like a backup"},
 		"another file":             {"hunter2\n" + good, "doesn't begin like a backup"},
 		"several VDOMs":            {strings.Replace(good, "vdom=0", "vdom=1", 1), "virtual domains"},
-		"a VDOM inside":            {backupHead + "config vdom\nedit root\nnext\nend\n", "virtual domains"},
+		"a VDOM inside":            {backupHead + "config vdom\nedit \"root\"\nnext\nend\n", "virtual domains"},
 		"YAML":                     {backupHead + "system_global:\n  hostname: hunter2\n", "line 5 is not in the form"},
 		"only a part":              {good[:policy], "config firewall policy"},
 		"cut in a policy":          {good[:policy+60], "cut off"},
@@ -657,7 +670,7 @@ func TestBackupRefused(t *testing.T) {
 		"a mark in odd letters":    {strings.Replace(good, "set srcaddr ", "set Q_limited_permission 2\nset srcaddr ", 1), "is not in the form"},
 		"a list in odd letters":    {strings.Replace(good, "set srcaddr ", "config Srcaddr\nend\nset srcaddr ", 1), "is not in the form"},
 		"a part in odd letters":    {good + "config firewall Policy\nend\n", "is not in the form"},
-		"VDOMs in odd letters":     {backupHead + "config VDOM\nedit root\nnext\nend\n", "is not in the form"},
+		"VDOMs in odd letters":     {backupHead + "config VDOM\nedit \"root\"\nnext\nend\n", "is not in the form"},
 		"SD-WAN in odd letters":    {backupHead + "config system sdwan\nconfig Members\nend\nend\n", "is not in the form"},
 		"a name in odd letters":    {backupHead + "config system global\nset Hostname hunter2\nend\n", "is not in the form"},
 		"a part twice":             {good + "config firewall policy\nend\n", "a part twice"},
@@ -670,18 +683,18 @@ func TestBackupRefused(t *testing.T) {
 		"several VDOMs in full":    {strings.Replace(good, "vdom=0", "vdom=1", 1) + "#global_vdom=0:vd_name=hunter2/hunter2\n", "virtual domains"},
 		"an ID as a part":          {strings.Replace(good, "set srcaddr ", "config policyid\nend\nset srcaddr ", 1), "is not in the form"},
 		"an ID as a longer part":   {strings.Replace(good, "set srcaddr ", "config policyid x\nend\nset srcaddr ", 1), "is not in the form"},
-		"too long a host name":     {backupHead + "config system global\nset hostname " + strings.Repeat("a", 4_097) + "\nend\n", "more than 4096 bytes"},
+		"too long a host name":     {backupHead + "config system global\nset hostname \"" + strings.Repeat("a", 4_097) + "\"\nend\n", "more than 4096 bytes"},
 		"a mark as a part":         {strings.Replace(good, "set srcaddr ", "config q_limited_permission\nend\nset srcaddr ", 1), "is not in the form"},
 		"too many policies":        {backupHead + "config firewall policy\n" + numbered("edit %d\nnext\n", 20_001) + "end\n", "one part has more than 20000 entries"},
-		"too many names":           {strings.Replace(good, "set srcaddr ", "set srcaddr"+strings.Repeat(" a", 5_001)+"\nset srcaddr ", 1), "one line has more than 5000 names"},
-		"too many names in all":    {backupHead + "config firewall policy\n" + numbered("edit %d\nset srcaddr"+strings.Repeat(" a", 5_000)+"\nnext\n", 101) + "end\n", "its lists have more than 500000 names"},
-		"too long a name":          {strings.Replace(good, "set srcaddr ", "set name "+strings.Repeat("a", 4_097)+"\nset srcaddr ", 1), "more than 4096 bytes"},
-		"too long an entry":        {backupHead + "config system zone\nedit " + strings.Repeat("a", 4_097) + "\n", "more than 4096 bytes"},
-		"a second IP in odd case":  {backupHead + "config system interface\nedit a\nset secondary-ip enable\nnext\nend\n", "is not in the form"},
-		"a second IP twice":        {backupHead + "config system interface\nedit a\nconfig secondaryip\nedit 1\nnext\nedit 1\nnext\nend\nnext\nend\n", "an entry twice"},
-		"IPv6 in odd letters":      {backupHead + "config system interface\nedit a\nconfig IPv6\nend\nnext\nend\n", "is not in the form"},
-		"access in odd letters":    {backupHead + "config system interface\nedit a\nconfig ipv6\nset ip6-Allowaccess ssh\nend\nnext\nend\n", "is not in the form"},
-		"too many second IPs":      {backupHead + "config system interface\nedit a\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_001) + "end\nnext\nedit b\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_000) + "end\nnext\nend\n", "the interfaces have more than 20000 second addresses"},
+		"too many names":           {strings.Replace(good, "set srcaddr ", "set srcaddr"+strings.Repeat(` "a"`, 5_001)+"\nset srcaddr ", 1), "one line has more than 5000 names"},
+		"too many names in all":    {backupHead + "config firewall policy\n" + numbered("edit %d\nset srcaddr"+strings.Repeat(` "a"`, 5_000)+"\nnext\n", 101) + "end\n", "its lists have more than 500000 names"},
+		"too long a name":          {strings.Replace(good, "set srcaddr ", "set name \""+strings.Repeat("a", 4_097)+"\"\nset srcaddr ", 1), "more than 4096 bytes"},
+		"too long an entry":        {backupHead + "config system zone\nedit \"" + strings.Repeat("a", 4_097) + "\"\n", "more than 4096 bytes"},
+		"a second IP in odd case":  {backupHead + "config system interface\nedit \"a\"\nset secondary-ip enable\nnext\nend\n", "is not in the form"},
+		"a second IP twice":        {backupHead + "config system interface\nedit \"a\"\nconfig secondaryip\nedit 1\nnext\nedit 1\nnext\nend\nnext\nend\n", "an entry twice"},
+		"IPv6 in odd letters":      {backupHead + "config system interface\nedit \"a\"\nconfig IPv6\nend\nnext\nend\n", "is not in the form"},
+		"access in odd letters":    {backupHead + "config system interface\nedit \"a\"\nconfig ipv6\nset ip6-Allowaccess ssh\nend\nnext\nend\n", "is not in the form"},
+		"too many second IPs":      {backupHead + "config system interface\nedit \"a\"\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_001) + "end\nnext\nedit \"b\"\nconfig secondaryip\n" + numbered("edit %d\nnext\n", 10_000) + "end\nnext\nend\n", "the interfaces have more than 20000 second addresses"},
 		"too large":                {good + strings.Repeat("#", 33<<20), "larger than"},
 	} {
 		rep, err := reviewBackup(t, c.text)
@@ -729,10 +742,10 @@ func numbered(format string, n int) string {
 
 // A file just at the limits that the guide names is read, whatever counts for the answers of a device.
 func TestBackupAtTheLimits(t *testing.T) {
-	c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+"config system interface\n"+numbered("edit port%d\nnext\n", 20_000)+"end\n"+
-		"config firewall address\n"+numbered("edit a%d\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 49_999)+"edit net0\nnext\nend\n"+
-		"config firewall addrgrp\n"+numbered("edit g%d\nset member"+strings.Repeat(" a", 5_000)+"\nnext\n", 100)+"end\n"+
-		"config firewall policy\n"+numbered("edit %d\nset srcintf port1\nset dstintf port2\nset action accept\nset srcaddr LAN\nset dstaddr all\nset service HTTPS DNS\nset schedule always\nset logtraffic all\nset nat enable\nnext\n", 20_000)+"end\n"))
+	c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+"config system interface\n"+numbered("edit \"port%d\"\nnext\n", 20_000)+"end\n"+
+		"config firewall address\n"+numbered("edit \"a%d\"\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 49_999)+"edit \"net0\"\nnext\nend\n"+
+		"config firewall addrgrp\n"+numbered("edit \"g%d\"\nset member"+strings.Repeat(` "a"`, 5_000)+"\nnext\n", 100)+"end\n"+
+		"config firewall policy\n"+numbered("edit %d\nset srcintf \"port1\"\nset dstintf \"port2\"\nset action accept\nset srcaddr \"LAN\"\nset dstaddr \"all\"\nset service \"HTTPS\" \"DNS\"\nset schedule \"always\"\nset logtraffic all\nset nat enable\nnext\n", 20_000)+"end\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
