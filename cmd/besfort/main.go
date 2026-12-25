@@ -943,7 +943,7 @@ func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, conn
 		Version:        version,
 		Audit:          log,
 		MaxResultBytes: cfg.MaxResultBytes(),
-		CallsPerMinute: cfg.Rate(),
+		CallsPerMinute: cfg.CallsPerMinute,
 		Logger:         logger,
 	}, connectors...)
 	if err != nil {

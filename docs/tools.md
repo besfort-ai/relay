@@ -198,4 +198,5 @@ number, these checks have no answer. A description that may hold a password is n
   has a line too, with the outcome `canceled`. The decision `denied` says that the
   call never reached its tool. In one minute, 20 denied calls get their own line.
   The others are counted, and a line with `left_out` gives their number.
-- **Rate limit.** 60 calls a minute by default.
+- **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates), which
+  v0.1.0 doesn't do.

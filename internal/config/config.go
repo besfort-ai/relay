@@ -27,7 +27,7 @@ type Config struct {
 	AuditFile string `json:"audit_file,omitempty"`
 	// MaxResultKB caps one tool result. Default 256.
 	MaxResultKB int `json:"max_result_kb,omitempty"`
-	// CallsPerMinute limits tool calls from the AI client. Default 60.
+	// CallsPerMinute limits tool calls from the AI client. Default 60, and more with over 10 devices.
 	CallsPerMinute int `json:"calls_per_minute,omitempty"`
 	// OpenBao is where credentials that begin with openbao: are kept. Nil means nowhere.
 	OpenBao *OpenBao `json:"openbao,omitempty"`
@@ -426,12 +426,4 @@ func (c *Config) MaxResultBytes() int {
 		return 256 << 10
 	}
 	return c.MaxResultKB << 10
-}
-
-// Rate returns the allowed calls per minute.
-func (c *Config) Rate() int {
-	if c.CallsPerMinute <= 0 {
-		return 60
-	}
-	return c.CallsPerMinute
 }

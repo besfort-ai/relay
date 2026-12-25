@@ -285,3 +285,41 @@ func TestInstructionsFitTheTools(t *testing.T) {
 		}
 	}
 }
+
+// Without a setting, one question to every device fits into the limit. Few devices don't make it smaller,
+// and very many don't make it endless.
+func TestLimitGrowsWithTheDevices(t *testing.T) {
+	devices := func(from, to int) (o owner) {
+		for i := range to - from {
+			o = append(o, sdk.Device{Name: fmt.Sprint("fw", from+i)})
+		}
+		return o
+	}
+	for _, c := range []struct{ devices, set, atOnce, inASecond int }{
+		{1, 0, 10, 1}, {10, 0, 10, 1}, {20, 0, 20, 2}, {50, 0, 50, 5}, {100, 0, 100, 10}, {500, 0, 100, 10},
+		{50, 12, 2, 0}, {1, 300, 50, 5}, {50, 1, 1, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) { // no time goes by between the calls
+			// Two kinds of devices, because the limit is for all of them together.
+			tools, err := mcpserver.NewTools(mcpserver.Options{Audit: &memAudit{}, CallsPerMinute: c.set},
+				devices(0, c.devices/2), devices(c.devices/2, c.devices))
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowed := func() (n int) {
+				for !tools.RunLink(t.Context(), link.Call{Tool: "list_devices"}).Failed {
+					n++
+				}
+				return n
+			}
+			if got := allowed(); got != c.atOnce {
+				t.Errorf("%d devices, %d in the config: %d calls at once, want %d", c.devices, c.set, got, c.atOnce)
+			}
+			time.Sleep(time.Second)
+			if got := allowed(); got != c.inASecond {
+				t.Errorf("%d devices, %d in the config: %d calls a second later, want %d", c.devices, c.set, got, c.inASecond)
+			}
+			tools.Flush() // the count of the refused calls waits for a timer
+		})
+	}
+}

@@ -2,8 +2,8 @@
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
 switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
-Linux, the check for the relay's own keys, a server that lets an AI client read only some of the devices, and
-the fingerprints for a server of what a finding is about.
+Linux, the check for the relay's own keys, a limit of calls that grows with the number of devices, a server that lets an
+AI client read only some of the devices, and the fingerprints for a server of what a finding is about.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
 a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
@@ -54,7 +54,7 @@ not trusted either: a comment field can carry text written for the model.
 | Model or injected text makes the relay change a switch | The relay's own SNMP code builds only Get, GetNext and GetBulk; a read-only user on the switch | `TestOnlyRequestsThatRead` |
 | Somebody between relay and switch reads or changes the answers | SNMPv3 with sign-in (SHA-2) and encryption (AES). Wrongly signed, old and foreign answers are not used. SNMPv2c only with a setting for each switch, and `check` and the status say that it is readable. A config with a field twice is refused, because one switch could get the settings of another | `TestForgedAnswers`, `TestSwitches`, `TestCheckOfSwitches`, `TestAFieldThatIsThereTwice` |
 | A switch sends endless, huge or broken answers | At most 500,000 rows and 64 MB for one call, a time limit, no table read in circles. What is not complete is an error, never a shorter list | `TestBrokenDevices`, `TestTheSameRowsForEveryTime`, `FuzzReadPDU`, `FuzzReadV3` |
-| Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
+| Model floods the device with calls | Rate limit (60 a minute, up to 600 with many devices), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
 | A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey` |
@@ -154,7 +154,7 @@ can read and change what goes through, if the relay trusts that authority.
   If you need that proof, copy the file to another machine, or keep the number of
   events and the last hash there. Later, the event with that `seq` must still have that hash.
 - The audit file has no limit. An AI client that keeps asking with the longest arguments adds about 500 MB
-  a day. It can be several times as much with a higher `calls_per_minute`, or when many secrets in the
+  a day. It can be several times as much with more than 10 devices or a higher `calls_per_minute`, or when many secrets in the
   arguments are replaced by a longer note. When the disk is full, the relay gives no more answers from devices.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.

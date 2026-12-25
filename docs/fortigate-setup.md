@@ -212,9 +212,10 @@ client sees the names and says which one it asks.
 - `besfort check` asks up to 50 at the same time and lists them in the order of the config. At the end it names the
   ones that failed. **Not in v0.1.0:** there it asks one after the other, so silent ones take their time.
 - One that hangs or is gone takes nothing from the others, and the start of the relay waits for none of them.
-- All of them together share the limit of 60 calls a minute, at most 10 at once. When somebody asks about every
-  FortiGate, that can be too few. With 50 of them, `"calls_per_minute": 300` at the top of the config allows 50 at once for an
-  AI client on the same computer. Through a Besfort server it stays at 16 at once.
+- All of them together share one limit: 60 calls a minute, at most 10 at once. **Not in v0.1.0:** from 11 FortiGates on it
+  grows, so that one question to each of them fits: with 50 it is 300 a minute, 50 at once. It never grows over 600 a
+  minute, 100 at once. `calls_per_minute` at the top of the config sets another number, in v0.1.0 too. Through a Besfort
+  server it stays at 16 at once.
 
 Tried with 50 simulated FortiGates, among them slow and silent ones, one with a wrong certificate and one that was gone.
 
