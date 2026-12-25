@@ -6,7 +6,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/connectortest"
 	"github.com/besfort-ai/relay/internal/secrets"
 	mock "github.com/besfort-ai/relay/mock/opnsense"
 )
@@ -45,13 +45,9 @@ func TestOPNsenseOnly(t *testing.T) {
 		t.Fatalf("check: %d %s %s", code, out, errOut)
 	}
 	// The other way to say which certificate is right.
-	dir := t.TempDir() // the file is next to the config, so its name is enough
-	ca := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(other, fmt.Appendf(nil, `{"opnsense":[{"name":"edge","url":%q,"user":%q,"credential":"env:BESFORT_OPN","ca_file":"ca.pem"}]}`, srv.URL, mock.Key), 0o600); err != nil {
+	ca := connectortest.CAFile(t, srv.Certificate().Raw)
+	other := filepath.Join(filepath.Dir(ca), "config.json") // next to the file, so its name is enough
+	if err := os.WriteFile(other, fmt.Appendf(nil, `{"opnsense":[{"name":"edge","url":%q,"user":%q,"credential":"env:BESFORT_OPN","ca_file":%q}]}`, srv.URL, mock.Key, filepath.Base(ca)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, errOut, code := runCLI(t, "--config", other, "check"); code != 0 || !strings.Contains(out, "edge: ok") {
