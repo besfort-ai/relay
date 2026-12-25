@@ -1,10 +1,6 @@
 # Threat model
 
-This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches, Active Directory and OPNsense, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI
-clients on Linux, the check for the relay's own keys, a limit of calls that grows with the number of devices, the work on
-only four large FortiGate answers at a time, a server that lets an AI client read only some of the devices, the
-fingerprints for a server of what a finding is about, and the list of admins from a backup file.
+This page is about the relay as it is in the repository today.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
 OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a

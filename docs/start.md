@@ -12,11 +12,11 @@ Take the file for your system from the [latest release](https://github.com/besfo
 | Windows | `windows-amd64.zip` (`windows-arm64.zip` for ARM) |
 | Mac with an Apple chip | `macos-arm64.tar.gz` |
 | Mac with an Intel chip | `macos-amd64.tar.gz` |
-| Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM) |
+| Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM). There are [packages](linux-packages.md) too, `.deb` and `.rpm` |
 
-In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.1.0-windows-amd64.zip`.
+In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.2.0-windows-amd64.zip`.
 
-Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.49 or
+Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.67 or
 newer that you are signed in to, in the folder of the download:
 
 ```sh
@@ -202,16 +202,3 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 3. Delete the stored key. On Windows it was in the folder of step 2. On macOS, open Keychain Access and search
    for `besfort`. On Linux nothing was stored: close the terminal.
 4. Delete the API admin on the FortiGate.
-
-## Newer than the release
-
-The guides here are always the newest ones, so that corrections reach you. So some parts are about something that the newest
-release, v0.1.0, doesn't have. Each of them begins with **Not in v0.1.0**. If you need one of them now, build the relay
-yourself, with [Go](https://go.dev/dl/) 1.27.5 or newer:
-
-```sh
-go install github.com/besfort-ai/relay/cmd/besfort@main
-```
-
-This is the state of today and not a release. The program is in `~/go/bin`, on Windows in `%USERPROFILE%\go\bin`. Put it where
-the downloaded one is, as in step 2. Without a path, `besfort --version` shows which one your terminal finds.

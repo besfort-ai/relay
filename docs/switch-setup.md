@@ -1,7 +1,5 @@
 # Switch setup: a read-only SNMP user
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay reads network switches of any brand over SNMP. It asks for the standard tables, so it
 knows what every switch can tell, and nothing that only the maker's own pages show.
 

@@ -1,7 +1,5 @@
 # Update the relay
 
-So far there is one release, v0.1.0. This page is for the day when there is a newer one.
-
 The relay doesn't update itself, and it doesn't look for new versions. To hear of one by mail, open the
 [page of the relay](https://github.com/besfort-ai/relay) on GitHub, signed in, and choose Watch > Custom > Releases.
 
@@ -98,7 +96,7 @@ Your AI client starts the relay itself. So close the client, copy the new progra
 
 A relay on macOS that is connected to a server works the same way: end `besfort run`, swap, and start it again.
 
-**Not in v0.1.0:** the [extension for Claude Desktop](claude-desktop-extension.md) is one file. Install the new one over it.
+The [extension for Claude Desktop](claude-desktop-extension.md) is one file. Install the new one over it.
 
 ## 5. Go back
 
@@ -182,11 +180,11 @@ Your own lines are in `systemctl edit besfort` and not in this file. So when it 
 
 ## What was tried
 
-The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the relay, a simulated FortiGate and a small
-test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
-with `systemd-run` as the user of the service. Also on Linux, with the released v0.1.0 and a build from 25 December 2026:
-each could go on with the config and the audit file of the other, and found nothing changed in it. On Windows Server 2025,
+On Ubuntu 26.04 with systemd, on 25 December 2026: the commands of steps 2 and 5 for the service, from the released v0.1.0
+to a build of that day, back to v0.1.0, and forward again. The relay was connected to a small test server and read a
+simulated FortiGate. It stayed connected without a new code, and the record of calls was complete each time. The service had
+another user name than `besfort`. On Windows Server 2025,
 a test runs the commands of steps 3 and 5 for the service, with a simulated FortiGate and a test server.
-Not tried: the service on Linux, step 4, the first look with `besfort-old` and the commands for a missing one, the way
+Not tried: step 4, the commands for a missing `besfort-old`, the way
 back from keys in OpenBao, Infisical or a file, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

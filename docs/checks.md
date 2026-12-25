@@ -3,8 +3,6 @@
 What the reviews look for. A check runs only when somebody asks for a review.
 An ID never gets another meaning. "Why it matters" and "What to do" are the same words as in a report.
 
-**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 and FGT-012 are new. The report also asks about an interface that looks like a line to the internet but doesn't have the role WAN.
-
 <!-- Made from the code by: make docs -->
 
 ## FortiGate
@@ -103,7 +101,7 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 - Why it matters: Unless trusted hosts limit it, anybody on the internet can try passwords and known bugs on the firewall's own management.
 - What to do: Remove these from Administrative access on the WAN interface; manage it from the LAN or over VPN, and set trusted hosts for every admin.
 - Where: Network > Interfaces, edit the interface: Administrative Access, IPv4 and IPv6, and each address under Secondary IP Address. First make sure that you reach the FortiGate from the LAN or over VPN, so that you don't lock yourself out. Trusted hosts: System > Administrators, edit each one, Restrict login to trusted hosts. They count from everywhere, so before you save, put in the addresses you work from yourself, also in the LAN, and those of your monitoring.
-- Fine to leave: For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has (not in v0.1.0). Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way.
+- Fine to leave: For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening)
 
 ### FGT-011: A server open to the internet has no protection against attacks
@@ -140,7 +138,7 @@ No finding about these does not mean that they are fine.
 - To which computer and port a virtual IP leads.
 - IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.
 - The local-in policies, which can limit or open the access to the FortiGate itself.
-- The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. The review of a backup file lists them, without a word about their passwords (not in v0.1.0). FGT-012 only says whether there are rules for passwords, not whether these are strict enough.
+- The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. The review of a backup file lists them, without a word about their passwords. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.
 - What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.
 - Address objects that overlap or lie inside each other. For hidden policies the review compares the names, and sees only whether objects hold every address.
 - Policies of other kinds, such as those for the web proxy, for multicast and against floods of traffic (DoS).
@@ -153,7 +151,7 @@ No finding about these does not mean that they are fine.
 
 ## Active Directory
 
-**Not in v0.1.0.** Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
+Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
 
 ### AD-001: A password never expires
 

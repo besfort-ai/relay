@@ -1,7 +1,5 @@
 # OPNsense setup: an API key for the relay
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay reads OPNsense firewalls through their API, from version 26.7 on. It was tried with OPNsense
 26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from the
 [public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.

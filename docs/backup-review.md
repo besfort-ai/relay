@@ -30,8 +30,6 @@ the text says why.
 
 ## 3. Look at the admins
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it.
-
 The report has a list of the accounts that can sign in to the FortiGate: admins, those who come through single
 sign-on, and the keys for programs. For each it says:
 
@@ -100,7 +98,7 @@ the relay takes the defaults of FortiOS 7.4. Only for "match VIP" it knows that
 the default was another one before 7.2.4. With another version the report says
 that it is untested.
 
-**Not in v0.1.0:** FGT-012, no rules for the passwords of the admins. For it, the relay also reads from the
+For FGT-012, no rules for the passwords of the admins, the relay reads from the
 file whether the password policy is on and for whom it counts. It takes no password. FortiOS has this policy on
 by default since 7.6.5, and off before, and the relay knows that. The rules belong to the whole FortiGate, so
 with the backup of a single VDOM this check stands under "not checked".

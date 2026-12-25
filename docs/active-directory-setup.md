@@ -1,7 +1,5 @@
 # Active Directory setup: read-only account
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay signs in to a domain controller with an ordinary account and reads over LDAPS.
 It needs no admin rights and no software on the server.
 

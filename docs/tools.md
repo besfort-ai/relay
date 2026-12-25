@@ -1,18 +1,5 @@
 # Tools and checks
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
-
-- the tools `list_nat_rules` and `find_object_uses`
-- in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
-- in `list_firewall_rules` and `list_address_objects`, the field `search`
-- in `list_interfaces`, the zones
-- in `review_firewall`, what each finding is about, for a Besfort server that asks. It then reads the virtual IPs too
-- in `get_device_status`, until when Fortinet supports the version
-- in `list_service_objects`, whether a service is only for certain destinations or applications
-- in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
-  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 says nothing about policies
-  for certain sources that allow every port to the internet, or about services that open every port only together
-
 ## FortiGate firewalls
 
 | Tool | Reads | Answers |
@@ -30,8 +17,6 @@
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below) |
 
 ## Network switches
-
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
 
 | Tool | Reads (standard tables over SNMP) | Answers |
 |---|---|---|
@@ -145,8 +130,6 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 ## Active Directory
 
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
-
 [Set up the account](active-directory-setup.md) first. All of it is read over LDAPS.
 
 | Tool | Answers |
@@ -175,8 +158,6 @@ one. When the domain doesn't pass on sign-ins, or does so less than once a year,
 number, these checks have no answer. A description that may hold a password is never shown, only the name of the account.
 
 ## OPNsense
-
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
 
 [Set up the API key](opnsense-setup.md) first. Tried with OPNsense 26.7.11 in a virtual machine.
 
