@@ -125,6 +125,9 @@ type ReviewInput struct {
 	// complete.
 	ScheduleEnds    map[string]time.Time
 	SchedulesUnread error
+	// PasswordPolicy has the rules for passwords, and PasswordsUnread says why it could not be read.
+	PasswordPolicy  *PasswordPolicy
+	PasswordsUnread error
 	Now             time.Time
 	// StaleAfter: a policy unused for longer than this is reported. Zero means 90 days.
 	StaleAfter time.Duration
@@ -318,7 +321,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		object := "policy " + label
 		if !can(switchedOff, "policy", label, p.NotSent) { // then nobody knows whether the rest applies
 			for _, c := range Checks.Checks {
-				if c != switchedOff && c != adminFromInternet {
+				if c != switchedOff && !slices.Contains(ofDevice, c) {
 					lacks(c, "status of policy", label)
 				}
 			}
@@ -700,6 +703,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		f := w.finding()
 		r.Findings = append(r.Findings, f)
 	}
+	if f, found := r.passwords(in.PasswordPolicy, in.PasswordsUnread); found {
+		add(noPasswordRules, f, 0, "")
+	}
 
 	sort.SliceStable(r.Findings, func(a, b int) bool {
 		return slices.Index(checks.Severities, r.Findings[a].Severity) < slices.Index(checks.Severities, r.Findings[b].Severity)
@@ -716,11 +722,11 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	if in.FromBackup {
 		what = "Review of a backup file: it shows the settings when the backup was saved, and not how they are used. The FortiGate itself was not asked."
 	}
-	r.Notes = []string{
+	r.Notes = append([]string{
 		what,
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
-	}
+	}, r.Notes...)
 	if len(zones) > 0 {
 		slices.Sort(zones)
 		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(checks.Names(zones), ", ")+".")
@@ -730,7 +736,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		noPolicies = "The backup holds no policies"
 	}
 	if len(in.Policies) == 0 {
-		r.gap(noPolicies+".", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return c == adminFromInternet })...)
+		r.gap(noPolicies+".", slices.DeleteFunc(slices.Clone(Checks.Checks), func(c *checks.Check) bool { return slices.Contains(ofDevice, c) })...)
 	}
 	if in.ZonesUnread != nil || in.SDWANUnread != nil {
 		which := unreadZones(in.ZonesUnread, in.SDWANUnread)

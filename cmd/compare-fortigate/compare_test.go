@@ -434,6 +434,7 @@ func TestMissingRight(t *testing.T) {
 		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address6"},
 		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/addrgrp6"},
 		"no policies":              {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009 FGT-011", ""},
+		"password policy, 403":     {func(m *fortios.Server) { m.Hidden[fortigate.PathAdminRules] = true }, "FGT-012", "cmdb/system/password-policy"},
 		"counters, 403":            {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 		"counters, wrong values":   {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 	} {
@@ -964,6 +965,56 @@ func TestZonesOfInterfaces(t *testing.T) {
 		}
 		if n, _ := check(t, d, relay(`"zones_note"`, `"other"`), ""); n == 0 {
 			t.Errorf("not noticed: no word about it, %s", name)
+		}
+	}
+}
+
+// A FortiGate without rules for the passwords of its admins: the finding is expected when it is due, and only then.
+func TestPasswordRules(t *testing.T) {
+	m, d, ask := lab(t)
+	silent := changed(ask, "review_firewall", func(pages []string) ([]string, string) {
+		out := slices.Clone(pages)
+		for i, page := range out {
+			var answer object
+			if err := json.Unmarshal([]byte(page), &answer); err != nil {
+				t.Fatal(err)
+			}
+			findings, _ := answer["findings"].([]any)
+			answer["findings"] = slices.DeleteFunc(findings, func(f any) bool { return f.(object)["id"] == "FGT-012" })
+			out[i] = string(must(json.Marshal(answer)))
+		}
+		return out, ""
+	})
+	must("", m.SetResults(fortigate.PathAdminRules, object{"status": "disable", "apply-to": "admin-password"}))
+	off, _, err := ask(t.Context(), "review_firewall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	always := changed(ask, "review_firewall", func([]string) ([]string, string) { return off, "" })
+	for _, c := range []struct {
+		status, whom   string
+		finding, known bool
+	}{
+		{"enable", "admin-password ipsec-preshared-key", false, true},
+		{"disable", "admin-password", true, true},
+		{"enable", "ipsec-preshared-key", true, true},
+		{"enable", "ipsec-preshared-key new", false, false},
+		{"", "admin-password", false, false}, // left out
+		{"enable", "", false, false},
+		{"", "", false, false},
+	} {
+		sent := object{"status": c.status, "apply-to": c.whom}
+		maps.DeleteFunc(sent, func(_ string, v any) bool { return v == "" })
+		must("", m.SetResults(fortigate.PathAdminRules, sent))
+		n, out := check(t, d, ask, "")
+		if n != 0 || strings.Contains(out, "FGT-012 low password policy") != c.finding {
+			t.Errorf("%+v: %d differences\n%s", c, n, out)
+		}
+		if _, out = check(t, d, silent, ""); strings.Contains(out, "0 findings about the password policy") != c.finding {
+			t.Errorf("%+v, and the review doesn't say it:\n%s", c, out)
+		}
+		if _, out = check(t, d, always, ""); strings.Contains(out, "1 findings about the password policy") != (c.known && !c.finding) {
+			t.Errorf("%+v, and the review says that rules are missing:\n%s", c, out)
 		}
 	}
 }

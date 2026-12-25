@@ -19,6 +19,9 @@ import (
 	"github.com/besfort-ai/relay/internal/checks"
 )
 
+// rulesOn is the password policy of a FortiGate that has one.
+const rulesOn = "config system password-policy\n    set status enable\nend\n"
+
 const backupHead = "#config-version=FGVMXX-7.4.14-FW-build2829-251201:opmode=0:vdom=0:user=admin\n#conf_file_ver=1\n#buildno=2829\n#global_vdom=1\n"
 
 // quoted writes a value as FortiOS does.
@@ -73,6 +76,10 @@ func labBackup(t *testing.T) string {
 	return backupHead + `config system global
     set hostname "backup-lab"
     set admin-sport 8443
+end
+config system password-policy
+    set status enable
+    set minimum-length 12
 end
 config system admin
     edit "admin"
@@ -202,7 +209,7 @@ func TestBackupPolicies(t *testing.T) {
 		"end date is over":          {open + "        set policy-expiry enable\n        set policy-expiry-date-utc 1578679200\n", []string{"FGT-009"}, ""},
 		"a name over several lines": {open + "        set comments \"first\nend\nconfig firewall policy\n    edit 7\"\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 	} {
-		rep, err := reviewBackup(t, backupHead+ifaces+sdwan+"config firewall policy\n    edit 4\n"+c.policy+"    next\nend\n")
+		rep, err := reviewBackup(t, backupHead+rulesOn+ifaces+sdwan+"config firewall policy\n    edit 4\n"+c.policy+"    next\nend\n")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -255,7 +262,7 @@ func TestBackupInternetServices(t *testing.T) {
 // A backup holds only what differs from FortiOS's defaults. Written out in full, with empty values as
 // two quotes, it means the same. Each line that is missing here has a default that a finding depends on.
 func TestBackupDefaults(t *testing.T) {
-	const file = `config system interface
+	const file = rulesOn + `config system interface
 edit "wan1"
 set role wan
 set allowaccess ping https

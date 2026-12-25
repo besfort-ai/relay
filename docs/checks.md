@@ -3,7 +3,7 @@
 What the reviews look for. A check runs only when somebody asks for a review.
 An ID never gets another meaning. "Why it matters" and "What to do" are the same words as in a report.
 
-**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 is new. The report also asks about an interface that looks like a line to the internet but doesn't have the role WAN.
+**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 and FGT-012 are new. The report also asks about an interface that looks like a line to the internet but doesn't have the role WAN.
 
 <!-- Made from the code by: make docs -->
 
@@ -116,6 +116,16 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 - Fine to leave: When the policy leads to something that protects the server itself, such as a web proxy of your own. A protection service on the internet is no reason: whoever knows the address of your server goes past it. Allow only the addresses of that service as the source, then this finding goes away too.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/55107/protecting-an-ssl-server)
 
+### FGT-012: No rules for the passwords of the admins
+
+- Severity: low
+- Example: The password policy is off. Or it is on, but only for the pre-shared keys of IPsec.
+- Why it matters: Then it is up to each admin how long the password is and how easy it is to guess. The review has not looked at any password.
+- What to do: Switch the password policy on for the admins, with at least 12 characters. A second factor for each admin helps even more.
+- Where: System > Settings, in FortiOS 8.0 under Access: set `Password scope` to `Admin` or `Both`, and set the minimum length. An admin whose password doesn't fit has to choose a new one at the next sign-in, so tell the others first.
+- Fine to leave: When all admins sign in through another system that has rules of its own, such as your directory. The password of the local admin for emergencies still has to be a good one.
+- [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/364729/password-policy)
+
 ### What the FortiGate review does not look at
 
 No finding about these does not mean that they are fine.
@@ -130,7 +140,7 @@ No finding about these does not mean that they are fine.
 - To which computer and port a virtual IP leads.
 - IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.
 - The local-in policies, which can limit or open the access to the FortiGate itself.
-- The admins: who they are, their trusted hosts, their passwords, and whether they need a second factor.
+- The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.
 - What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.
 - Address objects that overlap or lie inside each other. For hidden policies the review compares the names, and sees only whether objects hold every address.
 - Policies of other kinds, such as those for the web proxy, for multicast and against floods of traffic (DoS).

@@ -334,10 +334,11 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	if slices.ContainsFunc(policies, func(p Policy) bool { return p.Schedule != "" && p.Schedule != "always" }) {
 		ends, eerr = d.ScheduleEnds(ctx)
 	}
+	passwords, perr := d.PasswordPolicy(ctx)
 	return review(ctx, ReviewInput{
 		FromBackup: d.backup != nil,
 		Addresses:  addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
 		Device: d.Name(), Status: status, Policies: policies, Services: services, ServicesUnread: verr, Hits: hits,
-		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, Now: c.now(),
+		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, PasswordPolicy: passwords, PasswordsUnread: perr, Now: c.now(),
 	})
 }

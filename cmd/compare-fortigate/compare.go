@@ -752,7 +752,7 @@ func between(v, a, b any) bool {
 // everything reads each address once.
 func everything(ctx context.Context, d *device) (map[string]*reading, error) {
 	all := map[string]*reading{}
-	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan", "cmdb/firewall/address6", "cmdb/firewall/addrgrp6"} // no source of a tool below, but the review reads the last four, and list_interfaces the zones
+	paths := []string{"monitor/system/status", "cmdb/system/zone", "cmdb/system/sdwan", "cmdb/firewall/address6", "cmdb/firewall/addrgrp6", adminRules} // no source of a tool below, but the review reads the last five, and list_interfaces the zones
 	for _, l := range lists {
 		for _, s := range l.sources {
 			paths = append(paths, s.path)
@@ -944,6 +944,9 @@ func compare(ctx context.Context, out io.Writer, d *device, ask asker, findings 
 	}
 	for _, s := range before["cmdb/system/sdwan"].entries {
 		r.missing = r.missing || incomplete(s["members"], "interface", "zone")
+	}
+	for _, p := range before[adminRules].entries {
+		r.missing = r.missing || p["status"] == nil || p["apply-to"] == nil
 	}
 	for _, l := range lists {
 		var paths []string
@@ -1213,6 +1216,8 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 				r.differ("%s: the FortiGate has no interface %s", where, ifc)
 			}
 			want = short
+		} else if id == "FGT-012" {
+			short, want = "password policy", "password policy"
 		} else if several, ok := f["policies"].([]any); ok { // one for all policies that lead to the same place
 			short, want = "policies", r.wayOut(where, policies, several)
 			for i, n := range several {
@@ -1222,9 +1227,12 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 			want = cmp.Or(labels[fmt.Sprint(f["policy_id"])], "a policy or an interface of the FortiGate")
 		}
 		list = append(list, fmt.Sprintf("%v %v %s", f["id"], f["severity"], short))
-		if f["object"] != plain(cleaned(want)) && (f["policy_id"] != nil || f["interface"] != nil || f["policies"] != nil || !unnamed[f["object"]]) {
+		if f["object"] != plain(cleaned(want)) && (f["policy_id"] != nil || f["interface"] != nil || f["policies"] != nil || id == "FGT-012" || !unnamed[f["object"]]) {
 			r.differ("%s: it is about %v, but should be about %s", where, f["object"], want)
 		}
+	}
+	if missing, known := noPasswordRules(before); known && missing != (byID["FGT-012"] == 1) {
+		r.differ("%s: %d findings about the password policy, but the FortiGate says something else", review, byID["FGT-012"])
 	}
 	var explained []string
 	for _, c := range first.Checks {
@@ -1302,6 +1310,28 @@ func leadsTo(policy object) string {
 	return "policies to " + strings.Join(to, ",")
 }
 
+const adminRules = "cmdb/system/password-policy"
+
+// noPasswordRules says whether the FortiGate has no rules for the passwords of its admins, as far as
+// what it sent tells.
+func noPasswordRules(before map[string]*reading) (missing, known bool) {
+	if p := before[adminRules]; p.read() && len(p.entries) == 1 {
+		whom, _ := p.entries[0]["apply-to"].(string)
+		switch p.entries[0]["status"] {
+		case "disable":
+			return true, true
+		case "enable":
+			whose := strings.Fields(whom)
+			if slices.Contains(whose, "admin-password") {
+				return false, true
+			}
+			only := slices.Equal(whose, []string{"ipsec-preshared-key"}) // with a value nobody knows here, the review can't say it either
+			return only, only
+		}
+	}
+	return false, false
+}
+
 // leftOut are the checks that the review can't do, or not completely, with what the FortiGate sent.
 func leftOut(before map[string]*reading, allCounted bool) []string {
 	out := map[string]bool{}
@@ -1312,6 +1342,9 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 	}
 	if len(before["cmdb/firewall/policy"].entries) == 0 {
 		add("FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-006", "FGT-007", "FGT-008", "FGT-009", "FGT-011")
+	}
+	if !before[adminRules].read() {
+		add("FGT-012")
 	}
 	i := before["cmdb/system/interface"]
 	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" || o["role"] == nil }) {

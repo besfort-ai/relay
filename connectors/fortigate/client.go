@@ -341,9 +341,9 @@ func (c *Client) decode(t *try, path string, status int, body []byte, results an
 			return nil, fmt.Errorf("fortigate %s: GET %s: unexpected results: %w; please open an issue and name the FortiOS version", c.name, path, jsonError(wrong))
 		}
 	}
-	// FortiOS ignores a parameter it doesn't know and answers as if all was well. The interfaces and
-	// the status belong to the whole device, so their answers don't have to name this VDOM.
-	if c.vdom != "" && env.VDOM != c.vdom && path != PathInterfaces && path != PathSystemStatus {
+	// FortiOS ignores a parameter it doesn't know and answers as if all was well. The interfaces,
+	// the status and the password policy belong to the whole device, so their answers don't have to name this VDOM.
+	if c.vdom != "" && env.VDOM != c.vdom && path != PathInterfaces && path != PathSystemStatus && path != PathAdminRules {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate did not answer for the VDOM in the settings; check vdom there, also capital and small letters", c.name, path)
 	}
 	return &env, nil

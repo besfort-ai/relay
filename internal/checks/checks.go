@@ -77,7 +77,7 @@ type System struct {
 // newer names what the newest release doesn't look at yet. It goes out together with the next one.
 const newer = "**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services " +
 	"that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain " +
-	"destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 is new. " +
+	"destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 and FGT-012 are new. " +
 	"The report also asks about an interface that looks like a line to the internet but doesn't have the role WAN.\n\n"
 
 // Page writes the documentation of all checks, for docs/checks.md.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -93,13 +94,29 @@ func otherLetters(name string, known func(string) bool) bool {
 // partName reports whether the relay looks into the part of a backup with this name.
 func partName(name string) bool {
 	_, ok := backupParts[name]
-	return ok || name == "system global" || name == "system sdwan"
+	return ok || name == "system global" || name == "system sdwan" || name == passwordPart
 }
 
 var backupHead = regexp.MustCompile(`^#config-version=[A-Za-z0-9_-]{1,40}-(\d{1,3}\.\d{1,3}\.\d{1,3})-[A-Za-z0-9]{1,20}-build(\d{1,6})-\d{1,8}:opmode=\d:vdom=(\d):user=`)
 
 // oneVDOM is in the head of a backup of a single VDOM, when the FortiGate has several.
 var oneVDOM = regexp.MustCompile(`(?m)^#global_vdom=0:vd_name=`)
+
+// passwordPart holds the rules for passwords. FortiOS leaves out what is at its default.
+const passwordPart = "system password-policy"
+
+var passwordFields = []string{"status", "apply-to"}
+
+// passwordPolicy fills in the defaults. The policy is off by default up to 7.6.4, and on in the
+// command reference for 7.6.5. The guide for 7.6.5 says it too: "Starting in FortiOS 7.6.5, the password policy is enabled by default".
+func passwordPolicy(set map[string]string, version string) map[string]string {
+	out := map[string]string{"status": "enable", "apply-to": "admin-password"}
+	if before(version, "7.6", 5) {
+		out["status"] = "disable"
+	}
+	maps.Copy(out, set)
+	return out
+}
 
 // ReadBackup reads the backup of one FortiGate. The Client answers from the file and has no
 // connection. An error never holds text from the file, only the number of a line.
@@ -143,7 +160,11 @@ func ReadBackup(name string, file io.Reader) (*Client, error) {
 		}
 		results[part.path] = list
 	}
+	results[PathAdminRules] = passwordPolicy(b.passwords, version)
 	unread := map[string]error{PathPolicyHits: errors.New("a backup file has no hit counters")}
+	if string(head[3]) != "0" && !b.seen[passwordPart] {
+		unread[PathAdminRules] = errors.New("it belongs to the whole FortiGate, and this is the backup of a single VDOM")
+	}
 	for name, part := range backupParts {
 		switch {
 		case b.tooLarge[name]:
@@ -185,6 +206,7 @@ type backup struct {
 	answers                  map[string][]map[string]any
 	seen                     map[string]bool
 	hostname                 string
+	passwords                map[string]string // what stands in passwordPart
 	sdwanZones, sdwanMembers []map[string]any
 }
 
@@ -198,7 +220,7 @@ type level struct {
 }
 
 func (b *backup) read(text []byte) error {
-	b.seen, b.tooLarge = map[string]bool{}, map[string]bool{}
+	b.seen, b.tooLarge, b.passwords = map[string]bool{}, map[string]bool{}, map[string]string{}
 	b.sdwanZones, b.sdwanMembers = []map[string]any{}, []map[string]any{}
 	r := backupLines{text: text, line: 1}
 	var open []level
@@ -296,6 +318,13 @@ func (b *backup) read(text []byte) error {
 					return tooMuch(line, longText, maxValue, "bytes")
 				}
 			}
+			if top.name == passwordPart && !top.edit && slices.Contains(passwordFields, words[1]) {
+				value := strings.Join(words[2:], " ")
+				if len(value) > maxValue {
+					return tooMuch(line, longText, maxValue, "bytes")
+				}
+				b.passwords[words[1]] = value
+			}
 			if top.reads(words[1]) {
 				size := 0
 				for _, w := range words[2:] {
@@ -325,6 +354,9 @@ func (b *backup) read(text []byte) error {
 				return wrong
 			}
 		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]) && !top.otherLetters(words[1]):
+			if top.name == passwordPart && !top.edit {
+				delete(b.passwords, words[1])
+			}
 			top.unset(words[1], b.version)
 		default:
 			return wrong
@@ -420,7 +452,7 @@ func (l level) reads(field string) bool {
 // knows reports whether the name of a field, or of a part, means something to the relay here.
 func (l level) knows(name string) bool {
 	return l.reads(name) || l.apiOnly(name) || backupParts[l.name].allNames && KnownPolicyField(name) ||
-		l.name == "system global" && name == "hostname" || l.name == "system sdwan" && (name == "zone" || name == "members") ||
+		l.name == "system global" && name == "hostname" || l.name == passwordPart && slices.Contains(passwordFields, name) || l.name == "system sdwan" && (name == "zone" || name == "members") ||
 		l.name == "system interface" && (name == "ipv6" || name == "secondaryip")
 }
 

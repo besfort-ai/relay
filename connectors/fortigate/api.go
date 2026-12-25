@@ -26,6 +26,7 @@ const (
 	PathInterfaces     = "/api/v2/cmdb/system/interface"
 	PathZones          = "/api/v2/cmdb/system/zone"
 	PathSDWAN          = "/api/v2/cmdb/system/sdwan"
+	PathAdminRules     = "/api/v2/cmdb/system/password-policy"
 	PathPolicies       = "/api/v2/cmdb/firewall/policy"
 	PathPolicyHits     = "/api/v2/monitor/firewall/policy"
 	PathAddresses      = "/api/v2/cmdb/firewall/address"
@@ -47,7 +48,7 @@ const (
 
 // AllPaths lists every path the connector reads, for docs and the mock API.
 var AllPaths = []string{
-	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathPolicies, PathPolicyHits,
+	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathAdminRules, PathPolicies, PathPolicyHits,
 	PathAddresses, PathAddrGroups, PathAddresses6, PathAddrGroups6, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
 	PathVIPs, PathVIPGroups, PathIPPools, PathVIPs6, PathVIPGroups6, PathIPPools6,
 }
