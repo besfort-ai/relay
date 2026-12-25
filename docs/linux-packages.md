@@ -49,7 +49,8 @@ besfort --version
 ```
 
 The config, the keys, the record of calls and your lines from `systemctl edit besfort` stay and go on working. An AI
-client on this computer that starts `/usr/local/bin/besfort` needs the new path.
+client on this computer that starts `/usr/local/bin/besfort` needs the new path. With
+[a socket for the client](linux-ai-client.md#3-the-socket), its service needs the new path too.
 
 ## 3. Update
 

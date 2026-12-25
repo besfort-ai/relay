@@ -8,8 +8,8 @@
 - in `get_device_status`, until when Fortinet supports the version
 - in `list_service_objects`, whether a service is only for certain destinations or applications
 - in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
-  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 passes over these policies
-  without a word
+  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 says nothing about policies
+  for certain sources that allow every port to the internet, or about services that open every port only together
 
 | Tool | Reads | Answers |
 |---|---|---|

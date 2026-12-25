@@ -41,6 +41,9 @@ systemctl restart besfort
 besfort --version
 ```
 
+An [AI client on this computer](linux-ai-client.md) that asks through the socket gets the new version when you start the client
+again.
+
 Wait some seconds, then ask:
 
 ```sh

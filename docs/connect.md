@@ -231,7 +231,8 @@ More messages, and what to do: [the connection to a server](problems.md#the-conn
 
 ## 4. Remove it from Linux
 
-Do this as root. First stop the relay:
+Do this as root. Does an AI client on this computer use [the socket](linux-ai-client.md)? Then it stops working too: do
+[its removal](linux-ai-client.md#remove-it) first. Then stop the relay:
 
 ```sh
 besfort disconnect
@@ -334,12 +335,11 @@ device stays.
 3. [Connect](#1-connect) the relay and [keep it running](#2-keep-it-running).
 4. In your AI client, take out the relay and add the server's address. Not every client that starts a relay can
    [connect to a server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md#for-the-person-who-runs-the-server).
-   In Claude Code, in the folder where you added the relay (the new line counts for this folder only, or
-   everywhere with `--scope user`):
+   In Claude Code, in the folder where you added the relay:
 
    ```sh
    claude mcp remove besfort
-   claude mcp add --transport http besfort https://besfort.example.com/mcp
+   claude mcp add --scope user --transport http besfort https://besfort.example.com/mcp
    claude mcp login besfort
    ```
 

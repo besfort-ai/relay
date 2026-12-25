@@ -1,0 +1,50 @@
+# One relay for each AI client that connects to besfort-mcp.socket. See docs/linux-ai-client.md.
+[Unit]
+Description=Besfort relay for an AI client on this computer
+Documentation=https://github.com/besfort-ai/relay
+# One that failed is not kept in the list. Its messages stay in the journal.
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/bin/besfort --config /etc/besfort/relay/config.json mcp
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# Not the user of the AI client: nobody else can read the keys that systemd gives this one.
+User=besfort
+Group=besfort
+# The audit file. Its folder is the only place the relay can write to.
+StateDirectory=besfort
+StateDirectoryMode=0700
+UMask=0077
+
+# The keys of the devices stand in a drop-in, one line LoadCredentialEncrypted=NAME for each.
+
+# When the client is gone, calls that still run get a moment, so that the audit file is complete.
+TimeoutStopSec=20
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
