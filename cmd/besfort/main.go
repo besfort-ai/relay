@@ -58,7 +58,8 @@ Commands:
   secret set REF       store a device credential (REF like keychain:fortigate-fw1)
   check                check the config and connect to every device
   review [--device N] [--json]
-                       look for common mistakes in a firewall or an Active Directory
+                       look for common mistakes in a firewall, a switch or
+                       an Active Directory
   review --backup FILE [--json]
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
@@ -940,6 +941,16 @@ func (d devices) review(name string) (*review, error) {
 			return r, 0, err
 		}, &fortigate.Report{}})
 	}
+	for _, s := range d.switches.Devices() {
+		names = append(names, s.Name)
+		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
+			r, err := d.switches.Review(ctx, s.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &switches.Report{}})
+	}
 	for _, a := range d.directory.Devices() {
 		names = append(names, a.Name)
 		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
@@ -957,7 +968,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate and an Active Directory")
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, a switch and an Active Directory")
 	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
@@ -984,7 +995,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)
