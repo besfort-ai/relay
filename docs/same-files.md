@@ -17,35 +17,35 @@ The computer has to reach the internet directly. The script doesn't take over th
 
 ## Build and compare
 
-For v0.1.0, in an empty folder:
+For v0.2.0, in an empty folder:
 
 ```sh
 git clone https://github.com/besfort-ai/relay
 cd relay
-git checkout v0.1.0
-scripts/release.sh v0.1.0 without-checks
+git checkout v0.2.0
+scripts/release.sh v0.2.0 without-checks
 ```
 
 After some minutes the files are in the folder `dist`. Load the list of the published ones into the folder above, and compare:
 
 ```sh
-curl -L -o ../published https://github.com/besfort-ai/relay/releases/download/v0.1.0/SHA256SUMS
+curl -L -o ../published https://github.com/besfort-ai/relay/releases/download/v0.2.0/SHA256SUMS
 (cd dist && sha256sum --check --ignore-missing ../../published)
 ```
 
-For v0.1.0 there should be six lines, and each should end with `OK`. The list names one more file,
-`besfort-v0.1.0-parts.cdx.json`, with the names of all libraries. Another program makes it, so it isn't in `dist`, and the
+For v0.2.0 there should be eleven lines, and each should end with `OK`. The list names one more file,
+`besfort-v0.2.0-parts.cdx.json`, with the names of all libraries. Another program makes it, so it isn't in `dist`, and the
 command leaves it out.
 
 **This compared your files with the list. Compare the file that you downloaded, too.** In the folder where it is:
 
 ```sh
-sha256sum besfort-v0.1.0-linux-amd64.tar.gz
+sha256sum besfort-v0.2.0-linux-amd64.tar.gz
 ```
 
 Take the name of your file. The number must be the same as in the line for this file in your own `dist/SHA256SUMS`.
 
-For another release, write its number instead of `v0.1.0` everywhere.
+For another release, write its number instead of `v0.2.0` everywhere.
 
 ## When a file is different
 
@@ -60,5 +60,10 @@ from this repository. When you build it yourself, you don't have to rely on GitH
 
 ## What was tried
 
-v0.1.0 on Linux with an Intel processor, on 25 December 2026: all six archives were the same as the published ones, with empty
-caches and in a folder with another name. Not tried: a Mac or Windows.
+On Linux with an Intel processor, on 25 December 2026:
+
+- **v0.2.0:** all eleven files were the same as the published ones: the archives, the Linux packages and the extension for Claude
+  Desktop.
+- **v0.1.0:** all six archives were the same, with empty caches and in a folder with another name.
+
+Not tried: a Mac or Windows.
