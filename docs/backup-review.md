@@ -30,8 +30,6 @@ the text says why.
 
 ## 3. Look at the admins
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it.
-
 The report has a list of the accounts that can sign in to the FortiGate: admins, those who come through single
 sign-on, and the keys for programs. For each it says:
 
@@ -77,13 +75,13 @@ setting of a policy it doesn't know, it takes the name and not the value.
 
 Such a setting can limit the policy, so the review says that it can't judge how open the policy is. That holds for
 `disable` and `0` too, and for a setting that the file takes back with `unset`: a backup file leaves out what has its
-default, so somebody changed it. **v0.1.0 doesn't do that for these three.** A connected FortiGate also sends what
+default, so somebody changed it. **v0.2.0 doesn't do that for these three.** A connected FortiGate also sends what
 nobody changed, so there `disable` and `0` count as not set.
 
 When a line has more values than its setting can have, or two settings in one, the file is damaged. That counts for
 the parts that the relay reads. The same goes for a name without quotes or over several lines, and for an account that
 has a setting twice or a switch that is neither on nor off. Then there is no report, and the text names the line.
-**v0.1.0 doesn't look for that.**
+**v0.2.0 looks for less: only the names of accounts need their quotes there.**
 
 The relay reads up to 32 MB, 20,000 policies, interfaces or other entries of one kind,
 5,000 names in one line and 500,000 names in all lists together. No name or value may be longer than 4,096 bytes. With more
@@ -106,7 +104,7 @@ the relay takes the defaults of FortiOS 7.4. Only for "match VIP" it knows that
 the default was another one before 7.2.4. With another version the report says
 that it is untested.
 
-**Not in v0.1.0:** FGT-012, no rules for the passwords of the admins. For it, the relay also reads from the
+For FGT-012, no rules for the passwords of the admins, the relay reads from the
 file whether the password policy is on and for whom it counts. It takes no password. FortiOS has this policy on
 by default since 7.6.5, and off before, and the relay knows that. The rules belong to the whole FortiGate, so
 with the backup of a single VDOM this check stands under "not checked".

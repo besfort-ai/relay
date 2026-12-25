@@ -1,7 +1,5 @@
 # The extension for Claude Desktop
 
-**Not in v0.1.0.** That release has no such file, so take [the other way](claude-desktop.md) with it.
-
 One file for macOS and Windows. You enter the address and the key in a window and need no config file. A terminal is only
 needed to check the download. It is for one FortiGate, without a Besfort server. With several FortiGates, take [the other way](claude-desktop.md).
 

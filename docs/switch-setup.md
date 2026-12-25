@@ -1,7 +1,5 @@
 # Switch setup: a read-only SNMP user
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay reads network switches of any brand over SNMP. It asks for the standard tables, so it
 knows what every switch can tell, and nothing that only the maker's own pages show.
 
@@ -174,7 +172,7 @@ Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md), 
 - "Which ports of sw1 are down, and since when?"
 - "Which ports of sw1 have errors?"
 - "What is connected to sw1, and on which port?"
-- "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once.
+- "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once (not in v0.2.0).
 
 An answer can have the list `not_offered`. It names what the switch gave no data for: it doesn't
 have it, or the user may not read it. Then look at the read view of the user on the switch.

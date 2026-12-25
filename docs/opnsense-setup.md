@@ -1,6 +1,6 @@
 # OPNsense setup: an API key for the relay
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
+**Not in v0.2.0:** the port forwards. To read them now, [build the relay yourself](start.md#newer-than-the-release).
 
 The relay reads OPNsense firewalls through their API, from version 26.7 on, and port forwards from 26.7.4 on. It was
 tried with OPNsense 26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from
@@ -51,6 +51,9 @@ Compare the SHA-256 with the one your browser shows for the admin page, from a c
 firewall has a certificate from your own authority, use `ca_file` instead of `pin_sha256`.
 
 ## 3. The relay
+
+`besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
+have none, take the whole `fortigate` part out.
 
 ```json
 {

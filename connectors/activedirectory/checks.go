@@ -150,7 +150,7 @@ var (
 )
 
 // Checks are all checks of the domain review.
-var Checks = checks.System{Name: "Active Directory", Note: "**Not in v0.1.0.** Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).", Checks: []*checks.Check{
+var Checks = checks.System{Name: "Active Directory", Note: "Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).", Checks: []*checks.Check{
 	checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription,
 	checkManyAdmins, checkDisabledAdmin, checkOldAdmin, checkAdminService, checkKrbtgt,
 	checkOldWindows, checkOldComputer, checkDelegation, checkQuota, checkPasswordRules, checkRecycleBin, checkCircle, checkEverybody,
