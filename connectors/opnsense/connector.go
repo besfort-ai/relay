@@ -167,7 +167,7 @@ const forOPNsense = "Works for OPNsense. "
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
-			forOPNsense+"Name and version, and the gateways with loss and delay. Status not watched means that OPNsense does not test this gateway. Gateways that are switched off are missing.",
+			forOPNsense+"Name and version, and the gateways with loss and delay. Status not watched means that OPNsense does not test this gateway. Gateways that are switched off are missing. When the gateways could not be read, the note says why.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Status(ctx, a.Device) }),
 		sdk.MustTool("list_interfaces", "List interfaces",
 			forOPNsense+"Interfaces with addresses, VLAN and state. default_route marks the one that leads to the internet. more_addresses has further ones, such as virtual addresses that two firewalls share. An interface whose device is gone, such as a network card that was taken out, is missing.",
@@ -201,6 +201,15 @@ func (c *Connector) Tools() []*sdk.Tool {
 						if a.Automatic || !r.Automatic {
 							kept = append(kept, r)
 						}
+					}
+					groups := 0
+					for _, r := range kept {
+						if r.forGroup {
+							groups++
+						}
+					}
+					if a.Interface == "" && groups > 0 {
+						notes = append(notes, fmt.Sprintf("At least %d of these rules are for a group of interfaces. OPNsense does not say here which interfaces are in a group.", groups))
 					}
 					if n := len(all) - len(kept); n > 0 {
 						notes = append(notes, fmt.Sprintf("%d rules that OPNsense makes itself are left out, also those for port forwards. Pass with_automatic to see them.", n))

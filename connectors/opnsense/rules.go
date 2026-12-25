@@ -47,6 +47,7 @@ type Rule struct {
 	Bytes           *int64   `json:"bytes,omitempty"`
 	midway          bool     // it also takes TCP packets that don't begin a connection
 	marks           bool     // it sets a tag, and another rule can ask for that
+	forGroup        bool     // it stands among the rules for groups of interfaces
 }
 
 // row is a rule as OPNsense sends it. Rules in the old form and its own ones lack some fields.
@@ -173,6 +174,8 @@ func (r *row) rule(place int) Rule {
 		out.IPVersion = "6"
 	}
 	out.OtherLimits, out.midway, out.marks = r.limits(), r.midway(), r.Tag != ""
+	group, err := r.group()
+	out.forGroup = err == nil && group >= 300000 && group < 400000
 	return out
 }
 
@@ -231,12 +234,18 @@ func (r *row) limits() (all []string) {
 	return all
 }
 
+// group is the number of the part of the list in which the rule stands: rules for several interfaces from
+// 200000 on, for groups of them from 300000 on, for one from 400000 on.
+func (r *row) group() (int, error) {
+	place, _, _ := strings.Cut(string(r.Order), ".")
+	return strconv.Atoi(place)
+}
+
 // own says whether OPNsense made the rule itself. OPNsense calls every rule in the old form automatic
 // that has no time of its last change, also one that an administrator made. But its own ones stand
 // before the floating rules or after those of the interfaces.
 func (r *row) own() bool {
-	place, _, _ := strings.Cut(string(r.Order), ".")
-	group, err := strconv.Atoi(place)
+	group, err := r.group()
 	return bool(r.Automatic) && (err != nil || group < 200000 || group >= 500000)
 }
 

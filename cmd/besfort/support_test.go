@@ -238,6 +238,7 @@ func TestSupportWithOPNsense(t *testing.T) {
 	defer srv.Close()
 	odd := opnsense.New(secret, 0)
 	odd.Answers["diagnostics/system/system_information"] = map[string]any{"name": "zebra", "versions": []any{"OPNsense 26.7.11-zebra"}}
+	odd.Refused["routes/gateway/status"] = http.StatusForbidden
 	second := httptest.NewTLSServer(odd)
 	defer second.Close()
 	t.Setenv("OPN_RIGHT", secret)
@@ -272,7 +273,7 @@ func TestSupportWithOPNsense(t *testing.T) {
 			t.Errorf("%q is missing:\n%s", want, got)
 		}
 	}
-	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, OPNsense 26\\.7\\.11p3\n", "device 3": "    FAILED after ", "device 4": "    FAILED after ", "device 5": "    ok after "} {
+	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, OPNsense 26\\.7\\.11p3\n", "device 3": "    FAILED after ", "device 4": "    FAILED after ", "device 5": "    ok after [^\n]*, but its gateways could not be read\n"} {
 		if !regexp.MustCompile(device + ": OPNsense, [^\n]*\n" + want).MatchString(got) {
 			t.Errorf("%s without %q:\n%s", device, want, got)
 		}

@@ -362,7 +362,11 @@ func deviceList(cfg *config.Config, res *secrets.Resolver) []device {
 			if err != nil {
 				return "", err
 			}
-			return ", OPNsense " + st.Version, nil // the connector takes only digits, points and the number of a patch
+			more := ", OPNsense " + st.Version // the connector takes only digits, points and the number of a patch
+			if st.Gateways == nil {
+				more += ", but its gateways could not be read" // besfort check says why
+			}
+			return more, nil
 		}})
 	}
 	return list

@@ -201,7 +201,6 @@ func TestGaps(t *testing.T) {
 		"a much older version":      {"get_device_status", "this is version 25.10: the relay reads OPNsense from version 26.7 on", version("OPNsense 25.10-amd64")},
 		"no version":                {"list_interfaces", "it has no version", version()},
 		"another product":           {"list_interfaces", "it has no version", version("Other 26.7-amd64")},
-		"no list of gateways":       {"get_device_status", "it has no list", set("routes/gateway/status", map[string]any{"status": "failed"})},
 		"no list":                   {"list_interfaces", "it has no list", set("interfaces/overview/interfaces_info", map[string]any{"total": 0})},
 		"no number":                 {"list_interfaces", "it has no list", set("interfaces/overview/interfaces_info", map[string]any{"rows": []any{}})},
 		"another form":              {"list_interfaces", "not in the form OPNsense uses", set("interfaces/overview/interfaces_info", "text")},
@@ -232,6 +231,21 @@ func TestNoGateway(t *testing.T) {
 	sim.Answers["routes/gateway/status"] = map[string]any{"status": "failed", "items": []any{}}
 	if got, err := call(t, c, "get_device_status", `{}`); err != nil || !strings.Contains(got, `"note":"OPNsense sent no gateway.`) {
 		t.Errorf("%v %s", err, got)
+	}
+}
+
+// Without the right for the gateways, or when their list is broken, the version is still there.
+func TestStatusWithoutGateways(t *testing.T) {
+	for want, change := range map[string]func(*mock.Server){
+		`HTTP 403: the user of the key needs the right \"System: Gateways\"`: func(sim *mock.Server) { sim.Refused["routes/gateway/status"] = http.StatusForbidden },
+		"it has no list": func(sim *mock.Server) { sim.Answers["routes/gateway/status"] = map[string]any{"status": "ok"} },
+	} {
+		sim, c, _, _ := start(t, 0, nil)
+		change(sim)
+		sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense 27.1-amd64"}}
+		if got, err := call(t, c, "get_device_status", `{}`); err != nil || !strings.Contains(got, `"version":"27.1"`) || !strings.Contains(got, `Version 27.1 is untested. The gateways could not be read: `) || !strings.Contains(got, want) || !strings.Contains(got, `"gateways":null`) {
+			t.Errorf("%s: %v %s", want, err, got)
+		}
 	}
 }
 
@@ -354,7 +368,6 @@ func TestVersionInEveryTool(t *testing.T) {
 func TestMissingRight(t *testing.T) {
 	for path, q := range map[string]struct{ tool, right string }{
 		"diagnostics/system/system_information": {"get_device_status", "Lobby: Dashboard"},
-		"routes/gateway/status":                 {"get_device_status", "System: Gateways"},
 		"interfaces/overview/interfaces_info":   {"list_interfaces", "Status: Interfaces"},
 	} {
 		sim, c, _, _ := start(t, 0, nil)

@@ -19,7 +19,7 @@ type Status struct {
 	Name     string    `json:"name"`
 	Version  string    `json:"version"`
 	Note     string    `json:"note,omitempty"`
-	Gateways []Gateway `json:"gateways"`
+	Gateways []Gateway `json:"gateways"` // nil when they could not be read
 }
 
 // Gateway is one way out.
@@ -75,11 +75,13 @@ func (c *Client) status(ctx context.Context) (*Status, error) {
 			Name, Address, Status, Loss, Delay string
 		} `json:"items"`
 	}
-	if err := c.get(ctx, gatewaysPath, &answer); err != nil {
-		return nil, err
+	err = c.get(ctx, gatewaysPath, &answer)
+	if err == nil && answer.Items == nil {
+		err = c.failed(gatewaysPath, fmt.Errorf("%w: it has no list", ErrIncomplete))
 	}
-	if answer.Items == nil {
-		return nil, c.failed(gatewaysPath, fmt.Errorf("%w: it has no list", ErrIncomplete))
+	if err != nil { // the version is still an answer
+		st.Note = strings.TrimSpace(st.Note + " The gateways could not be read: " + err.Error() + ".")
+		return st, nil
 	}
 	if st.Gateways = []Gateway{}; len(*answer.Items) == 0 {
 		st.Note = strings.TrimSpace(st.Note + " OPNsense sent no gateway. It does so when there is none, and also when it can't read them.")
