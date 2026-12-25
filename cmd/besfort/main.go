@@ -440,7 +440,7 @@ func loadFortiGates(ctx context.Context, cfg *config.Config, res *secrets.Resolv
 func firewall(d config.FortiGate, token string) fortigate.DeviceConfig {
 	return fortigate.DeviceConfig{
 		Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: token,
-		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(), Hide: d.HideUsersAndPublicAddresses,
 	}
 }
 

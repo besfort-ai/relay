@@ -21,7 +21,7 @@ func write(t *testing.T, s string) string {
 }
 
 func TestLoad(t *testing.T) {
-	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"}],
+	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"},{"name":"fw2","url":"https://10.0.0.2","credential":"env:X","hide_users_and_public_addresses":true}],
 		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}]}`)
 	c, err := Load(p)
 	if err != nil {
@@ -29,6 +29,9 @@ func TestLoad(t *testing.T) {
 	}
 	if c.AuditFile != filepath.Join(filepath.Dir(p), "audit.jsonl") || c.FortiGate[0].CAFile != filepath.Join(filepath.Dir(p), "ca.pem") {
 		t.Errorf("paths = %q %q", c.AuditFile, c.FortiGate[0].CAFile)
+	}
+	if c.FortiGate[0].HideUsersAndPublicAddresses || !c.FortiGate[1].HideUsersAndPublicAddresses {
+		t.Errorf("hidden = %+v", c.FortiGate)
 	}
 	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
 		t.Errorf("active directory = %+v", ad)
@@ -38,9 +41,17 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// Only an AI client that doesn't get public addresses must not get one in the name.
+func TestAddressInTheName(t *testing.T) {
+	if _, err := Load(write(t, `{"fortigate":[{"name":"fw-198-51-100-7","url":"https://10.0.0.1","credential":"env:X"},{"name":"fw-10-0-0-1","url":"https://10.0.0.1","credential":"env:X","hide_users_and_public_addresses":true}]}`)); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestRejects(t *testing.T) {
 	cases := map[string]string{
 		"token in config":                      `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","token":"abc"}]}`,
+		"one that hides, with an address":      `{"fortigate":[{"name":"fw-198-51-100-7","url":"https://10.0.0.1","credential":"env:X","hide_users_and_public_addresses":true}]}`,
 		"bad name":                             `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
 		"duplicate":                            `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
 		"no credential":                        `{"fortigate":[{"name":"a","url":"https://1"}]}`,

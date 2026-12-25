@@ -178,7 +178,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				if err := a.check(); err != nil {
+				if err := a.check(d.shown(ctx)); err != nil {
 					return nil, err
 				}
 				all, err := d.Policies(ctx)
@@ -217,11 +217,11 @@ func (c *Connector) Tools() []*sdk.Tool {
 		sdk.MustTool("list_address_objects", "List address objects",
 			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. A group with excluded_members holds the addresses of its members without those of the excluded ones. To find a computer or a network by its name, comment or IP address, use search. "+readNotes,
 			sdk.Read, func(ctx context.Context, a AddressArgs) (any, error) {
-				if err := a.check(); err != nil {
-					return nil, err
-				}
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
+					return nil, err
+				}
+				if err := a.check(d.shown(ctx)); err != nil {
 					return nil, err
 				}
 				all, err := d.Addresses(ctx)

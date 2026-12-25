@@ -227,6 +227,16 @@ type Device struct {
 	Check func(ctx context.Context) (version string, err error)
 	// Note says what a person should know about that version, or nothing. It may be nil.
 	Note func(version string) string
+	// Hide says that users, e-mail addresses and public IP addresses of this device must not leave the
+	// relay. Nil means that they may.
+	Hide *Hide
+}
+
+// Hide names the fields in the answers of a device that need more than a look at their text. The
+// relay puts a stand-in in place of each user, e-mail address and public IP address.
+type Hide struct {
+	Users    []string // fields with users or groups of users, as text or a list of texts
+	Comments []string // fields that are left out of every answer
 }
 
 // DeviceLister is a [Connector] that can say which devices it has. The tool list_devices and a

@@ -4,6 +4,7 @@
 
 - the tool `find_device_port`
 - `list_nat_rules` for an OPNsense
+- the setting that keeps [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) in the company
 
 Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
 
@@ -100,7 +101,8 @@ what the relay could not read.
 Both `list_address_objects` and `list_firewall_rules` take `search`. It looks for a text in names, comments and
 everything else that an object or a rule names, in upper or lower case. It does not look at the kind of an object,
 or at the action, the status, the logging, the inspection mode and the end date of a rule. A text that the relay
-hides can't be found.
+hides can't be found. With the setting for [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company),
+it never looks into comments.
 In `list_address_objects` it can also be one IPv4 address: then the answer has the objects and groups that hold it,
 the one with only this address first. Of some kinds of objects, such as those for a MAC address, the relay shows no
 value, so `search` can't find them by it. `search_note` says so. In rules, `search` does not look into groups: to
