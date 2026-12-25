@@ -30,12 +30,13 @@ var (
 	manyOf      = regexp.MustCompile(`(\p{Lu}{2})s(\P{Ll}|$)`) // "PSKs" is "PSK"
 	camelCase   = regexp.MustCompile(`([\p{Ll}\pN])(\p{Lu})|(\p{Lu})(\p{Lu}\p{Ll})`)
 	// word is one word of a name. The first group also ends longer words, as in "dbpass".
-	word = regexp.MustCompile(`^(?:.*(?:pass|passe|pwd|pw|psk)|pin|otp|totp|jwt|creds?|seeds?)[0-9]*$`)
+	word = regexp.MustCompile(`^(?:.*(?:pass|passe|pwd|pw|psk)|pin|puk|otp|totp|jwt|creds?|seeds?|nthash|lmhash)[0-9]*$`)
 	// password is what a name of a password holds. Nothing else is called like this.
 	password = []string{"passw", "passphrase", "passcode", "kennwort", "secret", "psk", "pwd"}
 	// others can hold a secret, but the words are also used for other things.
 	others = []string{"token", "credential", "community", "authorization", "cookie", "keymaterial",
-		"apikey", "privatekey", "privkey", "sharedkey", "authkey", "accesskey", "encryptionkey", "activationcode", "keystring", "gitlabsession"}
+		"apikey", "privatekey", "privkey", "sharedkey", "authkey", "accesskey", "encryptionkey", "activationcode", "keystring", "gitlabsession",
+		"sharedaccesssignature", "connectionstring"}
 	// Words and names that only sound like it.
 	otherWord = regexp.MustCompile(`(?:com|by|sur|over|under|tres|im)passe?$|^secretar(?:y|ies|iat)$|^passwor(?:dless|t(?:richtlinien?|regeln?|länge|alter))$|^fortitoken$`)
 	otherKey  = regexp.MustCompile(`^(?:mon|tur|don|hoc|joc|whis|hot|m)?keys?$`)
@@ -45,7 +46,15 @@ var (
 	// In "password_last_set" these are about a password too, but "password_set" can hold a new one.
 	aboutLater = regexp.MustCompile(`^(?:set|change)$`)
 	codes      = regexp.MustCompile(`^codes?$`)
+	codeOf     = regexp.MustCompile(`^(?:recovery|backup|auth|verification)$`) // "status code" is none
+	pinsOf     = regexp.MustCompile(`key$`)                                    // "gpio pins" are none
+	keyOfKeys  = regexp.MustCompile(`^(?:cache|group|sort)key`)                // as in "signing_key_cache_key"
+	wifi       = regexp.MustCompile(`(?:wpa[23]?|wep)$`)
+	oldHash    = regexp.MustCompile(`(?:^| )(?:nt|lm|ntlm) hash(?:es)?$`) // of a password, as Windows keeps it
 )
+
+// signs of an address that are written with a number.
+var signs = strings.NewReplacer("%3A", ":", "%3a", ":", "%253A", ":", "%253a", ":", "%2F", "/", "%2f", "/", "%252F", "/", "%252f", "/", "%40", "@", "%2540", "@", "&#58;", ":")
 
 var placeholders = strings.NewReplacer(RemovedByRelay, " ", RemovedByServer, " ")
 
@@ -88,14 +97,19 @@ func isSecret(all []string) bool {
 		return false
 	}
 	if at := otherName.FindStringIndex(joined); at != nil {
-		rest, end := joined[:at[0]], 0 // as "psk" in "psk_group_key"
-		return holds(rest, password) || holds(rest, others) || slices.ContainsFunc(all, func(w string) bool {
-			end += len(w)
-			return end <= at[0] && word.MatchString(w) && !otherWord.MatchString(w)
-		})
+		rest, end, before := joined[:at[0]], 0, 0 // as "psk" in "psk_group_key"
+		for _, w := range all {
+			if end += len(w); end > at[0] {
+				break
+			}
+			before++
+		}
+		return holds(rest, password) || holds(rest, others) || wifi.MatchString(rest) || slices.ContainsFunc(all[:before], func(w string) bool {
+			return word.MatchString(w) && !otherWord.MatchString(w)
+		}) || keyOfKeys.MatchString(joined[at[0]:]) && isSecret(all[:before])
 	}
 	last := strings.TrimRight(all[many-1], "0123456789") // "wep_key1"
-	if codes.MatchString(last) && slices.Contains(all, "fortitoken") {
+	if codes.MatchString(last) && (slices.Contains(all, "fortitoken") || many > 1 && codeOf.MatchString(all[many-2])) || last == "pins" && many > 1 && pinsOf.MatchString(all[many-2]) || oldHash.MatchString(strings.Join(all, " ")) {
 		return true
 	}
 	all = slices.DeleteFunc(all, otherWord.MatchString)
@@ -146,12 +160,17 @@ var forms = []form{
 	{[]string{"token"}, true, like(`(?i)`+start+`(token\s+[a-z0-9_]{20,})`, func(s string) bool { return strings.ContainsFunc(s, unicode.IsDigit) })},                                                                // the same, as GitHub writes it
 	{[]string{"basic"}, true, like(`(?i)`+start+`(basic\s+[a-z0-9+/=_-]{4,})`, basic)},                                                                                                                               // name and password of a web request
 	{[]string{"gh", "github_pat_", "gl", "xox", "xapp-"}, false, like(start+`((?:gh[a-z]_|github_pat_|gl(?:pat|oas|dt|rtr?|cbt|ptt|ft|imt|agent|wt|soat|ffct|jsrt|hcat)-|xox[a-z]-|xapp-)[A-Za-z0-9_-]{16,})`, nil)}, // GitHub, GitLab, Slack
+	{[]string{"GR1348941"}, false, like(start+`(GR1348941[A-Za-z0-9_-]{16,})`, nil)},                                                                                                                                 // GitLab, for older runners
+	{[]string{"xoxd-"}, false, like(start+`(xoxd-(?:[A-Za-z0-9_+/=-]|%(?:25)*(?:2[BbFf]|3[Dd])){16,})`, nil)},                                                                                                        // Slack's cookie, often written as in an address
+	{[]string{"sig="}, true, like(`(?i)([?&;\s]sig=)((?:[a-z0-9_+/=-]|%(?:25)*(?:2[bf]|3d)){20,})`, nil)},                                                                                                            // a signed address of Azure
 	{[]string{"AKIA", "ASIA"}, false, like(start+`((?:AKIA|ASIA)[A-Z0-9]{16}[A-Za-z0-9_-]*)`, nil)},                                                                                                                  // AWS
 	{[]string{"sk-"}, false, like(start+`(sk-[A-Za-z0-9_-]{16,})`, func(s string) bool { return random(s[3:], 16) })},                                                                                                // OpenAI, Anthropic and others
 	{[]string{"eyJ"}, false, like(start+`(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){1,3})`, nil)},                                                                                                     // a signed or encrypted token (JWT)
 	{[]string{"token"}, true, like(`(?i)(forti[ _-]?token(?:[ _-]?codes?)?["']?[\s:=]+["']?)([0-9]{6,8})(?:$|[^0-9a-z])`, nil)},                                                                                      // a code that a FortiToken shows
 	{[]string{"://"}, false, inAddress}, // https://user:password@host
 }
+
+var allForms = append(slices.Clip(forms), lines...)
 
 var (
 	// Also in brackets or quotes, as in "https://<admin>:password@host".
@@ -217,29 +236,58 @@ func basic(s string) bool {
 	return err == nil && both && name != "" && utf8.Valid(b) && !strings.ContainsFunc(string(b), func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
+// Parts of the patterns below.
+const (
+	mark  = `(?:%(?:25)*2[27]|&(?:quot|apos|#3[49]|#[xX]2[27]);|\\*["'])`
+	quote = `(?:` + mark + `|\\*)`
+	blank = `(?:\s|%(?:25)*20)*`
+	// What stands in front of a value. A blank written as in an address belongs to it only when a quote
+	// written the same way follows. Otherwise it is a part of the value and makes it unusual.
+	open      = `(?:` + blank + `%(?:25)*2[27]|\s*` + quote + `)`
+	colonSign = `(?::|%(?:25)*3[aA]|&(?:#58|#[xX]3[aA]|colon);)`
+	// "user[password]", "password[]" and "password[0]"
+	brackets = `(?:\\*["']?(?:\]|%(?:25)*5[dD]|\[[0-9]{0,3}\]|%(?:25)*5[bB][0-9]{0,3}%(?:25)*5[dD])){0,8}`
+	// What can stand in a tag before the value.
+	inside = `\s*(?:<(?:[\pL\pN_.-]+:)?(?:[Vv]alue|string)(?:\s[^<>]*)?>\s*)?(?:<!\[CDATA\[\s*)?`
+)
+
 var (
 	nameInText = regexp.MustCompile(`[\pL\pN_.-]+`)
 	// "api key" and "community string" are one name in two words. "room key" is not.
 	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community|key)$`)
+	// These two words name a code that lets somebody in. "status code" does not.
+	codeWords = regexp.MustCompile(`(?i)^(?:activation|recovery|backup|verification) codes?$`)
 	// These two words together are never anything else.
 	sureWords  = regexp.MustCompile(`(?i)^(?:(?:pre-?)?shared keys?|snmp community)$`)
 	secondWord = regexp.MustCompile(`(?i)^(?:keys?|materials?|string)(?:[_-]?(?:value|data|string|text|hex|material)s?)?$`) // also "api keyValue", but not "encryption key_length"
 	// What stands between a name and its value. The quotes can be escaped, as in JSON inside a text.
 	// The name can stand in brackets, as in "user[password]=", and signs can be written as in an address: "%3D".
-	equals = regexp.MustCompile(`^(?:\\*["']?(?:\]|%(?:25)*5[dD]))*(?:%(?:25)*2[27]|\\*["']?)(?:\s*(?:=|%(?:25)*3[dD])\s*|%(?:25)*2[27]%(?:25)*3[aA])(?:%(?:25)*2[27]|\\*["']?)`)
+	equals = regexp.MustCompile(`^` + brackets + `(?:` + quote + `(?:\s|\+|%(?:25)*20)*(?:=|%(?:25)*3[dD]|&(?:#61|#[xX]3[dD]|equals);)|%(?:25)*2[27]%(?:25)*3[aA])` + open)
+	// The same with a colon. Behind a quote that is written as in an address it counts like "=" above.
+	colon        = regexp.MustCompile(`^` + brackets + quote + `\s*` + colonSign + open)
+	writtenQuote = regexp.MustCompile(`(?:%(?:25)*2[27]|&[^&;]*;)$`)
 	// A sign in front of a name, written as in an address, looks like a part of it: "%3Fpassword".
 	inName = regexp.MustCompile(`^(?:25)*[0-9A-Fa-f]{2}`)
 	// The start of a tag, and what follows its name, as in "<x:password type=\"plain\">".
-	tag    = regexp.MustCompile(`<(?:[\pL\pN_.-]+:)?$`)
-	tagEnd = regexp.MustCompile(`^(?:\s(?:[^<>]*[^<>/])?)?>`)
-	colon  = regexp.MustCompile(`^\\*["']?\s*:\s*\\*["']?`)
-	spaces = regexp.MustCompile(`^\s+`)
-	scheme = regexp.MustCompile(`(?i)^(?:bearer|token|basic|digest|apikey)\s+`)
+	tag     = regexp.MustCompile(`<(?:[\pL\pN_.-]+:)?$`)
+	tagEnd  = regexp.MustCompile(`^(?:\s(?:[^<>]*[^<>/])?)?>` + inside)
+	nothing = regexp.MustCompile(`^<(?:/|[^<>]*/>|[^<>]*>\s*</)`) // the end of the tag, or an empty one in it
+	// The name can also be the value of an attribute or a field, and its value stands in the next
+	// one or in the tag: <add key="password" value="x"/>, <item name="password">x</item>.
+	entry        = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:name|key)\\*["']?\s*[=:]\s*\\*["']$`)
+	entryValue   = regexp.MustCompile(`(?i)^\\*["'](?:[^<>{}]{0,200}?[\s,"'])?value\\*["']?\s*[=:]\s*\\*["']?`)
+	onPage       = regexp.MustCompile(`(?i)<(?:a|label|legend|button|option|select|div|span|p|h[1-6]|li|t[dh]|strong|form|fieldset)\s[^<>]*$`)
+	button       = regexp.MustCompile(`(?i)^[^<>{}]{0,200}?\stype\s*=\s*["']?(?:submit|button|reset|image)\b`)
+	buttonBefore = regexp.MustCompile(`(?i)<[^<>]*\stype\s*=\s*["']?(?:submit|button|reset|image)\b[^<>]*$`)
+	entryTag     = regexp.MustCompile(`^["'](?:[^<>]{0,200}[^<>/])?>` + inside)
+	spaces       = regexp.MustCompile(`^\s+`)
+	scheme       = regexp.MustCompile(`(?i)^(?:bearer|token|basic|digest|apikey)\s+`)
 	// Values that are no secrets.
-	harmless = regexp.MustCompile(`(?i)^(?:yes|no|none|null|true|false|on|off|enabled?|disabled?|required|optional|expired|unknown|not set)?$`)
-	numbers  = regexp.MustCompile(`^[0-9]{3,12}(?:$|[^\pL\pN])`)
-	routes   = regexp.MustCompile(`^[0-9]{1,5}:[0-9]{1,5}$`) // a community of BGP
-	serial   = regexp.MustCompile(`^FTK[A-Z0-9]{8,16}$`)     // of a FortiToken
+	harmless    = regexp.MustCompile(`(?i)^(?:yes|no|none|null|true|false|on|off|enabled?|disabled?|required|optional|expired|unknown|not set)?$`)
+	numbers     = regexp.MustCompile(`^[0-9]{3,12}(?:$|[^\pL\pN])`)
+	routes      = regexp.MustCompile(`^[0-9]{1,5}:[0-9]{1,5}$`) // a community of BGP
+	fingerprint = regexp.MustCompile(`(?i)^(?:sha-?[0-9]|[0-9a-f]{2}:)`)
+	serial      = regexp.MustCompile(`^FTK[A-Z0-9]{8,16}$`) // of a FortiToken
 )
 
 // A colon stands before a value, as in "admin-password: x", and also behind the name of a thing:
@@ -275,6 +323,15 @@ func endsLikeField(parts []string) bool {
 // computerOrFile reports whether the name at s[begin:end], with a colon behind it, is that of a
 // computer or a file.
 func computerOrFile(s, before string, begin, end int) bool {
+	if s[end] == '%' || s[end] == '&' { // the colon is written as in an address: read the rest like that, too
+		front := s[max(0, begin-200):begin]
+		if strings.HasSuffix(front, "%") {
+			sign := len(inName.FindString(s[begin:end]))
+			front, begin = front+s[begin:begin+sign], begin+sign
+		}
+		front, name := signs.Replace(front), s[begin:end]
+		s, begin, end = front+name+signs.Replace(s[end:min(len(s), end+20)]), len(front), len(front)+len(name)
+	}
 	name, rest := s[begin:end], s[end:min(len(s), end+8)]
 	run := s[max(0, begin-200):begin]
 	run = run[strings.LastIndexFunc(run, unicode.IsSpace)+1:]
@@ -314,18 +371,35 @@ func valueOf(s, before string, from, begin, end int) int {
 	if escaped && inName.FindString(name) == name {
 		return -1 // only the sign itself. Looking behind each one takes hours when a text is full of them
 	}
+	if strings.HasPrefix(rest, "]") && (strings.HasSuffix(s[:end+1], RemovedByRelay) || strings.HasSuffix(s[:end+1], RemovedByServer)) {
+		return -1 // the last word of a placeholder
+	}
 	follows := strings.TrimSpace(s[from:begin]) == "" // on the word before
 	set := follows && strings.EqualFold(before, "set")
 	// Most words have no value behind them, and looking at a name takes a while.
 	const near = 100
 	next := strings.TrimLeftFunc(rest[:min(len(rest), near)], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\`, r) })
 	inTag := tag.MatchString(s[max(0, begin-60):begin]) && tagEnd.MatchString(rest)
-	if !set && !inTag && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:]%", rune(next[0]))) {
+	inEntry := begin > 0 && (s[begin-1] == '"' || s[begin-1] == '\'') && entry.MatchString(s[max(0, begin-20):begin])
+	if !set && !inTag && (next == "" && len(rest) <= near || next != "" && !strings.ContainsRune("=:]%[&+", rune(next[0]))) && !inEntry {
 		return -1
 	}
-	gap := equals.FindString(rest)
+	gap, behindColon := equals.FindString(rest), ""
 	isEqual, isSet := gap != "", false
-	if !isEqual && !set && !inTag && next != "" && next[0] != ':' {
+	if !isEqual {
+		behindColon = colon.FindString(rest)
+	}
+	entryGap := ""
+	if inEntry {
+		if entryGap = entryValue.FindString(rest); entryGap == "" {
+			entryGap = entryTag.FindString(rest)
+		}
+		// On a web page such a name also stands on what people read and click.
+		if entryGap != "" && (onPage.MatchString(s[max(0, begin-60):begin]) || button.MatchString(rest) || buttonBefore.MatchString(s[max(0, begin-60):begin]) || len(words(name)) > 1 && !slices.ContainsFunc(readings(name), endsLikeField)) {
+			entryGap = ""
+		}
+	}
+	if !isEqual && !set && !inTag && behindColon == "" && entryGap == "" {
 		return -1
 	}
 	if escaped && !Field(name) && Field(inName.ReplaceAllString(name, "")) {
@@ -334,15 +408,15 @@ func valueOf(s, before string, from, begin, end int) int {
 	// sure says that nothing but a secret stands behind this name. The other names are also
 	// ordinary words: "Community: Guests".
 	parts := words(name)
-	sure, quoted := holds(strings.Join(parts, ""), password) || len(parts) > 1, rest != "" && strings.ContainsRune(`"'\`, rune(rest[0]))
-	if strings.HasPrefix(rest, ":") {
+	sure, quoted := holds(strings.Join(parts, ""), password) || len(parts) > 1, rest != "" && strings.ContainsRune(`"'\&`, rune(rest[0]))
+	if behindColon != "" && (rest[0] == ':' || rest[0] == '%' || strings.HasPrefix(rest, "&#")) {
 		if computerOrFile(s, before, begin, end) {
 			return -1
 		}
 		sure = slices.ContainsFunc(readings(name), endsLikeField) && (len(parts) == 1 || !follows || !thing.MatchString(before))
 	}
 	if !Field(name) {
-		if !follows || !firstWord.MatchString(before) || !secondWord.MatchString(name) {
+		if !follows || !codeWords.MatchString(before+" "+name) && (!firstWord.MatchString(before) || !secondWord.MatchString(name)) {
 			return -1
 		}
 		sure = false
@@ -351,8 +425,10 @@ func valueOf(s, before string, from, begin, end int) int {
 	switch {
 	case isEqual:
 		sure = true
-	case colon.MatchString(rest):
-		gap, sure = colon.FindString(rest), sure || quoted
+	case behindColon != "":
+		gap, sure = behindColon, sure || quoted
+	case entryGap != "":
+		gap, sure = entryGap, true
 	case inTag:
 		gap, sure = tagEnd.FindString(rest), true
 	case set:
@@ -361,8 +437,11 @@ func valueOf(s, before string, from, begin, end int) int {
 	if gap == "" {
 		return -1
 	}
+	// A quote that is written as in HTML or in an address stands around data, and not in a sentence.
+	written := writtenQuote.MatchString(gap)
+	sure = sure || written
 	value := rest[len(gap):]
-	if value == "" || value[0] == '<' && strings.HasSuffix(gap, ">") || strings.HasPrefix(value, RemovedByRelay) || strings.HasPrefix(value, RemovedByServer) {
+	if value == "" || value[0] == '<' && strings.HasSuffix(strings.TrimSpace(gap), ">") && (!inTag || nothing.MatchString(value)) || strings.HasPrefix(value, "]]>") || strings.HasPrefix(value, RemovedByRelay) || strings.HasPrefix(value, RemovedByServer) {
 		return -1
 	}
 	const enough = 300 // no ordinary word is that long
@@ -371,7 +450,7 @@ func valueOf(s, before string, from, begin, end int) int {
 	pin := len(parts) > 0 && parts[len(parts)-1] == "pin"
 	// "adminPin=x" holds one, "PIN pad" and "Pin: SHA256:3f9a11" don't.
 	isPIN := func() bool {
-		return numbers.MatchString(word) || len(parts) > 1 && isEqual || (len(parts) > 1 || isEqual) && mixed(word)
+		return numbers.MatchString(word) || len(parts) > 1 && isEqual || (quoted || written) && !fingerprint.MatchString(word) || (len(parts) > 1 || isEqual) && mixed(word)
 	}
 	alone := len(strings.TrimSpace(line)) <= len(word)+2 // but for quotes
 	switch {
@@ -424,7 +503,7 @@ func InContext(ctx context.Context, text string) (bool, error) {
 		return true, nil
 	}
 	lower := strings.ToLower(text)
-	for _, f := range forms {
+	for _, f := range allForms {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -442,7 +521,7 @@ func Hide(text, placeholder string) string {
 	if at := named(context.Background(), text); at >= 0 {
 		text, rest = text[:at], placeholder
 	}
-	for _, f := range forms {
+	for _, f := range allForms {
 		if !f.possible(text, strings.ToLower(text)) {
 			continue
 		}
