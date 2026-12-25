@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -488,4 +489,49 @@ func TestHashIsCanonical(t *testing.T) {
 	if ha != hb {
 		t.Error("hash depends on JSON formatting")
 	}
+}
+
+// Version v0.1.0 wrote this file, with every name it knows. Newer versions go on with such a record, and somebody
+// may go back to v0.1.0 with a record of a newer one. It takes a line with a name it doesn't know for changed.
+func TestRecordOfTheFirstRelease(t *testing.T) {
+	newer := map[string]bool{} // names that came after v0.1.0, and that the guide speaks of
+	old, err := os.ReadFile("testdata/v0.1.0.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(Event{Tool: "t", Outcome: OK}); err != nil {
+		t.Error(err)
+	}
+	l.Close()
+	if n, _, err := VerifyFile(path); n != 3 || err != nil {
+		t.Errorf("%d events, %v", n, err)
+	}
+
+	first, _, _ := bytes.Cut(old, []byte("\n"))
+	var names func(reflect.Type, json.RawMessage)
+	names = func(kind reflect.Type, line json.RawMessage) {
+		var known map[string]json.RawMessage
+		if err := json.Unmarshal(line, &known); err != nil {
+			t.Fatal(err)
+		}
+		for f := range kind.Fields() {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			value, ok := known[name]
+			if !ok && !newer[name] {
+				t.Errorf("v0.1.0 doesn't know %q in %s: say in docs/update.md what that means for somebody who goes back, and add it to newer", name, kind)
+			}
+			if inner := f.Type; ok && inner.Kind() == reflect.Pointer && inner.Elem().Kind() == reflect.Struct {
+				names(inner.Elem(), value)
+			}
+		}
+	}
+	names(reflect.TypeFor[Event](), first)
 }

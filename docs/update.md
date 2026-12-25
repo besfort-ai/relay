@@ -99,8 +99,38 @@ A relay on macOS that is connected to a server works the same way: end `besfort 
 
 ## 5. Go back
 
-The new version can write something into the audit file that the old one doesn't know. The old one would then take the file
-for changed and not start. So the file moves to another place, and the old version begins a new one. On Linux:
+**No `besfort-old` there any more?** Get it first, and don't stop the relay before you have it. Download the version you
+had from the [list of releases](https://github.com/besfort-ai/relay/releases), check the file as in the
+[start guide](start.md#1-download), and unpack it. `FOLDER` is the name of the file without `.tar.gz` or `.zip`:
+
+| System | Command |
+|---|---|
+| Linux and macOS | `tar -xzf FOLDER.tar.gz`, then `sudo install -m 755 FOLDER/besfort /usr/local/bin/besfort-old`. macOS may stop its first start: [step 2 of the start guide](start.md#2-unpack) says what to do |
+| Windows, as Administrator | Tick Unblock in the properties of the zip. Then, in the folder of the download, `Expand-Archive -Force FOLDER.zip -DestinationPath .` and `Copy-Item .\FOLDER\besfort.exe "C:\Program Files\Besfort\besfort-old.exe"` |
+
+**Back to v0.1.0?** It knows fewer settings, and doesn't start when it finds another one. So do this before you go back:
+
+1. Were keys in OpenBao, in Infisical or in a file? Store each one on this computer with `besfort secret set`, as in the
+   [setup guide](fortigate-setup.md), and write its new place into `credential` in `config.json`. v0.1.0 knows
+   `keychain:`, `dpapi:`, `systemd:` and `env:`.
+2. For the service on Linux, each of these keys also needs its line `LoadCredentialEncrypted=NAME` in
+   `systemctl edit besfort`, as when you [set it up](connect.md#linux).
+3. In `config.json`, leave only `fortigate`, `audit_file`, `max_result_kb` and `calls_per_minute`. Take out everything else
+   on that level, such as `openbao` and `infisical`.
+4. Did you connect the relay with `--key-in-file`? Then run `besfort disconnect` with the new version, remove the relay on
+   the server, and [connect](connect.md) the old version with a new code when you are done here.
+
+Let the old version look first, and go on only when every device says `ok`:
+
+| Where | Command |
+|---|---|
+| Linux, as a service | `systemd-run --pipe --wait -p User=besfort -p LoadCredentialEncrypted=NAME /usr/local/bin/besfort-old --config /etc/besfort/relay/config.json check`, as root, with one `-p LoadCredentialEncrypted=NAME` for each device token. Write your name for the user if you took another one |
+| Linux and macOS, without a service | `besfort-old check` |
+| Windows | `& "C:\Program Files\Besfort\besfort-old.exe" check`, for the service in PowerShell as Administrator |
+
+Then swap them. The new version can write something into the audit file that the old one doesn't know. The old one would
+then take the file for changed and not start. So the file moves to another place, and the old version begins a new one. On
+Linux:
 
 ```sh
 systemctl stop besfort
@@ -120,7 +150,7 @@ so it never takes the place of one from before. Give it such a name on Windows a
 still check it. In the folder where you unpacked it, run `./besfort audit verify FILE` with the name of the moved file, on
 Windows `.\besfort.exe audit verify FILE`. The older one can call the same file changed.
 
-If you added a setting to `config.json` that only the new version knows, take it out: the old one names it and doesn't start.
+Does the old version say that it doesn't know a setting in `config.json`? Take that one out, only the new version knows it.
 
 Please [tell us](https://github.com/besfort-ai/relay/issues) what went wrong.
 
@@ -139,7 +169,9 @@ Your own lines are in `systemctl edit besfort` and not in this file. So when it 
 
 The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the relay, a simulated FortiGate and a small
 test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
-with `systemd-run` as the user of the service. On Windows Server 2025, a test runs the commands of step 3 and goes back to the
-older version, with a simulated FortiGate and a test server.
-Not tried: the service on Linux, step 4, and everything on macOS. If a step doesn't work, please
+with `systemd-run` as the user of the service. Also on Linux, with the released v0.1.0 and a build from 25 December 2026:
+each could go on with the config and the audit file of the other, and found nothing changed in it. On Windows Server 2025,
+a test runs the commands of step 3 and goes back to the older version, with a simulated FortiGate and a test server.
+Not tried: the service on Linux, step 4, the first look with `besfort-old` and the commands for a missing one, the way
+back from keys in OpenBao, Infisical or a file, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

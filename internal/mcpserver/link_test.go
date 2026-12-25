@@ -462,21 +462,24 @@ func TestTheEndWhileAResultIsChecked(t *testing.T) {
 		during func(cancel func(), ctx context.Context)
 		want   string
 	}{
-		"canceled":   {func(cancel func(), _ context.Context) { cancel() }, audit.Canceled},
-		"time limit": {func(_ func(), ctx context.Context) { <-ctx.Done() }, audit.Failed},
+		"canceled": {func(cancel func(), _ context.Context) { cancel() }, audit.Canceled},
+		// The end of a context reaches this test a moment before the call that hangs on it. Wait lets that pass.
+		"time limit": {func(_ func(), ctx context.Context) { <-ctx.Done(); synctest.Wait() }, audit.Failed},
 		"crash":      {func(func(), context.Context) { panic("no") }, audit.Failed},
 	} {
-		log := &memAudit{}
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, listConnector{late(func() { c.during(cancel, ctx) })})
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := tools.RunLink(ctx, link.Call{Tool: "list_read"})
-		if e := log.last(t, 1); !res.Failed || e.Outcome != c.want || e.ResultSHA256 != "" {
-			t.Errorf("%s: %+v, %+v", name, res, e)
-		}
-		cancel()
+		synctest.Test(t, func(t *testing.T) {
+			log := &memAudit{}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log}, listConnector{late(func() { c.during(cancel, ctx) })})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := tools.RunLink(ctx, link.Call{Tool: "list_read"})
+			if e := log.last(t, 1); !res.Failed || e.Outcome != c.want || e.ResultSHA256 != "" {
+				t.Errorf("%s: %+v, %+v", name, res, e)
+			}
+		})
 	}
 }
 
