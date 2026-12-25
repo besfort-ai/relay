@@ -174,6 +174,17 @@ not used for 90 days only when the directory says 104. When the domain has anoth
 one. When the domain doesn't pass on sign-ins, or does so less than once a year, or the relay can't read the
 number, these checks have no answer. A description that may hold a password is never shown, only the name of the account.
 
+## OPNsense
+
+**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
+
+[Set up the API key](opnsense-setup.md) first. Tried with OPNsense 26.7.11 in a virtual machine.
+
+| Tool | Reads | Answers |
+|---|---|---|
+| `get_device_status` | `diagnostics/system/system_information`, `routes/gateway/status` | Version, and do the gateways work? |
+| `list_interfaces` | `interfaces/overview/interfaces_info` | Interfaces with addresses, VLAN and state |
+
 ## Safety rules in the code
 
 - **Read-only, twice.** The relay refuses to load any tool marked as a write,
@@ -181,6 +192,8 @@ number, these checks have no answer. A description that may hold a password is n
   Use a FortiGate API admin with a read-only profile as the third layer.
   For Active Directory a gate on the connection lets only sign-in, search and sign-out
   through, and only searches for attributes from a fixed list.
+  For OPNsense, too, the requests are GET only, and only for three addresses. OPNsense has no key that
+  can only read, so this list is what keeps the relay from changing anything.
 - **Credentials stay local.** Tokens live in the operating system's store
   (macOS Keychain, Windows DPAPI, systemd credentials). The config file only
   says where a token is; a token pasted into it is rejected.
