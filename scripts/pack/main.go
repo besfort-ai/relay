@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // Command pack puts a folder into an archive next to it: .zip for Windows, .tar.gz for
-// the others. From a folder for Linux it also makes a .deb and an .rpm package. The files have
-// nothing of this computer in them, no owner and no other times.
+// the others. From a folder for Linux it also makes a .deb and an .rpm package, and one for Claude
+// Desktop becomes its extension, a .mcpb. The files have nothing of this computer in them, no owner
+// and no other times.
 //
 //	go run ./scripts/pack FOLDER UNIXTIME
 package main
@@ -37,6 +38,9 @@ func main() {
 }
 
 func all(folder string, at time.Time) error {
+	if strings.HasSuffix(folder, "-claude-desktop") {
+		return extension(folder, at)
+	}
 	if err := pack(folder, at); err != nil || !strings.Contains(filepath.Base(folder), "-linux-") {
 		return err
 	}

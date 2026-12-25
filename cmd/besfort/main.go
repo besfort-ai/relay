@@ -64,6 +64,8 @@ Commands:
   mcp [--socket PATH]  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client).
                        With --socket it needs neither config nor key, and hands everything to a relay
                        that runs under a user of its own
+  extension            the same as mcp for the extension of Claude Desktop, which
+                       hands over the address and the key
   connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
                        connect this relay to a Besfort server, with a one-time code from
                        there; --key-in-file is for a container
@@ -101,10 +103,10 @@ func (q quietLog) Write(p []byte) (int, error) {
 }
 
 // commands are the ones in the switch of run.
-var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "connect", "run", "status", "disconnect", "audit", "version", "help"}
+var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "extension", "connect", "run", "status", "disconnect", "audit", "version", "help"}
 
 // alone are the commands that take nothing. The others look at what stands behind them by themselves.
-var alone = []string{"init", "check", "status", "disconnect", "version"}
+var alone = []string{"init", "check", "extension", "status", "disconnect", "version"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	messages := stdout // for programs, not for a terminal
@@ -162,6 +164,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			err = cmdMCP(ctx, *cfgPath, stderr)
 		}
+	case "extension":
+		err = cmdExtension(ctx, *cfgPath, stderr)
 	case "connect":
 		err = cmdConnect(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "run":
@@ -871,6 +875,10 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	if err := conn.serve(cfg, logger); err != nil {
 		return err
 	}
+	return serveMCP(ctx, cfg, logger, conn.all()...)
+}
+
+func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, connectors ...sdk.Connector) error {
 	log, err := audit.Open(cfg.AuditFile)
 	if err != nil {
 		return err
@@ -882,7 +890,7 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 		MaxResultBytes: cfg.MaxResultBytes(),
 		CallsPerMinute: cfg.Rate(),
 		Logger:         logger,
-	}, conn.all()...)
+	}, connectors...)
 	if err != nil {
 		return err
 	}

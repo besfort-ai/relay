@@ -1,0 +1,67 @@
+{
+  "manifest_version": "0.3",
+  "name": "besfort-relay",
+  "display_name": "Besfort for FortiGate",
+  "version": "VERSION",
+  "description": "Ask Claude about your FortiGate. Read-only: it changes nothing on the firewall.",
+  "long_description": "Besfort reads one FortiGate and answers questions about it: rules, VPN tunnels, interfaces, and a review of the whole firewall. It can only read. What you ask for goes to Claude as part of your chat. Secrets are taken out before. A record of every call stays on this computer.\n\nBefore you start, make a read-only profile and a key on the FortiGate. The documentation shows how.",
+  "author": {
+    "name": "Besfort",
+    "url": "https://github.com/besfort-ai"
+  },
+  "homepage": "https://github.com/besfort-ai/relay",
+  "documentation": "https://github.com/besfort-ai/relay/blob/main/docs/claude-desktop-extension.md",
+  "support": "https://github.com/besfort-ai/relay/issues",
+  "license": "MIT",
+  "keywords": ["fortigate", "firewall", "network", "read-only"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/besfort",
+    "mcp_config": {
+      "command": "${__dirname}/server/besfort",
+      "args": ["extension"],
+      "env": {
+        "BESFORT_EXTENSION_ADDRESS": "${user_config.address}",
+        "BESFORT_EXTENSION_KEY": "${user_config.key}",
+        "BESFORT_EXTENSION_FINGERPRINT": "${user_config.fingerprint}",
+        "BESFORT_EXTENSION_VDOM": "${user_config.vdom}"
+      },
+      "platform_overrides": {
+        "win32": {
+          "command": "${__dirname}/server/besfort.exe"
+        }
+      }
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "win32"]
+  },
+  "user_config": {
+    "address": {
+      "type": "string",
+      "title": "Address of the FortiGate",
+      "description": "As in the browser when you open its admin page, for example https://192.168.1.99",
+      "required": true
+    },
+    "key": {
+      "type": "string",
+      "title": "Key",
+      "description": "The API key of a REST API admin with a read-only profile",
+      "sensitive": true,
+      "required": true
+    },
+    "fingerprint": {
+      "type": "string",
+      "title": "Fingerprint of its certificate",
+      "description": "Leave it empty at first and ask Claude about your firewall. The answer says how to get it.",
+      "required": false
+    },
+    "vdom": {
+      "type": "string",
+      "title": "Virtual domain",
+      "description": "Only when the FortiGate has several. Empty means root.",
+      "required": false
+    }
+  }
+}

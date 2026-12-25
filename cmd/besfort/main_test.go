@@ -505,7 +505,7 @@ func TestHelpDoesNothingElse(t *testing.T) {
 // What a command doesn't know is not thrown away: "besfort init --config FILE" wrote to the usual place.
 func TestNothingBehindTheCommand(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.json")
-	for _, command := range []string{"init", "check", "mcp", "status", "disconnect", "version"} {
+	for _, command := range []string{"init", "check", "mcp", "extension", "status", "disconnect", "version"} {
 		for _, more := range [][]string{{"--config", "other.json"}, {"--config=other.json"}, {"fw1"}, {""}} {
 			args := append([]string{"--config", path, command}, more...)
 			out, errOut, code := runCLI(t, args...)

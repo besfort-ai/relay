@@ -1,7 +1,8 @@
 # Threat model
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches and Active Directory, the container, and a server that lets an AI client read only some of the devices.
+switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
+Linux, and a server that lets an AI client read only some of the devices.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
 a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
@@ -66,7 +67,7 @@ choose which device or certificate the relay trusts.
 
 | Threat | Control in code | Test |
 |---|---|---|
-| Another user reads a token | It is never in the config. macOS: the Keychain of the person. Windows: encrypted with DPAPI, in a folder that only this person can open, or for the service only Administrators and the system itself. Linux service: encrypted by `systemd-creds` in a folder that only root can open, and systemd hands it to the service alone. **In a container nothing encrypts it:** only the rights of the folder protect it, and the relay refuses its own key when everybody can read it | `TestWindowsPlaces` for Windows, `TestFiles` for a container. Linux: [`besfort.service`](../service/besfort.service). No test shows it for macOS |
+| Another user reads a token | It is never in the config. macOS: the Keychain of the person. Windows: encrypted with DPAPI, in a folder that only this person can open, or for the service only Administrators and the system itself. Linux service: encrypted by `systemd-creds` in a folder that only root can open, and systemd hands it to the service alone. **In a container nothing encrypts it:** only the rights of the folder protect it, and the relay refuses its own key when everybody can read it | `TestWindowsPlaces` for Windows, `TestFiles` for a container. Linux: [`besfort.service`](../service/besfort.service). No test shows it for macOS. With the [extension](claude-desktop-extension.md), Claude Desktop keeps the token and hands it to the relay in an environment variable. The relay takes it out of there at once, so no program it starts gets it. But other programs of the same person can read what a process was started with |
 | An AI client on Linux, or a command it runs, takes the token | With [`besfort-mcp.socket`](linux-ai-client.md) the relay runs as another user. The client's side, `besfort mcp --socket`, reads neither config nor token. Only root can change the config, so nobody can point the token at another address. The socket takes only the person that root named. None of this holds for a person who can become root without a password, for example through the group `docker` | `TestMCPThroughASocket` for the client's side. The users: [`besfort-mcp@.service`](../service/besfort-mcp@.service) |
 | Another user finds the token of an older version, which stored it more openly on Windows | The relay doesn't use that copy. It says to make a new token. Storing it deletes the old copy, or says that it is still there and how to delete it | `TestOldCopy` |
 | Another user on Windows gives the service a config, a CA or an audit file of their own | The service closes its own folder for everybody else. It uses a config or a CA from another folder only when it belongs to Administrators or the system. It uses an audit file in its own folder only when it belongs to them and nobody else can change it | `TestConfigOfTheService`, `TestMakeFolderCloses`, `TestCAFileOfTheService`, `TestAuditFileOfTheService`, `TestAnotherFolder` |

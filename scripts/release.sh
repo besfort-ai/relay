@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the files of a release into dist/: one archive for each system, a .deb and an
-# .rpm for Linux, and SHA256SUMS. The same commit and number always give the same files. It uploads
+# .rpm for Linux, the extension for Claude Desktop, and SHA256SUMS. The same commit and number always give the same files. It uploads
 # nothing and sets no tag.
 # Usage: scripts/release.sh v0.1.0
 # It runs all checks first. With "without-checks" behind the number it only builds: release.yml runs
@@ -51,6 +51,9 @@ if [[ -z "$checks" ]]; then
   [[ -z "$(git status --porcelain --untracked-files=all --ignored)" ]] || stop "the tests left files behind."
 fi
 
+desktop=$own/dist/besfort-$number-claude-desktop
+mkdir "$desktop"
+cp LICENSE NOTICE THIRD_PARTY_NOTICES "$desktop/"
 here=$(go env GOHOSTOS)/$(go env GOHOSTARCH)
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
   os=${target%/*} arch=${target#*/}
@@ -69,9 +72,15 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   fi
   cp LICENSE NOTICE THIRD_PARTY_NOTICES "$folder/"
   [[ $os != linux ]] || cp service/besfort.service "$folder/"
+  case $target in # the extension has these three in it
+    darwin/*) cp "$folder/$program" "$desktop/besfort-$arch" ;;
+    windows/amd64) cp "$folder/$program" "$desktop/" ;;
+  esac
   go run ./scripts/pack "$folder" "$(git show -s --format=%ct HEAD)"
   rm -r "$folder"
 done
+go run ./scripts/pack "$desktop" "$(git show -s --format=%ct HEAD)"
+rm -r "$desktop"
 cd "$own/dist"
 if command -v sha256sum >/dev/null; then sha256sum besfort-*; else shasum -a 256 besfort-*; fi > SHA256SUMS
 mv "$own/dist" "$out" || { rm -rf "$out"; stop "the files could not be moved to $out."; }
