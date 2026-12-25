@@ -29,6 +29,8 @@ func TestClean(t *testing.T) {
 		`C:\Users\anna\x and \\server\share`:    "[...] and [...]",
 		"FGT60FTK20001234 VDOM_A 00:11:22:33":   "[...]",
 		"HTTP 401 after 10.0 s, 3 of 12":        "HTTP 401 after 10.0 s, 3 of 12",
+		"it is disabled: enable it":             "it is disabled: enable it",
+		"or set allow_unencrypted_snmp_v2c":     "or set allow_unencrypted_snmp_v2c",
 		"\x1b[31mzebra\u202e":                   "[[...]",
 		"4111111111111111":                      "[...]",
 		"straße büro 東京":                        "[...]",

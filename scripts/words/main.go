@@ -68,6 +68,16 @@ func words() ([]string, error) {
 						add(seen, n.Values)
 					case *ast.ReturnStmt:
 						add(seen, n.Results)
+					case *ast.CompositeLit: // a list of reasons for the middle of a message, so each begins with a small letter
+						if _, ok := n.Type.(*ast.MapType); !ok {
+							return true
+						}
+						for _, e := range n.Elts {
+							reason, ok := e.(*ast.KeyValueExpr).Value.(*ast.BasicLit)
+							if ok && len(reason.Value) > 1 && reason.Value[1] >= 'a' && reason.Value[1] <= 'z' {
+								add(seen, []ast.Expr{reason})
+							}
+						}
 					}
 					return true
 				}
