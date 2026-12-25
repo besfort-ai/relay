@@ -91,16 +91,18 @@ func FormatPin(sum []byte) string {
 	return strings.Join(parts, ":")
 }
 
+var ports = map[string]string{"https": "443", "ldaps": "636"}
+
 // FetchPin connects to a TLS server and returns the SHA-256 of its leaf
-// certificate, for the admin to compare with the FortiGate GUI before pinning.
+// certificate, for the admin to compare with the device itself before pinning.
 func FetchPin(ctx context.Context, rawURL string) (string, *x509.Certificate, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", nil, errors.New("url must look like https://host[:port]")
+	if err != nil || ports[u.Scheme] == "" || u.Host == "" {
+		return "", nil, errors.New("url must look like https://host[:port] or ldaps://host[:port]")
 	}
 	host := u.Host
 	if u.Port() == "" {
-		host = net.JoinHostPort(u.Hostname(), "443")
+		host = net.JoinHostPort(u.Hostname(), ports[u.Scheme])
 	}
 	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}} //nolint:gosec // only reads the certificate to show its fingerprint
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

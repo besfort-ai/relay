@@ -71,8 +71,8 @@ func (s *Server) Requests() []string {
 	return slices.Clone(s.requests)
 }
 
-// Set changes one attribute of an object, or adds the object. New members also get their
-// memberOf, as in the real directory.
+// Set changes one attribute of an object, or adds the object. The memberOf of members that come or
+// go changes with it, as in the real directory.
 func (s *Server) Set(dn, attribute string, values ...string) {
 	o := s.byDN[strings.ToLower(dn)]
 	if o == nil {
@@ -82,6 +82,11 @@ func (s *Server) Set(dn, attribute string, values ...string) {
 	}
 	name := strings.ToLower(attribute)
 	if name == "member" {
+		for _, m := range o.attributes[name] {
+			if member := s.byDN[strings.ToLower(m)]; member != nil && !slices.Contains(values, m) {
+				member.attributes["memberof"] = slices.DeleteFunc(member.attributes["memberof"], func(group string) bool { return strings.EqualFold(group, dn) })
+			}
+		}
 		for _, m := range values {
 			if member := s.byDN[strings.ToLower(m)]; member != nil && !slices.Contains(o.attributes[name], m) {
 				member.attributes["memberof"] = append(member.attributes["memberof"], dn)

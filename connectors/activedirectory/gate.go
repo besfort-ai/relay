@@ -21,6 +21,7 @@ const (
 	maxPageParts = 300_000 // such a page has about 80,000
 	maxPageBytes = 32 << 20
 	maxObjects   = 300_000 // for one tool call
+	maxGroups    = 5000    // inside a group, on all levels
 	maxNesting   = 16      // answers and the relay's own filters need less than ten levels
 	// Before the sign-in anybody can be at the other end, and its answer is short.
 	maxBeforeSignIn = 64 << 10

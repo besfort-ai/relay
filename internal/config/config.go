@@ -40,6 +40,8 @@ type Config struct {
 	FortiGate []FortiGate `json:"fortigate,omitempty"`
 	// Switches lists the network switches the relay may read over SNMP.
 	Switches []Switch `json:"switches,omitempty"`
+	// ActiveDirectory lists the domains the relay may read.
+	ActiveDirectory []ActiveDirectory `json:"active_directory,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -155,11 +157,30 @@ type FortiGate struct {
 }
 
 // Timeout returns the request timeout.
-func (f FortiGate) Timeout() time.Duration {
-	if f.TimeoutSeconds <= 0 {
+func (f FortiGate) Timeout() time.Duration { return timeout(f.TimeoutSeconds) }
+
+// ActiveDirectory is one domain entry.
+type ActiveDirectory struct {
+	Name string `json:"name"`
+	// URL is ldaps://host[:port] of a domain controller.
+	URL string `json:"url"`
+	// User is the read-only account, such as besfort@example.lan. Its password is the credential.
+	User string `json:"user"`
+	// Credential, PinSHA256, CAFile and TimeoutSeconds are the same as for a FortiGate.
+	Credential     string `json:"credential"`
+	PinSHA256      string `json:"pin_sha256,omitempty"`
+	CAFile         string `json:"ca_file,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+}
+
+// Timeout returns the time to wait for one answer.
+func (a ActiveDirectory) Timeout() time.Duration { return timeout(a.TimeoutSeconds) }
+
+func timeout(seconds int) time.Duration {
+	if seconds <= 0 {
 		return 20 * time.Second
 	}
-	return time.Duration(f.TimeoutSeconds) * time.Second
+	return time.Duration(seconds) * time.Second
 }
 
 // Switch is one network switch. The three credentials are references such as keychain:sw1-auth.
@@ -254,9 +275,16 @@ func Load(path string) (*Config, error) {
 	} else if !filepath.IsAbs(c.AuditFile) {
 		c.AuditFile = filepath.Join(filepath.Dir(path), c.AuditFile)
 	}
+	var files []*string
 	for i := range c.FortiGate {
-		if c.FortiGate[i].CAFile != "" && !filepath.IsAbs(c.FortiGate[i].CAFile) {
-			c.FortiGate[i].CAFile = filepath.Join(filepath.Dir(path), c.FortiGate[i].CAFile)
+		files = append(files, &c.FortiGate[i].CAFile)
+	}
+	for i := range c.ActiveDirectory {
+		files = append(files, &c.ActiveDirectory[i].CAFile)
+	}
+	for _, f := range files {
+		if *f != "" && !filepath.IsAbs(*f) {
+			*f = filepath.Join(filepath.Dir(path), *f)
 		}
 	}
 	if c.OpenBao != nil && c.OpenBao.CAFile != "" && !filepath.IsAbs(c.OpenBao.CAFile) {
@@ -348,21 +376,23 @@ func (c *Config) Validate() error {
 		}
 		seen[name] = true
 	}
-	for i, f := range c.FortiGate {
-		where := fmt.Sprintf("fortigate[%d]", i)
-		checkName(where, f.Name)
-		if f.URL == "" {
+	check := func(where, name, url, credential, pin, caFile string) { // what is reached over TLS
+		checkName(where, name)
+		if url == "" {
 			errs = append(errs, fmt.Errorf("%s: url is missing", where))
 		}
-		if f.Credential == "" {
+		if credential == "" {
 			errs = append(errs, fmt.Errorf("%s: credential is missing", where))
 		}
-		if err := c.forDevice(f.Credential); err != nil {
+		if err := c.forDevice(credential); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
-		if f.PinSHA256 != "" && f.CAFile != "" {
+		if pin != "" && caFile != "" {
 			errs = append(errs, fmt.Errorf("%s: set pin_sha256 or ca_file, not both", where))
 		}
+	}
+	for i, f := range c.FortiGate {
+		check(fmt.Sprintf("fortigate[%d]", i), f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
 	}
 	for i, s := range c.Switches {
 		where := fmt.Sprintf("switches[%d]", i)
@@ -373,6 +403,20 @@ func (c *Config) Validate() error {
 		}
 		if err := errors.Join(all...); err != nil { // Join leaves out what is nil
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
+		}
+	}
+	users := map[string]bool{}
+	for i, a := range c.ActiveDirectory {
+		where := fmt.Sprintf("active_directory[%d]", i)
+		check(where, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
+		if a.User == "" {
+			errs = append(errs, fmt.Errorf("%s: user is missing", where))
+		}
+		// The relay stops after a wrong password, but it counts for each entry.
+		if user := strings.ToLower(a.User); user != "" && users[user] {
+			errs = append(errs, fmt.Errorf("%s: the account %q is used twice; one entry for each domain is enough, and with two of them a wrong password could lock the account", where, a.User))
+		} else {
+			users[user] = true
 		}
 	}
 	return errors.Join(errs...)
@@ -401,7 +445,7 @@ func (c *Config) forDevice(ref string) error {
 }
 
 // Devices returns how many devices the config has.
-func (c *Config) Devices() int { return len(c.FortiGate) + len(c.Switches) }
+func (c *Config) Devices() int { return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) }
 
 // MaxResultBytes returns the result cap in bytes.
 func (c *Config) MaxResultBytes() int {

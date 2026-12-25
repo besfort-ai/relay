@@ -131,17 +131,35 @@ Every finding has the ID of its check, such as `FGT-003`, how bad it is, and wha
 about. Why it matters and what to do stand once for each check in the answer.
 [All checks](checks.md).
 
+## Active Directory
+
+**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
+
+[Set up the account](active-directory-setup.md) first. All of it is read over LDAPS.
+
+| Tool | Answers |
+|---|---|
+| `get_directory_domain` | What are the password and lockout rules? |
+| `list_directory_users` | Who is disabled, locked, never signed in, or hasn't for 90 days? Whose password never expires? |
+| `list_directory_groups` | Which groups are there? |
+| `get_directory_group_members` | Who is in a group, also through other groups? |
+
+Lists come in pages and say how many there are in all. If a part of the domain controller's
+answer is missing, there is an error and no list with gaps.
+
 ## Safety rules in the code
 
 - **Read-only, twice.** The relay refuses to load any tool marked as a write,
   and the FortiGate client's HTTP transport refuses every method except GET.
   Use a FortiGate API admin with a read-only profile as the third layer.
+  For Active Directory a gate on the connection lets only sign-in, search and sign-out
+  through, and only searches for attributes from a fixed list.
 - **Credentials stay local.** Tokens live in the operating system's store
   (macOS Keychain, Windows DPAPI, systemd credentials). The config file only
   says where a token is; a token pasted into it is rejected.
 - **SNMP only reads.** The relay's own SNMP code refuses to build anything but Get, GetNext and
   GetBulk. SNMPv3 signs and encrypts. SNMPv2c needs a setting for each switch.
-- **Pinned device certificate.** The relay checks the FortiGate's certificate
+- **Pinned device certificate.** The relay checks the certificate of every device that has one
   against a SHA-256 pin or your own CA. No "ignore certificate errors" switch.
 - **Output guard.** Secrets (`ENC` values, keys, passwords) and text that looks
   like instructions to an AI are removed from every result. Error messages are

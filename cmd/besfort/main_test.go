@@ -602,6 +602,9 @@ func TestStdioMCP(t *testing.T) {
 	if init.ServerInfo.Name != "besfort" || !strings.Contains(init.Instructions, "read-only") {
 		t.Errorf("initialize = %+v", init.ServerInfo)
 	}
+	if names := toolNames(t, cs); !strings.Contains(names, "list_firewall_rules") || strings.Contains(names, "directory") {
+		t.Errorf("tools: %s", names)
+	}
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_vpn_tunnels"})
 	if err != nil || res.IsError {
 		t.Fatalf("call: %v", err)
