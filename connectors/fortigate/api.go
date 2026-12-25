@@ -35,6 +35,12 @@ const (
 	PathServiceGroups  = "/api/v2/cmdb/firewall.service/group"
 	PathSchedules      = "/api/v2/cmdb/firewall.schedule/onetime"
 	PathScheduleGroups = "/api/v2/cmdb/firewall.schedule/group"
+	PathVIPs           = "/api/v2/cmdb/firewall/vip"
+	PathVIPGroups      = "/api/v2/cmdb/firewall/vipgrp"
+	PathIPPools        = "/api/v2/cmdb/firewall/ippool"
+	PathVIPs6          = "/api/v2/cmdb/firewall/vip6"
+	PathVIPGroups6     = "/api/v2/cmdb/firewall/vipgrp6"
+	PathIPPools6       = "/api/v2/cmdb/firewall/ippool6"
 	PathVPNIPsec       = "/api/v2/monitor/vpn/ipsec"
 )
 
@@ -42,6 +48,7 @@ const (
 var AllPaths = []string{
 	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathPolicies, PathPolicyHits,
 	PathAddresses, PathAddrGroups, PathAddresses6, PathAddrGroups6, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
+	PathVIPs, PathVIPGroups, PathIPPools, PathVIPs6, PathVIPGroups6, PathIPPools6,
 }
 
 type nameRef struct {

@@ -194,7 +194,7 @@ func TestBackupPolicies(t *testing.T) {
 		"a field nobody knows, off": {open + "        set new-in-this-version disable\n        set new-too ''\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 		"a limit taken back":        {open + "        set vlan-filter 1-5\n        unset vlan-filter\n        set new hunter2\n        unset new\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 		"inspected":                 {open + "        set utm-status enable\n        set ssl-ssh-profile \"deep-inspection\"\n        set dnsfilter-profile \"d\"\n", []string{"FGT-002"}, ""},
-		"from FortiGuard's list":    {strings.Replace(open, "set srcaddr \"all\"", "set internet-service-src enable\n        set internet-service-src-fortiguard \"Botnet\"", 1), []string{"FGT-004", "FGT-005"}, ""},
+		"from FortiGuard's list":    {strings.Replace(open, "set srcaddr \"all\"", "set internet-service-src enable\n        set internet-service-src-fortiguard \"Botnet\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 		"end date is over":          {open + "        set policy-expiry enable\n        set policy-expiry-date-utc 1578679200\n", []string{"FGT-009"}, ""},
 		"a name over several lines": {open + "        set comments \"first\nend\nconfig firewall policy\n    edit 7\"\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 	} {

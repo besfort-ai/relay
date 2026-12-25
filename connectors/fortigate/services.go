@@ -39,6 +39,44 @@ type opened struct {
 	ports     openPorts
 	somewhere []somewhere
 	sure      bool
+
+	tcp, udp []portRange // the ports that are open to every destination, from every port
+}
+
+// portRange is a range of ports, with its first and its last one.
+type portRange struct{ from, to int }
+
+var everyPort = []portRange{{1, 65535}}
+
+// join sorts ranges and joins those that touch.
+func join(all []portRange) (out []portRange) {
+	slices.SortFunc(all, func(a, b portRange) int { return a.from - b.from })
+	for _, r := range all {
+		if last := len(out) - 1; last >= 0 && r.from <= out[last].to+1 {
+			out[last].to = max(out[last].to, r.to)
+		} else {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// every reports whether the services open every port together: all of TCP and all of UDP, or every
+// protocol. What nobody can read, and what is limited in any way, doesn't count.
+func (o openedBy) every(names []string) bool {
+	var tcp, udp []portRange
+	for _, n := range names {
+		s := o.of(n)
+		if s.ports&otherProtocols != 0 {
+			return true
+		}
+		tcp, udp = append(tcp, s.tcp...), append(udp, s.udp...)
+	}
+	all := func(ranges []portRange) bool {
+		joined := join(ranges)
+		return len(joined) == 1 && joined[0].from <= 1 && joined[0].to >= 65535
+	}
+	return all(tcp) && all(udp)
 }
 
 // somewhere is a risky service, and the first service that opens it to certain destinations only.
@@ -168,6 +206,7 @@ func (o openedBy) of(name string) opened {
 			}
 			own.ports |= r.ports
 			own.sure = r.sure
+			own.tcp, own.udp = r.tcp, r.udp
 		}
 		o.known[name] = own
 		return own
@@ -200,13 +239,21 @@ func (o openedBy) workOut(name string) (out opened) {
 			out.risky, out.somewhere = with(out.risky, r.risky), also(out.somewhere, r.somewhere)
 			out.ports |= r.ports
 			out.sure = out.sure && r.sure
+			out.tcp, out.udp = append(out.tcp, r.tcp...), append(out.udp, r.udp...)
 		}
+		out.tcp, out.udp = join(out.tcp), join(out.udp)
 	case s.Protocol == "IP":
 		if s.Number == nil {
 			return opened{}
 		}
 		if n, ok := map[int64]string{0: "ALL", 6: "ALL_TCP", 17: "ALL_UDP"}[*s.Number]; ok {
 			out.risky, out.ports = []string{n}, portsOf(n)
+			switch n {
+			case "ALL_TCP":
+				out.tcp = everyPort
+			case "ALL_UDP":
+				out.udp = everyPort
+			}
 		}
 	case strings.HasPrefix(s.Protocol, "ICMP"):
 	case strings.HasPrefix(s.Protocol, "TCP"):
@@ -216,6 +263,13 @@ func (o openedBy) workOut(name string) (out opened) {
 				if !ok {
 					out.sure = false
 					continue
+				}
+				if _, source, limited := strings.Cut(part, ":"); !limited || source == "1-65535" || source == "0-65535" {
+					if x[0] == "TCP" {
+						out.tcp = append(out.tcp, portRange{from, to})
+					} else {
+						out.udp = append(out.udp, portRange{from, to})
+					}
 				}
 				for i, r := range riskyPorts {
 					if r.protocol == x[0] && from <= r.port && r.port <= to {

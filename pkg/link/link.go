@@ -31,6 +31,10 @@
 // Every call says who asks: a person, and the connection of the AI client it
 // comes through. This is what the server says, and the relay cannot check it.
 //
+// A call can also say which devices it may be about. The relay then answers as if it had
+// only these. A relay says in its first message that it can do this, and [Conn] sends such
+// a call to no other relay: an older one would leave the limit out and answer for every device.
+//
 // # When the connection ends
 //
 // Both ends notice within a little more than a minute, also when the network just
@@ -49,6 +53,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -72,10 +77,10 @@ const (
 	MaxLimit  = 2 * time.Minute // longest time limit of a call
 
 	defaultLimit = time.Minute
-	firstBytes   = 4 << 10             // a message before the relay is known
-	toRelayBytes = MaxArgs + 8<<10     // any message to a relay
-	toServer     = 2*MaxResult + 1<<10 // any message to the server; JSON may write a character longer
-	maxName      = 200                 // characters of a name or an id
+	firstBytes   = 4 << 10                                    // a message before the relay is known
+	toRelayBytes = MaxArgs + 8<<10 + MaxDevices*(4*maxName+3) // any message to a relay, with the names of all devices
+	toServer     = 2*MaxResult + 1<<10                        // any message to the server; JSON may write a character longer
+	maxName      = 200                                        // characters of a name or an id
 )
 
 // Errors both ends use. A refused relay gets the reason in words as well.
@@ -96,6 +101,8 @@ var (
 	ErrMessage      = errors.New("not a valid message")
 	ErrNotTaken     = errors.New("the server ended the connection, because a message of this relay is not valid: update the older one of the two")
 	ErrSilent       = errors.New("nothing came from the other end for too long")
+	ErrOldRelay     = errors.New("this relay is too old to keep an AI client to some of the devices: update the relay")
+	ErrOtherDevice  = errors.New("the relay answered about a device that this call was not allowed to read, so the answer was dropped")
 )
 
 // Tool is what a relay tells the server about one of its tools.
@@ -124,6 +131,9 @@ type Call struct {
 	// the relay cannot check it.
 	Person     Party
 	Connection Party
+	// Only holds the names of the devices this call may be about, as the relay told them to the
+	// server. Nil means every device, also one that is added later. An empty list means none.
+	Only []string
 }
 
 // Result is the answer of a tool: texts for the AI client. Failed says that the
@@ -176,6 +186,8 @@ type message struct {
 	LimitMS    int64           `json:"limit_ms,omitempty"`
 	Person     *Party          `json:"person,omitempty"`
 	Connection *Party          `json:"connection,omitempty"`
+	Only       nameList        `json:"only,omitzero"`    // left out for every device, and there but empty for none
+	Limits     bool            `json:"limits,omitempty"` // in hello: this relay keeps to Only
 	Result     *Result         `json:"result,omitempty"`
 	Reason     string          `json:"reason,omitempty"`
 }
@@ -196,6 +208,22 @@ type toolList []Tool
 func (l *toolList) UnmarshalJSON(data []byte) (err error) {
 	*l, err = readList[Tool](data, MaxTools)
 	return err
+}
+
+// nameList is nil only when nobody named a device.
+type nameList []string
+
+func (l *nameList) UnmarshalJSON(data []byte) error {
+	list, err := readList[string](data, MaxDevices)
+	if err == nil && list == nil && bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		err = errors.New("null is no list of devices") // it would mean every device
+	}
+	*l = append(nameList{}, list...)
+	return err
+}
+
+func (l nameList) ok() bool {
+	return !slices.ContainsFunc(l, func(name string) bool { return !named(name) })
 }
 
 // UnmarshalJSON limits the number of texts while reading them.
@@ -268,7 +296,7 @@ func parse(data []byte) (message, error) {
 	case kindDevices:
 		ok = m.Devices.ok()
 	case kindCall:
-		ok = m.ID > 0 && toolName.MatchString(m.Tool) && len(m.Args) <= MaxArgs && m.LimitMS > 0 && m.Person.ok() && m.Connection.ok()
+		ok = m.ID > 0 && toolName.MatchString(m.Tool) && len(m.Args) <= MaxArgs && m.LimitMS > 0 && m.Person.ok() && m.Connection.ok() && m.Only.ok()
 	case kindCancel:
 		ok = m.ID > 0
 	case kindResult:
@@ -318,7 +346,7 @@ func checkTools(tools []Tool) error {
 var reasons = map[string]error{
 	"unknown_relay": ErrUnknownRelay, "version": ErrVersion, "signature": ErrSignature, "busy": ErrBusy,
 	"time_limit": ErrTimeLimit, "unknown_tool": ErrUnknownTool, "too_large": ErrTooLarge, "failed": ErrFailed,
-	"replaced": ErrReplaced, "bad_code": ErrBadCode, "call_failed": ErrCallFailed,
+	"replaced": ErrReplaced, "bad_code": ErrBadCode, "call_failed": ErrCallFailed, "old_relay": ErrOldRelay,
 	"message": ErrNotTaken,
 }
 

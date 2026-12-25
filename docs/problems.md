@@ -23,7 +23,7 @@ besfort check
 
 | What you see | Why | What to do |
 |---|---|---|
-| `credential must begin with keychain:, dpapi:, systemd:, env:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential must begin with keychain:, dpapi:, systemd:, env:, file:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
@@ -55,7 +55,8 @@ besfort check
 3. Quit the client completely and open it again. Closing the window isn't enough for Claude Desktop.
 4. Look into the client's log. The relay writes there why it stopped. [Where it is](claude-desktop.md#where-things-are)
 
-On Linux, a key that you typed into a terminal is only there. Start the client in the same terminal.
+On Linux, a key that you typed into a terminal is only there, so the relay finds it only when the client is started in the
+same terminal. [The client can read the key then too](start.md#7-ask-your-assistant).
 
 ## The answers look odd
 

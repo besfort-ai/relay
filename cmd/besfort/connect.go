@@ -153,14 +153,13 @@ func replaceFile(path string, content any) error {
 }
 
 // keyStore is the place for the relay's own key on this system.
-func keyStore() (backend string, store secrets.Keeper, err error) {
-	backend = map[string]string{"darwin": "keychain", "windows": "dpapi", "linux": "systemd"}[runtime.GOOS]
+func keyStore(backend string) (secrets.Keeper, error) {
 	s, _ := openStores().Store(backend)
 	store, ok := s.(secrets.Keeper)
 	if !ok {
-		return "", nil, fmt.Errorf("there is no safe place for the relay's key on %s", runtime.GOOS)
+		return nil, fmt.Errorf("there is no safe place for the relay's key on %s", runtime.GOOS)
 	}
-	return backend, store, nil
+	return store, nil
 }
 
 func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stderr io.Writer) error {
@@ -169,11 +168,12 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	fs.SetOutput(stderr)
 	name := fs.String("name", host, "what people see on the server")
 	caFile := fs.String("ca-file", "", "PEM file with your own certificate authority, if the server's certificate comes from one")
+	inFile := fs.Bool("key-in-file", false, "for a container: keep the relay's own key as a file in "+secrets.FileFolder()+", which nothing encrypts")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return errors.New("usage: besfort connect [--name NAME] [--ca-file FILE] https://SERVER CODE")
+		return errors.New("usage: besfort connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE")
 	}
 	if old, err := loadConnection(cfgPath); err == nil {
 		return fmt.Errorf("this relay is already connected to %s: run besfort disconnect first", old.Server)
@@ -202,7 +202,11 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	if err != nil {
 		return err
 	}
-	backend, store, err := keyStore()
+	backend := map[string]string{"darwin": "keychain", "windows": "dpapi", "linux": "systemd"}[runtime.GOOS]
+	if *inFile {
+		backend = "file"
+	}
+	store, err := keyStore(backend)
 	if err != nil {
 		return err
 	}
@@ -220,6 +224,9 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	}
 	probe := connectionPath(cfgPath) + ".new"
 	if err := errors.Join(replaceFile(probe, c), os.Remove(probe), store.Set(ctx, key, "empty"), store.Delete(ctx, key)); err != nil {
+		if backend == "systemd" && os.Getuid() != 0 {
+			err = fmt.Errorf("%w. In a container, use the option --key-in-file", err)
+		}
 		return fmt.Errorf("the code was not used, because this computer cannot keep the connection: %w", err)
 	}
 
@@ -235,6 +242,9 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 		return errors.Join(fmt.Errorf("the connection could not be kept, so get a new code: %w", err), store.Delete(ctx, key))
 	}
 	fmt.Fprintf(stdout, "This relay is now known to %s as %q.\nStart it with besfort run, or restart its service.\n", address, *name)
+	if *inFile {
+		fmt.Fprintf(stdout, "Its key is in the file %s, and nothing encrypts it. Whoever can read this file, or a backup of it, can connect as this relay. From now on the relay only reads there, so mount the folder read-only.\n", filepath.Join(secrets.FileFolder(), key))
+	}
 	if backend == "systemd" && key != secrets.RelayKey {
 		fmt.Fprintf(stdout, "Its service needs the line LoadCredentialEncrypted=%s, because %s is taken.\n", key, secrets.RelayKey)
 	}
@@ -246,22 +256,32 @@ func cmdDisconnect(ctx context.Context, cfgPath string, stdout io.Writer) error 
 	if err != nil {
 		return err
 	}
-	_, store, err := keyStore()
+	backend, key, err := secrets.Parse(c.Key)
 	if err != nil {
 		return err
 	}
-	_, key, err := secrets.Parse(c.Key)
-	if err != nil {
-		return err
-	}
-	// The key goes first: without it nothing can connect any more.
-	if err := store.Delete(ctx, key); err != nil {
-		return fmt.Errorf("the relay's key is still there: %w", err)
+	// The key goes first: without it nothing can connect any more. Somebody may have copied server.json
+	// from a computer with another system. Then there is no such place here, and nothing to delete.
+	about := "The relay's key is deleted, and a running relay stops within seconds.\nRemove the relay on the server too, so that it leaves the list there."
+	if store, err := keyStore(backend); err != nil {
+		about = "Its key is kept in " + backend + ", which this system doesn't have, so it is on another computer. The relay there keeps working. Disconnect it there, and remove it on the server, only if you no longer need it."
+	} else {
+		there, err := store.Has(ctx, key)
+		if err := store.Delete(ctx, key); err != nil {
+			return fmt.Errorf("the relay's key is still there: %w", err)
+		}
+		switch {
+		case there || err != nil:
+		case backend == "file":
+			about = "But there was no key " + key + " in the folder " + secrets.FileFolder() + ". Is it in another folder? Then delete that file, because it still works.\nRemove the relay on the server too: then no copy of its key works any more."
+		default:
+			about = "But there was no key " + key + " in " + backend + " here.\nRemove the relay on the server too: then no copy of its key works any more."
+		}
 	}
 	if err := os.Remove(connectionPath(cfgPath)); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Disconnected from %s. The relay's key is deleted, and a running relay stops within seconds.\nRemove the relay on the server too, so that it leaves the list there.\n", c.Server)
+	fmt.Fprintf(stdout, "Disconnected from %s. %s\n", c.Server, about)
 	return nil
 }
 
@@ -419,7 +439,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	changes := make(chan error)
 	relay := link.Relay{
 		Server: c.Server, Network: network, ID: c.Relay, Key: ed25519.NewKeyFromSeed(raw), Version: version,
-		Tools: offered, Run: tools.RunLink, Refused: tools.RefusedLink, Devices: tools.Devices, Log: logger,
+		Tools: offered, Run: tools.RunLink, Limits: true, Refused: tools.RefusedLink, Devices: tools.Devices, Log: logger,
 		Changed: func(problem error) {
 			select {
 			case changes <- problem:

@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -247,6 +248,7 @@ type Conn struct {
 	Relay   string // the relay's id
 	Version string // what the relay says about itself
 	Tools   []Tool // all of them only read
+	Limits  bool   // whether it can keep a call to some of its devices, see [Call.Only]
 
 	wire wire
 	end  context.CancelCauseFunc
@@ -275,7 +277,7 @@ func (c *Conn) hello(ctx context.Context, wait time.Duration) error {
 	if m.Kind != kindHello {
 		return fmt.Errorf("%w: expected hello", ErrMessage)
 	}
-	c.Version, c.Tools = m.Version, m.Tools
+	c.Version, c.Tools, c.Limits = m.Version, m.Tools, m.Limits
 	return nil
 }
 
@@ -349,6 +351,9 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 	if !known {
 		return Result{}, ErrUnknownTool
 	}
+	if call.Only != nil && !c.Limits {
+		return Result{}, ErrOldRelay
+	}
 	args := bytes.TrimSpace(call.Args)
 	if len(args) == 0 {
 		args = []byte("{}")
@@ -373,12 +378,16 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 	c.last++
 	id := c.last
 	c.mu.Unlock()
-	data, err := encode(message{Kind: kindCall, ID: id, Tool: call.Tool, Args: args, LimitMS: limit.Milliseconds(), Person: &call.Person, Connection: &call.Connection})
+	m := message{Kind: kindCall, ID: id, Tool: call.Tool, Args: args, LimitMS: limit.Milliseconds(), Person: &call.Person, Connection: &call.Connection, Only: call.Only}
+	data, err := encode(m)
 	if err == nil {
 		_, err = parse(data) // what the relay could not read would end the connection for everybody
 	}
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: a call needs valid arguments, a person and a connection", ErrMessage)
+		return Result{}, fmt.Errorf("%w: a call needs valid arguments, a person and a connection, and a list of devices no longer than the relay may have", ErrMessage)
+	}
+	if len(data) > toRelayBytes {
+		return Result{}, ErrTooLarge
 	}
 
 	answer := make(chan message, 1)
@@ -423,6 +432,8 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 			return Result{}, ErrDisconnected
 		case m.Kind == kindError:
 			return Result{}, errorOf(m.Reason)
+		case call.Only != nil && m.Result.Device != "" && !slices.Contains(call.Only, m.Result.Device):
+			return Result{}, ErrOtherDevice
 		}
 		return *m.Result, nil
 	case <-ctx.Done():

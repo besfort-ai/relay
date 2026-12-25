@@ -23,6 +23,8 @@ const (
 	checkTime    = 10 * time.Second
 	checksAtOnce = 50
 	maxVersion   = 1000 // bytes
+	// maxDeviceName is how much of a name the server gets, so also how it names a device.
+	maxDeviceName = 120
 )
 
 // devices remembers what the last check found.
@@ -47,10 +49,14 @@ func (ts *Tools) listDevices() *sdk.Tool {
 	}
 	return sdk.MustTool("list_devices", "List devices",
 		"Lists all devices this relay can read, of every kind, each with its type. Use the name as the device argument of the other tools.",
-		sdk.Read, func(context.Context, struct{}) (any, error) {
+		sdk.Read, func(ctx context.Context, _ struct{}) (any, error) {
+			only, _ := ctx.Value(onlyKey{}).(only)
 			all := []device{}
 			for _, c := range ts.devices.listers {
 				for _, d := range c.Devices() {
+					if !only.has(d.Name) {
+						continue
+					}
 					all = append(all, device{Name: d.Name, Type: d.Type, URL: d.URL, VDOM: d.VDOM})
 				}
 			}
@@ -69,7 +75,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	for _, c := range ds.listers {
 		for _, d := range c.Devices() {
 			keys = append(keys, c.Name()+"/"+d.Name)
-			all = append(all, link.Device{Name: guard.Cut(d.Name, 120), Type: guard.Cut(d.Type, 120), Address: address(d.Address)})
+			all = append(all, link.Device{Name: guard.Cut(d.Name, maxDeviceName), Type: guard.Cut(d.Type, 120), Address: address(d.Address)})
 			known = append(known, d)
 		}
 	}

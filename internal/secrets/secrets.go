@@ -10,6 +10,7 @@
 //	keychain:fortigate-fw1      macOS Keychain, service "besfort"
 //	systemd:fortigate-fw1       systemd credential (LoadCredentialEncrypted=)
 //	dpapi:fortigate-fw1         file encrypted by Windows (DPAPI)
+//	file:fortigate-fw1          file in the folder of a container's secrets, not encrypted
 //	openbao:fortigate-fw1       the customer's OpenBao (package openbao adds it)
 //	infisical:fortigate-fw1     the customer's Infisical (package infisical adds it)
 package secrets
@@ -74,8 +75,7 @@ const RelayKey = "besfort-relay"
 // ForDevice refuses a reference to a relay's own key. A device gets its credential sent, and the
 // key stays on this computer. Windows takes upper case for the same name.
 func ForDevice(ref string) error {
-	_, key, _ := strings.Cut(strings.ToLower(ref), ":")
-	if key == RelayKey || strings.HasPrefix(key, RelayKey+"-") {
+	if _, key, _ := strings.Cut(ref, ":"); ownKey(key) {
 		return fmt.Errorf("the name %s, also with a dash and more behind it, is for the relay's own key: keep the token of the device under another name, for example fortigate-fw1", RelayKey)
 	}
 	return nil
@@ -93,6 +93,7 @@ func NewResolver() *Resolver {
 		"keychain": keychainStore{},
 		"systemd":  systemdStore{},
 		"dpapi":    dpapiStore{},
+		"file":     fileStore{},
 	}}
 }
 
@@ -103,7 +104,7 @@ func (r *Resolver) With(name string, s Store) *Resolver {
 }
 
 // ErrBackend means the reference names no place the relay knows.
-var ErrBackend = errors.New("the credential must begin with keychain:, dpapi:, systemd:, env:, openbao: or infisical:, for example keychain:fortigate-fw1. " +
+var ErrBackend = errors.New("the credential must begin with keychain:, dpapi:, systemd:, env:, file:, openbao: or infisical:, for example keychain:fortigate-fw1. " +
 	"It says where the secret is kept and is never the secret itself")
 
 // Parse splits "backend:key" and checks both parts. People also put the secret itself where the
