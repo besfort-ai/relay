@@ -339,15 +339,27 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 		}
 	}
 	var ends map[string]time.Time
+	var times map[string][]string
 	var eerr error
 	if slices.ContainsFunc(policies, func(p Policy) bool { return p.Schedule != "" && p.Schedule != "always" }) {
-		ends, eerr = d.ScheduleEnds(ctx)
+		ends, times, eerr = d.schedules(ctx)
 	}
 	passwords, perr := d.PasswordPolicy(ctx)
-	return review(ctx, ReviewInput{
-		FromBackup: d.backup != nil,
-		Addresses:  addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
+	in := ReviewInput{
+		VDOM: d.vdom, FromBackup: d.backup != nil,
+		Addresses: addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
 		Device: d.Name(), Status: status, Policies: policies, Services: services, ServicesUnread: verr, Hits: hits,
-		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, SchedulesUnread: eerr, PasswordPolicy: passwords, PasswordsUnread: perr, Now: c.now(),
-	})
+		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, scheduleTimes: times, SchedulesUnread: eerr, PasswordPolicy: passwords, PasswordsUnread: perr, Now: c.now(),
+	}
+	r, err := review(ctx, in)
+	if fingerprint := sdk.Fingerprint(ctx); err == nil && fingerprint != nil {
+		// A policy often leads to a virtual IP. Another server behind it makes another finding.
+		for i, six := range []bool{false, true} {
+			if in.ForwardsUnread == nil && unknownPlaces(policies, six, addresses[i]) {
+				in.Forwards[i], in.ForwardsUnread = d.forwards(ctx, six)
+			}
+		}
+		r.objects = in.objects(ctx, fingerprint)
+	}
+	return r, err
 }

@@ -45,10 +45,11 @@ type Account struct {
 	SupportUnsure bool       `json:"support_unknown,omitempty"` // nobody knows here whether it still gets updates
 	DomainControl bool       `json:"domain_controller,omitempty"`
 	sid           []byte
-	flags         int64 // userAccountControl
-	service       bool  // has a service principal name
-	noComputer    bool  // stands for a cluster or a cloud service, not for one computer
-	serves        bool  // has a service name that a computer doesn't give itself
+	flags         int64  // userAccountControl
+	release       string // such as "version 24H2"
+	service       bool   // has a service principal name
+	noComputer    bool   // stands for a cluster or a cloud service, not for one computer
+	serves        bool   // has a service name that a computer doesn't give itself
 	// The description looks very much like one with a password. More than these are left out.
 	passwordInText bool
 }

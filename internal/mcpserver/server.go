@@ -46,6 +46,9 @@ type Options struct {
 	CallTime       time.Duration // for a whole call on this computer, [link.MaxLimit] if not set
 	CheckTime      time.Duration // to look for secrets in one result, a minute if not set
 	Logger         *slog.Logger
+	// FindingKey is the secret behind the fingerprints of findings, see [sdk.Fingerprint]. Without
+	// it a Besfort server gets none.
+	FindingKey []byte
 }
 
 // ErrWriteBlocked is returned when a connector offers a write tool. Writes
@@ -364,6 +367,9 @@ func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxByte
 	ctx, stop := context.WithTimeout(ctx, ts.opts.CheckTime)
 	defer stop()
 	res, err = guard.CheckContext(ctx, out, maxBytes)
+	if p, ok := out.(sdk.Marked); ok && err == nil && res.Truncated && sdk.Fingerprint(ctx) != nil {
+		res, err = guard.CheckContext(ctx, p.WithoutObjects(), maxBytes) // the result counts more than its fingerprints
+	}
 	return res, err != nil, err
 }
 

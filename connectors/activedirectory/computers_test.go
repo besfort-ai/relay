@@ -24,6 +24,11 @@ func TestComputers(t *testing.T) {
 	if c := p.Items[0]; !c.DomainControl || c.DNSName != "dc1.birkholm.example" || c.Kind != "computer" || c.SupportEnded != "" {
 		t.Errorf("domain controller = %+v", c)
 	}
+	for i := 1; i < 25; i++ {
+		if i%5 != 4 && i%5 != 2 {
+			l.dir.Set(fmt.Sprintf("CN=PC%02d,CN=Computers,%s", i, directory.Base), "operatingSystemVersion", "10.0 (29999)") // newer than the relay
+		}
+	}
 	if p := must(call[accounts](l, l.conn, "list_directory_computers", `{"old_system":true}`)); !strings.Contains(p.Notes[len(p.Notes)-1], "for 14 computers whether they still get free updates. They have support_unknown, and old_system leaves them out: Windows 11 Pro (10), Windows 11 Enterprise (4).") {
 		t.Errorf("systems that nobody can judge: %q", p.Notes)
 	}
@@ -39,7 +44,14 @@ func TestComputers(t *testing.T) {
 		{"Windows 10 Enterprise 2015 LTSB", "10.0 (10240)", "2025-10-14"}, {"Windows 10 Enterprise 2016 LTSB", "10.0 (14393)", "2026-10-13"},
 		{"Windows 10 Enterprise LTSC", "10.0 (17763)", "2029-01-09"}, {"Windows 10 Enterprise LTSC", "10.0 (19044)", "2027-01-12"}, {"Windows 10 IoT Enterprise LTSC", "10.0 (19044)", "2032-01-13"},
 		{"Windows 11 Enterprise LTSC", "10.0 (26100)", "2029-10-09"}, {"Windows 11 IoT Enterprise LTSC", "10.0 (26100)", "2034-10-10"},
-		{"Windows 10 Enterprise LTSC", "", unknown}, {"Windows 11 Pro", "10.0 (26100)", unknown}, {"Ubuntu", "", unknown}, {"", "", unknown},
+
+		{"Windows 11 Pro", "10.0 (22000)", "2023-10-10"}, {"Windows 11 Pro", "10.0 (22621)", "2024-10-08"}, {"Windows 11 Pro N", "10.0 (22631)", "2025-11-11"},
+		{"Windows 11 Pro", "10.0 (26100)", "2026-10-13"}, {"Windows 11 Pro Education", "10.0 (26100)", "2026-10-13"}, {"Windows 11 Pro for Workstations", "10.0 (26200)", "2027-10-12"},
+		{"Windows 11 Pro", "10.0 (28000)", "2028-03-14"}, {"Windows 11 Pro", "10.0 (26300)", "2028-10-10"},
+		{"Windows 11 Enterprise", "10.0 (22000)", "2024-10-08"}, {"Windows 11 Education", "10.0 (22621)", "2025-10-14"}, {"Windows 11 Enterprise", "10.0 (22631)", "2026-11-10"},
+		{"Windows 11 Enterprise", "10.0 (26100)", "2027-10-12"}, {"Windows 11 IoT Enterprise", "10.0 (26200)", "2028-10-10"}, {"Windows 11 Enterprise", "10.0 (28000)", "2029-03-13"}, {"Windows 11 Enterprise N", "10.0 (26300)", "2029-10-09"},
+		{"Windows 11 Pro", "", unknown}, {"Windows 11 Pro", "10.0 (29999)", unknown}, {"Windows 11 Something", "10.0 (26100)", unknown}, {"Windows 11 Enterprise LTSC", "10.0 (26200)", unknown},
+		{"Windows 10 Enterprise LTSC", "", unknown}, {"Ubuntu", "", unknown}, {"", "", unknown},
 	} {
 		l.dir.Set(pc, "operatingSystem", c.system)
 		l.dir.Set(pc, "operatingSystemVersion", c.version)

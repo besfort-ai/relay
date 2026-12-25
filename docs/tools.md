@@ -6,6 +6,7 @@
 - in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
 - in `list_firewall_rules` and `list_address_objects`, the field `search`
 - in `list_interfaces`, the zones
+- in `review_firewall`, what each finding is about, for a Besfort server that asks. It then reads the virtual IPs too
 - in `get_device_status`, until when Fortinet supports the version
 - in `list_service_objects`, whether a service is only for certain destinations or applications
 - in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
@@ -26,7 +27,7 @@
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
 | `find_object_uses` | `cmdb/firewall/policy`, and the names in `address`, `addrgrp`, `vip`, `vipgrp`, the same for IPv6, `cmdb/firewall.service/custom` and `group` | Which rules, groups and virtual IPs use this address object, service, virtual IP or group, also through other groups? It only reads and deletes nothing |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
+| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below) |
 
 ## Network switches
 

@@ -35,32 +35,53 @@ var longSupport = []struct{ build, end, iot string }{
 	{"(19044)", "2027-01-12", "2032-01-13"}, {"(26100)", "2029-10-09", "2034-10-10"},
 }
 
-// supportEnds is the last day with free updates. It isn't judged for a system that is not in the
-// lists above, such as Windows 11, where it depends on the version and the edition.
-func supportEnds(system, version string) (end string, judged bool) {
+// windows11 are its versions by the number in brackets. Enterprise and Education get updates a year longer than Pro.
+var windows11 = []struct{ build, name, pro, enterprise string }{
+	{"(22000)", "21H2", "2023-10-10", "2024-10-08"}, {"(22621)", "22H2", "2024-10-08", "2025-10-14"}, {"(22631)", "23H2", "2025-11-11", "2026-11-10"},
+	{"(26100)", "24H2", "2026-10-13", "2027-10-12"}, {"(26200)", "25H2", "2027-10-12", "2028-10-10"}, {"(28000)", "26H1", "2028-03-14", "2029-03-13"},
+	{"(26300)", "26H2", "2028-10-10", "2029-10-09"},
+}
+
+// supportEnds is the last day with free updates, for Windows 11 with the name of the version. It isn't judged for
+// a system, a version or an edition that is not in the lists above.
+func supportEnds(system, version string) (end, release string, judged bool) {
 	plain := strings.NewReplacer("®", "", "Hyper-V Server", "Windows Server", "Windows Storage Server", "Windows Server").Replace(system)
 	if strings.Contains(plain, "LTS") {
 		for _, s := range longSupport {
 			if strings.Contains(version, s.build) {
 				if strings.Contains(plain, "IoT") {
-					return s.iot, true
+					return s.iot, "", true
 				}
-				return s.end, true
+				return s.end, "", true
 			}
 		}
-		return "", false
+		return "", "", false
+	}
+	if edition, ok := strings.CutPrefix(plain, "Windows 11 "); ok {
+		edition = strings.TrimPrefix(edition, "IoT ")
+		for _, s := range windows11 {
+			switch {
+			case !strings.Contains(version, s.build):
+			case strings.HasPrefix(edition, "Pro"): // also Pro Education
+				return s.pro, "version " + s.name, true
+			case strings.HasPrefix(edition, "Enterprise"), strings.HasPrefix(edition, "Education"):
+				return s.enterprise, "version " + s.name, true
+			}
+		}
+		return "", "", false
 	}
 	for _, s := range supportEnd {
 		if strings.HasPrefix(plain, s.system) {
-			return s.end, true
+			return s.end, "", true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // judge says whether the system of a computer still gets free updates.
 func (a *Account) judge(now time.Time) {
-	end, known := supportEnds(a.System, a.SystemVersion)
+	end, release, known := supportEnds(a.System, a.SystemVersion)
+	a.release = release
 	switch a.SupportUnsure = !known; {
 	case !known:
 	case now.Format(time.DateOnly) > end:
@@ -104,7 +125,7 @@ type ComputerArgs struct {
 // listComputers is the tool for them.
 func (c *Connector) listComputers() *sdk.Tool {
 	return sdk.MustTool("list_directory_computers", "List Active Directory computers",
-		forDirectories+"Lists computers with their Windows and last sign-in, sorted by name, in pages. support_ended is the last day with free updates from Microsoft, and support_ends the same when it comes within 180 days; paid ones can go on longer. For Windows 10 it is that of its last version; older versions ended earlier. The relay can't tell for Windows 11 and some others: support_unknown. Filters: text, old systems, inactive for some days.",
+		forDirectories+"Lists computers with their Windows and last sign-in, sorted by name, in pages. support_ended is the last day with free updates from Microsoft, and support_ends the same when it comes within 180 days; paid ones can go on longer. For Windows 11 it depends on the version and the edition. For Windows 10 it is that of its last version; older versions ended earlier. support_unknown: the relay can't tell. Filters: text, old systems, inactive for some days.",
 		sdk.Read, func(ctx context.Context, a ComputerArgs) (any, error) {
 			if err := tooManyDays(a.InactiveDays); err != nil {
 				return nil, err

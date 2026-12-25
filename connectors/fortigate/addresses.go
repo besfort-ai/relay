@@ -25,7 +25,16 @@ type AddressObject struct {
 	scattered float64 // how many addresses fit a wildcard with holes, such as 10.0.0.5 255.0.0.255
 	elsewhere bool    // something outside of the object decides which addresses it holds
 	few       bool    // it holds a few addresses that nobody can name here, such as those of a DNS name
+
+	exact   []string // what else decides which addresses it holds, such as the DNS name or the country
+	leftOut []string // the members that a group leaves out again
+	hazy    bool     // the relay can't say everything that decides it, so a change could stay unseen
 }
+
+// exactFields are the fields behind the kinds of objects that have no range. The kinds that aren't
+// here get their addresses from somewhere else.
+var exactFields = map[string][]string{"wildcard": {"wildcard"}, "fqdn": {"fqdn"}, "wildcard-fqdn": {"wildcard-fqdn"}, "geography": {"country"},
+	"mac": {"macaddr"}, "interface-subnet": {"interface", "subnet"}}
 
 type addressRange struct{ from, to netip.Addr }
 
@@ -52,6 +61,7 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		Name    string    `json:"name"`
 		Member  []nameRef `json:"member"`
 		Exclude string    `json:"exclude"`
+		LeftOut []nameRef `json:"exclude-member"`
 	}]
 	answer, err := c.get(ctx, groupPath, &groups)
 	if err != nil {
@@ -90,6 +100,11 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		}
 		ok = ok && (!r.from.IsValid() || r.from.Is6() == six)
 		o.unclear = !ok || e.raw.Name == ""
+		for _, f := range exactFields[e.raw.Type] {
+			o.exact = append(o.exact, fmt.Sprint(e.all[f]))
+			o.hazy = o.hazy || e.lacks(f, f) != nil // of a list, such as macaddr, each entry has its value under the same name
+		}
+		o.hazy = o.hazy || e.raw.Type != plain && e.raw.Type != "iprange" && o.exact == nil
 		if ok && r.from.IsValid() {
 			o.ranges = []addressRange{r}
 		}
@@ -97,7 +112,11 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 	}
 	for _, g := range groups {
 		excludes := g.raw.Exclude != "disable" && (!never || g.raw.Exclude != "") // without a clear answer it may
-		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
+		o := AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
+		if excludes {
+			o.leftOut, o.hazy = names(g.raw.LeftOut), g.raw.Exclude != "enable" || g.without("exclude-member") != nil
+		}
+		out[g.raw.Name] = o
 	}
 	return out, nil
 }

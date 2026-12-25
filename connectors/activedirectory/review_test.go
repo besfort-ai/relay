@@ -48,6 +48,7 @@ func newReview(t *testing.T, people int) *lab {
 		l.dir.Set(computer(i), "lastLogonTimestamp", daysAgo(1))
 		if i > 0 {
 			l.dir.Set(computer(i), "operatingSystem", "Windows 11 Pro")
+			l.dir.Set(computer(i), "operatingSystemVersion", "10.0 (26200)")
 		}
 	}
 	for name, value := range map[string]string{"objectClass": "user", "objectSid": directory.SID(502), "sAMAccountName": "krbtgt", "sAMAccountType": "805306368",
@@ -680,6 +681,27 @@ func TestReviewOfComputersThatCannotBeJudged(t *testing.T) {
 	if got := short(r.Findings); !slices.Contains(got, "AD-014 medium computer PC04") {
 		t.Errorf("an old LTSB: %q", got)
 	}
+	l.dir.Set(computer(5), "operatingSystemVersion", "10.0 (26100)")
+	r = review(t, l)
+	if text := fmt.Sprintf("%+v", r.Findings); !slices.Contains(short(r.Findings), "AD-014 medium computer PC05") || !strings.Contains(text, "Microsoft's free updates for version 24H2 ended on 2026-10-13.") {
+		t.Errorf("Windows 11 Pro without updates: %s", text)
+	}
+	l.dir.Set(computer(6), "operatingSystem", "Windows 11 Enterprise")
+	l.dir.Set(computer(6), "operatingSystemVersion", "10.0 (26100)")
+	activedirectory.SetNowForTest(l.conn, time.Date(2027, 9, 1, 12, 0, 0, 0, time.UTC))
+	if text := fmt.Sprintf("%+v", review(t, l).Findings); !strings.Contains(text, "Microsoft's free updates for version 24H2 end on 2027-10-12.") {
+		t.Errorf("Windows 11 Enterprise in its last weeks with updates: %s", text)
+	}
+	activedirectory.SetNowForTest(l.conn, directory.Now)
+	if notes := strings.Join(r.Notes, "\n"); strings.Contains(notes, "still get free updates") {
+		t.Errorf("every computer can be judged: %q", notes)
+	}
+	for i := 1; i < 25; i++ {
+		if i != 4 {
+			l.dir.Set(computer(i), "operatingSystemVersion", "10.0 (29999)") // newer than the relay
+		}
+	}
+	r = review(t, l)
 	windows11 := 0
 	for _, c := range must(call[accounts](l, l.conn, "list_directory_computers", `{"search":"Windows 11"}`)).Items {
 		if !*c.Disabled {

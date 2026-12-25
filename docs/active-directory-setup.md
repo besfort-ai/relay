@@ -120,9 +120,11 @@ itself, before it leaves the relay.
   The same is true for a date in the future, from a day when the clock of a domain controller was wrong.
 - A date can also be too new: a service can ask for a ticket in somebody's name, and Windows counts that as a sign-in.
 - Lists hold what the relay's account may see. What the domain hides from it completely is missing without a word.
-- `support_ended`, and `support_ends` in the last half year before it, are for Windows up to 10, Windows Server, and
-  versions with long-term support (LTSB, LTSC). For Windows 11 and other systems the relay can't tell, and the
-  answer says so. For Windows 10 it is always the date of its last version. Older versions of Windows 10 ended earlier.
+- `support_ended`, and `support_ends` in the last half year before it, are for Windows, Windows Server, and versions
+  with long-term support (LTSB, LTSC). Windows 11 is judged by its version and edition: Enterprise and Education get
+  updates a year longer than Pro. For a version that is newer than the relay, for an edition it doesn't know and for
+  other systems it can't tell, and the answer says so. For Windows 10 it is always the date of its last version. Older
+  versions of Windows 10 ended earlier.
 - The list of accounts with rights over the domain looks at eleven groups of Windows, and the answer names them.
   Other groups can have far-reaching rights, too, such as DnsAdmins. When nobody is found in Domain Admins or
   Administrators, a note says that the relay may not see the members.
