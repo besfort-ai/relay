@@ -441,7 +441,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 		return err
 	}
 	tools, err := mcpserver.NewTools(mcpserver.Options{
-		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.Rate(), Logger: logger, FindingKey: findings,
+		Version: version, Audit: log, MaxResultBytes: cfg.MaxResultBytes(), CallsPerMinute: cfg.CallsPerMinute, Logger: logger, FindingKey: findings,
 	}, loaded.all()...)
 	if err != nil {
 		return err

@@ -117,7 +117,7 @@ func TestKeyAsTheNameOfADevice(t *testing.T) {
 		cfg := writeConfig(t, ts, key)
 		t.Setenv("BESFORT_LAB_TOKEN", key)
 		var seen strings.Builder
-		for _, command := range [][]string{{"check"}, {"review"}, {"review", "--json"}, {"review", "--device", key}} {
+		for _, command := range [][]string{{"check"}, {"review"}, {"review", "--json"}, {"review", "--device", key}, {"review", "--device", "nope"}} {
 			out, errOut, _ := runCLI(t, append([]string{"--config", cfg}, command...)...)
 			seen.WriteString(out + errOut)
 		}

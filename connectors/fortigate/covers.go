@@ -238,31 +238,35 @@ func hides(a, b Policy) answer {
 		!setCovers(a.From, b.From, "any") || !setCovers(a.To, b.To, "any") {
 		return no
 	}
-	result, applies := yes, false
+	result, applies, perhaps := yes, false, false
 	for _, six := range []bool{false, true} {
 		from, to := b.src(six), b.dst(six)
 		if from.nothing("all") || to.nothing("all") || !to.internet && len(b.Services) > 0 && b.services().nothing("ALL") {
 			continue // b lets nothing of this kind through
 		}
-		applies = true
-		mine := a.dst(six)
+		one, mine := yes, a.dst(six)
 		reach := mine.covers(to, "all")
 		if mine.internet && mine.negated && !to.internet && !b.services().everything("ALL") {
 			reach = max(reach, cantTell) // what a leaves out has ports of its own, maybe others than b's
 		}
-		result = min(result, a.src(six).covers(from, "all"), reach)
+		one = min(one, a.src(six).covers(from, "all"), reach)
 		if !mine.internet {
 			ports := a.services().covers(b.ports(six), "ALL")
 			if to.internet && !to.negated && !a.services().nothing("ALL") {
 				ports = max(ports, cantTell) // the internet service may have no other ports than these
 			}
-			result = min(result, ports)
+			one = min(one, ports)
 		}
+		if one == no && (from.negated && from.unclear || to.negated && to.unclear) {
+			perhaps = true // what b leaves out may be everything, and then b lets nothing of this kind through
+			continue
+		}
+		result, applies = min(result, one), true
 	}
 	if !applies {
 		return no
 	}
-	if a.limited() || a.Expires != "" {
+	if perhaps || a.limited() || a.Expires != "" {
 		return min(result, cantTell)
 	}
 	return result

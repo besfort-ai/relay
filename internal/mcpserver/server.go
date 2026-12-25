@@ -42,7 +42,7 @@ type Options struct {
 	Version        string
 	Audit          Auditor
 	MaxResultBytes int
-	CallsPerMinute int
+	CallsPerMinute int           // 0 means 60, or more with many devices
 	CallTime       time.Duration // for a whole call on this computer, [link.MaxLimit] if not set
 	CheckTime      time.Duration // to look for secrets in one result, a minute if not set
 	Logger         *slog.Logger
@@ -86,6 +86,9 @@ type Tools struct {
 	devices devices
 }
 
+// atOnce is the part of the calls of a minute that can come at the same time: a sixth.
+const atOnce = 6
+
 // NewTools checks and collects the tools of the connectors.
 func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	if opts.Audit == nil {
@@ -94,27 +97,32 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if opts.CallsPerMinute <= 0 {
-		opts.CallsPerMinute = 60
-	}
 	if opts.CallTime <= 0 {
 		opts.CallTime = link.MaxLimit
 	}
 	if opts.CheckTime <= 0 {
 		opts.CheckTime = time.Minute
 	}
-	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
+	ts := &Tools{opts: opts}
+	count := 0
 	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
 		if d, ok := c.(sdk.DeviceLister); ok {
 			ts.devices.listers = append(ts.devices.listers, d)
-			if len(d.Devices()) == 0 {
+			n := len(d.Devices())
+			if n == 0 {
 				continue // nothing could answer its tools
 			}
+			count += n
 			own = []*sdk.Tool{ts.listDevices()}
 		}
 		useful = append(useful, c)
 	}
+	perMinute := opts.CallsPerMinute
+	if perMinute <= 0 {
+		perMinute = min(max(60, count*atOnce), 600) // so that one question to every device fits
+	}
+	ts.limiter = rate.NewLimiter(rate.Limit(float64(perMinute)/60), max(1, perMinute/atOnce))
 	var err error
 	if ts.list, err = collect(own, useful); err != nil {
 		return nil, err
