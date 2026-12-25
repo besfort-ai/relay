@@ -38,7 +38,8 @@ func mcpArgs(args []string, stderr io.Writer) (socket string, err error) {
 func cmdSocket(ctx context.Context, path string, stdin io.Reader, stdout io.Writer) error {
 	c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", path)
 	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaRefused):
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaRefused),
+		errors.Is(err, syscall.ENOTSOCK): // macOS says the last one for a file that is no socket
 		return fmt.Errorf("no relay listens at %s. Is its socket on? systemctl status besfort-mcp.socket", path)
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("this user may not ask the relay at %s. SocketUser= in the settings of besfort-mcp.socket says who may", path)
