@@ -1,9 +1,11 @@
 # Threat model
 
-This page is about the relay as it is in the repository today.
+This page is about the relay as it is in the repository today. **Not in v0.2.0:**
 
-<!-- Is something here newer than the newest release? Write "**Not in v0.2.0:**" here, and below it a list: one entry on each
-line, in the order of the alphabet. -->
+- a backup file with a name that has no quotes counts as damaged
+- port forwards of an OPNsense
+
+<!-- Is something here newer than the newest release? Add a line to this list, in the order of the alphabet. -->
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
 OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a

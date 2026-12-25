@@ -765,6 +765,21 @@ func TestBackupAtTheLimits(t *testing.T) {
 	}
 }
 
+// A line with many words takes no longer than others of its size.
+func TestBackupWithALongLine(t *testing.T) {
+	start := time.Now()
+	c, err := fortigate.ReadBackup("backup", strings.NewReader(backupHead+"config system "+strings.Repeat("a ", 100_000)+"\nend\nconfig system interface\nend\nconfig firewall policy\nedit 1\nset action accept\nnext\nend\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policies, err := c.Policies(t.Context()); err != nil || len(policies) != 1 {
+		t.Errorf("%d policies, %v", len(policies), err)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}
+
 func FuzzBackup(f *testing.F) {
 	f.Add("config system interface\nedit \"a\"\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr \"all\" \"b\\\"c\"\nunset status\nnext\nend\n")
 	f.Add("config firewall policy\nedit 1\nset comments \"a\nend\n\"\nnext\nend\n")

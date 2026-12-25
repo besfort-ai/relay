@@ -56,9 +56,9 @@ An AI client never gets this list. It is only in the review of a backup file: a 
 
 Of each account the relay takes these things from the file and no others: no password, no key, no e-mail
 address and no phone number. Of a password or an SSH key it only notes that there is one. Not all damage can be
-seen: when a piece of the file is missing, an account or one of its ways to sign in can be missing in the list too, and the
-name of an account can hold a part of another value. The backup of a single VDOM has no list, because the admins belong to the whole
-FortiGate. The report then says so.
+seen: when a piece of the file is missing, an account or one of its ways to sign in can be missing in the list too, and
+so can the sentence that single sign-on is on. The name of an account can hold a part of another value. The backup of a
+single VDOM has no list, because the admins belong to the whole FortiGate. The report then says so.
 
 ## 4. Delete the file
 
@@ -78,9 +78,10 @@ Such a setting can limit the policy, so the review says that it can't judge how 
 default, so somebody changed it. **v0.2.0 doesn't do that for these three.** A connected FortiGate also sends what
 nobody changed, so there `disable` and `0` count as not set.
 
-When a line has more values than its setting can have, or two settings in one, the file is damaged. The same goes for a
-name without quotes or over several lines, and for an account that has a setting twice or a switch that is neither on
-nor off. Then there is no report, and the text names the line. **v0.2.0 doesn't look for that.**
+When a line has more values than its setting can have, or two settings in one, the file is damaged. That counts for
+the parts that the relay reads. The same goes for a name without quotes or over several lines, and for an account that
+has a setting twice or a switch that is neither on nor off. Then there is no report, and the text names the line.
+**v0.2.0 looks for less: only the names of accounts need their quotes there.**
 
 The relay reads up to 32 MB, 20,000 policies, interfaces or other entries of one kind,
 5,000 names in one line and 500,000 names in all lists together. No name or value may be longer than 4,096 bytes. With more
