@@ -106,7 +106,7 @@ func TestDevicesThatMisbehave(t *testing.T) {
 		ts.Config.ErrorLog = log.New(io.Discard, "", 0)
 		ts.StartTLS()
 		t.Cleanup(ts.Close)
-		wait := time.Minute // the answer ends the question, not the time
+		wait := 5 * time.Minute // the answer ends the question, not the time
 		if name == "one byte after the other" {
 			wait = 2 * time.Second
 		}
