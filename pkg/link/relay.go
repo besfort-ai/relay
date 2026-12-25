@@ -339,7 +339,7 @@ func (r *Relay) do(ctx context.Context, w wire, run *running, m message, place b
 }
 
 func (m message) call() Call {
-	c := Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection}
+	c := Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection, Objects: m.Objects}
 	if m.Only != nil {
 		c.Only = append([]string{}, m.Only...) // never nil, which would mean every device
 	}
