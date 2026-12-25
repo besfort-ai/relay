@@ -389,9 +389,14 @@ var addressLists = []addressList{
 func ownNames(policies []Policy, six bool) bool {
 	return slices.ContainsFunc(policies, func(p Policy) bool {
 		return slices.ContainsFunc(addressLists, func(l addressList) bool {
-			return l.six == six && slices.ContainsFunc(*l.of(&p), func(n string) bool { return n != "all" && n != "none" })
+			return l.six == six && ownName(*l.of(&p))
 		})
 	})
+}
+
+// ownName is ownNames for one list.
+func ownName(list []string) bool {
+	return slices.ContainsFunc(list, func(n string) bool { return n != "all" && n != "none" })
 }
 
 // lookInside returns the policy with "all" for each list whose objects hold every address, and says
@@ -407,6 +412,10 @@ func (p Policy) lookInside(ctx context.Context, v4, v6 *addressBook) (_ Policy, 
 			continue
 		}
 		result, found := book.holdsAll(ctx, *list)
+		// Nobody could read what is kept out, so it can be everything. FortiOS's own "none" needs no reading.
+		if book.objects == nil && p.negates(l.field) && ownName(*list) {
+			result = whole{cantTell, true}
+		}
 		// As a destination, such a name is mostly a virtual IP. In a negated list it is kept out.
 		if strings.HasPrefix(l.field, "src") && !p.negates(l.field) {
 			others.add(found.names...)
