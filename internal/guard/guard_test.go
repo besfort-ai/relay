@@ -597,29 +597,28 @@ func TestChecksFieldNames(t *testing.T) {
 	}
 }
 
-// Many names that are not passed on take about as long as many that are.
+// Many names that are not passed on: ten times as many may take about ten times as long, and not a hundred times.
+// Counting from the start for each name would do that. So a busy computer doesn't matter.
 func TestManyFieldNames(t *testing.T) {
-	const n = 5_000 // counting from the start for each name takes minutes for as many
-	in := make(map[string]any, n)
-	for i := range n {
-		in[fmt.Sprintf("ENC c2VjcmV0c2VjcmV0%08d", i)] = i
-	}
-	done := make(chan *Result, 1)
-	go func() {
-		res, err := Check(in, 100<<20)
-		if err != nil {
-			t.Error(err)
+	takes := func(n int) time.Duration {
+		in := make(map[string]any, n)
+		for i := range n {
+			in[fmt.Sprintf("ENC c2VjcmV0c2VjcmV0%08d", i)] = i
 		}
-		done <- res
-	}()
-	select {
-	case res := <-done:
+		begin := time.Now()
+		res, err := Check(in, 100<<20)
+		took := time.Since(begin)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var out map[string]any
 		if err := json.Unmarshal(res.JSON, &out); err != nil || len(out) != n || len(res.Warnings) != n {
 			t.Errorf("%d fields and %d warnings, want %d of each, %v", len(out), len(res.Warnings), n, err)
 		}
-	case <-time.After(15 * time.Second): // it takes well under a second
-		t.Fatal("still not done")
+		return took
+	}
+	if few, many := takes(500), takes(5_000); many > 30*few+time.Second {
+		t.Errorf("500 names take %s, 5,000 take %s", few, many)
 	}
 }
 
