@@ -401,6 +401,12 @@ func TestDamagedAdmins(t *testing.T) {
 		}
 	}
 
+	for line, fine := range map[string]bool{`set api-key hunter2`: true, `set api-key ENC hunter2`: true, `set api-key hunter2 hunter2`: false, `set api-key ENC hunter2 hunter2`: false} {
+		if _, err := reviewBackup(t, adminBackup("config system api-user\n    edit \"a\"\n        "+line+"\n    next\nend\n")); (err == nil) != fine || err != nil && strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+
 	// A value can stand in place of a name when the piece before it is missing. FortiOS puts each name in quotes.
 	for _, part := range []string{"system admin", "system api-user", "system sso-admin", "system sso-forticloud-admin", "system sso-fortigate-cloud-admin"} {
 		for name, fine := range map[string]bool{`hunter2`: false, `"hunter2"`: true} {
@@ -414,6 +420,12 @@ func TestDamagedAdmins(t *testing.T) {
 		"config system saml\n    set role identity\nend\n":                                                                        false,
 		"config system saml\n    set role service-provider\nend\n":                                                                true,
 		"config system saml\n    set default-profile \"super_admin\" set status enable\nend\n":                                    false,
+		"config system samlset status enable\nend\n":                                                                              false,
+		"config firewall schedule onetimeset x\nend\n":                                                                            false,
+		"config system samlunset role\nend\n":                                                                                     false,
+		"config system adminset x y\nend\n":                                                                                       false,
+		"config system new-part-set\n    set status enable\nend\n":                                                                true,
+		"config system new-partset status enable\nend\n":                                                                          true, // the relay doesn't read this part
 		"config system saml    set status enable\nend\n":                                                                          false,
 		"config system saml    set default-profile \"super_admin\"\n    set status enable\nend\n":                                 false,
 		"config system global    set admin-forticloud-sso-login enable\nend\n":                                                    false,

@@ -274,6 +274,9 @@ func (b *backup) read(text []byte) error {
 				if name == "vdom" {
 					return badBackup("it holds several virtual domains (VDOMs), and the relay reads one. Save the backup of a single VDOM")
 				}
+				if joined(words[1:]) {
+					return wrong
+				}
 				wanted := partName(name)
 				if wanted && b.seen[name] {
 					return badBackup("it holds a part twice, at line %d", line)
@@ -428,6 +431,20 @@ func (b *backup) read(text []byte) error {
 		return badBackup("it is cut off: the last part has no end")
 	}
 	return nil
+}
+
+// joined reports whether a setting sticks to the name of a part that the relay reads, as in "system samlset status
+// enable". Then the end of the line is missing, and the relay would leave the part out without a word.
+func joined(words []string) bool {
+	for i := 1; i < min(len(words), 5); i++ { // no part that it reads has a name of more than three words
+		name := strings.Join(words[:i], " ")
+		for _, verb := range []string{"unset", "set"} {
+			if part, ok := strings.CutSuffix(name, verb); ok && partName(part) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isSwitch reports whether a field says something about single sign-on for admins.
