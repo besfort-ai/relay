@@ -615,7 +615,7 @@ func TestConnectSparesTheCode(t *testing.T) {
 		return []byte(text)
 	}
 	for want, content := range map[string][]byte{
-		`json: unknown field "fortigates"`: broken(`"fortigate"`, `"fortigates"`),
+		`line 1: the relay doesn't know the setting "fortigates"`: broken(`"fortigate"`, `"fortigates"`),
 		"pin_sha256 must be":               broken(`"pin_sha256":"[^"]*"`, `"pin_sha256":"zz"`),
 		"no-such.pem":                      broken(`"pin_sha256":"[^"]*"`, `"ca_file":"no-such.pem"`),
 		"url must start with https://":     broken(`"url":"[^"]*"`, `"url":"192.0.2.1"`),

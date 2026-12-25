@@ -19,11 +19,10 @@ again: each try with a wrong password counts.
 | `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
 | `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
-| `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
-| `... is there twice` | The config has the same setting or list two times, often after an example was pasted | Keep one. Put all firewalls into one list `fortigate`, all switches into one list `switches`, and all domains into one list `active_directory` |
-| `there is more text after the last bracket` | Something stands behind the end of the config, often a second example that was pasted there | Put it inside the first one, or remove it |
-| `unexpected EOF` or `invalid character` behind the name of the config | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
-| `invalid escape sequence` | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
+| `line 5: ...` behind the name of the config, not in v0.1.0 | There is a mistake in this line of the config, and the message says which | Correct it, and run `besfort check` again |
+| `unknown field "..."`, in v0.1.0 | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
+| `unexpected EOF` or `invalid character` behind the name of the config, in v0.1.0 | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
+| `invalid escape sequence`, in v0.1.0 | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
 
 ## The key
 
