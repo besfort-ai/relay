@@ -106,6 +106,7 @@ type seen struct {
 	self    chassis
 	ports   []*FoundPort
 	hears   map[chassis]map[portKey][]cable // who says that it is on which ports, also on those without the address
+	doubted map[chassis]map[portKey]bool    // hears where another port hears the same port of this one, so one of them can be wrong
 	missing []string
 	err     error
 }
@@ -119,7 +120,6 @@ const (
 	maxPorts     = 50        // of one switch behind which it saw the address
 	maxTimes     = 5000      // how often one switch may name the address. There are 4094 VLANs
 	maxVLANs     = 50        // numbers for one port
-	maxName      = 60        // characters of a neighbor
 	maxFound     = 200 << 10 // bytes. The relay sends no answer above 256 KB
 )
 
@@ -221,7 +221,7 @@ func (c *Connector) Find(ctx context.Context, address string) (*Found, error) {
 
 // find reads one switch.
 func (c *Client) find(ctx context.Context, want string) *seen {
-	s := &seen{name: c.name, hears: map[chassis]map[portKey][]cable{}}
+	s := &seen{name: c.name, hears: map[chassis]map[portKey][]cable{}, doubted: map[chassis]map[portKey]bool{}}
 	if c.unusable != nil {
 		s.err = c.unusable
 		return s
@@ -316,8 +316,34 @@ func (r *reading) neighborsOf(s *seen, byPort map[portKey]*FoundPort) error {
 			p.itself = append(p.itself, l.itself)
 		}
 	}
+	// says is one port of a neighbor, and spot is where this switch hears it. local is only there without an interface.
+	type says struct {
+		id   chassis
+		port string
+	}
+	type spot struct {
+		on    portKey
+		local uint32
+	}
+	first := map[says]spot{}
 	named := map[*FoundPort]map[string]bool{}
 	for _, n := range neighbors {
+		if n.chassis != nil && len(n.portID) > 0 { // before any limit, so that nobody can hide it
+			id := chassis{n.chassisKind, string(n.chassis)}
+			here := spot{on: portKey{index: cmp.Or(groups[n.index], n.index)}}
+			if n.index == 0 {
+				here = spot{local: n.local}
+			}
+			port := says{id, string(n.portID)}
+			if before, ok := first[port]; !ok {
+				first[port] = here
+			} else if before != here {
+				if s.doubted[id] == nil {
+					s.doubted[id] = map[portKey]bool{}
+				}
+				s.doubted[id][before.on], s.doubted[id][here.on] = true, true
+			}
+		}
 		if n.index == 0 { // a name that two ports have says nothing
 			r.lacks("the ports of some neighbors")
 			continue
@@ -347,20 +373,12 @@ func (r *reading) neighborsOf(s *seen, byPort map[portKey]*FoundPort) error {
 			named[p] = map[string]bool{}
 		}
 		if named[p][name] = true; len(p.Neighbors) < maxNeighbors {
-			p.Neighbors = append(p.Neighbors, shorter(name))
+			p.Neighbors = append(p.Neighbors, name) // a whole one, because nobody knows half of a secret as one
 		} else {
 			p.MoreNeighbors++
 		}
 	}
 	return nil
-}
-
-// shorter cuts a long name.
-func shorter(name string) string {
-	if r := []rune(name); len(r) > maxName {
-		return string(r[:maxName]) + "..."
-	}
-	return name
 }
 
 // sort finds out which ports only lead to another switch of this relay. Three things have to be there,
@@ -429,7 +447,7 @@ func (f *Found) sort(ctx context.Context, all []*seen) {
 				if list := ports[p.key]; len(list) > 0 {
 					here := place{s, p.key}
 					hears[here] = append(hears[here], to)
-					if connected(list, len(ports), between[pair{to, s}]) {
+					if !s.doubted[id][p.key] && connected(list, len(ports), between[pair{to, s}]) {
 						leading[here] = append(leading[here], to)
 					}
 				}
@@ -522,18 +540,39 @@ func connected(list []cable, on int, there *cables) bool {
 // fit shortens the answer when it is too long. Each switch has the same part of it, so that one that says
 // too much doesn't take the place of the others.
 func (f *Found) fit(limit int) error {
-	size, total := map[*FoundPort]int{}, 0
+	size, all, total := map[*FoundPort]int{}, map[string]int{}, 0
+	measure := func(p *FoundPort) error {
+		b, err := json.Marshal(p)
+		size[p] = len(b)
+		return err
+	}
 	for _, list := range [][]*FoundPort{f.Ports, f.Between} {
 		for _, p := range list {
 			if len(p.VLANs) > maxVLANs {
 				p.VLANs, p.MoreVLANs = p.VLANs[:maxVLANs], len(p.VLANs)-maxVLANs
 			}
-			b, err := json.Marshal(p)
-			if err != nil {
+			if err := measure(p); err != nil {
 				return err
 			}
-			size[p] = len(b)
-			total += len(b)
+			all[p.Device] += size[p]
+			total += size[p]
+		}
+	}
+	if total <= limit {
+		return nil
+	}
+	// The names of neighbors go first, because a port says more than they do.
+	for _, list := range [][]*FoundPort{f.Ports, f.Between} {
+		for _, p := range list {
+			if all[p.Device] > limit/f.Asked && len(p.Neighbors) > 0 {
+				p.MoreNeighbors += len(p.Neighbors)
+				p.Neighbors = nil
+				total -= size[p]
+				if err := measure(p); err != nil {
+					return err
+				}
+				total += size[p]
+			}
 		}
 	}
 	if total <= limit {

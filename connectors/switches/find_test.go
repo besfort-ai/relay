@@ -92,6 +92,13 @@ func TestFind(t *testing.T) {
 		desk.Neighbor(9, "1/1/25", floor, "sw-floor-1", "Made-up switch", "192.0.2.2")
 		return f, desk
 	}
+	// The device on port 1/1/3 of core says that it is the switch floor, with the same port as the real one.
+	liar := func() mock.Values {
+		c := coreSwitch(floor)
+		c.Address(10, wantedOID, 3)
+		c.Neighbor(8, "1/1/3", floor, "sw-floor-1", "Made-up switch", "192.0.2.2")
+		return c
+	}
 	group := func(v mock.Values, name string, of ...int) mock.Values {
 		v.Set("1.3.6.1.2.1.2.2.1.8.900", "int", 1)
 		v.Set("1.3.6.1.2.1.31.1.1.1.1.900", "text", name)
@@ -126,6 +133,47 @@ func TestFind(t *testing.T) {
 				}
 			}
 			return map[string]http.Handler{"floor": f.Handler(), "core": coreSwitch(floor).Handler()}
+		}},
+		"somebody says to be the other switch": {"several ports [core 1/1/3 [10] +0] [floor 1/1/1 [10] +0]", func() map[string]http.Handler {
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": liar().Handler()}
+		}},
+		"somebody says it on a later port": {"several ports [core 1/1/4 [10] +0] [floor 1/1/1 [10] +0]", func() map[string]http.Handler {
+			c := coreSwitch(floor)
+			c.Address(10, wantedOID, 4)
+			c.Neighbor(10, "1/1/4", floor, "sw-floor-1", "Made-up switch", "192.0.2.2")
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
+		}},
+		// The same, and the relay can't place the real port of the uplink.
+		"somebody says it, and LLDP calls the uplink something else": {"several ports [core 1/1/3 [10] +0] [floor 1/1/1 [10] +0]", func() map[string]http.Handler {
+			c := liar()
+			c.Set("1.0.8802.1.1.2.1.3.7.1.3.9", "text", "to the floor")
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
+		}},
+		"somebody says it, behind many others on the uplink": {"several ports [core 1/1/3 [10] +0] [floor 1/1/1 [10] +0]", func() map[string]http.Handler {
+			c := liar()
+			for i := range 40 {
+				c.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.4.900.9.%d", 1+i), "int", 4)
+				c.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.5.900.9.%d", 1+i), "hex", floor)
+				c.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.7.900.9.%d", 1+i), "text", fmt.Sprintf("made-up %d", i))
+			}
+			c.Set("1.0.8802.1.1.2.1.4.1.1.7.900.9.40", "text", "1/1/25")
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
+		}},
+		"somebody says it in the second message": {"several ports [core 1/1/3 [10] +0] [floor 1/1/1 [10] +0]", func() map[string]http.Handler {
+			c := liar()
+			c.Set("1.0.8802.1.1.2.1.4.1.1.7.900.8.1", "text", "made-up")
+			c.Set("1.0.8802.1.1.2.1.4.1.1.4.900.8.2", "int", 4)
+			c.Set("1.0.8802.1.1.2.1.4.1.1.5.900.8.2", "hex", floor)
+			c.Set("1.0.8802.1.1.2.1.4.1.1.7.900.8.2", "text", "1/1/25")
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
+		}},
+		"two cables of a port group with one name": {"one port [floor 1/1/1 [10] +0] (core Trk1 to floor)", func() map[string]http.Handler {
+			c := group(coreSwitch(floor), "Trk1", 125, 103)
+			c.Address(10, wantedOID, 90)
+			c.Neighbor(8, "1/1/3", floor, "sw-floor-1", "Made-up switch", "192.0.2.2")
+			c.Set("1.0.8802.1.1.2.1.4.1.1.7.900.8.1", "text", "Trk1")
+			c.Set("1.0.8802.1.1.2.1.4.1.1.7.900.9.1", "text", "Trk1")
+			return map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
 		}},
 		"two that name each other": {"several ports [core 1/1/25 [10] +1] [floor 1/1/25 [10] +1]", func() map[string]http.Handler {
 			f := mock.Switch()
@@ -299,7 +347,7 @@ func TestFind(t *testing.T) {
 	} {
 		f, err := find(t, "001B.2100.0001", q.all())
 		var gaps map[string][]string
-		if strings.HasPrefix(name, "two ports with one name") { // so nobody knows at which of them the neighbor is
+		if strings.HasPrefix(name, "two ports with one name") || strings.HasSuffix(name, "calls the uplink something else") { // so nobody knows at which of them the neighbor is
 			gaps = map[string][]string{"core": {"the ports of some neighbors"}}
 		}
 		if err != nil || where(f) != q.want || f.MAC != wanted || f.NotRead != nil || !reflect.DeepEqual(f.Gaps, gaps) {
@@ -321,6 +369,13 @@ func TestFind(t *testing.T) {
 	f, err = find(t, wanted, map[string]http.Handler{"floor": mock.Switch().Handler(), "core": typed.Handler()})
 	if err != nil || where(f) != "one port [floor 1/1/1 [10] +0] (core 1/1/25 to floor)" || f.Gaps != nil {
 		t.Errorf("a typed name of the uplink, and LLDP sends names: %v %s %v", err, where(f), f.Gaps)
+	}
+	// Two cables to a switch that doesn't name its ports: nothing says that one of them is wrong.
+	c := coreSwitch(floor)
+	c.Neighbor(8, "1/1/3", floor, "sw-floor-1", "Made-up switch", "192.0.2.2")
+	f, err = find(t, wanted, map[string]http.Handler{"floor": mock.Switch().Handler(), "core": lacking(c, "1.0.8802.1.1.2.1.4.1.1.7.").Handler()})
+	if err != nil || where(f) != "one port [floor 1/1/1 [10] +0] (core 1/1/25 to floor)" || !slices.Equal(f.Gaps["core"], []string{"remote_port"}) {
+		t.Errorf("two cables without names of ports: %v %s %+v", err, where(f), f.Gaps)
 	}
 	f, err = find(t, "00:1b:21:00:00:30", map[string]http.Handler{"floor": mock.Switch().Handler()})
 	if err != nil || where(f) != "one port [floor 1/1/25 [30] +0]" || !slices.Equal(f.Ports[0].Neighbors, []string{"sw-core"}) || f.Ports[0].LeadsTo != "" {
@@ -546,7 +601,7 @@ func TestFindWithTooMuch(t *testing.T) {
 	}
 	all := map[string]http.Handler{"floor": mock.Switch().Handler(), "core": c.Handler()}
 	f, err := find(t, wanted, all)
-	if err != nil || where(f) != "one port [floor 1/1/1 [10] +0] (core 1/1/25 to floor)" || len(f.Between[0].Neighbors) != 10 || f.Between[0].MoreNeighbors != 1991 || f.Between[0].Neighbors[9] != "neighbor 8 "+strings.Repeat("x", 49)+"..." {
+	if err != nil || where(f) != "one port [floor 1/1/1 [10] +0] (core 1/1/25 to floor)" || len(f.Between[0].Neighbors) != 10 || f.Between[0].MoreNeighbors != 1991 || f.Between[0].Neighbors[9] != "neighbor 8 "+strings.Repeat("x", 200) {
 		t.Errorf("many neighbors: %v %.500s", err, fmt.Sprint(f))
 	}
 	for what, v := range map[string]mock.Values{"ports": mock.Switch(), "times": mock.Switch()} {
@@ -562,6 +617,24 @@ func TestFindWithTooMuch(t *testing.T) {
 		if f, err = find(t, wanted, map[string]http.Handler{"core": v.Handler()}); err != nil || len(f.Ports) == 0 || len(f.NotRead) != 1 {
 			t.Errorf("many %s on the only switch: %v %.500s", what, err, fmt.Sprint(f))
 		}
+	}
+}
+
+// Long names of neighbors on many switches must not take the ports out of the answer.
+func TestFindWithLongNames(t *testing.T) {
+	all := map[string]http.Handler{}
+	for i := range 15 {
+		v := mock.Switch()
+		v.Chassis(fmt.Sprintf("001b210001%02x", i))
+		v.Neighbor(6, "1/1/1", "001b21000200", strings.Repeat("<", 250), "Made-up device", "192.0.2.9")
+		for n := range 9 {
+			v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.9.900.6.%d", 2+n), "text", strings.Repeat("<", 240+n))
+		}
+		all[fmt.Sprintf("switch-%02d", i)] = v.Handler()
+	}
+	f, err := find(t, wanted, all)
+	if err != nil || len(f.Ports) != 15 || f.NotRead != nil || f.Ports[0].Neighbors != nil || f.Ports[0].MoreNeighbors != 10 {
+		t.Errorf("%v %.600s", err, fmt.Sprint(f))
 	}
 }
 

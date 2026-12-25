@@ -38,7 +38,8 @@ have it, or the relay's user may not read it. **Tested with simulated switches o
 **`find_device_port` leaves a port out only when the port leads to another switch of the relay.** Both
 switches have to say over LLDP that they are connected to each other there. The other one has to have seen the
 device in the same VLANs, and the way has to end at a port where no other switch is heard. When several ports
-are left, it names them all. So it also does when a switch doesn't use LLDP or doesn't say the VLAN. A switch
+are left, it names them all. So it also does when a switch doesn't use LLDP or doesn't say the VLAN, and
+when it hears the same port of another switch on two of its own ports, because one of them can be wrong. A switch
 that gave no full answer in time, or that the relay didn't get to, is named, too.
 
 **It can still name a wrong port in one situation:** the device is on a small unmanaged switch in the cable between

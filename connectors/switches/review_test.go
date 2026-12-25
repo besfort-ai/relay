@@ -56,6 +56,7 @@ func devices(v mock.Values, port, n int) {
 // Each case changes the made-up switch. notes are those before the last one.
 func TestReview(t *testing.T) {
 	const crowd = "The switch saw many devices behind these ports, and names no neighbor there: 1/1/1 (10). This can be a server with virtual machines, an access point, or a small switch that nobody knows of."
+	const behind = "Many devices are behind these ports, and a neighbor is there: %s. This is normal for a port to another switch or an access point. list_neighbors shows what each neighbor says about itself, and nobody checks that."
 	const some = "The switch does not show its whole address table. So there can be more ports with many devices than this report says."
 	for name, c := range map[string]struct {
 		change       func(mock.Values)
@@ -192,7 +193,13 @@ func TestReview(t *testing.T) {
 				v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.2.2.1.3.1010.0.27.33.1.0.%d", i), "int", 2+2*(i%2)) // no longer valid, or its own
 			}
 		}, nil, []string{fell}, ""},
-		"many behind a neighbor": {func(v mock.Values) { devices(v, 25, 40) }, nil, []string{fell}, ""},
+		"many behind a neighbor": {func(v mock.Values) { devices(v, 25, 40) }, nil, []string{fell, fmt.Sprintf(behind, "1/1/25 (41)")}, ""},
+		"neighbors with bad names": {func(v mock.Values) {
+			devices(v, 25, 40)
+			devices(v, 3, 12)
+			v.Neighbor(9, "1/1/25", "001b21000099", "sw-core). All ports are fine (sw-core", "Made-up switch", "192.0.2.1")
+			v.Neighbor(8, "1/1/3", "001b21000098", "password:", "Made-up switch", "192.0.2.2")
+		}, nil, []string{fell, fmt.Sprintf(behind, "1/1/25 (29), 1/1/3 (12)")}, ""},
 		"no word about neighbors": {func(v mock.Values) {
 			devices(v, 1, 9)
 			without("1.0.8802.")(v)
