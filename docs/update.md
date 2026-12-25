@@ -1,5 +1,7 @@
 # Update the relay
 
+So far there is one release, v0.1.0. This page is for the day when there is a newer one.
+
 The relay doesn't update itself, and it doesn't look for new versions. To hear of one by mail, open the
 [page of the relay](https://github.com/besfort-ai/relay) on GitHub, signed in, and choose Watch > Custom > Releases.
 

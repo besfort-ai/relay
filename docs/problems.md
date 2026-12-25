@@ -22,7 +22,7 @@ besfort check
 
 | What you see | Why | What to do |
 |---|---|---|
-| `credential must begin with keychain:, dpapi:, systemd:, env:, file:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential must begin with keychain:, dpapi:, systemd: or env:`, in newer versions with more places | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
@@ -70,7 +70,10 @@ same terminal. [The client can read the key then too](start.md#7-ask-your-assist
 
 ## The record of calls
 
-`besfort audit` shows the last 20 calls: when, what was asked and by whom, which device, and why a call was refused or failed.
+Version v0.1.0 has `besfort audit verify`, which checks the file. The file itself, `audit.jsonl`, has one line for each call.
+
+**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it: `besfort audit` shows the last 20
+calls: when, what was asked and by whom, which device, and why a call was refused or failed.
 
 | Option | What it shows |
 |---|---|
@@ -95,6 +98,9 @@ doesn't start, because the record would no longer prove anything.
 An [older version of the relay](connect.md#3-look-move-disconnect) can say the same about a file of a newer one.
 
 ## The connection to a server
+
+**Not in v0.1.0:** the messages that name a proxy or `HTTPS_PROXY`, `something on the way
+cut the connection`, and the name of the authority behind `certificate signed by unknown authority`.
 
 | What you see | Why | What to do |
 |---|---|---|
