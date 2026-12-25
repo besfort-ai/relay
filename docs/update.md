@@ -109,7 +109,11 @@ had from the [list of releases](https://github.com/besfort-ai/relay/releases), c
 | Linux and macOS | `tar -xzf FOLDER.tar.gz`, then `sudo install -m 755 FOLDER/besfort /usr/local/bin/besfort-old`. macOS may stop its first start: [step 2 of the start guide](start.md#2-unpack) says what to do |
 | Windows, as Administrator | Tick Unblock in the properties of the zip. Then, in the folder of the download, `Expand-Archive -Force FOLDER.zip -DestinationPath .` and `Copy-Item .\FOLDER\besfort.exe "C:\Program Files\Besfort\besfort-old.exe"` |
 
-**Back to v0.1.0?** It knows fewer settings, and doesn't start when it finds another one. So do this before you go back:
+**Back to v0.2.0 or older?** These versions don't know the setting `hide_users_and_public_addresses`, and don't start when they
+find it. So take that line out of `config.json` before you go back, for each FortiGate that has it. From then on, the AI client
+gets users and public addresses again as they are.
+
+**Back to v0.1.0?** It knows even fewer settings, and doesn't start when it finds another one. So do this before you go back:
 
 1. Were keys in OpenBao, in Infisical or in a file? Store each one on this computer with `besfort secret set`, as in the
    [setup guide](fortigate-setup.md), and write its new place into `credential` in `config.json`. v0.1.0 knows
@@ -185,6 +189,9 @@ to a build of that day, back to v0.1.0, and forward again. The relay was connect
 simulated FortiGate. It stayed connected without a new code, and the record of calls was complete each time. The service had
 another user name than `besfort`. On Windows Server 2025,
 a test runs the commands of steps 3 and 5 for the service, with a simulated FortiGate and a test server.
-Not tried: step 4, the commands for a missing `besfort-old`, the way
-back from keys in OpenBao, Infisical or a file, and everything on macOS. If a step doesn't work, please
+
+On Linux without a service, on the same day: from the released v0.2.0 to a build of that day, back to v0.2.0, and
+forward again, with a simulated FortiGate. v0.2.0 could read the record of calls that the newer version had written, and
+the newer one all of them. Not tried: step 4, the commands for a missing `besfort-old`, the way back from keys in
+OpenBao, Infisical or a file, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
