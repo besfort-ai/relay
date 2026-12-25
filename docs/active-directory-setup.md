@@ -117,6 +117,8 @@ itself, before it leaves the relay.
 - The relay says "never signed in" only when the domain controller says so. Some domains hide sign-in dates from
   ordinary accounts, and a domain controller doesn't always know about sign-ins at another one. Then the answer has
   `sign_in_unknown` and says for how many accounts. Such an account may be in use every day.
+  The same is true for a date in the future, from a day when the clock of a domain controller was wrong.
+- A date can also be too new: a service can ask for a ticket in somebody's name, and Windows counts that as a sign-in.
 - Lists hold what the relay's account may see. What the domain hides from it completely is missing without a word.
 - `support_ended`, and `support_ends` in the last half year before it, are for Windows up to 10, Windows Server, and
   versions with long-term support (LTSB, LTSC). For Windows 11 and other systems the relay can't tell, and the

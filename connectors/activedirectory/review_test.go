@@ -204,20 +204,24 @@ func TestReviewChecks(t *testing.T) {
 	}
 }
 
+// notChecked are the numbers of the checks without a full answer.
+func notChecked(t *testing.T, r activedirectory.ReviewPage) string {
+	t.Helper()
+	var all []string
+	for _, g := range r.NotChecked {
+		if g.Reason == "" || g.Title == "" {
+			t.Errorf("%s has no reason or title", g.ID)
+		}
+		all = append(all, strings.TrimPrefix(g.ID, "AD-0"))
+	}
+	slices.Sort(all)
+	return strings.Join(slices.Compact(all), " ")
+}
+
 // What the relay could not see is named, and never looks like "nothing found".
 func TestReviewSaysWhatItCouldNotCheck(t *testing.T) {
 	t.Parallel()
-	ids := func(r activedirectory.ReviewPage) string {
-		var all []string
-		for _, g := range r.NotChecked {
-			if g.Reason == "" || g.Title == "" {
-				t.Errorf("%s has no reason or title", g.ID)
-			}
-			all = append(all, strings.TrimPrefix(g.ID, "AD-0"))
-		}
-		slices.Sort(all)
-		return strings.Join(slices.Compact(all), " ")
-	}
+	ids := func(r activedirectory.ReviewPage) string { return notChecked(t, r) }
 	sorted := func(numbers ...string) string {
 		all := strings.Fields(strings.Join(numbers, " "))
 		slices.Sort(all)
@@ -241,6 +245,10 @@ func TestReviewSaysWhatItCouldNotCheck(t *testing.T) {
 	if got := ids(review(t, l)); got != "10 11 12 21" {
 		t.Errorf("somebody of another domain in Backup Operators, not checked: %s", got)
 	}
+	l.dir.Set(backup, "member", identity("S-1-5-21-1-2-3-9999")) // the same, with a place in this domain that can't be read
+	if got := ids(review(t, l)); got != "10 11 12 21" {
+		t.Errorf("a member of another domain that is listed in this one, not checked: %s", got)
+	}
 	l = newReview(t, 40)
 	for _, name := range []string{"Domain Admins,CN=Users", "Administrators,CN=Builtin"} {
 		l.dir.Set("CN="+name+","+directory.Base, "member")
@@ -255,6 +263,17 @@ func TestReviewSaysWhatItCouldNotCheck(t *testing.T) {
 	l.dir.Set(krbtgt, "pwdLastSet")
 	if got := ids(review(t, l)); got != "11 13" {
 		t.Errorf("the age of two passwords is hidden, not checked: %s", got)
+	}
+	l.dir.Set(directory.UserDN(2), "pwdLastSet", "0")
+	if got := ids(review(t, l)); got != "13" {
+		t.Errorf("an administrator has to change the password, not checked: %s", got)
+	}
+	for _, name := range []string{"Group Policy Creator Owners,CN=Users", "Account Operators,CN=Builtin", "Server Operators,CN=Builtin", "Print Operators,CN=Builtin", "Backup Operators,CN=Builtin"} {
+		l = newReview(t, 40)
+		l.dir.Set("CN="+name+","+directory.Base, "objectSid")
+		if got := ids(review(t, l)); got != "10 11 12 21" {
+			t.Errorf("%s is hidden, not checked: %s", name, got)
+		}
 	}
 	l = newReview(t, 40)
 	l.dir.Set(krbtgt, "sAMAccountType") // the search for users does not find it
@@ -428,7 +447,7 @@ func TestReviewOfEverybodyAsAdministrator(t *testing.T) {
 	l := newReview(t, 40)
 	administrators := "CN=Administrators,CN=Builtin," + directory.Base
 	members := []string{"CN=Domain Admins,CN=Users," + directory.Base}
-	for _, sid := range []string{"S-1-5-11", "S-1-1-0", "S-1-5-18", "S-1-5-9"} {
+	for _, sid := range []string{"S-1-5-11", "S-1-1-0", "S-1-5-2", "S-1-5-4", "S-1-5-7", "S-1-5-14", "S-1-5-15", "S-1-5-17", "S-1-5-18", "S-1-5-9"} {
 		l.dir.Set(identity(sid), "objectClass", "foreignSecurityPrincipal")
 		members = append(members, identity(sid))
 	}
@@ -436,11 +455,80 @@ func TestReviewOfEverybodyAsAdministrator(t *testing.T) {
 	l.dir.Set(directory.GroupDN("Server Team"), "member", directory.UserDN(5), directory.UserDN(11), identity("S-1-5-11"))
 	r := review(t, l)
 	got := short(r.Findings)
-	if want := []string{"AD-021 high built-in identity Authenticated Users", "AD-021 high built-in identity Everyone", disabledAdmin, projects}; !slices.Equal(got, want) || len(r.NotChecked) > 0 {
+	var want []string
+	for _, name := range []string{"Anonymous Logon", "Authenticated Users", "Everyone", "Interactive", "IUSR", "Network", "Remote Interactive Logon", "This Organization"} {
+		want = append(want, "AD-021 high built-in identity "+name)
+	}
+	if want = append(want, disabledAdmin, projects); !slices.Equal(got, want) || len(r.NotChecked) > 0 {
 		t.Errorf("found %q and gaps %+v, want %q", got, r.NotChecked, want)
 	}
-	if !strings.Contains(r.Findings[0].Title, "Authenticated Users has the rights of an administrator") || !strings.Contains(r.Findings[0].Detail, "Domain Admins through Server Team") {
-		t.Errorf("%+v", r.Findings[0])
+	if f := r.Findings[1]; !strings.Contains(f.Title, "Authenticated Users has the rights of an administrator") || !strings.Contains(f.Detail, "Domain Admins through Server Team") {
+		t.Errorf("%+v", f)
+	}
+}
+
+// Windows puts every new user, guest or computer into one of these groups. Their names depend on the language.
+func TestReviewOfAGroupOfEverybodyAsAdministrator(t *testing.T) {
+	for number, says := range map[uint32]string{513: "Every new user", 514: "for guests", 515: "Every computer", 1513: ""} {
+		l := newReview(t, 40)
+		dn := "CN=Alle,CN=Users," + directory.Base
+		for name, value := range map[string]string{"objectClass": "group", "objectCategory": "group", "objectSid": directory.SID(number), "sAMAccountName": "Alle", "sAMAccountType": "268435456"} {
+			l.dir.Set(dn, name, value)
+		}
+		admins := "CN=Domain Admins,CN=Users," + directory.Base
+		for in, members := range map[string][]string{
+			"It is in Administrators.":                                       {admins, dn},
+			"It is in Backup Operators through Server Team.":                 {admins},
+			"It is in Administrators, Backup Operators through Server Team.": {admins, dn},
+		} {
+			l.dir.Set("CN=Administrators,CN=Builtin,"+directory.Base, "member", members...)
+			l.dir.Set(admins, "member", directory.UserDN(2))
+			l.dir.Set(backup, "member", directory.UserDN(8))
+			l.dir.Set(directory.GroupDN("Server Team"), "member", directory.UserDN(5))
+			if strings.Contains(in, "Backup") {
+				l.dir.Set(backup, "member", directory.GroupDN("Server Team"))
+				l.dir.Set(directory.GroupDN("Server Team"), "member", directory.UserDN(5), dn)
+			}
+			r := review(t, l)
+			i := slices.IndexFunc(r.Findings, func(f checks.Finding) bool { return f.ID == "AD-021" })
+			if says == "" && i >= 0 || says != "" && (r.CountsByID["AD-021"] != 1 || r.Findings[i].Severity != checks.High || r.Findings[i].Object != "group Alle" || r.Findings[i].Title != "Everybody in Alle has the rights of an administrator" ||
+				!strings.HasPrefix(r.Findings[i].Detail, in+" ") || !strings.Contains(r.Findings[i].Detail, says)) {
+				t.Errorf("the group with number %d, %s: %+v", number, in, r.Findings)
+			}
+		}
+	}
+}
+
+// Some domains hide the class of an account, and its service name and description with it.
+func TestReviewOfAccountsWithoutAClass(t *testing.T) {
+	for what, c := range map[string]struct {
+		dn, want string
+		others   func(l *lab)
+	}{
+		"an administrator with an old password": {directory.UserDN(2), "01 02 03 04 05 06 07 08 09 10 11 12 16 21", func(l *lab) { l.dir.Set(directory.UserDN(2), "pwdLastSet", daysAgo(900)) }},
+		"a group in an admin group":             {directory.GroupDN("Server Team"), "01 02 03 04 05 06 07 08 09 10 11 12 16 21", nil},
+		"an ordinary user":                      {directory.UserDN(1), "01 02 03 04 05 06 07 08 16", nil},
+		"a user who may have signed in": {directory.UserDN(1), "01 02 03 04 05 06 07 08 16", func(l *lab) {
+			for _, date := range []string{"lastLogonTimestamp", "lastLogon", "userAccountControl"} {
+				l.dir.Set(directory.UserDN(1), date)
+			}
+		}},
+		"a computer": {computer(3), "14 15 16", nil},
+	} {
+		l := newReview(t, 40)
+		if c.others != nil {
+			c.others(l)
+		}
+		l.dir.Set(c.dn, "objectClass")
+		r := review(t, l)
+		if got := short(r.Findings); notChecked(t, r) != c.want || !slices.Equal(got, []string{disabledAdmin, projects}) {
+			t.Errorf("%s, not checked: %s, want %s, found %q", what, notChecked(t, r), c.want, got)
+		}
+		if strings.HasPrefix(what, "a user") {
+			if p := must(call[accounts](l, l.conn, "list_directory_users", `{"search":"user1@"}`)); len(p.Items) != 1 || p.Items[0].Kind != "not readable" || !p.Items[0].StateUnknown || !p.Items[0].SignInUnknown {
+				t.Errorf("%s is in the list as %+v", what, p.Items)
+			}
+		}
 	}
 }
 
@@ -533,6 +621,16 @@ func TestReviewOfAccountsThatAreNoComputer(t *testing.T) {
 	l.dir.Set(computer(4), "lastLogonTimestamp", daysAgo(200))
 	l.dir.Set(computer(7), "sAMAccountName", "AzureADSSOAcc$")
 	l.dir.Set(computer(7), "lastLogonTimestamp")
+	l.dir.Set(computer(8), "sAMAccountName", "AzureADKerberos$")
+	l.dir.Set(computer(8), "lastLogonTimestamp")
+	l.dir.Set(computer(9), "servicePrincipalName", "HOST/files1", "cifs/files1.file.core.windows.net")
+	l.dir.Set(computer(9), "lastLogonTimestamp", daysAgo(200))
+	l.dir.Set(computer(10), "servicePrincipalName", "HOST/mail", "http/mail.example.com") // for several servers
+	l.dir.Set(computer(10), "lastLogonTimestamp")
+	for _, i := range []int{4, 7, 8, 9, 10} {
+		l.dir.Set(computer(i), "operatingSystem")
+		l.dir.Set(computer(i), "whenCreated", "20200101000000.0Z")
+	}
 	const service = "CN=svc-web,CN=Managed Service Accounts," + directory.Base
 	for name, value := range map[string]string{"objectClass": "msDS-GroupManagedServiceAccount", "objectSid": directory.SID(8000), "sAMAccountName": "svc-web$",
 		"sAMAccountType": "805306369", "userAccountControl": "4096", "lastLogonTimestamp": daysAgo(900), "whenCreated": "20200101000000.0Z"} {
@@ -542,8 +640,24 @@ func TestReviewOfAccountsThatAreNoComputer(t *testing.T) {
 	if got := short(r.Findings); !slices.Equal(got, short(before.Findings)) || len(r.NotChecked) > 0 || r.Computers != 25 {
 		t.Errorf("%d computers, found %q, gaps %+v", r.Computers, got, r.NotChecked)
 	}
-	if !strings.Contains(strings.Join(r.Notes, "\n"), "AD-015 leaves out 2 accounts that are no single computer") {
+	if !strings.Contains(strings.Join(r.Notes, "\n"), "count as unused (AD-015). There are 5: names") {
 		t.Errorf("nothing says that they are left out: %q", r.Notes)
+	}
+	// None of these is out of the review: one was in use, one has only the names of an ordinary computer, one is a file server.
+	l.dir.Set(computer(10), "lastLogonTimestamp", daysAgo(200))
+	l.dir.Set(computer(11), "servicePrincipalName", "HOST/pc11", "RestrictedKrbHost/pc11")
+	l.dir.Set(computer(11), "lastLogonTimestamp")
+	l.dir.Set(computer(11), "whenCreated", "20200101000000.0Z")
+	l.dir.Set(computer(13), "servicePrincipalName", "HOST/nas", "cifs/nas.birkholm.example")
+	l.dir.Set(computer(13), "lastLogonTimestamp", daysAgo(200))
+	if r := review(t, l); r.CountsByID["AD-015"] != 3 {
+		t.Errorf("a computer with a service name that is gone, one that nobody set up, and a file server: %q", short(r.Findings))
+	}
+	l.dir.Set(computer(12), "servicePrincipalName", "http/other.example.com")
+	l.dir.Set(computer(12), "lastLogonTimestamp") // hidden, so it may have signed in
+	l.dir.Set(computer(12), "lastLogon")
+	if r := review(t, l); notChecked(t, r) != "14 15" { // the system of the first one is still missing
+		t.Errorf("a service name and a hidden sign-in: %+v", r.NotChecked)
 	}
 	l.dir.Set(service, "userAccountControl", "528384") // delegation is as bad there
 	if r := review(t, l); r.CountsByID["AD-016"] != 1 {
@@ -572,7 +686,7 @@ func TestReviewOfComputersThatCannotBeJudged(t *testing.T) {
 			windows11++
 		}
 	}
-	if want := fmt.Sprintf("AD-014 can't tell for %d computers whether they still get free updates", windows11); windows11 == 0 || !strings.Contains(strings.Join(r.Notes, "\n"), want) {
+	if want := fmt.Sprintf("The relay can't tell for %d computers whether they still get free updates (AD-014)", windows11); windows11 == 0 || !strings.Contains(strings.Join(r.Notes, "\n"), want) {
 		t.Errorf("without %q: %q", want, r.Notes)
 	}
 }

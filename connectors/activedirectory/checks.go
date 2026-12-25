@@ -62,7 +62,7 @@ var (
 		Fix:     "Ask who it was made for. Disable it if nobody needs it, or give it a new password.",
 		Example: "An account made in January for a trainee who never came. It is enabled, and nobody has ever signed in with it.",
 		Repair:  "Active Directory Users and Computers: right-click the account, Disable Account or Reset Password.",
-		Leave:   "For an account kept for emergencies, when its password is locked away and somebody checks it once a year."}
+		Leave:   "For an account kept for emergencies, when its password is locked away and somebody checks it once a year. And for one that only stands for a service, such as a storage account of Azure: nobody ever signs in with it, and it is in use."}
 	checkDescription = &checks.Check{ID: "AD-008", Title: "A description may hold a password", Severity: checks.Medium, Unless: "high for an administrator", Docs: docsAccounts,
 		Reason:  "Every account of the domain can read descriptions. The relay looks for words such as \"password\" and for texts that look like one, so it can be wrong.",
 		Fix:     "Look at the description in Active Directory Users and Computers. If it is a password, change the password first, then delete the text.",
@@ -107,10 +107,10 @@ var (
 		Leave:   "When you buy Microsoft's longer updates for it, or when it can't be replaced, such as the computer of a machine, and it reaches nothing but that machine."}
 	checkOldComputer = &checks.Check{ID: "AD-015", Title: "A computer was not used for 90 days", Severity: checks.Low, Docs: docsAccounts,
 		Reason:  "It is probably gone, but its account still works. If it comes back, it misses months of updates.",
-		Fix:     "Ask who has it. If nobody knows, disable the account, and delete it some weeks later.",
+		Fix:     "Ask who has it. If nobody knows, disable the account, and delete it some weeks later. Before that, save its BitLocker recovery keys if the directory holds them, because they are deleted with it.",
 		Example: "The account of a notebook that was last on the network in May.",
 		Repair:  "Active Directory Users and Computers: right-click the computer, Disable Account.",
-		Leave:   "For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters and AZUREADSSOACC, the account for the sign-in with Microsoft Entra ID."}
+		Leave:   "For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters, storage accounts of Azure, AZUREADSSOACC and AzureADKerberos for the sign-in with Microsoft Entra ID, and accounts with a service name that never signed in, such as the one that several Exchange servers share."}
 	checkDelegation = &checks.Check{ID: "AD-016", Title: "Trusted for delegation to every service", Severity: checks.High, Docs: docsAccounts,
 		Reason:  "Whoever signs in there leaves a ticket that can be used in their name everywhere in the domain. Whoever controls this computer or account can become an administrator that way. Domain controllers need it and are left out.",
 		Fix:     "On the Delegation tab, choose \"Trust this computer for delegation to specified services only\", or turn it off if nothing needs it. Mark admin accounts as \"sensitive and cannot be delegated\".",
@@ -131,7 +131,7 @@ var (
 		Leave:   "When rules of their own for groups are stricter and cover everybody. The review can't see them, so the finding stays."}
 	checkRecycleBin = &checks.Check{ID: "AD-019", Title: "The recycle bin of Active Directory is off", Severity: checks.Low, Docs: docsRecycle,
 		Reason:  "A user, group or whole department that somebody deletes by mistake comes back only from a backup.",
-		Fix:     "Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room.",
+		Fix:     "Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room. It doesn't bring back what was deleted before.",
 		Example: "The domain is older than Windows Server 2008 R2, or nobody has ever turned the recycle bin on. It is off in every new domain.",
 		Repair:  "Active Directory Administrative Center: select the domain, Enable Recycle Bin.",
 		Leave:   "When a backup program can bring back single users and groups, and you have tried it."}
@@ -142,20 +142,21 @@ var (
 		Repair:  "Active Directory Users and Computers, the group's Properties, Members and Member Of tabs.",
 		Leave:   "When all these groups are meant to have the same members and the same rights. One group would do then."}
 	checkEverybody = &checks.Check{ID: "AD-021", Title: "Everybody is in an admin group", Severity: checks.High, Docs: docsLeast,
-		Reason:  "Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator.",
-		Fix:     "Take it out of the group, and give the few people who need these rights accounts of their own for it.",
+		Reason:  "Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator. The same is true for Domain Users, because every new user is in it. Domain Computers is no better: every user may add computers to a new domain. Domain Guests holds the Guest account, which has no password at first.",
+		Fix:     "Take it out of the admin group, and give the few people who need these rights accounts of their own for it.",
 		Example: "Authenticated Users is in the group Administrators, because a program did not work without it.",
-		Repair:  "Active Directory Users and Computers, the group's Properties, Members tab: select the identity, Remove.",
+		Repair:  "Active Directory Users and Computers, the group's Properties, Members tab: select the identity or the group, Remove.",
 		Leave:   "Never."}
 )
 
 // Checks are all checks of the domain review.
-var Checks = checks.System{Name: "Active Directory", Note: "Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).", Checks: []*checks.Check{
+var Checks = checks.System{Name: "Active Directory", Note: "**Not in v0.1.0.** Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).", Checks: []*checks.Check{
 	checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription,
 	checkManyAdmins, checkDisabledAdmin, checkOldAdmin, checkAdminService, checkKrbtgt,
 	checkOldWindows, checkOldComputer, checkDelegation, checkQuota, checkPasswordRules, checkRecycleBin, checkCircle, checkEverybody,
 }, NotLookedAt: []string{
 	"Passwords and service names of computers and managed service accounts in an admin group. Windows changes these passwords by itself, so AD-011 and AD-012 look only at users. AD-009 and AD-010 count them all.",
+	"Service names and descriptions that the relay's account may not read. They look empty, so AD-008 and AD-012 find nothing there, and AD-015 can name an account that is no single computer. A group whose members it may not read looks empty, too.",
 	"Rights on single accounts and groups, such as who may reset the password of an administrator. Somebody can be as powerful as an administrator that way without being in an admin group.",
 	"Admin groups of your own, and DnsAdmins. The review knows eleven groups that Windows brings along, such as Domain Admins, Administrators and Backup Operators, with everybody who is in them through other groups.",
 	"Whether a password is easy to guess, or known to others. The relay never sees passwords or their hashes.",

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/mock/directory"
@@ -350,6 +351,9 @@ func TestHowOftenSignInsArePassedOn(t *testing.T) {
 		date(pc(2), 91+c.days)
 		l.dir.Set(directory.UserDN(3), "lastLogonTimestamp")
 		l.dir.Set(pc(3), "lastLogonTimestamp")
+		// Those two count from the day their accounts were made, and that date is never too old.
+		l.dir.Set(directory.UserDN(3), "whenCreated", directory.Now.AddDate(0, 0, -91).UTC().Format("20060102150405.0Z"))
+		l.dir.Set(pc(3), "whenCreated", directory.Now.AddDate(0, 0, -91).UTC().Format("20060102150405.0Z"))
 
 		for _, tool := range []string{"list_directory_users", "list_directory_computers"} {
 			p := must(call[accounts](l, l.conn, tool, `{"search":"3"}`))
@@ -371,7 +375,7 @@ func TestHowOftenSignInsArePassedOn(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), c.why) || !strings.Contains(err.Error(), "inactive_days has no answer here") {
 					t.Errorf("%s: %s with inactive_days: %v", name, tool, err)
 				}
-			case err != nil || p.Total != 2:
+			case err != nil || p.Total != 2: // the second person or computer, and the third
 				t.Errorf("%s: %s with inactive_days: %v, %d", name, tool, err, p.Total)
 			}
 		}
@@ -406,6 +410,32 @@ func TestHowOftenSignInsArePassedOn(t *testing.T) {
 		}
 		if notes := strings.Join(r.Notes, "\n"); strings.Contains(notes, fmt.Sprintf("only when the directory says %d days", 90+c.days)) != (c.why == "") {
 			t.Errorf("%s: the review says %q", name, notes)
+		}
+	}
+}
+
+// When the clock of a domain controller was wrong, a sign-in can be years ahead. It says nothing about today.
+func TestSignInInTheFuture(t *testing.T) {
+	l := newReview(t, 40)
+	l.dir.Set(directory.UserDN(1), "lastLogonTimestamp", daysAgo(-2))
+	l.dir.Set(computer(3), "lastLogonTimestamp", daysAgo(-3000))
+	for _, dn := range []string{directory.UserDN(4), computer(4)} { // a clock that is a little ahead does no harm
+		l.dir.Set(dn, "lastLogonTimestamp", directory.FileTime(directory.Now.Add(23*time.Hour)))
+	}
+	for tool, search := range map[string]string{"list_directory_users": "user1@", "list_directory_computers": "PC03"} {
+		p := must(call[accounts](l, l.conn, tool, `{"search":"`+search+`"}`))
+		if len(p.Items) != 1 || !p.Items[0].SignInUnknown || p.Items[0].LastSignIn != nil || !strings.Contains(strings.Join(p.Notes, "\n"), "or the date is in the future") {
+			t.Errorf("%s: %+v, notes %q", tool, p.Items, p.Notes)
+		}
+	}
+	l.dir.Set(directory.UserDN(2), "pwdLastSet", daysAgo(-3000)) // an administrator
+	r := review(t, l)
+	if got := notChecked(t, r); got != "06 07 11 15" {
+		t.Errorf("not checked: %s, %+v", got, r.NotChecked)
+	}
+	for _, g := range r.NotChecked {
+		if g.ID != "AD-011" && !strings.Contains(g.Reason, "1 of 39") && !strings.Contains(g.Reason, "when 1 computers") {
+			t.Errorf("only one of each: %+v", g)
 		}
 	}
 }

@@ -65,6 +65,7 @@ func with[T any](ctx context.Context, c *Connector, device string, f func(*sessi
 		return none, err
 	}
 	defer end()
+	s.now = c.now()
 	return f(s)
 }
 

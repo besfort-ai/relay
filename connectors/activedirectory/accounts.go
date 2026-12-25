@@ -47,7 +47,8 @@ type Account struct {
 	sid           []byte
 	flags         int64 // userAccountControl
 	service       bool  // has a service principal name
-	cluster       bool  // stands for a name of a cluster, not for one computer
+	noComputer    bool  // stands for a cluster or a cloud service, not for one computer
+	serves        bool  // has a service name that a computer doesn't give itself
 	// The description looks very much like one with a password. More than these are left out.
 	passwordInText bool
 }
@@ -69,6 +70,7 @@ const (
 	kindService  = "service account"
 	kindForeign  = "account of another domain"
 	kindBuiltin  = "built-in identity"
+	kindHidden   = "not readable" // the relay's account sees it, but not what it is
 )
 
 // builtinNames are identities that stand for many people at once. A group holds only their number.
@@ -101,19 +103,30 @@ func (s *session) account(e *ldap.Entry) (Account, error) {
 		Description: description(text("description")), DNSName: text("dNSHostName"), System: text("operatingSystem"),
 		SystemVersion: text("operatingSystemVersion"), sid: e.GetEqualFoldRawAttributeValue("objectSid"),
 		service: text("servicePrincipalName") != "",
-		cluster: slices.ContainsFunc(e.GetEqualFoldAttributeValues("servicePrincipalName"), func(name string) bool {
-			return strings.HasPrefix(strings.ToLower(name), "msclustervirtualserver/")
-		}),
 	}
 	if a.Name == "" {
 		a.Name = firstName(e.DN)
 	}
+	// The accounts for the sign-in with Microsoft Entra ID have these names everywhere.
+	a.noComputer = strings.EqualFold(a.Name, "AZUREADSSOACC") || strings.EqualFold(a.Name, "AzureADKerberos")
+	for _, name := range e.GetEqualFoldAttributeValues("servicePrincipalName") {
+		kind, host, _ := strings.Cut(strings.ToLower(name), "/")
+		switch {
+		case kind == "msclustervirtualserver" || kind == "cifs" && strings.HasSuffix(host, ".file.core.windows.net"):
+			a.noComputer = true
+		case kind != "host" && kind != "restrictedkrbhost":
+			a.serves = true
+		}
+	}
 	classes := strings.ToLower(strings.Join(e.GetEqualFoldAttributeValues("objectClass"), " "))
+	if classes == "" {
+		a.Kind = kindHidden
+	}
 	for _, k := range []struct{ class, kind string }{
 		{"managedserviceaccount", kindService}, {"computer", kindComputer}, {"group", kindGroup},
 		{"user", kindUser}, {"foreignsecurityprincipal", kindForeign}, {"", "other"},
 	} {
-		if strings.Contains(classes, k.class) {
+		if classes != "" && strings.Contains(classes, k.class) {
 			a.Kind = k.kind
 			break
 		}
@@ -159,11 +172,16 @@ func (s *session) account(e *ldap.Entry) (Account, error) {
 	if here != nil && (a.LastSignIn == nil || here.After(*a.LastSignIn)) {
 		a.LastSignIn = here
 	}
+	// The clock of a domain controller was wrong once. The date stays until that day comes.
+	ahead := a.LastSignIn != nil && a.LastSignIn.After(s.now.AddDate(0, 0, 1))
+	if ahead {
+		a.LastSignIn = nil
+	}
 	// For somebody who never signed in, the domain controller sends "0". When it sends neither, the
 	// relay's account may not read them, or this domain controller doesn't know.
 	_, copied, _ := number(e, "lastLogonTimestamp")
 	_, own, _ := number(e, "lastLogon")
-	a.SignInUnknown = a.signsIn() && (!copied && !own || a.LastSignIn == nil && s.signInAge().why != "")
+	a.SignInUnknown = a.signsIn() && (ahead || !copied && !own || a.LastSignIn == nil && s.signInAge().why != "")
 	if v := text("whenCreated"); v != "" {
 		t, err := time.Parse("20060102150405.0Z", v)
 		if err != nil {
@@ -178,7 +196,7 @@ func (a Account) disabled() bool { return a.Disabled != nil && *a.Disabled }
 
 // signsIn reports whether this is somebody or something that signs in to this domain.
 func (a Account) signsIn() bool {
-	return a.Kind == kindUser || a.Kind == kindComputer || a.Kind == kindService
+	return a.Kind == kindUser || a.Kind == kindComputer || a.Kind == kindService || a.Kind == kindHidden // which can be one
 }
 
 // firstName is the first part of a DN: "CN=Anna Albers,OU=Sales" is Anna Albers.

@@ -42,15 +42,32 @@ type Right struct {
 	domainAdmins bool // Group is Domain Admins, whatever its name is here
 }
 
+// everybodyIn says who is in a group that Windows fills by itself, such as Domain Users, whatever its name is.
+// It is empty for every other group.
+func everybodyIn(group Account) string {
+	if len(group.sid) != 28 {
+		return ""
+	}
+	switch binary.LittleEndian.Uint32(group.sid[24:]) {
+	case 513:
+		return "Every new user of the domain is in this group."
+	case 514:
+		return "This group is for guests."
+	case 515:
+		return "Every computer that joins the domain is in this group."
+	}
+	return ""
+}
+
 // privileged also says which groups are not there, and in which of the two most important nobody was found.
-func (s *session) privileged() (all []Privileged, missing, empty []string, err error) {
+func (s *session) privileged() (all, wide []Privileged, missing, empty []string, err error) {
 	var sid []byte
 	err = s.search(s.base, ldap.ScopeBaseObject, "(objectClass=*)", []string{"objectSid"}, func(e *ldap.Entry) error { sid = e.GetEqualFoldRawAttributeValue("objectSid"); return nil })
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if len(sid) != 24 {
-		return nil, nil, nil, fmt.Errorf("active directory %s: %w", s.c.cfg.Name, broken("objectSid"))
+		return nil, nil, nil, nil, fmt.Errorf("active directory %s: %w", s.c.cfg.Name, broken("objectSid"))
 	}
 	filter := "(|"
 	want := make([]string, len(adminGroups)) // the number of each group
@@ -70,14 +87,14 @@ func (s *session) privileged() (all []Privileged, missing, empty []string, err e
 	}
 	groups, err := s.accounts(filter + ")")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	place := map[string]int{}
 	for i, g := range adminGroups {
 		found := slices.DeleteFunc(slices.Clone(groups), func(a Account) bool { return string(a.sid) != want[i] })
 		main := g.rid == 512 || g.rid == 544
 		if len(found) == 0 && main {
-			return nil, nil, nil, fmt.Errorf("active directory %s: %w: the group %s can't be found", s.c.cfg.Name, ErrIncomplete, g.name)
+			return nil, nil, nil, nil, fmt.Errorf("active directory %s: %w: the group %s can't be found", s.c.cfg.Name, ErrIncomplete, g.name)
 		}
 		if len(found) == 0 {
 			missing = append(missing, g.name)
@@ -85,25 +102,29 @@ func (s *session) privileged() (all []Privileged, missing, empty []string, err e
 		}
 		members, err := s.walk(found[0])
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if main && !slices.ContainsFunc(members, func(m Member) bool { return m.Kind != kindGroup }) {
 			empty = append(empty, g.name)
 		}
 		for _, m := range members {
+			list := &all
 			if m.Kind == kindGroup {
-				continue
+				if everybodyIn(m.Account) == "" {
+					continue
+				}
+				list = &wide
 			}
 			i, ok := place[m.DN]
 			if !ok {
-				i = len(all)
+				i = len(*list)
 				place[m.DN] = i
-				all = append(all, Privileged{Account: m.Account})
+				*list = append(*list, Privileged{Account: m.Account})
 			}
-			all[i].Groups = append(all[i].Groups, Right{found[0].Name, m.Through, g.rid == 512})
+			(*list)[i].Groups = append((*list)[i].Groups, Right{found[0].Name, m.Through, g.rid == 512})
 		}
 	}
-	return all, missing, empty, nil
+	return all, wide, missing, empty, nil
 }
 
 // notEverywhere are the groups of [adminGroups] that a domain can be without.
@@ -143,7 +164,7 @@ func (c *Connector) listAdmins() *sdk.Tool {
 		forDirectories+"Lists every account in an admin group, such as Domain Admins, Administrators or Backup Operators, also through other groups. groups says in which ones and through which others, and notes which groups the relay looked at. Works in every language of Windows. Answers in pages.",
 		sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 			return with(ctx, c, a.Device, func(s *session) (any, error) {
-				all, missing, empty, err := s.privileged()
+				all, _, missing, empty, err := s.privileged()
 				if err != nil {
 					return nil, err
 				}
