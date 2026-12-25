@@ -35,7 +35,13 @@ import (
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
+// watch runs the relay and writes its connections into a file, where the system allows that.
+var watch func(path string) int
+
 func TestMain(m *testing.M) {
+	if path := os.Getenv("BESFORT_TEST_WATCH"); path != "" && watch != nil {
+		os.Exit(watch(path))
+	}
 	// Lets the stdio test start this test binary as the relay itself.
 	if os.Getenv("BESFORT_RELAY_RUN_MAIN") == "1" {
 		if keys := os.Getenv("BESFORT_TEST_KEYS"); keys != "" {

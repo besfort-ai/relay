@@ -113,7 +113,8 @@ Should your colleagues ask too, but without a key to your devices on every compu
 Yours is another device? [Tell us which one](https://github.com/besfort-ai/relay/issues), or
 [add it yourself](docs/add-a-device.md).
 
-More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat model](docs/threat-model.md)
+More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat model](docs/threat-model.md),
+[every connection the relay opens](docs/network.md)
 
 ## Build
 
