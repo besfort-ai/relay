@@ -86,6 +86,9 @@ The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details, also
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the
 password from there.
 
+`besfort check` also says on which day the relay stored the password, and from 180 days on it advises a new one. For
+some stores it [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
+
 When the domain controller refuses the account, `besfort check` says why and what to do, for example that
 its name or password is wrong, that the password has expired or that it is locked.
 **Correct that before you run it again.** Each `besfort check` and each start of the relay is one more try, and a

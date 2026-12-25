@@ -74,20 +74,33 @@ type dated map[string]time.Time
 func (dated) Get(_ context.Context, key string) (string, error)         { return os.Getenv(key), nil }
 func (d dated) Stored(_ context.Context, key string) (time.Time, error) { return d[key], nil }
 
-// A switch can have two passwords. The check names the day of the older one, and none it doesn't know.
+// A switch can have two passwords. The check names the older one and its day, and none it doesn't know. It does so too
+// when the switch refuses them.
 func TestCheckSaysHowOldAPasswordIs(t *testing.T) {
 	before := openStores
 	t.Cleanup(func() { openStores = before })
 	cfg := labConfig(t)
 	addSwitches(t, cfg)
 	day := func(d int) time.Time { return time.Date(2020, 1, d, 12, 0, 0, 0, time.Local) }
-	for _, days := range []dated{{"SW_AUTH": day(2), "SW_PRIV": day(3)}, {"SW_AUTH": day(3), "SW_PRIV": day(2)}, {"SW_AUTH": day(2)}, {"SW_PRIV": day(2)}} {
+	const auth, priv = "Password for the sign-in", "Password for the encryption"
+	for _, c := range []struct {
+		days  dated
+		older string
+	}{{dated{"SW_AUTH": day(2), "SW_PRIV": day(3)}, auth}, {dated{"SW_AUTH": day(3), "SW_PRIV": day(2)}, priv}, {dated{"SW_AUTH": day(2)}, auth}, {dated{"SW_PRIV": day(2)}, priv}} {
+		days := c.days
 		days["SW_COMMUNITY"] = day(4)
 		openStores = func() *secrets.Resolver { return secrets.NewResolver().With("env", days) }
 		out, errOut, code := runCLI(t, "--config", cfg, "check")
-		if code != 0 || !strings.Contains(out, "sw1: ok, switch sw-floor-1\n    Password stored on 2 Jan 2020, ") || !strings.Contains(out, "    Password stored on 4 Jan 2020, ") || strings.Count(out, "stored on") != 2 {
+		if code != 0 || !strings.Contains(out, "sw1: ok, switch sw-floor-1\n    "+c.older+" stored on 2 Jan 2020, ") || !strings.Contains(out, "    Community stored on 4 Jan 2020, ") || strings.Count(out, "stored on") != 2 {
 			t.Errorf("%v: %d %s %s", days, code, out, errOut)
 		}
+	}
+	t.Setenv("SW_PRIV", "another-password")
+	out, _, code := runCLI(t, "--config", cfg, "check")
+	_, failed, _ := strings.Cut(out, "sw1: FAILED")
+	failed, _, _ = strings.Cut(failed, "sw2:")
+	if code != 1 || !strings.Contains(failed, "\n    Password for the encryption stored on 2 Jan 2020, ") {
+		t.Errorf("a switch that refuses its password: %d %s", code, out)
 	}
 }
 
