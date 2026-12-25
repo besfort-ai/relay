@@ -1,0 +1,158 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+// helps are the pages behind "besfort help COMMAND": what it is for, every option, and an example.
+var helps = map[string]string{
+	"init": `besfort init
+
+Writes an example config and says what to do next. It never writes over a file that is there.
+
+Example, with a config in another place than usual:
+  besfort --config ./config.json init
+`,
+	"fingerprint": `besfort fingerprint URL
+
+Shows the SHA-256 fingerprint of a device's certificate, for pin_sha256 in the config. With it, the relay
+gives its key only to a device with exactly this certificate. Compare it with what the device itself shows:
+a computer on the way could answer instead of the device. This sends no key.
+
+Examples:
+  besfort fingerprint https://192.168.1.99
+  besfort fingerprint ldaps://dc1.example.lan
+`,
+	"secret": `besfort secret set REF
+
+Asks for the key or password of a device and stores it, so that it stands in no file as readable text. You type
+or paste it, and it isn't shown. REF is the place and a name of your choice, the same as "credential" in the config:
+
+  keychain:NAME  on macOS
+  dpapi:NAME     on Windows
+  systemd:NAME   on Linux, as root. Then only the relay's service can read it
+
+Examples, for macOS, Windows and Linux:
+  besfort secret set keychain:fortigate-fw1
+  besfort secret set dpapi:fortigate-fw1
+  sudo /usr/local/bin/besfort secret set systemd:fortigate-fw1
+`,
+	"check": `besfort check
+
+Checks the config, connects to every device in it, and says what is wrong. It changes nothing.
+
+A key stored with systemd: can only be read by the relay's service. There, systemd has to start the check. The
+guide for the connection to a server shows how.
+
+Example:
+  besfort check
+`,
+	"review": `besfort review [--device NAME] [--json]
+besfort review --backup FILE [--json]
+
+Looks for common mistakes in a FortiGate, a switch or an Active Directory, and says how to repair them. It changes nothing.
+
+  --device NAME  the name in the config. Needed when the config has several of them
+  --backup FILE  review a FortiGate from its backup file, without a connection and without a config
+  --json         print JSON, for another program
+
+Examples:
+  besfort review --device fw1 > review.md
+  besfort review --backup fw1.conf
+`,
+	"mcp": `besfort mcp [--socket PATH]
+
+The connection for an AI client on this computer. You don't start it yourself: you write it into the settings
+of the AI client, which then starts it. In a terminal it only waits for a client.
+
+  --socket PATH  on Linux: hand everything to a relay that runs under a user of its own, through this socket.
+                 So the AI client can't read the keys, and this command needs neither config nor key
+
+Examples, for Claude Code on macOS, and on Linux with the relay as a service:
+  claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp
+  claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp --socket /run/besfort-mcp.sock
+`,
+	"extension": `besfort extension
+
+What the extension for Claude Desktop starts. It gets the address and the key from there. You don't need it yourself.
+
+Example, how the extension starts it:
+  besfort extension
+`,
+	"connect": `besfort connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
+
+Connects this relay to a Besfort server. An admin gets the code there, on the page "Relay". It works once, and only
+for a few minutes. The relay needs its config first, see "besfort help init". On Linux, do this as root, and on
+Windows in a terminal opened with "Run as administrator". After that, start "besfort run".
+
+  --name NAME     what people see on the server. Without it, the name of this computer
+  --ca-file FILE  the certificate of your own authority, when the server's certificate comes from one
+  --key-in-file   for a container: keep the relay's own key in a file, which nothing encrypts
+
+Example:
+  besfort connect --name relay1 https://besfort.example.com CODE
+`,
+	"run": `besfort run [--log]
+
+Keeps the relay connected to the server until you stop it. Mostly a service starts it, not you.
+
+  --log  write the messages to relay.log next to the default config. The terminal shows only why it ended
+
+Example:
+  besfort run
+`,
+	"status": `besfort status
+
+Says whether the relay is connected to a server, since when, and if not, why.
+
+Example:
+  besfort status
+`,
+	"disconnect": `besfort disconnect
+
+Deletes the relay's own key and forgets the server. A relay that runs stops within seconds. The keys of your
+devices and the record of calls stay. To connect again, you need a new code from the server.
+
+Example:
+  besfort disconnect
+`,
+	"audit": `besfort audit [--last N] [--day YYYY-MM-DD] [--device NAME] [--refused] [FILE]
+besfort audit verify [FILE]
+
+Shows the last calls: when, what was asked and by whom, which device, and why one was refused or failed. "verify"
+checks the whole record: whether somebody changed a line in it or took one out. It can't notice lines that are
+missing at the end, or that somebody wrote the whole file anew. So keep the number and the hash that it shows on
+another computer.
+
+  --last N          that many calls, not 20
+  --day YYYY-MM-DD  the calls of one day, in the time of this computer
+  --device NAME     the calls to one device
+  --refused         only the calls that the relay refused
+  FILE              another file than the one in the config, for example one that you put aside
+
+Examples:
+  besfort audit --last 50 --refused
+  besfort audit verify
+`,
+	"support": `besfort support
+
+Writes a file for somebody who helps you, into the folder where you are. The names, addresses and keys of your
+network are left out, but no program can know every name: read it before you send it. The relay sends it to nobody.
+
+Example:
+  besfort support
+`,
+	"version": `besfort version
+
+Prints the version, and the system it was built for.
+
+Example:
+  besfort version
+`,
+	"help": `besfort help [COMMAND]
+
+Shows all commands, or everything about one.
+
+Example:
+  besfort help review
+`,
+}

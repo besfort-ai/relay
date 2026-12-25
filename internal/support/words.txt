@@ -72,6 +72,7 @@ area
 argument
 arguments
 as
+aside
 ask
 asked
 asks
@@ -130,15 +131,16 @@ certificate
 certificate-----
 certificates
 certutil
-chain
 challenge
 change
 changed
+changes
 characters
 check
 checked
 checks
 chmod
+choice
 choose
 chosen
 clean
@@ -159,6 +161,7 @@ colon
 colons
 column
 come
+comes
 comma
 command
 commands
@@ -282,7 +285,9 @@ ever
 every
 everybody
 everything
+exactly
 example
+examples
 exists
 exit
 expected
@@ -322,6 +327,7 @@ folder
 follow
 for
 forget
+forgets
 form
 format
 fortigate
@@ -347,13 +353,14 @@ group
 groups
 guests
 guide
-hands
+hand
 happened
 happens
 has
 hash
 have
 hello
+help
 helps
 here
 hexadecimal
@@ -395,6 +402,7 @@ invisible
 ip
 ips
 is
+isn
 issue
 it
 items
@@ -455,7 +463,6 @@ lists
 little
 lldp
 loadcredentialencrypted
-local
 lock
 locked
 locks
@@ -524,6 +531,7 @@ namespace
 naming
 necessary
 need
+needed
 needs
 negative
 neighbor
@@ -548,6 +556,7 @@ not_offered
 not_sent
 note
 nothing
+notice
 now
 null
 number
@@ -619,6 +628,7 @@ possible
 pppoe
 prev_hash
 print
+prints
 priv
 priv_credential
 problem
@@ -663,6 +673,7 @@ remove
 removed
 rename
 renamed
+repair
 repeats
 replaced
 report
@@ -769,7 +780,6 @@ state_unknown
 status
 stay
 stays
-stdin/stdout
 step
 still
 stop
@@ -778,6 +788,7 @@ stops
 storage
 store
 stored
+stores
 straight
 such
 sudo
@@ -839,6 +850,7 @@ try
 trying
 twice
 two
+type
 under
 underscore
 understand
@@ -899,6 +911,7 @@ which
 while
 who
 whole
+whom
 whose
 why
 window
@@ -917,11 +930,13 @@ write
 writes
 written
 wrong
+wrote
 yaml
 year
 yet
 you
 your
+yourself
 yyyy-mm-dd
 z
 zone

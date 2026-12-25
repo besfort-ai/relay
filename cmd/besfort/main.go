@@ -50,34 +50,28 @@ const usage = `besfort: read-only bridge between AI clients and the devices on y
 
 Usage:
   besfort [--config FILE] <command> [arguments]
-  besfort --version
+  besfort help <command>      all options of a command, and an example
 
-Commands:
-  init                 write an example config file
-  fingerprint URL      show the SHA-256 fingerprint of a device certificate, for pin_sha256
-  secret set REF       store a device credential (REF like keychain:fortigate-fw1)
+Set up:
+  init                 write an example config file, and say what to do next
+  fingerprint URL      show the fingerprint of a device's certificate, for the config
+  secret set REF       store the key of a device
   check                check the config and connect to every device
-  review [--device N] [--json]
-                       look for common mistakes in a firewall, a switch or
+
+Use:
+  review               look for common mistakes in a firewall, a switch or
                        an Active Directory
-  review --backup FILE [--json]
-                       review a FortiGate from its backup file, without
-                       a connection to it and without settings
-  mcp [--socket PATH]  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client).
-                       With --socket it needs neither config nor key, and hands everything to a relay
-                       that runs under a user of its own
-  extension            the same as mcp for the extension of Claude Desktop, which
-                       hands over the address and the key
-  connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
-                       connect this relay to a Besfort server, with a one-time code from
-                       there; --key-in-file is for a container
-  run [--log]          keep the relay connected until you stop it, with --log it
-                       writes its messages to relay.log next to its default config
+  mcp                  the connection for an AI client on this computer, which starts it
+  extension            the same for the extension of Claude Desktop
+  audit                show the last calls, and check the record of all calls
+
+With a Besfort server:
+  connect SERVER CODE  connect this relay, with a one-time code from there
+  run                  keep the relay connected until you stop it
   status               show whether the relay is connected
   disconnect           delete the relay's key and forget the server
-  audit [--last N] [--day YYYY-MM-DD] [--device N] [--refused] [FILE]
-                       show the last calls, and check the audit file on the way
-  audit verify [FILE]  check the hash chain of the audit file
+
+When something is wrong:
   support              write a file for somebody who helps you, without the names,
                        addresses and keys of your network
   version              print the version
@@ -136,7 +130,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	// Whoever asks a command for help wants nothing done. A command that doesn't exist stays an error.
 	if slices.Contains(commands, rest[0]) && slices.ContainsFunc(rest[1:], func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
-		rest = []string{"help"}
+		rest = []string{"help", rest[0]}
 	}
 	if len(rest) > 1 && slices.Contains(alone, rest[0]) {
 		fmt.Fprintf(stderr, "error: besfort %s takes nothing behind it, so nothing was done. --config belongs before the command: besfort --config FILE %[1]s\n", rest[0])
@@ -182,8 +176,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdAudit(*cfgPath, rest[1:], stdout)
 	case "support":
 		err = cmdSupport(ctx, *cfgPath, stdout)
-	case "help", "-h", "--help":
-		global.Usage()
+	case "help":
+		if len(rest) == 1 {
+			global.Usage()
+			break
+		}
+		page, ok := helps[rest[1]]
+		if !ok {
+			fmt.Fprintf(stderr, "unknown command %q\n\n", rest[1])
+			global.Usage()
+			return 2
+		}
+		fmt.Fprint(stderr, page)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n", rest[0])
 		global.Usage()
