@@ -106,6 +106,10 @@ type addressArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
 }
 
+type findArgs struct {
+	MAC string `json:"mac" jsonschema:"The hardware address of the device, such as 00:1b:21:aa:bb:cc."`
+}
+
 // Page is a part of a list. not_offered stands on every one, because each is read alone.
 type Page[T any] struct {
 	Device     string         `json:"device"`
@@ -188,6 +192,14 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return nil, err
 				}
 				return d.Addresses(ctx, a.Port, a.MAC, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("find_device_port", "Find the port of a device",
+			"Works for network switches, and asks all of them at once. Where is the device with this hardware address plugged in? Gives the switch, the port and the VLAN. "+
+				"answer is \"one port\", \"several ports\", \"port not known\" (the switch has the address, but not the port) or \"not seen\". With several ports, name them all and say that the switches don't show which one it is: never pick one. on_the_way has the ports that only lead to the switch where the device is. When there is a second way between switches, the device can also be at one of these, even when answer is \"one port\": say so. neighbors has at most ten names for each port, and more_neighbors is how many more there are. "+
+				"other_addresses above 0, or leads_to, or a neighbor that is a switch or an access point, mean that the device may not be plugged in at this port itself, but at something behind it: say so. another_port_has_this_name means that the name doesn't say which socket it is. The kind \"the switch itself\" means that the address belongs to the switch. "+
+				"A device that was quiet for some minutes is in no table, so not seen does not mean that it is gone. When there is switches_not_read, or not_offered for a switch, the device can be there: say so. "+notes,
+			sdk.Read, func(ctx context.Context, a findArgs) (any, error) {
+				return c.Find(ctx, a.MAC)
 			}),
 		sdk.MustTool("list_power_ports", "List ports with power over Ethernet",
 			"Works for network switches. Ports with power over Ethernet: whether they are on, whether they give power to a device now, and its power class. power_supplies says how much each unit has and how much is used. The standard numbers these ports by unit and port, and doesn't say which interface each one is. The numbers are usually those on the front of the switch. "+notes,

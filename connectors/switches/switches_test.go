@@ -50,6 +50,7 @@ func TestConnector(t *testing.T) {
 		},
 		ReadPaths: []string{"/get", "/bulk"},
 		Query:     []string{"oid", "rows"},
+		Args:      map[string][]string{"find_device_port": {`{"mac":"00:1b:21:00:00:01"}`}},
 	})
 }
 

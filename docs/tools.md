@@ -39,12 +39,30 @@
 | `list_interfaces` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB | Which ports are down, and for how long? Speed, traffic, errors, VLANs |
 | `list_vlans` | Q-BRIDGE-MIB | Which ports are in which VLAN, tagged or not? |
 | `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
-| `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | On which port is this device? |
+| `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | Which devices are behind this port? |
+| `find_device_port` | the same, LLDP-MIB, IEEE8023-LAG-MIB | Where is this device plugged in? Asks all switches at once |
 | `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
 
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
 have it, or the relay's user may not read it. **Tested with simulated switches only**, see the
 [switch guide](switch-setup.md).
+
+**`find_device_port` leaves a port out only when the port leads to another switch of the relay.** Both
+switches have to say over LLDP that they are connected to each other there. The other one has to have seen the
+device in the same VLANs, and the way has to end at a port where no other switch is heard. When several ports
+are left, it names them all. So it also does when a switch doesn't use LLDP or doesn't say the VLAN. A switch
+that gave no full answer in time, or that the relay didn't get to, is named, too.
+
+**It can still name a wrong port in one situation:** the device is on a small unmanaged switch in the cable between
+two switches, and this cable is not in use because there is a second way. It happens when the relay can't follow
+the second way to its end:
+
+- a switch there is not known, or didn't see the device
+- a cable there has no LLDP, or only in one direction
+- a switch doesn't say which of its ports or port groups LLDP means
+
+LLDP also has no proof of who speaks: a switch that says something false can appear instead of the right port. In
+all these cases, the right port stands under `on_the_way`.
 
 ## The names
 
