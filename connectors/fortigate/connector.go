@@ -237,6 +237,19 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
+		sdk.MustTool("list_nat_rules", "List address translation",
+			forFortiGates+"Where traffic from outside is forwarded to, and which outside addresses computers inside can get. kind forward (virtual IP): traffic to outside goes to inside. With outside_ports only these ports are forwarded, to inside_ports; without them every port goes to the same port inside, and with protocol icmp only ping and other ICMP. outside 0.0.0.0 is the address of the interface itself. servers are behind a load balancer, whose protocol ip means all traffic; limits of single servers are not shown. inside_ipv6 and inside_ipv4 are targets of the other kind of address. type dns-translation forwards nothing, it changes the address in DNS answers. only_from, only_via and services limit it further; in not_sent, a limit may exist that nobody knows. Without inside, inside_ipv6, inside_ipv4 and servers, or with a server without an address, the relay can't read where it leads. Whether anything answers there, this list doesn't say. kind group: several forwards under one name. kind pool (IP pool): addresses for traffic that goes out. A forward lets nothing in by itself: a firewall rule has to name it, or its group, as destination, so look at list_firewall_rules too. enabled is missing when there is no such switch. An empty list does not mean that no address is changed: a firewall rule with nat gives computers the address of the interface, and central NAT is not in this list. "+readNotes,
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				d, err := c.ask(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				all, err := d.NATRules(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return notedPage(d, all, a.Offset, a.Limit)
+			}),
 		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",
 			forFortiGates+"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {

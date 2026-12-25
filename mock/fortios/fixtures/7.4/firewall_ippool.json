@@ -1,0 +1,4 @@
+[
+  {"name": "Mail-Out", "type": "overload", "startip": "203.0.113.20", "endip": "203.0.113.20", "source-startip": "0.0.0.0", "source-endip": "0.0.0.0", "comments": "Fixed address for mail"},
+  {"name": "Guests-Out", "type": "one-to-one", "startip": "203.0.113.24", "endip": "203.0.113.27", "source-startip": "0.0.0.0", "source-endip": "0.0.0.0", "comments": ""}
+]

@@ -94,7 +94,7 @@ const labFindings = "FGT-001 high policy 9, FGT-002 medium policy 1, FGT-003 hig
 func TestSame(t *testing.T) {
 	m, d, ask := lab(t)
 	n, out := check(t, d, ask, labFindings)
-	if n != 0 || !strings.Contains(out, " fields compared, 0 different, 1 removed on purpose, 0 of 9 tools refused") ||
+	if n != 0 || !strings.Contains(out, " fields compared, 0 different, 1 removed on purpose, 0 of 10 tools refused") ||
 		!strings.Contains(out, "not in the answer: uuid") {
 		t.Errorf("%d\n%s", n, out)
 	}
@@ -169,6 +169,58 @@ func TestAccessOnEveryAddress(t *testing.T) {
 		}
 		if n, out := check(t, d, ask, ""); n != 0 {
 			t.Errorf("%s: %d\n%s", port, n, out)
+		}
+	}
+}
+
+// Every kind of forward: as it is, without each of its fields, and with an entry without a value in each of its lists.
+func TestEveryForward(t *testing.T) {
+	usual := object{"type": "static-nat", "server-type": "", "src-filter": []object{{"range": "198.51.100.0/24"}}, "service": []object{{"name": "HTTPS"}}, "extip": "203.0.113.10", "extaddr": []object{},
+		"nat44": "enable", "nat46": "disable", "nat66": "enable", "nat64": "disable", "mappedip": []object{{"range": "10.0.0.1"}}, "mapped-addr": "web", "extintf": "any", "status": "enable",
+		"portforward": "enable", "protocol": "tcp", "extport": "443", "mappedport": "8443", "srcintf-filter": []object{{"interface-name": "port1"}}, "ipv6-mappedip": "::", "ipv6-mappedport": "0",
+		"embedded-ipv4-address": "disable", "ipv4-mappedip": "0.0.0.0", "ipv4-mappedport": "0",
+		"realservers": []object{{"type": "ip", "ip": "10.0.0.5", "address": "", "port": 0, "status": "active"}, {"type": "address", "ip": "0.0.0.0", "address": "web", "port": 80, "status": "standby"}}}
+	var all []object
+	add := func(changes ...object) {
+		one := maps.Clone(usual)
+		for _, c := range changes {
+			maps.Copy(one, c)
+		}
+		one["name"] = fmt.Sprintf("forward %d", len(all))
+		all = append(all, one)
+	}
+	for _, kind := range []object{
+		{}, {"portforward": "disable"}, {"protocol": "icmp"}, {"type": "fqdn"}, {"extaddr": []object{{"name": "shop"}}}, {"extaddr": []object{{"name": "shop"}}, "extip": "0.0.0.0"},
+		{"type": "access-proxy", "server-type": "https"}, {"type": "server-load-balance", "server-type": "http", "portforward": "disable"}, {"type": "server-load-balance", "server-type": "ip"},
+		{"nat46": "enable", "ipv6-mappedip": "2001:db8::1", "ipv6-mappedport": "9443", "nat64": "enable", "ipv4-mappedip": "10.0.0.2", "ipv4-mappedport": "9443"},
+		{"nat44": "disable", "nat46": "enable", "nat66": "disable", "nat64": "enable"}, {"nat64": "enable", "embedded-ipv4-address": "enable"},
+	} {
+		add(kind)
+		for field, value := range usual {
+			add(kind, object{field: nil})
+			if _, list := value.([]object); list {
+				add(kind, object{field: []object{{}}})
+			}
+		}
+		for _, server := range usual["realservers"].([]object) {
+			for field := range server {
+				one := maps.Clone(server)
+				delete(one, field)
+				add(kind, object{"realservers": []object{server, one}})
+			}
+		}
+	}
+	groups := []object{{"name": "g", "interface": "any", "member": []object{{"name": "x"}}}, {"interface": "any", "member": []object{{}}}, {"name": "no interface", "member": nil}}
+	m, d, ask := lab(t)
+	for _, x := range []struct {
+		path string
+		list []object
+	}{{fortigate.PathVIPs, all}, {fortigate.PathVIPs6, all}, {fortigate.PathVIPGroups, groups}, {fortigate.PathVIPGroups6, groups}} {
+		if err := m.SetResults(x.path, x.list); err != nil {
+			t.Fatal(err)
+		}
+		if n, out := check(t, d, ask, ""); n != 0 {
+			t.Errorf("%s: %d\n%s", x.path, n, out)
 		}
 	}
 }
