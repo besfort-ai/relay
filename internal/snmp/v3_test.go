@@ -524,6 +524,45 @@ func TestWrongIDInOneOfTwoSessions(t *testing.T) {
 	}
 }
 
+// What a device says about itself counts only once a signed answer has proven it. When the first request fails, the next
+// one asks again, without a new start of the relay.
+func TestFailedFirstRequest(t *testing.T) {
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	cfg := configV3()
+	var asked atomic.Int32
+	var away atomic.Bool
+	cfg.Address = instead(t, start(t, agentV3(), values().Handler(), cfg).cfg.Address, func(request, answer []byte) [][]byte {
+		m, err := readV3(bytes.Clone(request))
+		switch {
+		case err != nil, away.Load():
+			return nil
+		case m.flags&flagAuth == 0 && asked.Add(1) == 1:
+			return [][]byte{v3Message(m.id, 0, security{engine: []byte("made up"), boots: 1, time: 1}, scoped(nil, nil))}
+		case asked.Load() == 1:
+			return nil // some devices say nothing about a request that isn't for their id
+		}
+		return [][]byte{answer}
+	})
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, c).Get(name); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("the first request: %v", err)
+	}
+	if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" || asked.Load() != 2 {
+		t.Errorf("the next request: %+v, %v, asked %d times for the id", rows, err, asked.Load())
+	}
+	away.Store(true)
+	if _, err := open(t, c).Get(name); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("a device that is away: %v", err)
+	}
+	away.Store(false)
+	if _, err := open(t, c).Get(name); err != nil || asked.Load() != 2 {
+		t.Errorf("a proven id is asked for again: %v, %d times", err, asked.Load())
+	}
+}
+
 // The same with real requests, at any moment.
 func TestTwoSessionsAtOnce(t *testing.T) {
 	name := MustOID("1.3.6.1.2.1.1.5.0")

@@ -466,6 +466,7 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		access.Auth, access.Priv = cmp.Or(d.Auth, "sha256"), cmp.Or(d.Priv, "aes128")
 	}
 	var missing error
+	said := map[string]bool{} // what stands in the error already
 	for _, c := range []struct {
 		field, ref string
 		to         *string
@@ -477,6 +478,12 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		if *c.to, err = find(c.ref); err == nil {
 			continue
 		}
+		text := err.Error()
+		if said[text] { // such as a server with the passwords that doesn't answer
+			missing = fmt.Errorf("%w, and the same for the setting %s", missing, c.field)
+			continue
+		}
+		said[text] = true
 		err = fmt.Errorf("%w (setting %s)", err, c.field) // "auth_credential: …" would look like a secret
 		if missing != nil {
 			err = fmt.Errorf("%w; %w", missing, err)

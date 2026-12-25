@@ -127,9 +127,14 @@ func TestADeviceThatIsNotSetUp(t *testing.T) {
 		t.Errorf("check: %d %s %s", code, out, errOut)
 	}
 	edit(t, cfg, "env:SW_PRIV", "env:SW_NONE")
-	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "(setting auth_credential); credential in env: there is no secret under this name. The variable is only there in the terminal where you set it: set it here, or start the relay from there (setting priv_credential)") {
+	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "there is no secret under this name. The variable is only there in the terminal where you set it: set it here, or start the relay from there (setting auth_credential), and the same for the setting priv_credential\n") {
 		t.Errorf("both passwords are missing: %s", out)
 	}
+	edit(t, cfg, `"priv_credential":"env:SW_NONE"`, `"priv_credential":"nowhere:SW_NONE"`)
+	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "(setting auth_credential); ") || !strings.Contains(out, "(setting priv_credential)\n") {
+		t.Errorf("both are missing, each for a reason of its own: %s", out)
+	}
+	edit(t, cfg, `"priv_credential":"nowhere:SW_NONE"`, `"priv_credential":"env:SW_NONE"`)
 	if out, errOut, code := runCLI(t, "--config", cfg, "review"); code != 0 || !strings.Contains(out, "Firewall review") {
 		t.Errorf("review of the FortiGate: %d %s", code, errOut)
 	}
