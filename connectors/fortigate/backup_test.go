@@ -191,35 +191,40 @@ func TestBackupPolicies(t *testing.T) {
 		gap    string
 	}{
 		// Without the list of services nobody knows what HTTPS opens besides, so FGT-003 stays open.
-		"a server, only antivirus":   {server + "        set av-profile \"default\"\n", []string{"FGT-011"}, "FGT-003"},
-		"a server with IPS":          {server + "        set ips-sensor \"default\"\n", nil, "FGT-003"},
-		"open to the internet":       {open, []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"open through SD-WAN":        {strings.Replace(open, "\"wan1\"", "\"lines\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"no action is deny":          {strings.Replace(open, "        set action accept\n", "", 1), nil, ""},
-		"switched off":               {open + "        set status disable\n", []string{"FGT-009"}, ""},
-		"a limit the relay knows":    {open + "        set reputation-minimum 3\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"a field nobody knows":       {open + "        set new-in-this-version hunter2\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"a part nobody knows":        {open + "        config new-part\n            edit 1\n                set value hunter2\n            next\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"such a part, empty":         {open + "        config new-part\n        end\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"such a part, no value":      {open + "        config new-part\n            set value ''\n        end\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"a default taken away in it": {open + "        config new-part\n            unset options\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"and one level deeper":       {open + "        config new-part\n            config inner\n                unset options\n            end\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"switched off in it":         {open + "        config new-part\n            set status disable\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"a zero in it":               {open + "        config new-part\n            set hours 0\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"more behind its name":       {open + "        config new-part hunter2\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"only an entry in it":        {open + "        config new-part\n            edit 1\n            next\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"a part in an empty one":     {open + "        config new-part\n            config inner\n                set value hunter2\n            end\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"switched on in it":          {open + "        config new-part\n            set status enable\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"log set":                    {open + "        set logtraffic all\n", []string{"FGT-002", "FGT-005"}, ""},
-		"log back to its default":    {open + "        set logtraffic all\n        unset logtraffic\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"a field nobody knows, off":  {open + "        set new-in-this-version disable\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"one with a zero":            {open + "        set new-in-this-version 0\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
-		"one without a value":        {open + "        set new-in-this-version ''\n        set reputation-minimum 0\n        set ztna-destination disable\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"a limit taken back":         {open + "        set vlan-filter 1-5\n        unset vlan-filter\n        set new hunter2\n        unset new\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"inspected":                  {open + "        set utm-status enable\n        set ssl-ssh-profile \"deep-inspection\"\n        set dnsfilter-profile \"d\"\n", []string{"FGT-002"}, ""},
-		"from FortiGuard's list":     {strings.Replace(open, "set srcaddr \"all\"", "set internet-service-src enable\n        set internet-service-src-fortiguard \"Botnet\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
-		"end date is over":           {open + "        set policy-expiry enable\n        set policy-expiry-date-utc 1578679200\n", []string{"FGT-009"}, ""},
-		"a name over several lines":  {open + "        set comments \"first\nend\nconfig firewall policy\n    edit 7\"\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a server, only antivirus":          {server + "        set av-profile \"default\"\n", []string{"FGT-011"}, "FGT-003"},
+		"a server with IPS":                 {server + "        set ips-sensor \"default\"\n", nil, "FGT-003"},
+		"open to the internet":              {open, []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"open through SD-WAN":               {strings.Replace(open, "\"wan1\"", "\"lines\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"no action is deny":                 {strings.Replace(open, "        set action accept\n", "", 1), nil, ""},
+		"switched off":                      {open + "        set status disable\n", []string{"FGT-009"}, ""},
+		"a limit the relay knows":           {open + "        set reputation-minimum 3\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a field nobody knows":              {open + "        set new-in-this-version hunter2\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a part nobody knows":               {open + "        config new-part\n            edit 1\n                set value hunter2\n            next\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"such a part, empty":                {open + "        config new-part\n        end\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"such a part, no value":             {open + "        config new-part\n            set value ''\n        end\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a default taken away in it":        {open + "        config new-part\n            unset options\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"and one level deeper":              {open + "        config new-part\n            config inner\n                unset options\n            end\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"switched off in it":                {open + "        config new-part\n            set status disable\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a zero in it":                      {open + "        config new-part\n            set hours 0\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"more behind its name":              {open + "        config new-part hunter2\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"only an entry in it":               {open + "        config new-part\n            edit 1\n            next\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"a part in an empty one":            {open + "        config new-part\n            config inner\n                set value hunter2\n            end\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"switched on in it":                 {open + "        config new-part\n            set status enable\n        end\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"log set":                           {open + "        set logtraffic all\n", []string{"FGT-002", "FGT-005"}, ""},
+		"log back to its default":           {open + "        set logtraffic all\n        unset logtraffic\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a field nobody knows, off":         {open + "        set new-in-this-version disable\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"one with a zero":                   {open + "        set new-in-this-version 0\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"one without a value":               {open + "        set new-in-this-version ''\n        set reputation-minimum 0\n        set capture-packet disable\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a limit taken back":                {open + "        set vlan-filter 1-5\n        unset vlan-filter\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"a default nobody knows taken away": {open + "        unset new-in-this-version\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"one set and taken back":            {open + "        set new hunter2\n        unset new\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"objects with odd names":            {open + "        set ztna-destination \"0\"\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"the same, disable":                 {open + "        set ztna-destination \"disable\"\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"the same, a tag":                   {open + "        set ztna-ems-tag6 \"0\"\n", []string{"FGT-004", "FGT-005"}, "FGT-002"},
+		"inspected":                         {open + "        set utm-status enable\n        set ssl-ssh-profile \"deep-inspection\"\n        set dnsfilter-profile \"d\"\n", []string{"FGT-002"}, ""},
+		"from FortiGuard's list":            {strings.Replace(open, "set srcaddr \"all\"", "set internet-service-src enable\n        set internet-service-src-fortiguard \"Botnet\"", 1), []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
+		"end date is over":                  {open + "        set policy-expiry enable\n        set policy-expiry-date-utc 1578679200\n", []string{"FGT-009"}, ""},
+		"a name over several lines":         {open + "        set comments \"first\nend\nconfig firewall policy\n    edit 7\"\n", []string{"FGT-002", "FGT-004", "FGT-005"}, ""},
 	} {
 		rep, err := reviewBackup(t, backupHead+rulesOn+ifaces+sdwan+"config firewall policy\n    edit 4\n"+c.policy+"    next\nend\n")
 		if err != nil {
@@ -717,7 +722,7 @@ func TestBackupCapitalLetters(t *testing.T) {
 		return backupHead + "config system interface\nedit \"wan1\"\nset role wan\nset ip 192.0.2.1 255.255.255.0\nset secondary-IP enable\nconfig secondaryip\nedit 1\nset ip 192.0.2.2 255.255.255.0\nnext\nend\nnext\nedit \"lan\"\nset role lan\nnext\nend\n" +
 			"config system New-Part\nset Some-Thing 1\nend\nconfig firewall policy\n" + strings.Replace(policy, "MORE", more, 1) + "end\n"
 	}
-	for more, limited := range map[string]bool{"set comments x": false, "set Some-Thing 1": true, "config Some-Thing\nset A 1\nend": true, "set Some-Thing 1\nunset Some-Thing": false} {
+	for more, limited := range map[string]bool{"set comments x": false, "set Some-Thing 1": true, "config Some-Thing\nset A 1\nend": true, "unset Some-Thing": true} {
 		rep, err := reviewBackup(t, file(more))
 		if err != nil {
 			t.Errorf("%q: %v", more, err)
