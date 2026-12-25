@@ -9,6 +9,7 @@ package audit
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -136,35 +137,40 @@ func Writable(path string) error {
 
 // Open opens or creates the audit file at path and checks the whole chain.
 // A broken chain is an error: the relay does not append to a file it cannot trust.
-func Open(path string) (*Log, error) {
-	l, err := read(path)
+func Open(path string) (*Log, error) { return OpenContext(context.Background(), path) }
+
+// OpenContext is Open, and ends with the error of ctx when that ends. A long file takes some seconds.
+func OpenContext(ctx context.Context, path string) (*Log, error) {
+	l, err := read(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	if err := l.join(); err != nil {
+	if err := l.join(ctx); ctx.Err() != nil {
+		return nil, errors.Join(ctx.Err(), l.f.Close())
+	} else if err != nil {
 		return nil, errors.Join(fmt.Errorf("audit: %s: %w. Stop every relay on this computer and move the file to another folder. Keep it, because it is a record. The relay then starts a new one", path, err), l.f.Close())
 	}
 	return l, nil
 }
 
 // join takes the lock for a moment and reads what came after read.
-func (l *Log) join() error {
+func (l *Log) join(ctx context.Context) error {
 	if err := lock(l.f); err != nil {
 		return err
 	}
 	defer unlock(l.f)
 	early := l.size > 0
-	err := l.catchUp()
+	err := l.catchUp(ctx)
 	if err != nil && early { // somebody may have changed the file since read
 		l.size, l.seq, l.prev = 0, 0, Genesis
-		err = l.catchUp()
+		err = l.catchUp(ctx)
 	}
 	return err
 }
 
 // read opens or creates the file and checks all lines but the last, without the lock. That can take a while
 // with a long file, and other relays go on writing meanwhile.
-func read(path string) (*Log, error) {
+func read(ctx context.Context, path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
@@ -175,7 +181,7 @@ func read(path string) (*Log, error) {
 	l := &Log{f: f, prev: Genesis, now: func() time.Time { return time.Now().UTC() }}
 	if info, err := f.Stat(); err == nil {
 		if size := beforeLastLine(f, info.Size()); size > 0 {
-			_ = l.readTo(size) // a mistake in the file shows again under the lock
+			_ = l.readTo(ctx, size) // a mistake in the file shows again under the lock
 		}
 	}
 	return l, nil
@@ -204,7 +210,7 @@ func beforeLastLine(f io.ReaderAt, size int64) int64 {
 }
 
 // catchUp reads and checks the lines that are new in the file. The caller holds the lock.
-func (l *Log) catchUp() error {
+func (l *Log) catchUp(ctx context.Context) error {
 	info, err := l.f.Stat()
 	if err != nil || info.Size() == l.size {
 		return err
@@ -212,12 +218,25 @@ func (l *Log) catchUp() error {
 	if info.Size() < l.size {
 		return errors.New("lines are missing at the end")
 	}
-	return l.readTo(info.Size())
+	return l.readTo(ctx, info.Size())
+}
+
+// untilStopped reads until its context ends.
+type untilStopped struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (u untilStopped) Read(b []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.r.Read(b)
 }
 
 // readTo reads and checks the file from where it was read last up to size.
-func (l *Log) readTo(size int64) error {
-	seq, prev, err := verify(io.NewSectionReader(l.f, l.size, size-l.size), l.seq, l.prev, func(Event) {})
+func (l *Log) readTo(ctx context.Context, size int64) error {
+	seq, prev, err := verify(untilStopped{ctx, io.NewSectionReader(l.f, l.size, size-l.size)}, l.seq, l.prev, func(Event) {})
 	if err != nil {
 		return err
 	}
@@ -240,7 +259,7 @@ func (l *Log) Append(e Event) (Event, error) {
 		return e, fmt.Errorf("audit: %w", err)
 	}
 	defer unlock(l.f)
-	if err := l.catchUp(); err != nil {
+	if err := l.catchUp(context.Background()); err != nil { // a call is not stopped in the middle of its line
 		return e, fmt.Errorf("audit: %w", err)
 	}
 	e.Seq = l.seq + 1

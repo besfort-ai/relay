@@ -10,7 +10,7 @@ import (
 
 // Report is what a review found. Markdown writes it for a person.
 type Report struct {
-	Heading    string // the first lines, about the device
+	Heading    string // the first lines, about the device. A name in them has to go through InMarkdown before
 	Counts     map[string]int
 	NotChecked []Gap
 	Findings   []Finding
