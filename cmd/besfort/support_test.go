@@ -339,7 +339,7 @@ func TestSupportWhenThingsAreBroken(t *testing.T) {
 		},
 		{
 			name: "no place for the record", settings: `"audit_file":"config.json/Our Management Network/audit.jsonl",`,
-			want: []string{"This user can't write the record of calls: "},
+			want: []string{"The record of calls can't be written: "},
 		},
 		{
 			name: "a closed file with other signs in its path", settings: `"openbao":{"url":"https://b.example","role_id":"r","credential":"env:K","ca_file":"../Our \u0026 19\" Company \/\/Management Files\/ca.pem"},`,

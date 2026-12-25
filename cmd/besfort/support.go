@@ -416,8 +416,11 @@ func serverState(cfg *config.Config, cfgPath string, clean *support.Cleaner) str
 
 // recordOfCalls says whether the record is whole, and shows the last 20 calls that brought no answer.
 func recordOfCalls(say func(string, ...any), clean *support.Cleaner, cfg *config.Config, name map[string]string) {
-	if err := audit.Writable(cfg.AuditFile); err != nil {
-		say("\nThis user can't write the record of calls: %s", clean.Clean(err.Error()))
+	switch err := audit.Writable(cfg.AuditFile); {
+	case errors.Is(err, audit.ErrRoomUnknown):
+		say("\nThe record of calls: %v", err)
+	case err != nil:
+		say("\nThe record of calls can't be written: %s", clean.Clean(err.Error()))
 	}
 	f, err := os.Open(cfg.AuditFile)
 	if errors.Is(err, os.ErrNotExist) {

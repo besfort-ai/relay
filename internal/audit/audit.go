@@ -9,6 +9,7 @@ package audit
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -101,12 +102,33 @@ func open(path string, flag int) (*os.File, error) {
 // ErrNoFolder means that the folder of the audit file is not there and this user cannot make it.
 var ErrNoFolder = errors.New("audit: the folder of the audit file is not there, and this user cannot make it")
 
-// Writable says whether this user can write to the audit file at path. It leaves nothing behind:
-// a file that root makes here would later be closed to the user of a service.
+// ErrNoRoom means that this user can open the audit file, but nothing more can be written on its disk. Mostly the disk is full.
+var ErrNoRoom = errors.New("audit: nothing can be written")
+
+// ErrRoomUnknown means that this user can write to the audit file, and that nobody knows whether there is room for more.
+var ErrRoomUnknown = errors.New("this user can't make a file beside the audit file, so the check couldn't see whether there is room for more calls")
+
+// Writable says whether this user can write to the audit file at path, and whether there is room for
+// more calls. It leaves nothing behind: a file that root makes here would later be closed to the user
+// of a service. It doesn't write into the audit file itself, because a relay may be using it.
 func Writable(path string) error {
 	f, err := open(path, 0)
 	if err == nil {
-		return f.Close()
+		if err := f.Close(); err != nil {
+			return err
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real // a link can lead to another disk
+		}
+		folder := filepath.Dir(path)
+		probe, err := makeProbe(folder)
+		if errors.Is(err, os.ErrPermission) {
+			return ErrRoomUnknown
+		}
+		if err != nil { // some file systems refuse a new file when they are full
+			return noRoom(folder, err)
+		}
+		return tryRoom(folder, probe)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -117,21 +139,57 @@ func Writable(path string) error {
 		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
 			return fmt.Errorf("audit: %s is a file and not a folder", folder)
 		}
-		probe, err := os.CreateTemp(folder, ".besfort-*")
+		probe, err := makeProbe(folder)
 		switch {
 		case err == nil:
-			return errors.Join(probe.Close(), os.Remove(probe.Name()))
+			return tryRoom(folder, probe)
 		case errors.Is(err, os.ErrNotExist) && filepath.Dir(folder) != folder:
 			folder, missing = filepath.Dir(folder), true
 		case missing:
 			return ErrNoFolder
 		default:
-			if why := (*os.PathError)(nil); errors.As(err, &why) {
-				err = why.Err // without the made-up name
-			}
-			return fmt.Errorf("audit: no file can be made in %s: %w", folder, err)
+			return fmt.Errorf("audit: no file can be made in %s: %w", folder, withoutName(err))
 		}
 	}
+}
+
+// These two are variables, so that a test can have a full disk.
+var (
+	makeProbe = func(folder string) (*os.File, error) { return os.CreateTemp(folder, ".besfort-*") }
+	fill      = func(f *os.File) error {
+		some := make([]byte, 64<<10) // as much as some calls need
+		_, _ = rand.Read(some)       // a disk that compresses has room for zeros when it is full
+		if _, err := f.Write(some); err != nil {
+			return err
+		}
+		return f.Sync()
+	}
+)
+
+// tryRoom writes into the probe and removes it again.
+func tryRoom(folder string, probe *os.File) error {
+	// Without its name the file is gone when somebody ends the program now. Windows only removes it later.
+	early := os.Remove(probe.Name())
+	err, closed := fill(probe), probe.Close()
+	if early != nil {
+		early = os.Remove(probe.Name())
+	}
+	if err != nil {
+		return noRoom(folder, err)
+	}
+	return errors.Join(closed, early)
+}
+
+func noRoom(folder string, err error) error {
+	return fmt.Errorf("%w in %s: %w", ErrNoRoom, folder, withoutName(err))
+}
+
+// withoutName takes the made-up name of the probe out of an error.
+func withoutName(err error) error {
+	if why := (*os.PathError)(nil); errors.As(err, &why) {
+		return why.Err
+	}
+	return err
 }
 
 // Open opens or creates the audit file at path and checks the whole chain.

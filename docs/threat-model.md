@@ -3,6 +3,7 @@
 This page is about the relay as it is in the repository today. **Not in v0.2.0:**
 
 - a backup file with a name that has no quotes counts as damaged
+- a look at the room on the disk, in `besfort check`
 - a stopped question to a FortiGate that goes on
 - port forwards of an OPNsense
 - the setting that hides users and public addresses

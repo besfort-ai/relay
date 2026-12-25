@@ -139,7 +139,7 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 	log.mu.Lock()
 	log.fail = true
 	log.mu.Unlock()
-	if res, err = ask(t.Context(), c, "list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "audit log") {
+	if res, err = ask(t.Context(), c, "list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "audit log") || !strings.Contains(res.Texts[0], "besfort check") {
 		t.Errorf("without an audit line: %+v, %v", res, err)
 	}
 }
