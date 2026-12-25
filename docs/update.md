@@ -70,7 +70,7 @@ Go on only when every device says `ok`. Windows doesn't let anybody replace a pr
 name. So swap the two first, and then start the relay again:
 
 ```powershell
-Move-Item -Force .\besfort.exe .\besfort-old.exe
+if (Test-Path .\besfort-new.exe) { Move-Item -Force .\besfort.exe .\besfort-old.exe }
 Move-Item .\besfort-new.exe .\besfort.exe
 Stop-ScheduledTask -TaskName "Besfort relay"
 Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
@@ -78,11 +78,13 @@ Start-ScheduledTask -TaskName "Besfort relay"
 .\besfort.exe --version
 ```
 
-Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`.
+Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`, with a
+time from just now.
 
-Does a line with `Move-Item` end with an error? Then another program still uses one of the files, such as an AI client that
-runs since the last update, or a virus scanner. Close the client or wait a moment, and run the lines again from that one
-on. An AI client that uses the relay on this computer gets the new version when you start the client again.
+Does a line end with an error? Then another program may still use one of the files, such as an AI client that
+runs since the last update, or a virus scanner. Close the client or wait a moment, and run all of these lines again. That
+does no harm: what is done already stays as it is, and its line only says that there is no `besfort-new.exe` any more.
+An AI client that uses the relay on this computer gets the new version when you start the client again.
 
 ## 4. Without a server
 
@@ -142,11 +144,12 @@ systemctl start besfort
 
 After some seconds, `besfort status` says `Connected since` again.
 
-On Windows, in PowerShell as Administrator:
+On Windows, in PowerShell as Administrator. `besfort check` says where the audit file is. If yours has another place, change
+the line for it first:
 
 ```powershell
 cd "C:\Program Files\Besfort"
-Move-Item -Force .\besfort.exe .\besfort-new.exe
+if (Test-Path .\besfort-old.exe) { Move-Item -Force .\besfort.exe .\besfort-new.exe }
 Move-Item .\besfort-old.exe .\besfort.exe
 Stop-ScheduledTask -TaskName "Besfort relay"
 Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
@@ -154,8 +157,8 @@ Move-Item C:\ProgramData\Besfort\relay\audit.jsonl "C:\ProgramData\Besfort\relay
 Start-ScheduledTask -TaskName "Besfort relay"
 ```
 
-`besfort-new.exe` is then the version that you left. `besfort check` says where the audit file is, if yours has another
-place. Without a server, close the AI client first, move both files, and open it again.
+`besfort-new.exe` is then the version that you left. When a line ends with an error, you can run all of them again, as in step 3.
+Without a server, close the AI client first, move both files, and open it again.
 
 **Keep the moved file.** It is the record of your calls. Its name has the date and the time, and `mv -n` replaces no file,
 so it never takes the place of one from before. Give it such a name on Windows and macOS too. The newer version can

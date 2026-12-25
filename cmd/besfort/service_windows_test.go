@@ -189,18 +189,31 @@ func TestWindowsService(t *testing.T) {
 	answers.want(t, 3)
 	connected()
 
-	// Back to the old version, with the record of the calls put aside, as in docs/update.md.
-	if out, err := powershell(t, guide(t, "../../docs/update.md", "## 5. Go back", 1)[0]); err != nil {
-		t.Fatalf("the way back: %v\n%s", err, out)
+	// Somebody who saw an error runs all lines again. A line that fails doesn't stop the next one then.
+	const goOn = "$ErrorActionPreference = 'Continue'\n"
+	folder := `cd "` + programs + "\"\n"
+	if out, err := powershell(t, goOn+folder+update[1]); err != nil || !strings.Contains(out, "besfort v0.0.2 ") {
+		t.Fatalf("the update once more: %v\n%s", err, out)
 	}
 	answers.want(t, 4)
 	connected()
-	must("besfort v0.0.1 ", "", "--version")
-	aside, err := filepath.Glob(filepath.Join(relay, "audit-*.jsonl"))
-	if err != nil || len(aside) != 1 {
-		t.Fatalf("files put aside: %v %v, want one", aside, err)
+
+	// Back to the old version, with the record of the calls put aside, as in docs/update.md.
+	back := guide(t, "../../docs/update.md", "## 5. Go back", 1)[0]
+	for i, first := range []string{"", goOn} {
+		if out, err := powershell(t, first+back); err != nil {
+			t.Fatalf("the way back: %v\n%s", err, out)
+		}
+		answers.want(t, 5+i)
+		connected()
+		must("besfort v0.0.1 ", "", "--version")
 	}
-	must("3 events, chain intact", "", "audit", "verify", aside[0])
+	aside, err := filepath.Glob(filepath.Join(relay, "audit-*.jsonl"))
+	if err != nil || len(aside) != 2 {
+		t.Fatalf("files put aside: %v %v, want two", aside, err)
+	}
+	must("4 events, chain intact", "", "audit", "verify", aside[0])
+	must("1 events, chain intact", "", "audit", "verify", aside[1])
 	must("1 events, chain intact", "", "audit", "verify", filepath.Join(relay, "audit.jsonl"))
 
 	// Remove it, as in docs/connect.md. Nothing stays.
