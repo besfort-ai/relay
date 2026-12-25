@@ -34,6 +34,8 @@ Without it, compare the SHA-256 of the file with the line in `SHA256SUMS` on the
 Windows shows capital letters, `SHA256SUMS` has small ones. That makes no difference. If Safari left a file that ends
 with `.tar`, switch off "Open safe files after downloading" in its settings and download it again.
 
+On a computer with Linux you can also [build the same file yourself](same-files.md) and compare.
+
 ## 2. Unpack
 
 **Windows:** first right-click the zip, choose Properties, and tick Unblock if it is there. Windows marks files from the
