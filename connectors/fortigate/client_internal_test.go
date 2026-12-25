@@ -302,6 +302,344 @@ func TestTwoQuestionsAtTheSameTime(t *testing.T) {
 	}
 }
 
+// Somebody stops questions. The stop counts as before, but the question goes on, and its late answer takes the
+// doubt away. The key is sent with each question of the table that isn't held back, and never by the relay itself.
+func TestAStoppedQuestionGoesOn(t *testing.T) {
+	const second, minute = time.Second, time.Minute
+	type question struct {
+		at, stops time.Duration // stops is 0 when nobody stops it
+		want      string        // of its answer
+	}
+	stop := func(at, stops time.Duration) question { return question{at, stops, "context canceled"} }
+	for name, x := range map[string]struct {
+		never bool          // the key never worked before
+		waits bool          // the relay already waits, because the FortiGate was too slow
+		after time.Duration // the FortiGate needs this long for an answer
+		from  time.Duration // the key is right from here on
+		until time.Duration // and up to here, when that is set
+		ask   []question
+		asked int32
+	}{
+		"five in a row":                      {after: 2 * second, ask: []question{stop(0, second), stop(3*second, second), stop(6*second, second), stop(9*second, second), stop(12*second, second), {16 * second, 0, ""}}, asked: 6},
+		"two at once":                        {after: 5 * second, ask: []question{stop(0, second), stop(0, second), {second * 6, 0, ""}}, asked: 3},
+		"two one after the other, too early": {after: 10 * second, ask: []question{stop(0, second), stop(2*second, second), {4 * second, 0, "waits a minute"}, {11 * second, 0, "waits a minute"}, {64 * second, 0, ""}}, asked: 3},
+		"a key that never worked before":     {never: true, after: 2 * second, ask: []question{stop(0, second), {second * 3 / 2, 0, "waits a minute"}, {3 * second, 0, ""}}, asked: 2},
+		"no answer in time":                  {after: minute, ask: []question{stop(0, second), stop(3*second, second), {30 * second, 0, "waits a minute"}}, asked: 2},
+		"a key that is wrong by now":         {after: 2 * second, from: 24 * time.Hour, ask: []question{stop(0, second), {4 * second, 0, "HTTP 401"}, {minute, 0, "HTTP 401"}, {6 * minute, 0, "HTTP 401"}, {time.Hour, 0, "HTTP 401"}}, asked: 3},
+		"two stops, wrong by now":            {after: 2 * second, from: 24 * time.Hour, ask: []question{stop(0, second), stop(4*second, second), {10 * second, 0, "waits a minute"}, {2 * minute, 0, "HTTP 401"}, {time.Hour, 0, "HTTP 401"}}, asked: 3},
+		"changed before the late answer":     {after: 5 * second, until: 3 * second, ask: []question{stop(0, second), {4 * second, 0, "HTTP 401"}, {minute, 0, "HTTP 401"}}, asked: 2},
+		// The good answer at 5 seconds says nothing about the second question, which had a wrong key already.
+		"changed between two stops": {after: 5 * second, until: 5500 * time.Millisecond, ask: []question{stop(0, second), stop(2*second, second), {6 * second, 0, "waits a minute"}, {8 * second, 0, "waits a minute"}, {2 * minute, 0, "HTTP 401"}, {time.Hour, 0, "HTTP 401"}}, asked: 3},
+		// Just starting: a 401 for the stopped one is no try that others lose.
+		"right after 30 seconds":    {after: 2 * second, from: 30 * second, ask: []question{stop(0, second), {40 * second, 0, ""}, {4 * minute, 0, ""}}, asked: 3},
+		"nobody else for 6 minutes": {after: 2 * second, from: 30 * second, ask: []question{stop(0, second), stop(6*minute, second), {8 * minute, 0, ""}, {time.Hour, 0, ""}}, asked: 4},
+		"the second try is stopped": {after: 2 * second, from: 30 * second, ask: []question{{0, 0, "HTTP 401"}, stop(6*minute, second), {8 * minute, 0, "HTTP 401"}}, asked: 2},
+		"stopped after a wait":      {waits: true, after: 5 * second, ask: []question{{second, 0, "too slow"}, stop(2*minute, second), {2*minute + 3*second, 0, "waits 5 minutes"}, {2*minute + 6*second, 0, ""}}, asked: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				f := &slowFortiGate{after: x.after}
+				f.right = func() bool {
+					gone := time.Since(start)
+					return gone >= x.from && (x.until == 0 || gone < x.until)
+				}
+				c := f.client()
+				if !x.never {
+					c.key.accepted()
+				}
+				if x.waits {
+					c.key.unsure = c.key.patience()
+					c.wait(unsureWait, errors.New("too slow"))
+				}
+				var all sync.WaitGroup
+				for _, q := range x.ask {
+					all.Go(func() {
+						time.Sleep(q.at)
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						if q.stops > 0 {
+							time.AfterFunc(q.stops, cancel)
+						}
+						_, err := c.get(ctx, PathPolicies, nil)
+						if q.want == "" && err != nil || q.want != "" && !strings.Contains(fmt.Sprint(err), q.want) {
+							t.Errorf("at %s: %v, want %q", q.at, err, q.want)
+						}
+						if back := time.Since(start) - q.at; q.stops > 0 && back != q.stops {
+							t.Errorf("at %s: stopped after %s, and it came back after %s", q.at, q.stops, back)
+						}
+					})
+				}
+				all.Wait()
+				if n := f.asked.Load(); n != x.asked {
+					t.Errorf("the key was sent %d times, want %d", n, x.asked)
+				}
+			})
+		})
+	}
+}
+
+// oneByOne gives each question an answer of its own, after its own time.
+type oneByOne struct {
+	answers []reply // status only
+	after   []time.Duration
+	asked   atomic.Int32
+}
+
+func (f *oneByOne) RoundTrip(r *http.Request) (*http.Response, error) {
+	n := f.asked.Add(1) - 1
+	httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
+	select {
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	case <-time.After(f.after[n]):
+	}
+	return &http.Response{StatusCode: f.answers[n].status, Body: io.NopCloser(strings.NewReader(`{"status":"success","results":{}}`))}, nil
+}
+
+// The FortiGate blocks the relay after the first question was sent. Its good answer comes much later, when somebody
+// has already stopped the try after the block. That try is newer, so everybody still waits.
+func TestLateAnswerAfterABlock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &oneByOne{answers: []reply{{status: 200}, {status: 429}, {status: 200}}, after: []time.Duration{100 * time.Second, 0, time.Hour}}
+		c := (&slowFortiGate{}).client()
+		c.http = &http.Client{Transport: f, Timeout: 2 * time.Minute}
+		c.key.accepted()
+		start := time.Now()
+		for _, q := range []struct {
+			at   time.Duration
+			want string
+		}{{0, "context canceled"}, {2 * time.Second, "HTTP 429"}, {63 * time.Second, "context canceled"}, {102 * time.Second, "waits 5 minutes"}} {
+			time.Sleep(q.at - time.Since(start))
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(time.Second, cancel)
+			if _, err := c.get(ctx, PathPolicies, nil); !strings.Contains(fmt.Sprint(err), q.want) {
+				t.Errorf("at %s: %v, want %q", q.at, err, q.want)
+			}
+			cancel()
+		}
+		if n := f.asked.Load(); n != 3 {
+			t.Errorf("the key was sent %d times, want 3", n)
+		}
+	})
+}
+
+// stopsLater ends in the moment in which somebody waits for its end, but only after everything else has happened.
+type stopsLater struct {
+	context.Context
+	over atomic.Bool
+}
+
+func (s *stopsLater) Done() <-chan struct{} {
+	synctest.Wait()
+	s.over.Store(true)
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+func (s *stopsLater) Err() error {
+	if s.over.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A refusal that is there already counts, also when somebody stops the question in the same moment.
+func TestRefusalInTheMomentOfTheStop(t *testing.T) {
+	for range 30 { // Go picks one of two ends by chance
+		synctest.Test(t, func(t *testing.T) {
+			c := (&slowFortiGate{right: func() bool { return false }}).client()
+			if _, err := c.get(&stopsLater{Context: t.Context()}, PathPolicies, nil); !strings.Contains(fmt.Sprint(err), "HTTP 401") || !c.key.refused {
+				t.Fatalf("%v, counts as refused: %v", err, c.key.refused)
+			}
+		})
+	}
+}
+
+// The same when another stopped question goes on already, and this one gets its answer before it can end.
+func TestRefusalBeforeTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := (&slowFortiGate{}).client()
+		c.http.Transport, c.goesOn = refusesAtTheEnd{}, true
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := c.get(ctx, PathPolicies, nil); !strings.Contains(fmt.Sprint(err), "HTTP 401") || !c.key.refused {
+			t.Errorf("%v, counts as refused: %v", err, c.key.refused)
+		}
+	})
+}
+
+// A crash there isn't lost either.
+func TestCrashBeforeTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := (&slowFortiGate{}).client()
+		c.http, c.goesOn = &http.Client{Transport: refusesAtTheEnd{crash: true}}, true // no time limit, which would stay after the crash
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		defer func() {
+			if place := crash.Where(recover()); !strings.HasPrefix(place, "string at fortigate/client_internal_test.go:") {
+				t.Errorf("%q", place)
+			}
+		}()
+		_, err := c.get(ctx, PathPolicies, nil)
+		t.Errorf("no crash: %v", err)
+	})
+}
+
+type refusesAtTheEnd struct{ crash bool }
+
+func (f refusesAtTheEnd) RoundTrip(r *http.Request) (*http.Response, error) {
+	httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
+	<-r.Context().Done()
+	if f.crash {
+		panic("hunter2")
+	}
+	return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+}
+
+// brokenOff is a FortiGate that never answers and keeps what it sees of the questions.
+type brokenOff struct {
+	connects bool // else the questions wait for the connection
+	asked    atomic.Int32
+	ended    atomic.Int32
+}
+
+func (f *brokenOff) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.asked.Add(1)
+	defer f.ended.Add(1)
+	if f.connects {
+		httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
+	}
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func state(c *Client) (unsure int, goesOn bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.key.unsure, c.goesOn
+}
+
+// One stopped question at a time goes on. The others end at once, and so does one that has no connection yet,
+// so that the key never goes out after the stop.
+func TestStoppedQuestionsThatEnd(t *testing.T) {
+	for connects, x := range map[bool]struct{ ended, unsure int }{true: {3, 1}, false: {4, 0}} {
+		synctest.Test(t, func(t *testing.T) {
+			f := &brokenOff{connects: connects}
+			c := &Client{name: "lab", base: &url.URL{Scheme: "https", Host: "fw"}, now: time.Now, http: &http.Client{Transport: f, Timeout: 20 * time.Second}}
+			c.key.accepted()
+			ctx, cancel := context.WithCancel(t.Context())
+			for range 4 {
+				go func() {
+					if _, err := c.get(ctx, PathPolicies, nil); !errors.Is(err, context.Canceled) {
+						t.Errorf("%v", err)
+					}
+				}()
+			}
+			time.Sleep(time.Second)
+			cancel()
+			synctest.Wait()
+			if unsure, goesOn := state(c); f.asked.Load() != 4 || int(f.ended.Load()) != x.ended || unsure != x.unsure || goesOn != connects {
+				t.Errorf("connected %v: %d asked, %d ended, %d count, one goes on: %v", connects, f.asked.Load(), f.ended.Load(), unsure, goesOn)
+			}
+			time.Sleep(20 * time.Second) // the time limit ends the last one
+			synctest.Wait()
+			if _, goesOn := state(c); f.ended.Load() != 4 || goesOn {
+				t.Errorf("connected %v: %d ended after the time limit, one goes on: %v", connects, f.ended.Load(), goesOn)
+			}
+		})
+	}
+}
+
+type justConnected struct{}
+
+func (justConnected) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	time.Sleep(time.Millisecond)
+	httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
+	return nil, r.Context().Err()
+}
+
+// The connection comes in the moment of the stop, so the key may be out. That counts.
+func TestStopWhileItConnects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := (&slowFortiGate{}).client()
+		c.http.Transport = justConnected{}
+		c.key.accepted()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := c.get(ctx, PathPolicies, nil); err == nil {
+			t.Error("no error")
+		}
+		if unsure, goesOn := state(c); unsure != 1 || goesOn {
+			t.Errorf("%d count, one goes on: %v", unsure, goesOn)
+		}
+	})
+}
+
+// What a late answer changes. Only a good one says something, and not after a newer refusal.
+func TestLateAnswer(t *testing.T) {
+	good := `{"status":"success","results":{}}`
+	refused, blocked := &APIError{Status: http.StatusUnauthorized}, &APIError{Status: http.StatusTooManyRequests}
+	waits := errors.New("the relay waits")
+	for name, x := range map[string]struct {
+		late  reply
+		last  error
+		helps bool
+	}{
+		"good":                        {reply{status: 200, body: []byte(good)}, waits, true},
+		"good, and nobody waits":      {reply{status: 200, body: []byte(good)}, nil, true},
+		"good, after a refusal":       {reply{status: 200, body: []byte(good)}, refused, false},
+		"good, after a block":         {reply{status: 200, body: []byte(good)}, blocked, false},
+		"refused":                     {reply{status: 401}, waits, false},
+		"refused inside of an answer": {reply{status: 200, body: []byte(`{"status":"error","http_status":401}`)}, waits, false},
+		"allowed too little":          {reply{status: 403, body: []byte(good)}, waits, false},
+		"a problem of the FortiGate":  {reply{status: 503}, waits, false},
+		"another page":                {reply{status: 200, body: []byte("<html>")}, waits, false},
+		"broken off":                  {reply{status: 200, body: []byte(good), err: errors.New("broken off")}, waits, false},
+		"a crash":                     {reply{status: 200, body: []byte(good), crash: &crash.Error{}}, waits, false},
+	} {
+		c := (&slowFortiGate{}).client()
+		c.key.last, c.key.unsure, c.goesOn = x.last, 1, true
+		late := make(chan reply, 1)
+		late <- x.late
+		c.stoppedAnswer(late, time.Time{})
+		if k := c.key; (k.last == nil && k.unsure == 0 && k.taken) != x.helps || !x.helps && !errors.Is(k.last, x.last) || c.goesOn {
+			t.Errorf("%s: %+v, still going on: %v", name, k, c.goesOn)
+		}
+	}
+}
+
+// A crash while a question is sent reaches whoever asked, with its place.
+func TestCrashInAQuestion(t *testing.T) {
+	c := (&slowFortiGate{right: func() bool { panic("hunter2") }}).client()
+	defer func() {
+		if place := crash.Where(recover()); !strings.HasPrefix(place, "string at fortigate/client_internal_test.go:") {
+			t.Errorf("%q", place)
+		}
+	}()
+	_, _ = c.get(t.Context(), PathPolicies, nil)
+	t.Error("no crash")
+}
+
+// After the stop nobody asks any more, and a crash doesn't end the relay.
+func TestCrashAfterTheStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := (&slowFortiGate{after: 5 * time.Second, right: func() bool { panic("hunter2") }}).client()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := c.get(ctx, PathPolicies, nil); err == nil {
+			t.Error("no error")
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, goesOn := state(c); goesOn {
+			t.Error("the question still goes on")
+		}
+	})
+}
+
 // The relay's own check waits for 10 seconds. A FortiGate that needs longer stays usable all the same,
 // and gets one question of the check at a time.
 func TestCheckOfASlowFortiGate(t *testing.T) {

@@ -48,3 +48,13 @@ func TestWhere(t *testing.T) {
 		}()
 	}
 }
+
+// A connector passes on a crash that happened beside its caller. The place stays the first one.
+func TestWhereOfAPassedOnCrash(t *testing.T) {
+	defer func() {
+		if got := crash.Where(recover()); got != "string at fortigate/client.go:1" {
+			t.Errorf("%q", got)
+		}
+	}()
+	panic(&crash.Error{Place: "string at fortigate/client.go:1"})
+}

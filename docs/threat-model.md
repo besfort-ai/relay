@@ -3,8 +3,9 @@
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
 switches, Active Directory and OPNsense, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI
 clients on Linux, the check for the relay's own keys, a limit of calls that grows with the number of devices, the work on
-only four large FortiGate answers at a time, a server that lets an AI client read only some of the devices, the
-fingerprints for a server of what a finding is about, and the list of admins from a backup file.
+only four large FortiGate answers at a time, a stopped question to a FortiGate that goes on, a server that lets an AI
+client read only some of the devices, the fingerprints for a server of what a finding is about, and the list of admins
+from a backup file.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
 OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
@@ -61,7 +62,7 @@ not trusted either: a comment field can carry text written for the model.
 | Model floods the device with calls | Rate limit (60 a minute, up to 600 with many devices), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, work on four large answers of FortiGates at the same time, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames`, `TestRoomForLargeAnswers` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
-| A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey` |
+| A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey`, `TestAStoppedQuestionGoesOn`, `TestStoppedQuestionsThatEnd` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 | Text from a device or its certificate steers the terminal of the person who runs `besfort` | `check`, `fingerprint` and `review` pass device text through the guard. No command that prints for people prints control characters; `mcp` speaks JSON to the AI client | `TestCheckOutputIsChecked`, `TestFingerprintOutputIsChecked`, `TestReviewOutputHasNoControls` |
@@ -112,7 +113,7 @@ Nothing proves that a backup is complete or comes from your FortiGate. The revie
 | Too many or endless calls | 16 calls at a time and 2 minutes for a call. Each end keeps these limits by itself. On the relay, a call counts until it has stopped and its result is sent | `TestTheRelayKeepsTheLimits`, `TestACallKeepsItsPlace`, `TestTheServerKeepsTheLimits` |
 | An AI client asks for a device that the server doesn't let it read | The server names the allowed devices with the call. The relay checks them before any connector gets the call, fills in the device when only one is possible, never names another one, and withholds a result when a tool asks another device all the same. A tool that has no argument for the device is refused. The server sends such a call only to a relay that says it can do this, and drops an answer about another device. Who controls the server can still ask for every device | `TestOnlySomeDevices`, `TestAToolThatAsksAnotherDevice`, `TestACallForSomeDevices`, `TestAnOlderRelayGetsNoCallForSomeDevices` |
 | Someone guesses settings from what the relay says about a finding | For a review, a server can ask what each finding is about, such as `policy 3`, and gets a fingerprint of the settings that the check looked at. A secret is mixed in that only this relay has, so nobody can try out values against it. An AI client on this computer never gets these fields, and through a server only when that server passes them on | `TestFindingsWithTheirObjects`, `TestConnectASecondRelay`, `TestFingerprint` |
-| An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. The server keeps no calls for later | `TestALostConnectionEndsTheCalls` |
+| An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. For each FortiGate, at most one question whose call was stopped goes on, only reading and only up to its time limit. Nobody gets its answer; it only shows the relay whether the key is right. The server keeps no calls for later | `TestALostConnectionEndsTheCalls`, `TestTheEndOfACallReachesTheDevice`, `TestAStoppedQuestionGoesOn` |
 
 A call from a server passes the same steps on the relay as a local one: rate limit, output guard and
 audit line (`TestCallsFromAServerPassTheSameSteps`). A call that is canceled, or ends with the
