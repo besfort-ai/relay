@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/rules"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -145,7 +146,7 @@ func TestEverythingBehindTheNamesOfAPolicy(t *testing.T) {
 		"the earlier one incomplete": {func(in *ReviewInput) { in.Policies[0].NotSent = []string{"nat"} }, true},
 		"another earlier one":        {func(in *ReviewInput) { in.Policies[0].ID = 6 }, false},
 		"a range": {func(in *ReviewInput) {
-			in.Addresses["inner"] = AddressObject{ranges: []addressRange{{netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.9")}}}
+			in.Addresses["inner"] = AddressObject{ranges: []rules.Range{{From: netip.MustParseAddr("10.0.0.1"), To: netip.MustParseAddr("10.0.0.9")}}}
 		}, false},
 		"a DNS name":                        {func(in *ReviewInput) { in.Addresses["inner"] = AddressObject{exact: []string{"example.com"}} }, false},
 		"an unclear object":                 {func(in *ReviewInput) { in.Addresses["inner"] = AddressObject{unclear: true} }, true},

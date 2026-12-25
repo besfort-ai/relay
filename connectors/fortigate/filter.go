@@ -332,7 +332,7 @@ func (b *addressBook) has(ctx context.Context, name string, ip netip.Addr) answe
 		return yes
 	}
 	h := b.collect(ctx, []string{name})
-	in := func(r addressRange) bool { return r.from.Compare(ip) <= 0 && ip.Compare(r.to) <= 0 }
+	in := func(r rules.Range) bool { return r.From.Compare(ip) <= 0 && ip.Compare(r.To) <= 0 }
 	switch {
 	case slices.ContainsFunc(h.sure, in):
 		return yes

@@ -154,6 +154,7 @@ func TestReadable(t *testing.T) {
 		want bool
 	}{
 		"only DNS":                              {Policy{Services: []string{"DNS"}}, true},
+		"no service at all":                     {Policy{}, false},
 		"to an internet service":                {Policy{Services: []string{"DNS"}, InternetServices: []string{"Mail"}}, false},
 		"to an internet service over IPv6":      {Policy{Services: []string{"DNS"}, to6: []string{"Mail"}}, false},
 		"everything but DNS":                    {Policy{Services: []string{"DNS"}, Negated: true, negatedLists: []string{"service"}}, false},

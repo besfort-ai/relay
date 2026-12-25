@@ -31,6 +31,13 @@ const (
 type Rule struct {
 	Label string // how sentences name it, such as "3 (guest)"
 
+	// Given says that the firewall made the rule itself. It can hide others, and nothing is found
+	// about it.
+	Given bool
+	// Late is a sentence, with a space in front, that says why others can come before this rule, if
+	// its place in the maker's list doesn't show it.
+	Late string
+
 	On     Answer
 	Over   string // a sentence that says why the rule has ended by itself, if it has
 	Period string // the name of the times in which it applies, or empty for always
@@ -52,7 +59,7 @@ type Rule struct {
 	In, Out                  List // the interfaces
 	FromInternet, ToInternet Answer
 	FromInside               Answer // whether traffic of your own can come in there, also next to the internet
-	Paths                    []Path // for IPv4 and for IPv6, in the same order in every rule
+	Paths                    []Path // for IPv4 and for IPv6, in the same order in every rule. None means not known
 	Services                 List
 	// EveryPort says that its services open every port together, whatever they are called. MayBeEveryPort
 	// says that they may, because nobody could look into them.
@@ -113,8 +120,9 @@ type List struct {
 	// Makers says that the names are lists of the maker, such as an internet service. They take the
 	// place of addresses, and nobody knows here which addresses and ports they hold.
 	Makers  bool
-	Unclear bool // the names may stand for everything, or nearly
-	Nobody  bool // the names hold no address at all
+	Unclear bool   // the names may stand for everything, or nearly
+	Nobody  bool   // the names hold no address at all
+	Shown   string // what sentences say in place of the names
 }
 
 // Unnamed stands for a list of the maker whose name is not known.
@@ -153,6 +161,9 @@ func finder(list []string, questions int) func(name string) bool {
 
 // allIn reports whether every name of small is in big.
 func allIn(small, big []string) bool {
+	if len(small) > 0 && !slices.Contains(big, small[0]) {
+		return false // most lists have nothing in common, and this is faster than a map
+	}
 	found := finder(big, len(small))
 	return !slices.ContainsFunc(small, func(n string) bool { return !found(n) })
 }
@@ -213,7 +224,7 @@ func (r *Rule) ports(p Path) List {
 // lists of their own, and one of them is enough. some is the same for a rule that has a source, but
 // not all.
 func (r *Rule) Open() (all, some Answer) {
-	if r.Unknown[WhoGoesWhere] != "" {
+	if r.Unknown[WhoGoesWhere] != "" || len(r.Paths) == 0 {
 		return CantTell, CantTell
 	}
 	all, some = No, No
@@ -242,7 +253,7 @@ func (r *Rule) Open() (all, some Answer) {
 // only maybe, only the destinations of IPv4 are named, and the other way round. unclear says that
 // there is such a maybe.
 func (r *Rule) LetsIn(services []Service) (result Answer, where []List, unclear bool) {
-	if r.Unknown[WhoGoesWhere] != "" {
+	if r.Unknown[WhoGoesWhere] != "" || len(r.Paths) == 0 {
 		return CantTell, nil, true
 	}
 	names := make([]string, len(services))
@@ -298,7 +309,12 @@ func Places(all []List) string {
 	return strings.Join(append(out, but...), " and ")
 }
 
-func shown(l List) string { return strings.Join(checks.Names(l.Names), ",") }
+func shown(l List) string {
+	if l.Shown != "" {
+		return l.Shown
+	}
+	return strings.Join(checks.Names(l.Names), ",")
+}
 
 // Hides says whether rule a matches every packet that rule b matches, judged by the names of the
 // objects only. IPv4 and IPv6 have lists of their own, so each of the two has to be covered.
@@ -312,6 +328,9 @@ func Hides(a, b *Rule) Answer {
 	result, applies, perhaps := min(a.In.Covers(b.In), a.Out.Covers(b.Out)), false, false
 	if result == No || a.Period != "" && a.Period != b.Period {
 		return No
+	}
+	if len(a.Paths) == 0 || len(a.Paths) != len(b.Paths) {
+		return CantTell
 	}
 	for i, theirs := range b.Paths {
 		from, to := theirs.From, theirs.To

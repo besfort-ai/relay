@@ -13,7 +13,8 @@ import (
 	"github.com/besfort-ai/relay/internal/checks"
 )
 
-// Checks are the checks of one kind of firewall that look at a single form of rule.
+// Checks are the checks of one kind of firewall that look at a single form of rule. One that is nil
+// doesn't exist there.
 type Checks struct {
 	AllowsEverything, AllowsAllOutbound, OpensService, NoLogging, NeverApplies, NeverUsed, LongUnused, SwitchedOff *checks.Check
 }
@@ -53,9 +54,9 @@ type Finding struct {
 // Result is what the checks found, and what they could not judge. Rules stand in it with their labels.
 type Result struct {
 	Findings []Finding
-	On       int    // how many rules are switched on
+	On       int    // how many rules are switched on, without those of the firewall itself
 	OnKnown  bool   // whether that is known of every rule
-	Active   []bool // for each rule: it is on, has not ended, and is judged
+	Active   []bool // for each rule: it is on, has not ended, and is judged. Always false for one of the firewall itself
 
 	// Left is what the firewall left out, such as "status of policy", and where, by the check that
 	// needs it.
@@ -80,6 +81,9 @@ type Result struct {
 
 // Lacks notes that the check can't judge something, because the firewall left out what.
 func (r *Result) Lacks(c *checks.Check, what, where string) {
+	if c == nil {
+		return
+	}
 	if r.Left[c] == nil {
 		r.Left[c] = map[string][]string{}
 	}
@@ -94,6 +98,9 @@ func Look(ctx context.Context, all []Rule, o Options) (*Result, error) {
 	for i := range all {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if all[i].Given {
+			continue
 		}
 		l := look{Result: r, Options: o, rule: &all[i], place: i, object: o.Words.Rule + " " + all[i].Label, title: o.Words.title() + " " + all[i].Label}
 		if !l.applies() {
@@ -129,6 +136,9 @@ type look struct {
 }
 
 func (l *look) add(c *checks.Check, title, detail string) {
+	if c == nil {
+		return
+	}
 	l.Findings = append(l.Findings, Finding{Finding: c.Found(l.object, title, detail), Check: c, Place: l.place})
 }
 
@@ -147,7 +157,9 @@ func (l *look) unclear(q Question, all ...*checks.Check) {
 		return
 	}
 	for _, c := range all {
-		l.Unclear[c] = append(l.Unclear[c], l.place)
+		if c != nil {
+			l.Unclear[c] = append(l.Unclear[c], l.place)
+		}
 	}
 }
 
@@ -198,6 +210,9 @@ func (l *look) reach() {
 	// found reports the rule when it is open for sure, and names it when a further condition limits
 	// what is open.
 	found := func(open Answer, c *checks.Check, title, detail string) {
+		if c == nil {
+			return
+		}
 		if open != Yes || r.Limited {
 			l.Limited[c] = append(l.Limited[c], r.Label)
 			return
@@ -229,7 +244,7 @@ func (l *look) reach() {
 		} else {
 			found(open, check, title, fmt.Sprintf("%s, %s, from %s to %s.", l.Words.Everywhere, services, shown(r.In), shown(r.Out)))
 		}
-	case some == No || to == No || r.FromInside == No: // it doesn't lead to the internet, or all of it comes from there
+	case some == No || to == No || r.FromInside == No || c.AllowsAllOutbound == nil: // it doesn't lead to the internet, or all of it comes from there
 	case some == CantTell || r.Limited:
 		l.Limited[c.AllowsAllOutbound] = append(l.Limited[c.AllowsAllOutbound], r.Label)
 	case to == CantTell || r.FromInside == CantTell:
@@ -243,7 +258,7 @@ func (l *look) reach() {
 			l.unclear(WhoGoesWhere, c.OpensService)
 		}
 	}
-	if from != Yes {
+	if from != Yes || c.OpensService == nil {
 		return
 	}
 	open, where, partly := r.LetsIn(r.Risky)
@@ -275,7 +290,7 @@ func (l *look) logs() {
 
 // hidden looks for an earlier rule that matches all that this one would.
 func (l *look) hidden(ctx context.Context, all []Rule, mayHide []bool) (bool, error) {
-	if !l.knows(l.Checks.NeverApplies, WhatComesFirst) {
+	if l.Checks.NeverApplies == nil || !l.knows(l.Checks.NeverApplies, WhatComesFirst) {
 		return false, nil
 	}
 	var maybe []int
@@ -284,7 +299,7 @@ func (l *look) hidden(ctx context.Context, all []Rule, mayHide []bool) (bool, er
 			return false, ctx.Err()
 		}
 		earlier := &all[k]
-		if earlier.Over != "" || earlier.Unknown[WhatComesFirst] != "" { // the second was named itself
+		if earlier.Over != "" || earlier.Unknown[WhatComesFirst] != "" && !earlier.Given { // the second was named itself
 			continue
 		}
 		switch Hides(earlier, l.rule) {
@@ -295,7 +310,7 @@ func (l *look) hidden(ctx context.Context, all []Rule, mayHide []bool) (bool, er
 			continue
 		}
 		severity := l.Checks.NeverApplies.Severity
-		detail := fmt.Sprintf("%s %s comes first and matches all traffic this %s would match, so this one never applies.", l.Words.title(), earlier.Label, l.Words.Rule)
+		detail := fmt.Sprintf("%s %s comes first and matches all traffic this %s would match, so this one never applies.%s", l.Words.title(), earlier.Label, l.Words.Rule, l.rule.Late)
 		if earlier.Action != l.rule.Action {
 			severity = checks.High
 			detail += fmt.Sprintf(" The earlier %s has the opposite action (%s instead of %s).", l.Words.Rule, earlier.does(), l.rule.does())
