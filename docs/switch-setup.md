@@ -108,6 +108,9 @@ besfort secret set keychain:sw1-priv    # the password for the encryption
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read both
 from there, each as a secret of its own.
 
+`besfort check` says on which day the relay stored the older of the two, and from 180 days on it advises a new one. For
+some stores it [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
+
 `besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
 have none, take the whole `fortigate` part out. Put your switches into one list, next to `fortigate` or without it:
 

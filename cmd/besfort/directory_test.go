@@ -93,9 +93,15 @@ func TestDomainOnly(t *testing.T) {
 		return secrets.NewResolver().With("env", dated{"BESFORT_AD": time.Date(2020, 1, 2, 12, 0, 0, 0, time.Local)})
 	}
 	out, _, _ = runCLI(t, "--config", cfg, "check")
+	t.Setenv("BESFORT_AD", "wrong")
+	refused, _, _ := runCLI(t, "--config", cfg, "check")
+	t.Setenv("BESFORT_AD", password)
 	openStores = before
-	if !strings.Contains(out, "answered by dc1.birkholm.example\n    Password stored on 2 Jan 2020, ") {
+	if !strings.Contains(out, "answered by dc1.birkholm.example\n    Password stored on 2 Jan 2020, ") || !strings.Contains(out, " make it in the domain, store it") {
 		t.Errorf("the age of the password: %s", out)
+	}
+	if !strings.Contains(refused, "office: FAILED") || !strings.Contains(refused, "\n    Password stored on 2 Jan 2020, ") {
+		t.Errorf("the age of a refused password: %s", refused)
 	}
 	// An admin group here has a member of another domain, so the report has gaps and says so.
 	out, errOut, code = runCLI(t, "--config", cfg, "review")

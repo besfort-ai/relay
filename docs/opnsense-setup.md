@@ -75,6 +75,9 @@ besfort check
 
 On Linux with systemd it works as described for the [FortiGate](fortigate-setup.md#2-rest-api-admin). If your company
 keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read this one from there.
+`besfort check` also says on which day the relay stored it, and from 180 days on it advises a new one. For some stores it
+[doesn't know the day](fortigate-setup.md#2-rest-api-admin).
+
 The relay's computer has to reach the admin page of the firewall. A rule for this one computer is enough.
 
 ## 4. Ask
