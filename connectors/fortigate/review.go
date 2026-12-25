@@ -677,6 +677,15 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			r.alsoGap("Not judged: whether "+these("policy", onlyBytes)+" is still used. The FortiGate counted traffic, but no new connection.", c)
 		}
 	}
+	var timeless []string // policies with hits, but no time of the last one
+	for _, i := range look.Unclear[longUnused] {
+		if all[i].Hits != nil {
+			timeless = append(timeless, all[i].Label)
+		}
+	}
+	if timeless != nil {
+		r.alsoGap("Not judged: "+these("policy", timeless)+". The hit counter there has hits, but no time of the last one.", longUnused)
+	}
 	if len(in.Policies) == 0 {
 		note := noPolicies + ", so there was nothing to review."
 		if !in.FromBackup {
