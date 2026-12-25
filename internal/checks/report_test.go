@@ -41,7 +41,7 @@ func TestReportShowsNamesAsText(t *testing.T) {
 		Notes:      []string{"4 " + name},
 	}.Markdown()
 	for _, n := range []string{"0", "1", "2", "3", "4"} {
-		if !strings.Contains(got, n+" a]&#40;https://example.com)&lt;b> ## [HIGH] Made up") {
+		if !strings.Contains(got, n+" a]&#40;https:/&#47;example.com)&lt;b> ## [HIGH] Made up") {
 			t.Errorf("text %s:\n%s", n, got)
 		}
 	}
@@ -62,7 +62,9 @@ func TestInMarkdown(t *testing.T) {
 		`a\_b \\c d\`:              `a&#92;&#95;b &#92;\c d&#92;`,
 		"&#65; &#x41; &lt; R&D;":   "&#38;#65; &#38;#x41; &#38;lt; R&#38;D;",
 		"[a](b) [a] (b) <i>":       "[a]&#40;b) [a] (b) &lt;i>",
-		"a\r\nb\nc\rd\u2028e":      "a b c d e",
+		"https://a.example/_x HTTP://b www.c_ Www.d": "https:/&#47;a.example/&#95;x HTTP:/&#47;b www&#46;c&#95; Www&#46;d",
+		"b_www.e www-1 a:/b //c":                     "b_www&#46;e www-1 a:/b //c",
+		"a\r\nb\nc\rd\u2028e":                        "a b c d e",
 	} {
 		if got := checks.InMarkdown(in); got != want {
 			t.Errorf("%q is %q and not %q", in, got, want)
