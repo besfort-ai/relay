@@ -28,16 +28,26 @@ const (
 // The addresses the relay may read. OPNsense has no key that can only read: with the rights for these, one
 // can also load the rules, the routes and the interfaces again. So nothing else than these is ever sent.
 const (
-	systemPath   = "diagnostics/system/system_information"
-	gatewaysPath = "routes/gateway/status"
-	networksPath = "interfaces/overview/interfaces_info"
+	systemPath    = "diagnostics/system/system_information"
+	gatewaysPath  = "routes/gateway/status"
+	networksPath  = "interfaces/overview/interfaces_info"
+	rulesPath     = "firewall/filter/search_rule"
+	aliasesPath   = "firewall/alias/search_item"
+	ipsecPath     = "ipsec/sessions/search_phase1"
+	openvpnPath   = "openvpn/service/search_sessions"
+	wireguardPath = "wireguard/service/show"
 )
 
-// readPaths says which right in OPNsense each of them needs.
-var readPaths = map[string]string{
-	systemPath:   `"Lobby: Dashboard"`,
-	gatewaysPath: `"System: Gateways"`,
-	networksPath: `"Status: Interfaces"`,
+// readPaths says what may follow the ? in each of them, and which right in OPNsense it needs.
+var readPaths = map[string]struct{ query, right string }{
+	systemPath:    {"", `"Lobby: Dashboard"`},
+	gatewaysPath:  {"", `"System: Gateways"`},
+	networksPath:  {"", `"Status: Interfaces"`},
+	rulesPath:     {"show_all=1", `"Firewall: Rules", called "Firewall: Rules [new]" before 26.7.11`}, // the counters come only with show_all
+	aliasesPath:   {"", `"Firewall: Aliases"`},
+	ipsecPath:     {"", `"Status: IPsec"`},
+	openvpnPath:   {"", `"Status: OpenVPN"`},
+	wireguardPath: {"", `"VPN: WireGuard: Status"`},
 }
 
 // ErrNotReadOnly means that something else than reading was about to be sent to the firewall.
@@ -54,9 +64,9 @@ type gate struct {
 
 func (g gate) RoundTrip(r *http.Request) (*http.Response, error) {
 	path, ok := strings.CutPrefix(r.URL.Path, base)
-	_, known := readPaths[path]
+	allowed, known := readPaths[path]
 	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.Body != nil || r.URL.Host != g.host || r.URL.RawPath != "" ||
-		!ok || !known || r.URL.RawQuery != "" {
+		!ok || !known || r.URL.RawQuery != allowed.query {
 		return nil, ErrNotReadOnly
 	}
 	return g.next.RoundTrip(r)
@@ -126,7 +136,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 
 // get reads one address. Errors never quote the firewall.
 func (c *Client) get(ctx context.Context, path string, into any) error {
-	u := url.URL{Scheme: "https", Host: c.host, Path: base + path}
+	u := url.URL{Scheme: "https", Host: c.host, Path: base + path, RawQuery: readPaths[path].query}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return err
@@ -145,7 +155,7 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 	case len(body) > maxAnswer:
 		return c.failed(path, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswer>>20))
 	case res.StatusCode != http.StatusOK:
-		return c.failed(path, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, readPaths[path])))
+		return c.failed(path, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, readPaths[path].right)))
 	case json.Unmarshal(body, into) != nil: // Go's own errors can quote the firewall
 		return c.failed(path, fmt.Errorf("%w or not in the form OPNsense uses", ErrIncomplete))
 	}

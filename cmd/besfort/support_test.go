@@ -233,10 +233,10 @@ func TestSupportWithDomains(t *testing.T) {
 // Nor does anything of an OPNsense, also not the name of its key.
 func TestSupportWithOPNsense(t *testing.T) {
 	const secret = "zebra-right-7Hs2kW9c"
-	sim := opnsense.New(secret)
+	sim := opnsense.New(secret, 0)
 	srv := httptest.NewTLSServer(sim)
 	defer srv.Close()
-	odd := opnsense.New(secret)
+	odd := opnsense.New(secret, 0)
 	odd.Answers["diagnostics/system/system_information"] = map[string]any{"name": "zebra", "versions": []any{"OPNsense 26.7.11-zebra"}}
 	second := httptest.NewTLSServer(odd)
 	defer second.Close()

@@ -7,6 +7,7 @@ package opnsense
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -28,9 +29,12 @@ type Server struct {
 	Changes atomic.Int64   // requests that would have changed something
 }
 
-// New makes a firewall whose API key has this secret.
-func New(secret string) *Server {
-	return &Server{secret: secret, Answers: answers(), Refused: map[string]int{}}
+// New makes a firewall with this many rules more than the usual ones.
+func New(secret string, more int) *Server {
+	all := answers()
+	all["firewall/filter/search_rule"] = rules(more)
+	maps.Copy(all, lists())
+	return &Server{secret: secret, Answers: all, Refused: map[string]int{}}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +66,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		if rows, ok := answer.(list); ok {
 			answer = cut(rows)
+			if path == "firewall/filter/search_rule" && r.URL.Query().Get("show_all") == "" {
+				answer = cut(withoutCounters(rows))
+			}
 		}
 		_ = json.NewEncoder(w).Encode(answer)
 	}
@@ -71,6 +78,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func cut(rows list) object {
 	shown := rows[:min(len(rows), 9999)]
 	return object{"total": len(rows), "rowCount": len(shown), "current": 1, "rows": shown}
+}
+
+func withoutCounters(rows list) list {
+	out := list{}
+	for _, r := range rows {
+		one := object{}
+		for k, v := range r.(object) {
+			if k != "packets" && k != "bytes" && k != "evaluations" && k != "states" && k != "pf_rules" {
+				one[k] = v
+			}
+		}
+		out = append(out, one)
+	}
+	return out
 }
 
 func answers() map[string]any {
