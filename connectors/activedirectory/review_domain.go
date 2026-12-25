@@ -31,7 +31,7 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 			r.Computers++
 		}
 		signIns = signIns || p.LastSignIn != nil
-		if p.StateUnknown {
+		if p.StateUnknown || p.Kind == kindHidden {
 			unknown++
 			continue
 		}
@@ -59,7 +59,7 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 		if p.SupportEnds != "" {
 			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it end on "+p.SupportEnds+".")
 		}
-		if p.System == "" && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
+		if p.System == "" && !standsForMore(p) && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
 			silent++
 		}
 		last, signedIn := days(p.LastSignIn, now)
@@ -94,22 +94,25 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 	default:
 		r.Findings = append(r.Findings, unused...)
 		if noSignIn > 0 {
-			r.gap(fmt.Sprintf("Nobody knows here when %d computers last signed in: the relay's account may not read it, or this domain controller doesn't know. They can be unused.", noSignIn), checkOldComputer)
+			r.gap(fmt.Sprintf("Nobody knows here when %d computers last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They can be unused.", noSignIn), checkOldComputer)
 		}
 		if noCreated > 0 {
 			r.gap(fmt.Sprintf("Computers that never signed in, and the relay's account can't see since when they are there: %d.", noCreated), checkOldComputer)
 		}
 	}
 	if others > 0 {
-		r.Notes = append(r.Notes, fmt.Sprintf("%s leaves out %d accounts that are no single computer: names of a cluster, and AZUREADSSOACC, which is for the sign-in with Microsoft Entra ID. They can be in use without a sign-in in the directory.", checkOldComputer.ID, others))
+		r.Notes = append(r.Notes, fmt.Sprintf("Accounts that are no single computer don't count as unused (%s). There are %d: names of a cluster, storage accounts of Azure, AZUREADSSOACC and AzureADKerberos for the sign-in with Microsoft Entra ID, and accounts with a service name that never signed in. They can be in use without a sign-in in the directory.", checkOldComputer.ID, others))
 	}
 	if unjudged > 0 {
-		r.Notes = append(r.Notes, fmt.Sprintf("%s can't tell for %d computers whether they still get free updates, such as those with Windows 11. list_directory_computers names their systems.", checkOldWindows.ID, unjudged))
+		r.Notes = append(r.Notes, fmt.Sprintf("The relay can't tell for %d computers whether they still get free updates (%s), such as those with Windows 11. The list of computers names their systems.", unjudged, checkOldWindows.ID))
 	}
 }
 
-// standsForMore is for the name of a cluster and for Microsoft Entra ID. Such an account is in use without a sign-in.
-func standsForMore(p Account) bool { return p.cluster || strings.EqualFold(p.Name, "AZUREADSSOACC") }
+// standsForMore is for the name of a cluster, for a cloud service, and for one account that several servers share.
+// Such an account is in use without a sign-in.
+func standsForMore(p Account) bool {
+	return p.noComputer || p.serves && p.LastSignIn == nil && !p.SignInUnknown
+}
 
 func (r *Report) passwordRules(d *Domain) {
 	short, open := d.MinLength < shortLength, d.LockAfter == 0

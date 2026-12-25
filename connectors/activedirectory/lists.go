@@ -137,7 +137,7 @@ func unreadable(all []Account) (notes []string) {
 		notes = append(notes, fmt.Sprintf("The relay's account may not read the state of %d of these accounts. They have state_unknown, and filters on the state leave them out.", n))
 	}
 	if n := count(func(a Account) bool { return a.SignInUnknown }); n > 0 {
-		notes = append(notes, fmt.Sprintf("Nobody knows here when %d of these accounts last signed in: the relay's account may not read it, or this domain controller doesn't know. They have sign_in_unknown, and never_signed_in and inactive_days leave them out. Don't take them for unused.", n))
+		notes = append(notes, fmt.Sprintf("Nobody knows here when %d of these accounts last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They have sign_in_unknown, and never_signed_in and inactive_days leave them out. Don't take them for unused.", n))
 	}
 	return notes
 }

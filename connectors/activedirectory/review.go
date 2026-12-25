@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
+
 	"github.com/besfort-ai/relay/internal/checks"
 	"github.com/besfort-ai/relay/internal/guard"
 )
@@ -87,7 +89,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	r := &Report{
 		Device: s.c.cfg.Name, GeneratedAt: now, Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []Gap{}, Findings: []checks.Finding{},
 		Notes: []string{
-			"Disabled accounts count only for " + checkDisabledAdmin.ID + ".",
+			"Disabled accounts count only when they are still in an admin group (" + checkDisabledAdmin.ID + ").",
 			"The relay read the directory only, with the rights of its own account. No finding does not mean that everything is fine.",
 		},
 	}
@@ -110,7 +112,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	if age.why == "" {
 		r.Notes = append(r.Notes, fmt.Sprintf("The last sign-in can be up to %d days too old in the directory. So an account counts as not used only when the directory says %d days.", age.days, inactiveDays+age.days))
 	}
-	admins, missing, empty, errAdmins := s.privileged()
+	admins, wide, missing, empty, errAdmins := s.privileged()
 	users, errUsers := s.accounts("(sAMAccountType=805306368)")
 	if errDomain != nil && errAdmins != nil && errUsers != nil {
 		return nil, errUsers // nothing could be read
@@ -125,8 +127,13 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 			isAdmin[a.DN] = true
 		}
 		r.administrators(admins, now)
-		// Whoever can't be read here is not in the list of users either.
-		if n := howMany(admins, func(a Privileged) bool { return a.StateUnknown && !a.signsIn() && s.own(a.DN) }); n > 0 {
+		for _, g := range wide {
+			r.found(checkEverybody, checkEverybody.Severity, "group "+checks.Name(g.Name), "Everybody in "+checks.Name(g.Name)+" has the rights of an administrator", g.in()+" "+everybodyIn(g.Account))
+		}
+		// They count here too, even when the list of users has them as well.
+		if n := howMany(admins, func(a Privileged) bool {
+			return (a.StateUnknown && !a.signsIn() || a.Kind == kindHidden) && s.own(a.DN)
+		}); n > 0 {
 			r.gap(fmt.Sprintf("Members of admin groups in this domain that the relay's account can't read: %d.", n), perUser...)
 		}
 		if hidden := hiddenGroups(missing); hidden != "" {
@@ -159,10 +166,24 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	return r, checks.Sentences(ctx, r.Findings, r.NotChecked, r.Notes)
 }
 
-// own reports whether somebody is in this domain, and not in one below it.
+// own reports whether somebody is in this domain, and not in one below it or only listed here for another one.
 func (s *session) own(dn string) bool {
-	rest, ok := strings.CutSuffix(strings.ToLower(dn), ","+strings.ToLower(s.base))
-	return ok && !strings.Contains(rest, ",dc=")
+	base, err := ldap.ParseDN(s.base)
+	who, err2 := ldap.ParseDN(dn)
+	if err != nil || err2 != nil || !base.AncestorOfFold(who) {
+		return false
+	}
+	top := who.RDNs[len(who.RDNs)-len(base.RDNs)-1].Attributes[0]
+	return !strings.EqualFold(top.Type, "DC") && !strings.EqualFold(top.Value, "ForeignSecurityPrincipals")
+}
+
+// in says which admin groups somebody is in.
+func (p Privileged) in() string {
+	var groups []string
+	for _, g := range p.Groups {
+		groups = append(groups, strings.Join(checks.Names(append([]string{g.Group}, g.Through...)), " through "))
+	}
+	return "It is in " + strings.Join(groups, ", ") + "."
 }
 
 func howMany[T any](all []T, is func(T) bool) (n int) {
@@ -190,7 +211,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			continue
 		}
 		signIns = signIns || u.LastSignIn != nil
-		if u.StateUnknown {
+		if u.StateUnknown || u.Kind == kindHidden {
 			unknown++
 			continue
 		}
@@ -265,7 +286,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		r.gap(passedOn.why+" So nobody can tell here who is unused.", checkInactive, checkNeverUsed)
 	case signIns:
 		if noSignIn > 0 {
-			r.gap(fmt.Sprintf("Nobody knows here when %d of %d enabled users last signed in: the relay's account may not read it, or this domain controller doesn't know. They can be unused.", noSignIn, r.Enabled), checkInactive, checkNeverUsed)
+			r.gap(fmt.Sprintf("Nobody knows here when %d of %d enabled users last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They can be unused.", noSignIn, r.Enabled), checkInactive, checkNeverUsed)
 		}
 		if noCreated > 0 {
 			r.gap(fmt.Sprintf("Users who never signed in, and the relay's account can't see since when they are there: %d.", noCreated), checkNeverUsed)
@@ -286,14 +307,12 @@ func (r *Report) administrators(all []Privileged, now time.Time) {
 	unknown, unknownDomain, noDate := 0, 0, 0
 	for _, a := range all {
 		inDomainAdmins := false
-		var groups []string
 		for _, g := range a.Groups {
 			if g.domainAdmins {
 				inDomainAdmins, domainAdminsName = true, g.Group
 			}
-			groups = append(groups, strings.Join(checks.Names(append([]string{g.Group}, g.Through...)), " through "))
 		}
-		if a.StateUnknown || a.Kind == kindForeign {
+		if a.StateUnknown || a.Kind == kindForeign || a.Kind == kindHidden {
 			unknown++
 			if inDomainAdmins {
 				unknownDomain++
@@ -301,7 +320,7 @@ func (r *Report) administrators(all []Privileged, now time.Time) {
 			continue
 		}
 		name := checks.Name(a.Name)
-		object, in := a.Kind+" "+name, "It is in "+strings.Join(groups, ", ")+"."
+		object, in := a.Kind+" "+name, a.in()
 		if a.Kind == kindBuiltin {
 			r.identity(a.Name, object, in)
 			continue
@@ -340,7 +359,7 @@ func (r *Report) administrators(all []Privileged, now time.Time) {
 		r.gap(fmt.Sprintf("Members of Domain Admins whose state the relay can't see: %d.", unknownDomain), checkManyAdmins)
 	}
 	if unknown > 0 {
-		r.gap(fmt.Sprintf("Members of admin groups whose state the relay can't see: %d. They may be in another domain.", unknown), checkDisabledAdmin, checkOldAdmin, checkAdminService, checkEverybody)
+		r.gap(fmt.Sprintf("Members of admin groups whose state the relay can't see: %d. They may be in another domain, or be a whole group.", unknown), checkDisabledAdmin, checkOldAdmin, checkAdminService, checkEverybody)
 	}
 	if noDate > 0 {
 		r.gap(fmt.Sprintf("The age of the password of %d administrators could not be read.", noDate), checkOldAdmin)
@@ -358,9 +377,9 @@ func (r *Report) identity(name, object, in string) {
 	}
 }
 
-// days is how long ago something was. It is false when nobody knows.
+// days is how long ago something was. It is false when nobody knows, also for a date in the future.
 func days(t *time.Time, now time.Time) (int, bool) {
-	if t == nil {
+	if t == nil || t.After(now.AddDate(0, 0, 1)) {
 		return 0, false
 	}
 	return int(now.Sub(*t) / (24 * time.Hour)), true

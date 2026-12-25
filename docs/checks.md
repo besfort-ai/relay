@@ -153,7 +153,7 @@ No finding about these does not mean that they are fine.
 
 ## Active Directory
 
-Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
+**Not in v0.1.0.** Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
 
 ### AD-001: A password never expires
 
@@ -222,7 +222,7 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 - Why it matters: It often still has its first password, which more than one person knows.
 - What to do: Ask who it was made for. Disable it if nobody needs it, or give it a new password.
 - Where: Active Directory Users and Computers: right-click the account, Disable Account or Reset Password.
-- Fine to leave: For an account kept for emergencies, when its password is locked away and somebody checks it once a year.
+- Fine to leave: For an account kept for emergencies, when its password is locked away and somebody checks it once a year. And for one that only stands for a service, such as a storage account of Azure: nobody ever signs in with it, and it is in use.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
 
 ### AD-008: A description may hold a password
@@ -300,9 +300,9 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 - Severity: low
 - Example: The account of a notebook that was last on the network in May.
 - Why it matters: It is probably gone, but its account still works. If it comes back, it misses months of updates.
-- What to do: Ask who has it. If nobody knows, disable the account, and delete it some weeks later.
+- What to do: Ask who has it. If nobody knows, disable the account, and delete it some weeks later. Before that, save its BitLocker recovery keys if the directory holds them, because they are deleted with it.
 - Where: Active Directory Users and Computers: right-click the computer, Disable Account.
-- Fine to leave: For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters and AZUREADSSOACC, the account for the sign-in with Microsoft Entra ID.
+- Fine to leave: For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters, storage accounts of Azure, AZUREADSSOACC and AzureADKerberos for the sign-in with Microsoft Entra ID, and accounts with a service name that never signed in, such as the one that several Exchange servers share.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
 
 ### AD-016: Trusted for delegation to every service
@@ -340,7 +340,7 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 - Severity: low
 - Example: The domain is older than Windows Server 2008 R2, or nobody has ever turned the recycle bin on. It is off in every new domain.
 - Why it matters: A user, group or whole department that somebody deletes by mistake comes back only from a backup.
-- What to do: Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room.
+- What to do: Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room. It doesn't bring back what was deleted before.
 - Where: Active Directory Administrative Center: select the domain, Enable Recycle Bin.
 - Fine to leave: When a backup program can bring back single users and groups, and you have tried it.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/adac/active-directory-recycle-bin)
@@ -359,9 +359,9 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 
 - Severity: high
 - Example: Authenticated Users is in the group Administrators, because a program did not work without it.
-- Why it matters: Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator.
-- What to do: Take it out of the group, and give the few people who need these rights accounts of their own for it.
-- Where: Active Directory Users and Computers, the group's Properties, Members tab: select the identity, Remove.
+- Why it matters: Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator. The same is true for Domain Users, because every new user is in it. Domain Computers is no better: every user may add computers to a new domain. Domain Guests holds the Guest account, which has no password at first.
+- What to do: Take it out of the admin group, and give the few people who need these rights accounts of their own for it.
+- Where: Active Directory Users and Computers, the group's Properties, Members tab: select the identity or the group, Remove.
 - Fine to leave: Never.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)
 
@@ -370,6 +370,7 @@ Ideas for these checks come from [Maester](https://github.com/maester365/maester
 No finding about these does not mean that they are fine.
 
 - Passwords and service names of computers and managed service accounts in an admin group. Windows changes these passwords by itself, so AD-011 and AD-012 look only at users. AD-009 and AD-010 count them all.
+- Service names and descriptions that the relay's account may not read. They look empty, so AD-008 and AD-012 find nothing there, and AD-015 can name an account that is no single computer. A group whose members it may not read looks empty, too.
 - Rights on single accounts and groups, such as who may reset the password of an administrator. Somebody can be as powerful as an administrator that way without being in an admin group.
 - Admin groups of your own, and DnsAdmins. The review knows eleven groups that Windows brings along, such as Domain Admins, Administrators and Backup Operators, with everybody who is in them through other groups.
 - Whether a password is easy to guess, or known to others. The relay never sees passwords or their hashes.

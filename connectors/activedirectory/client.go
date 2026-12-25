@@ -220,6 +220,7 @@ type session struct {
 	members map[string][]Account // what direct found, by group
 	objects int                  // found so far
 	signIns *signInAge           // nil: not asked yet
+	now     time.Time
 }
 
 // open connects and signs in. The caller calls close.
