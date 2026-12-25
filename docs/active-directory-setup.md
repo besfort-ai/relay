@@ -104,6 +104,14 @@ its name or password is wrong, that the password has expired or that it is locke
 **Correct that before you run it again.** Each `besfort check` and each start of the relay is one more try, and a
 domain locks an account after some wrong ones. A relay that already runs tries a refused account only once more.
 
+**Do you change the password of the account?** Every AI client on a computer starts a relay of its own, and each relay tries
+the old password once or twice. With several clients that can be enough to lock the account. So do it in this order:
+
+1. On every computer that uses this account: close the AI clients, and stop the relay if it runs as a service.
+2. Change the password in the directory, and store the new one in the same place on each of them, for
+   example with `besfort secret set`.
+3. Run `besfort check` on one of them. When it says `ok`, go on with the next, and start everything again.
+
 ## 4. Ask
 
 Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
@@ -167,6 +175,8 @@ itself, before it leaves the relay.
 - Password rules for single groups (fine-grained password policies) are not read.
 - A description that may hold a password is left out. The relay can miss one, so don't write passwords there. Every
   account of the domain can read them.
+- It doesn't look for passwords in the names of accounts, groups and computers, or in display names. So no password belongs
+  into a name.
 - Service accounts that Windows manages itself (gMSA) are in no list of users or computers, only among the members
   of a group.
 - One domain for each entry, and one entry for each account: a wrong password would count once
