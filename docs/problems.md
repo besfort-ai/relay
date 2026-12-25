@@ -131,5 +131,23 @@ cut the connection`, and the name of the authority behind `certificate signed by
 
 ## Nothing here fits
 
-Please [open an issue](https://github.com/besfort-ai/relay/issues) with the message, the version from `besfort --version` and your
-system. Take out addresses and names that others shouldn't see. If it is about security, [write to us privately](../SECURITY.md).
+**Not in v0.1.0:** `besfort support`. With that version, send the message, the version from `besfort --version` and your
+system, and take out addresses and names yourself.
+
+1. Make a file about this relay, in the terminal where you run it otherwise:
+
+   ```sh
+   besfort support
+   ```
+
+   It asks each device once, like `besfort check`, and works with a mistake in the config too. The file lies in the
+   folder where you are, and the relay sends it to nobody. Does `besfort check` say `HTTP 401`, or that a
+   domain controller refuses the account? Then repair [the key](fortigate-setup.md) or [the password](active-directory-setup.md)
+   first: a FortiGate blocks your address after some refused tries, and a domain can lock the account.
+2. **Read the file.** Keys, addresses and the names from your config aren't in it. Of an error it shows only the
+   words that the relay uses itself, and `[...]` for the rest. A name that is also a normal word, such as "company",
+   can still stand in an error. Then take it out.
+3. [Open an issue](https://github.com/besfort-ai/relay/issues), say what you did and what you expected, and attach the
+   file. Everybody can read an issue.
+
+Is it about security? Then no issue, but [write to us privately](../SECURITY.md).
