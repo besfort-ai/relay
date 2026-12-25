@@ -39,9 +39,8 @@ type Finding struct {
 	// Only a Besfort server gets it, and only when it asks.
 	Objects map[string]string `json:"objects,omitempty"`
 
-	partly   bool   // Policies lacks some, because the FortiGate left out their numbers
-	hiddenBy int    // the place of the earlier policy, from 1 on
-	when     string // for a policy: what the text says about its schedule, its end and its addresses
+	partly   bool // Policies lacks some, because the FortiGate left out their numbers
+	hiddenBy int  // the place of the earlier policy, from 1 on
 }
 
 // Report is the result of review_firewall. The relay computes it; the model
@@ -534,9 +533,6 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 					"Policy "+label+" does not log traffic",
 					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."+when), p.ID, "")
 			}
-		}
-		if n := len(r.Findings); n > 0 && r.Findings[n-1].ID == noLogging.ID && r.Findings[n-1].PolicyID == p.ID {
-			r.Findings[n-1].when = when
 		}
 
 		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no {

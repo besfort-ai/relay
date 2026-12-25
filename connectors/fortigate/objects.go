@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -142,10 +143,8 @@ func (l looker) looked(f Finding, i int) (looked map[string]any, ok bool) {
 			looked["until"], ok = l.until(p)
 		}
 		return looked, len(p.NotSent) == 0 && (ok || !p.Enabled)
-	case allowsAllOutbound.ID: // it can stay with security profiles and all logs, says the advice of this check
+	case allowsAllOutbound.ID, noLogging.ID: // they can stay with security profiles, all logs or for certain traffic, says their advice
 		looked["logging"], looked["profiles"] = p.Logging, profiles(p)
-	case noLogging.ID: // it can stay for certain traffic, says the advice of this check
-		looked["logging"], looked["when"], looked["profiles"] = p.Logging, f.when, profiles(p)
 	case notInspected.ID:
 		looked["ssl inspection"], looked["profiles"] = p.SSLInspection, profiles(p)
 	case unprotected.ID:
@@ -182,7 +181,11 @@ func (l looker) traffic(p Policy) (says map[string]any, ok bool) {
 // can't be read, or when the schedule is one that comes again, because the relay doesn't read its days
 // and hours.
 func (l looker) until(p Policy) (out []string, known bool) {
-	out, known = []string{p.Schedule, p.Expires}, p.Expires == "" || !p.ends.IsZero()
+	end := ""
+	if !p.ends.IsZero() { // the moment, because the text can be in the time zone of the FortiGate
+		end = strconv.FormatInt(p.ends.Unix(), 10)
+	}
+	out, known = []string{p.Schedule, end}, p.Expires == "" || end != ""
 	if p.Schedule == "" || p.Schedule == "always" {
 		return out, known
 	}

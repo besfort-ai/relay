@@ -556,6 +556,12 @@ func TestObjectsOfAPolicyWithoutLogs(t *testing.T) {
 		}
 	}
 	next("with an end")
+	by["2"]["policy-expiry-date"] = "2027-03-01 00:00:00"
+	if m := mark(); seen[m] != "with an end" {
+		t.Errorf("the same end with a text for people: %q, before %v", m, seen)
+	}
+	by["2"]["policy-expiry-date-utc"] = "1803855600"
+	next("with the same text for another end")
 	by["2"]["policy-expiry"] = "disable"
 	address["LAN-Subnet"]["subnet"] = "0.0.0.0 0.0.0.0"
 	next("for every address")
