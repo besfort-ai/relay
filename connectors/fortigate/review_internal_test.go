@@ -4,7 +4,9 @@
 package fortigate
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/besfort-ai/relay/internal/rules"
 )
@@ -99,6 +101,52 @@ func TestWhatIsLeftOutStaysOpen(t *testing.T) {
 	}
 }
 
+// The same for what the review of one policy needs.
+func TestWhatIsLeftOutOfOnePolicy(t *testing.T) {
+	t.Parallel()
+	type answers struct{ allows, from, inside, to, logs answer }
+	for field, want := range map[string]answers{
+		"":           {yes, yes, yes, yes, yes},
+		"action":     {cantTell, yes, yes, yes, yes},
+		"srcintf":    {yes, cantTell, cantTell, yes, yes},
+		"dstintf":    {yes, yes, yes, cantTell, yes},
+		"logtraffic": {yes, yes, yes, yes, cantTell},
+	} {
+		p := Policy{Enabled: true, Action: "accept", From: []string{"wan1"}, To: []string{"wan2"}, Schedule: "always", Logging: "all", NotSent: []string{field}}
+		switch field { // what the reader makes of it
+		case "action":
+			p.Action = ""
+		case "srcintf":
+			p.From = nil
+		case "dstintf":
+			p.To = nil
+		case "logtraffic":
+			p.Logging = ""
+		}
+		f := translator{in: ReviewInput{Policies: []Policy{p}}, services: openedBy{}, inside: func([]string) answer { return yes }, outside: func(names []string) answer {
+			if len(names) > 0 {
+				return yes
+			}
+			return no
+		}}
+		if r := f.rule(0); (answers{r.Allows, r.FromInternet, r.FromInside, r.ToInternet, r.Logs}) != want {
+			t.Errorf("without %q: %d %d %d %d %d, want %v", field, r.Allows, r.FromInternet, r.FromInside, r.ToInternet, r.Logs, want)
+		}
+	}
+}
+
+// A reason that the policy itself gives stays, and the counter adds its own only when there is none.
+func TestWhyNobodyKnowsWhenItWasUsed(t *testing.T) {
+	t.Parallel()
+	for _, x := range []struct{ policy, counter, want string }{{"", "", ""}, {"", "last_used", "last_used"}, {"policyid", "", "policyid"}, {"policyid", "last_used", "policyid"}} {
+		p := Policy{ID: 1, Enabled: true, Action: "accept", Schedule: "always", NotSent: []string{x.policy}}
+		f := translator{in: ReviewInput{Policies: []Policy{p}}, hits: map[int]PolicyHits{1: {NotSent: []string{x.counter}}}, outside: func([]string) answer { return no }, inside: func([]string) answer { return yes }}
+		if got := f.rule(0).Unknown[rules.WhenUsed]; got != x.want {
+			t.Errorf("without %q of the policy and %q of the counter: %q, want %q", x.policy, x.counter, got, x.want)
+		}
+	}
+}
+
 func TestReadable(t *testing.T) {
 	t.Parallel()
 	for name, x := range map[string]struct {
@@ -149,6 +197,24 @@ func TestInterfaceAddress(t *testing.T) {
 	} {
 		if got := interfaceAddress(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Two actions that the relay doesn't know can do different things, although a sentence names them alike.
+func TestTwoUnknownActionsAreNotTheSame(t *testing.T) {
+	for second, want := range map[string]Severity{"redirect": High, "learn": Medium} {
+		in := ReviewInput{Now: time.Now(), Policies: []Policy{
+			{ID: 1, Enabled: true, Action: "learn", From: []string{"lan"}, To: []string{"dmz"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always"},
+			{ID: 2, Enabled: true, Action: second, From: []string{"lan"}, To: []string{"dmz"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always"}}}
+		var got []Severity
+		for _, f := range Review(in).Findings {
+			if f.ID == neverApplies.ID {
+				got = append(got, f.Severity)
+			}
+		}
+		if !slices.Equal(got, []Severity{want}) {
+			t.Errorf("learn, then %s: %v, want %s", second, got, want)
 		}
 	}
 }
