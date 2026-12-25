@@ -39,7 +39,8 @@ var (
 		"sharedaccesssignature", "connectionstring"}
 	// Words and names that only sound like it.
 	otherWord = regexp.MustCompile(`(?:com|by|sur|over|under|tres|im)passe?$|^secretar(?:y|ies|iat)$|^passwor(?:dless|t(?:richtlinien?|regeln?|länge|alter))$|^fortitoken$`)
-	otherKey  = regexp.MustCompile(`^(?:mon|tur|don|hoc|joc|whis|hot|m)?keys?$`)
+	otherKey  = regexp.MustCompile(`^m?keys?$`) // counts behind another word, as in "consumer_key"
+	noKey     = regexp.MustCompile(`^(?:mon|tur|don|hoc|joc|whis|hot)keys?$`)
 	otherName = regexp.MustCompile(`(?:primary|foreign|public|sort|group|partition|cache)keys?[0-9]*$|^qoriginkeys?$|(?:publickey|certificate|cert|tls|ssl)pins?$|pin(?:sha[0-9]+|spki)$|^loadcredential(?:encrypted)?$`)
 	// about is what a name says when it is about passwords and holds none, as in "pwd_min_length".
 	about = regexp.MustCompile(`^(?:policy|policies|min|minimum|max|maximum|len|length|age|days|must|required|complex|complexity|stored|reversibly|expires?|expired|expiry|expiration|never|last|changed|renewal|count|at|attr|attribute|domain|status|enabled|disabled|allowed)$`)
@@ -119,7 +120,7 @@ func isSecret(all []string) bool {
 	joined = strings.Join(all, "")
 	// Any other kind of key counts, as in "consumer_key", but not "key" on its own.
 	key := strings.HasSuffix(last, "key") || strings.HasSuffix(last, "keys")
-	return key && (many > 1 || !otherKey.MatchString(last)) || holds(joined, password) || holds(joined, others)
+	return key && !noKey.MatchString(last) && (many > 1 || !otherKey.MatchString(last)) || holds(joined, password) || holds(joined, others)
 }
 
 func holds(s string, parts []string) bool {

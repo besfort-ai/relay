@@ -609,11 +609,12 @@ func unixPtr(s int64) *time.Time {
 	return &t
 }
 
-// Address is one address object or address group.
+// Address is one address object or address group. Its name can be any text, such as "Vault-Secrets".
+// So the address doesn't stand under "value", where the guard would take it for a secret of that name.
 type Address struct {
 	Name      string   `json:"name"`
 	Kind      string   `json:"kind"`
-	Value     string   `json:"value,omitempty"`
+	Value     string   `json:"address,omitempty"`
 	Members   []string `json:"members,omitempty"`
 	Excluded  []string `json:"excluded_members,omitempty"` // what the group leaves out again
 	Interface string   `json:"interface,omitempty"`

@@ -27,7 +27,7 @@ var HarmlessFields = []string{
 	"name", "comment", "key", "keys", "key_id", "monkey", "keyboard", "public_key", "publicKey", "primaryKey", "sort_key", "groupKey", "foreign-key", "compass", "bypass", "surpass",
 	"hit_count", "policy", "pinned", "mapping", "shipping", "spinner", "pin_sha256", "pinSHA256", "fingerprint_sha256", "serial", "uuid", "secretary", "passive", "passthrough", "authentication",
 	"pwd_min_length", "pwd_max_age_days", "pwd_history_length", "pwd_must_be_complex", "pwd_stored_reversibly", "password-policy", "passwordExpires", "password_never_expires", "tokyo", "whiskey",
-	"q_origin_key", "mkey", "password_last_set", "credential_expires_at", "tokenCount", "secret_age_days",
+	"VPN Turkey", "Office Monkey", "bar_whiskey", "SRV-HOTKEYS", "q_origin_key", "mkey", "password_last_set", "credential_expires_at", "tokenCount", "secret_age_days",
 	"passwordless", "fortitoken", "FortiToken", "fortiToken", "FORTITOKENS", "cookie_domain", "password_attr", "certificate_pin", "Passwortrichtlinie",
 	"public_key_pin", "tls_pin", "ssh-public-key1", "sort_key2", "key1", "hotkey2", "compass_public_key", "password_last_change", "pwd_must_change", "password_changed", "fortitoken_count", "fortitokenstatus", "FortiTokenİ", "encryption_key_length", "IDs", "interface", "code", "status_code", "error_codes", "auth_status_code", "auth_error_code", "backup_exit_code", "verification_status_code", "ssh_host_key_public_key", "signing_key_public_key", "gpio_pins", "pins", "content_hash", "commentHash", "percent_hash", "public_key_pins", "tls_pins", "group_cache_key", "monkey_group_key", "hash",
 }

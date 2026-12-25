@@ -317,7 +317,7 @@ func TestMissingField(t *testing.T) {
 		{"list_vpn_tunnels", fortigate.PathVPNIPsec, "rgwy", `"remote_gateway"`},
 		{"get_firewall_rule_hits", fortigate.PathPolicyHits, "first_used", `"first_used":`},
 		{"list_service_objects", fortigate.PathServices, "icmpcode", `"icmp_code"`},
-		{"list_address_objects", fortigate.PathAddresses, "start-ip", `"value":"-`},
+		{"list_address_objects", fortigate.PathAddresses, "start-ip", `"address":"-`},
 	} {
 		m.LeaveOut = map[string][]string{c.path: {c.field}}
 		b := answer(t, conn, c.tool)

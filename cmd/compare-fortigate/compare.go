@@ -360,16 +360,16 @@ func address(e entry) object {
 	a["not_sent"] = e.missing(append([]string{"name", "type"}, needed[e.text("type")]...)...)
 	switch e.text("type") {
 	case "", "ipmask":
-		a["kind"], a["value"] = "subnet", e.prefix("subnet")
+		a["kind"], a["address"] = "subnet", e.prefix("subnet")
 	case "iprange":
 		a["kind"] = "range"
 		if e.missing("start-ip", "end-ip") == nil {
-			a["value"] = e.text("start-ip") + "-" + e.text("end-ip")
+			a["address"] = e.text("start-ip") + "-" + e.text("end-ip")
 		}
 	case "geography":
-		a["kind"], a["value"] = "country", e.text("country")
+		a["kind"], a["address"] = "country", e.text("country")
 	case "fqdn", "wildcard":
-		a["value"] = e.text(e.text("type"))
+		a["address"] = e.text(e.text("type"))
 	}
 	return a
 }

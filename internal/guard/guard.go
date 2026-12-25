@@ -166,7 +166,7 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
-		used := map[string]int{}
+		used, labeled := map[string]int{}, hasLabel(ctx, t)
 		for _, k := range slices.Sorted(maps.Keys(t)) {
 			if ctx.Err() != nil {
 				return nil
@@ -176,7 +176,7 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
-			if (len(k) > maxName || anyForm(k, secret.Field)) && !isEmpty(t[k]) {
+			if (len(k) > maxName || anyForm(k, secret.Field) || labeled && isValue(k)) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
@@ -411,11 +411,12 @@ func withoutSecrets(v any) (out any, found bool) {
 	switch t := v.(type) {
 	case map[string]any:
 		clean := make(map[string]any, len(t))
-		used := 0 // the names without a secret so far
+		used := 0                                    // the names without a secret so far
+		labeled := hasLabel(context.Background(), t) // the arguments are short
 		for _, k := range slices.Sorted(maps.Keys(t)) {
 			name, inName := withoutSecrets(k)
 			value, inValue := withoutSecrets(t[k])
-			if anyForm(k, secret.Field) && !isEmpty(t[k]) {
+			if (anyForm(k, secret.Field) || labeled && isValue(k)) && !isEmpty(t[k]) {
 				value, inValue = removedSecret, true
 			}
 			field := name.(string)
@@ -440,6 +441,29 @@ func withoutSecrets(v any) (out any, found bool) {
 		}
 	}
 	return v, false
+}
+
+// hasLabel reports whether an object has the name of a secret in one field and the secret in another
+// one: {"name":"password","value":"x"}. A very long name counts, as in walk. It stops when ctx is over.
+func hasLabel(ctx context.Context, fields map[string]any) bool {
+	for k, v := range fields {
+		if ctx.Err() != nil {
+			return false
+		}
+		if text, ok := v.(string); ok && called(k, "name", "key") && (len(text) > maxName || anyForm(text, secret.Field)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isValue(field string) bool { return called(field, "value") }
+
+// called reports whether a field has one of these names, however it is written.
+func called(field string, names ...string) bool {
+	return len(field) <= maxName && anyForm(field, func(s string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(strings.TrimSpace(s), name) })
+	})
 }
 
 func isEmpty(v any) bool {
