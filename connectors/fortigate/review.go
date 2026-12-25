@@ -409,7 +409,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				add(unprotected, unprotected.Found(object,
 					"Policy "+label+" lets the whole internet reach "+rules.Places(where)+" without IPS",
 					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s. Neither IPS nor a web application firewall looks at it.%s",
-						strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), when)), i, p.ID, "")
+						strings.Join(checks.Names(p.From), ", "), rules.Places(where), strings.Join(checks.Names(p.Services), ", "), when)), i, p.ID, "")
 			default: // each reason that there is, and a missing utm-status is named above already
 				if group {
 					groups[unprotected] = append(groups[unprotected], label+" with "+checks.Name(p.ProfileGroup))
@@ -933,9 +933,9 @@ func (w *wayOut) add(p Policy, label, when string) {
 
 func (w *wayOut) finding() Finding {
 	names := checks.Names(w.to)
-	object, to := "policies to "+strings.Join(names, ","), strings.Join(names, ",")
+	object, to := "policies to "+strings.Join(names, ","), strings.Join(names, ", ") // accepted findings go by the object, so it keeps its form
 	if more := len(names) - 3; more > 0 {
-		to = fmt.Sprintf("%s and %d more", strings.Join(names[:3], ","), more)
+		to = fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), more)
 	}
 	if len(w.to) == 1 && w.to[0] == "any" {
 		to = "any interface"

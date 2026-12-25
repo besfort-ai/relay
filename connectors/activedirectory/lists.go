@@ -137,9 +137,22 @@ func unreadable(all []Account) (notes []string) {
 		notes = append(notes, fmt.Sprintf("The relay's account may not read the state of %d of these accounts. They have state_unknown, and filters on the state leave them out.", n))
 	}
 	if n := count(func(a Account) bool { return a.SignInUnknown }); n > 0 {
-		notes = append(notes, fmt.Sprintf("Nobody knows here when %d of these accounts last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They have sign_in_unknown, and never_signed_in and inactive_days leave them out. Don't take them for unused.", n))
+		ahead := count(func(a Account) bool { return a.SignInUnknown && a.signInAhead })
+		notes = append(notes, whyUnknown(n, ahead, fmt.Sprintf("%d of these accounts", n))+" They have sign_in_unknown, and never_signed_in and inactive_days leave them out. Don't take them for unused.")
 	}
 	return notes
+}
+
+// whyUnknown says why nobody knows when n accounts last signed in. For ahead of them the date is in the future.
+func whyUnknown(n, ahead int, who string) string {
+	const clock = "Look whether the clock of the relay's computer is right. If it is, the clock of a domain controller was wrong once."
+	switch ahead {
+	case 0:
+		return "Nobody knows here when " + who + " last signed in: the relay's account may not read it, or this domain controller doesn't know."
+	case n:
+		return "Nobody knows here when " + who + " last signed in: the date is in the future. " + clock
+	}
+	return fmt.Sprintf("Nobody knows here when %s last signed in. For %d the date is in the future. %s For the others, the relay's account may not read it, or this domain controller doesn't know.", who, ahead, clock)
 }
 
 func page[T any](device string, all []T, a PageArgs, notes ...string) (*Page[T], error) {

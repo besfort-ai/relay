@@ -325,7 +325,7 @@ func shown(l List) string {
 	if l.Shown != "" {
 		return l.Shown
 	}
-	return strings.Join(checks.Names(l.Names), ",")
+	return strings.Join(checks.Names(l.Names), ", ")
 }
 
 // Hides says whether rule a matches every packet that rule b matches, judged by the names of the

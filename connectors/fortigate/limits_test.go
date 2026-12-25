@@ -276,7 +276,7 @@ func TestWhereAPolicyLeads(t *testing.T) {
 		fields, want string
 		notJudged    bool
 	}{
-		"IPv4 only":                   {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"},{"name":"web5"}]`, "web4,web5", false},
+		"IPv4 only":                   {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"},{"name":"web5"}]`, "web4, web5", false},
 		"both the same":               {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}]`, "all", false},
 		"both, not the same":          {`"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"web4"}],` + over6, "web4 and srv6", false},
 		"IPv4 for the office":         {`"srcaddr":[{"name":"LAN"}],"dstaddr":[{"name":"web4"}],` + over6, "srv6", false},
@@ -290,7 +290,7 @@ func TestWhereAPolicyLeads(t *testing.T) {
 		for _, gone := range []bool{false, true} { // with a service that nobody knows
 			services, on := `{"name":"RDP"}`, "RDP"
 			if gone {
-				services, on = services+`,{"name":"Gone"}`, "RDP,Gone"
+				services, on = services+`,{"name":"Gone"}`, "RDP, Gone"
 			}
 			conn, m := lab(t, time.Now())
 			policy := `{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[` + services + `],"schedule":"always","logtraffic":"all",` + x.fields + `}`

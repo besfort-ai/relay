@@ -162,7 +162,7 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 		}
 		if rule.Enabled && rule.NotApplied {
 			label := ruleLabel(&all[i])
-			list = append(list, found{checkGone.Found("rule "+label, "The interface of rule "+label+" doesn't exist any more", "It is for "+strings.Join(checks.Names(rule.Interfaces), ",")+"."), i})
+			list = append(list, found{checkGone.Found("rule "+label, "The interface of rule "+label+" doesn't exist any more", "The rule still names it by its short name in OPNsense: "+strings.Join(checks.Names(rule.Interfaces), ", ")+"."), i})
 		}
 	}
 	slices.SortStableFunc(list, func(a, b found) int { return cmp.Compare(a.place, b.place) }) // as the maker's page has them

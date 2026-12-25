@@ -63,7 +63,7 @@ func TestWidePoliciesForCertainSources(t *testing.T) {
 	}{
 		{"policies to wan1", "4 policies for certain sources allow every port to the internet through wan1", []int{1, 2, 5, 8}},
 		{"policies to wan2", "One policy for certain sources allows every port to the internet through wan2", []int{3}},
-		{"policies to wan1,wan2", "2 policies for certain sources allow every port to the internet through wan1,wan2", []int{4, 6}},
+		{"policies to wan1,wan2", "2 policies for certain sources allow every port to the internet through wan1, wan2", []int{4, 6}},
 	} {
 		if f := got[i+1]; f.ID != "FGT-002" || f.Severity != fortigate.Medium || f.Object != x.object || f.Title != x.title || !slices.Equal(f.Policies, x.policies) || f.PolicyID != 0 || f.Rule != "any_any_accept" || f.Recommendation == "" {
 			t.Errorf("%+v", f)
@@ -81,11 +81,26 @@ func TestWidePoliciesForCertainSources(t *testing.T) {
 	}
 }
 
+// Interfaces and services stand in the sentence with a blank between them.
+func TestUnprotectedNamesItsLists(t *testing.T) {
+	in := wideOffice(2, func(i int, p *fortigate.Policy) {
+		p.From, p.To, p.Sources, p.Destinations = []string{"wan1", "wan2"}, []string{"dmz"}, []string{"all"}, []string{"web4"}
+		p.Services, p.SecurityProfiles = [][]string{{"HTTPS", "RDP"}, {"HTTPS", "HTTP"}}[i], nil
+	})
+	in.Policies[1].Destinations = []string{"web5"}
+	s := fmt.Sprint(fortigate.Review(in).Findings)
+	for _, want := range []string{"to web4 on HTTPS, RDP.", "to web5 on HTTPS, HTTP. Neither IPS"} {
+		if !strings.Contains(s, "Traffic from wan1, wan2 with source all is allowed "+want) {
+			t.Errorf("want %q in %s", want, s)
+		}
+	}
+}
+
 // The title names three interfaces, and what the finding is about names all.
 func TestWidePolicyToManyInterfaces(t *testing.T) {
 	in := wideOffice(1, func(_ int, p *fortigate.Policy) { p.To = []string{"wan1", "wan2", "wan3", "wan4", "wan5"} })
 	got := wide(fortigate.Review(in))
-	if len(got) != 1 || got[0].Object != "policies to wan1,wan2,wan3,wan4,wan5" || !strings.HasSuffix(got[0].Title, " through wan1,wan2,wan3 and 2 more") {
+	if len(got) != 1 || got[0].Object != "policies to wan1,wan2,wan3,wan4,wan5" || !strings.HasSuffix(got[0].Title, " through wan1, wan2, wan3 and 2 more") {
 		t.Errorf("%+v", got)
 	}
 }
@@ -321,7 +336,7 @@ func TestServicesForEveryPort(t *testing.T) {
 				continue
 			}
 			if want && source == "all" && names != "ALL" && names != "ALL Both" && (got[0].Title != "Outbound policy 1 allows every port to the internet" ||
-				!strings.Contains(got[0].Detail, "every port, through "+strings.Join(strings.Fields(names), ",")+", from lan")) {
+				!strings.Contains(got[0].Detail, "every port, through "+strings.Join(strings.Fields(names), ", ")+", from lan")) {
 				t.Errorf("%s: %+v", names, got[0])
 			}
 		}
