@@ -45,12 +45,13 @@ func TestRejects(t *testing.T) {
 		"duplicate":                            `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
 		"no credential":                        `{"fortigate":[{"name":"a","url":"https://1"}]}`,
 		"relay's own key":                      `{"fortigate":[{"name":"a","url":"https://1","credential":"dpapi:besfort-relay"}]}`,
-		"relay's own key for a domain":         `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"dpapi:besfort-relay"}]}`,
+		"relay's own key for a domain":         `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"dpapi:besfort-relay"}]}`,
 		"pin and ca":                           `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
-		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X","password":"abc"}]}`,
+		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X","password":"abc"}]}`,
 		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
 		"no key of an OPNsense":                `{"opnsense":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
-		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X"}]}`,
+		"user without a domain":                `{"active_directory":[{"name":"a","url":"ldaps://1","user":"besfort","credential":"env:X"}]}`,
+		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"}]}`,
 		"one account for two domains":          `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"},{"name":"d","url":"ldaps://2","user":"B@c","credential":"env:X"}]}`,
 		"rate":                                 `{"calls_per_minute":100000,"fortigate":[]}`,
 	}
@@ -59,6 +60,17 @@ func TestRejects(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		} else if name == "token in config" && !strings.Contains(err.Error(), "token") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestUserOfADomain(t *testing.T) {
+	if _, err := Load(write(t, `{"active_directory":[{"name":"a","url":"ldaps://dc1","credential":"env:X"}]}`)); err == nil || !strings.HasSuffix(err.Error(), "user is missing") {
+		t.Errorf("no user: %v", err)
+	}
+	for _, user := range []string{"besfort@example.lan", `EXAMPLE\\besfort`, "CN=besfort,DC=example,DC=lan"} {
+		if _, err := Load(write(t, `{"active_directory":[{"name":"a","url":"ldaps://dc1","credential":"env:X","user":"`+user+`"}]}`)); err != nil {
+			t.Errorf("%s: %v", user, err)
 		}
 	}
 }

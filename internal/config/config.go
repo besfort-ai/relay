@@ -405,6 +405,8 @@ func (c *Config) Validate() error {
 		withUser(where, "ldaps://dc1.example.lan", a)
 		if hasControl(a.User) {
 			errs = append(errs, fmt.Errorf(`%s: user: \ has to stand twice, as in "OFFICE\\besfort"`, where))
+		} else if a.User != "" && !strings.ContainsAny(a.User, `@\=`) { // the third one is a whole name such as CN=besfort,DC=example,DC=lan
+			errs = append(errs, fmt.Errorf(`%s: user needs the domain, too: besfort@example.lan, or "EXAMPLE\\besfort" with \ twice`, where))
 		}
 		// The relay stops after a wrong password, but it counts for each entry.
 		if user := strings.ToLower(a.User); user != "" && users[user] {
