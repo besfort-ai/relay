@@ -46,6 +46,7 @@ all
 allow
 allowed
 allows
+almost
 already
 also
 always
@@ -99,6 +100,7 @@ behind
 belongs
 below
 besfort
+beside
 between
 block
 blocked
@@ -196,6 +198,7 @@ controllers
 copy
 correct
 could
+couldn
 count
 counted
 counter
@@ -246,6 +249,7 @@ domain
 domains
 don
 dot
+down
 dpapi
 dropped
 during
@@ -695,6 +699,7 @@ rights
 role
 role_id
 roles
+room
 root
 rows
 rule

@@ -739,6 +739,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	if errors.Is(unwritable, audit.ErrNoFolder) && madeBySystemd(cfg.AuditFile) {
 		fmt.Fprintf(stdout, "  The folder %s is not there yet. systemd makes it when the service starts for the first time.\n", serviceState)
 		unwritable = nil
+	} else if errors.Is(unwritable, audit.ErrRoomUnknown) {
+		fmt.Fprintf(stdout, "  The audit file: %v.\n", unwritable)
+		unwritable = nil
 	} else if unwritable != nil {
 		fmt.Fprintf(stdout, "  The audit file: FAILED: %v\n", shownError(unwritable))
 	}
@@ -801,10 +804,19 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
 	}
-	if unwritable != nil {
-		err = errors.Join(errors.New("this user cannot write the audit file, and without it the relay does not start"), err)
+	return errors.Join(withoutRecord(unwritable), err)
+}
+
+// withoutRecord says what it means for the relay that the audit file can't be written.
+func withoutRecord(unwritable error) error {
+	switch {
+	case unwritable == nil:
+		return nil
+	case errors.Is(unwritable, audit.ErrNoRoom):
+		return errors.New("there is no room, or almost none, to write down calls. The relay answers nothing that it can't write down. A running relay goes on by itself as soon as there is room again")
+	default:
+		return errors.New("this user cannot write the audit file, and without it the relay does not start")
 	}
-	return err
 }
 
 func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stderr io.Writer) error {

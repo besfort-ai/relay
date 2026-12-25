@@ -325,7 +325,7 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		if err != nil {
 			// No audit line, no result: the call fails closed.
 			ts.opts.Logger.Error("audit write failed", "tool", t.Name, "err", err)
-			return link.Result{Texts: []string{"The relay could not write its audit log, so it withheld the result. Ask the administrator to check the relay."}, Failed: true}
+			return link.Result{Texts: []string{"The relay could not write its audit log, so it withheld the result. Often the disk is full. Ask the administrator to run besfort check on the computer of the relay."}, Failed: true}
 		}
 		return link.Result{Texts: texts, Failed: isError, Device: ev.Device}
 	}

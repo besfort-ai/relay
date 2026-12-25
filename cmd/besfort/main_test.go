@@ -128,6 +128,14 @@ func TestCheckWithoutADevice(t *testing.T) {
 	}
 }
 
+func TestWithoutRecord(t *testing.T) {
+	for unwritable, want := range map[error]string{nil: "", audit.ErrNoRoom: "there is no room, or almost none", errors.New("closed"): "does not start"} {
+		if err := withoutRecord(unwritable); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", unwritable, err)
+		}
+	}
+}
+
 // Without its audit file the relay doesn't start, so the check says when it can't be written.
 func TestCheckLooksAtTheAuditFile(t *testing.T) {
 	ts := httptest.NewTLSServer(nil)
@@ -170,6 +178,27 @@ func TestCheckLooksAtTheAuditFile(t *testing.T) {
 	}
 	if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 1 || !strings.Contains(out, "FAILED: audit: the folder of the audit file is not there") {
 		t.Errorf("a wrong folder: %d %s %s", code, out, errOut)
+	}
+
+	// Whoever may write the file and nothing beside it: nobody knows whether there is room, and that is no failure.
+	narrow := t.TempDir()
+	existing := filepath.Join(narrow, "audit.jsonl")
+	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(narrow, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(narrow, 0o700) }) // else nobody can remove the file in it
+	narrowCfg := filepath.Join(filepath.Dir(cfg), "narrow.json")
+	if err := os.WriteFile(narrowCfg, fmt.Appendf(nil, `{"audit_file": %q}`, existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, code := runCLI(t, "--config", narrowCfg, "check"); code != 0 || !strings.Contains(out, "couldn't see whether there is room") || strings.Contains(out, "FAILED") {
+		t.Errorf("room unknown: %d %s %s", code, out, errOut)
+	}
+	if text := supportFile(t, narrowCfg); !strings.Contains(text, "The record of calls: ") || strings.Contains(text, "can't be written") {
+		t.Errorf("room unknown, for support: %s", text)
 	}
 	if runtime.GOOS != "linux" {
 		return

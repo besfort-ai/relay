@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -76,5 +77,97 @@ func TestWritable(t *testing.T) {
 	}
 	if err := Writable(filepath.Join(dir, "a", "audit.jsonl")); !errors.Is(err, ErrNoFolder) {
 		t.Errorf("no new folder here: %v", err)
+	}
+}
+
+// A full disk lets this user open the file, and still no call can be written down.
+func TestWritableOnAFullDisk(t *testing.T) {
+	was := fill
+	t.Cleanup(func() { fill = was })
+	full := errors.New("no space left on device")
+	fill = func(f *os.File) error {
+		if err := was(f); err != nil { // the real one works here
+			return err
+		}
+		if info, err := f.Stat(); err != nil || info.Size() < 64<<10 {
+			t.Errorf("too little was written: %v, %v", info, err)
+		}
+		return &os.PathError{Op: "write", Path: f.Name(), Err: full}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	for _, there := range []bool{false, true} {
+		folder := dir
+		if there {
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Windows can have a short name for the folder, and here the error has the long one.
+			real, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder = real
+		}
+		if err := Writable(path); !errors.Is(err, ErrNoRoom) || !errors.Is(err, full) || !strings.Contains(err.Error(), folder+":") || strings.Contains(err.Error(), ".besfort-") {
+			t.Errorf("a full disk, with the file there: %v: %v", there, err)
+		}
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Errorf("there are %v now, want only the audit file, %v", files, err)
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	// Linux has a file that is always full. A record that is a link to it lies on that "disk".
+	f, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := was(f); !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("a file that is full: %v", err)
+	}
+}
+
+// The room counts where the record really is, not where a link to it lies.
+func TestWritableFollowsALink(t *testing.T) {
+	wasMade := makeProbe
+	t.Cleanup(func() { makeProbe = wasMade })
+	other, dir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "record"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "audit.jsonl")
+	if err := os.Symlink(filepath.Join(other, "record"), link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	var in string
+	makeProbe = func(folder string) (*os.File, error) { in = folder; return wasMade(folder) }
+	err := Writable(link)
+	if runtime.GOOS == "windows" { // the relay may refuse a link there
+		return
+	}
+	if want, bad := filepath.EvalSymlinks(other); err != nil || bad != nil || in != want {
+		t.Errorf("looked in %s, want %s: %v", in, want, errors.Join(err, bad))
+	}
+}
+
+// Some file systems refuse even an empty file when they are full. A folder that is closed to this user says nothing about room.
+func TestWritableWithoutAProbe(t *testing.T) {
+	was := makeProbe
+	t.Cleanup(func() { makeProbe = was })
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := errors.New("no space left on device")
+	for why, want := range map[error]error{full: ErrNoRoom, os.ErrPermission: ErrRoomUnknown} {
+		makeProbe = func(folder string) (*os.File, error) {
+			return nil, &os.PathError{Op: "open", Path: filepath.Join(folder, ".besfort-1"), Err: why}
+		}
+		if err := Writable(path); !errors.Is(err, want) || strings.Contains(err.Error(), ".besfort-") {
+			t.Errorf("%v: %v", why, err)
+		}
 	}
 }
