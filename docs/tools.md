@@ -1,17 +1,11 @@
 # Tools and checks
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
+**Not in v0.2.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
 
-- the tools `list_nat_rules` and `find_object_uses`
-- in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
-- in `list_firewall_rules` and `list_address_objects`, the field `search`
-- in `list_interfaces`, the zones
-- in `review_firewall`, what each finding is about, for a Besfort server that asks. It then reads the virtual IPs too
-- in `get_device_status`, until when Fortinet supports the version
-- in `list_service_objects`, whether a service is only for certain destinations or applications
-- in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
-  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 says nothing about policies
-  for certain sources that allow every port to the internet, or about services that open every port only together
+- the tool `find_device_port`
+- `list_nat_rules` for an OPNsense
+- the review of a network switch, `review_switch`
+- the setting that keeps [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) in the company
 
 Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
 
@@ -33,8 +27,6 @@ Which question goes to which device, and with which versions it was tried: [devi
 
 ## Network switches
 
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
-
 | Tool | Reads (standard tables over SNMP) | Answers |
 |---|---|---|
 | `get_device_status` | SNMPv2-MIB, ENTITY-MIB | Name, uptime, and model, software and serial number of each unit |
@@ -43,6 +35,7 @@ Which question goes to which device, and with which versions it was tried: [devi
 | `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
 | `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | Which devices are behind this port? |
 | `find_device_port` | the same, LLDP-MIB, IEEE8023-LAG-MIB | Where is this device plugged in? Asks all switches at once |
+| `review_switch` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB, BRIDGE-MIB, LLDP-MIB | What should worry me? Three [checks](checks.md): broken packets, half duplex, and the relay's own access. Also names ports that went down lately, and ports with many devices |
 | `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
 
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
@@ -65,6 +58,10 @@ the second way to its end:
 
 LLDP also has no proof of who speaks: a switch that says something false can appear instead of the right port. In
 all these cases, the right port stands under `on_the_way`.
+
+`besfort review --device NAME` prints the whole review of a switch. If a check has no answer for some ports,
+the report starts with it, and the command ends with exit code 3. Each of its two questions to the switch ends
+after two minutes.
 
 ## The names
 
@@ -110,7 +107,8 @@ what the relay could not read.
 Both `list_address_objects` and `list_firewall_rules` take `search`. It looks for a text in names, comments and
 everything else that an object or a rule names, in upper or lower case. It does not look at the kind of an object,
 or at the action, the status, the logging, the inspection mode and the end date of a rule. A text that the relay
-hides can't be found.
+hides can't be found. With the setting for [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company),
+it never looks into comments.
 In `list_address_objects` it can also be one IPv4 address: then the answer has the objects and groups that hold it,
 the one with only this address first. Of some kinds of objects, such as those for a MAC address, the relay shows no
 value, so `search` can't find them by it. `search_note` says so. In rules, `search` does not look into groups: to
@@ -165,8 +163,6 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 ## Active Directory
 
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
-
 [Set up the account](active-directory-setup.md) first. All of it is read over LDAPS.
 
 | Tool | Answers |
@@ -196,8 +192,6 @@ number, these checks have no answer. A description that may hold a password is n
 
 ## OPNsense
 
-**Not in v0.1.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
-
 [Set up the API key](opnsense-setup.md) first. Tried with OPNsense 26.7.11 in a virtual machine.
 
 | Tool | Reads | Answers |
@@ -220,9 +214,9 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
   through, and only searches for attributes from a fixed list.
   For OPNsense, too, the requests are GET only, and only for nine addresses. OPNsense has no key that
   can only read, so this list is what keeps the relay from changing anything.
-- **Credentials stay local.** Tokens live in the operating system's store
-  (macOS Keychain, Windows DPAPI, systemd credentials). The config file only
-  says where a token is; a token pasted into it is rejected.
+- **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
+  Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The
+  config file only says where. A key pasted into it is rejected.
 - **SNMP only reads.** The relay's own SNMP code refuses to build anything but Get, GetNext and
   GetBulk. SNMPv3 signs and encrypts. SNMPv2c needs a setting for each switch.
 - **Pinned device certificate.** The relay checks the certificate of every device that has one
@@ -234,8 +228,7 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
   recognize.
 - **Audit or nothing.** Every call that reaches a tool is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld. A call that was canceled
-  has a line too, with the outcome `canceled`. The decision `denied` says that the
-  call never reached its tool. In one minute, 20 denied calls get their own line.
+  has a line too, with the outcome `canceled`, also when its question to a FortiGate still goes on (not in v0.2.0). The decision `denied`
+  says that the call never reached its tool. In one minute, 20 denied calls get their own line.
   The others are counted, and a line with `left_out` gives their number.
-- **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates), which
-  v0.1.0 doesn't do.
+- **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates).

@@ -354,7 +354,9 @@ func TestOneListOfAddressesIsMissing(t *testing.T) {
 }
 
 // After two questions in a row without an answer, the relay asks nothing for a minute. When both lists of address objects
-// break off, the review still has the schedules, so a policy that has run out isn't called open.
+// break off, the review still has the schedules, so a policy that has run out isn't called open. When two other lists
+// break off right before the schedules, it doesn't judge a policy that has one. Without a name for IPv4, that list isn't
+// asked for, so the services come right before the one for IPv6.
 func TestBothListsOfAddressesBreakOff(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	const policy = `{"policyid":1,"name":"one","status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"srcaddr":[{"name":"all"}],"srcaddr6":[{"name":"all"}],"dstaddr":[{"name":"a0"}],%s"service":[{"name":"RDP"}],"schedule":"Migration","logtraffic":"all"}`
@@ -362,10 +364,14 @@ func TestBothListsOfAddressesBreakOff(t *testing.T) {
 		breaks, fails, six string
 		reason             string
 		asks               bool // for the list for IPv6
+		unread             bool // the schedules
 	}{
-		"both":                {fortigate.PathAddresses + " " + fortigate.PathAddresses6, "", `"dstaddr6":[{"name":"a0"}],`, "", true},
-		"for its own reasons": {fortigate.PathAddresses, fortigate.PathAddresses6, `"dstaddr6":[{"name":"a0"}],`, "The reason for those for IPv6: ", true},
-		"no name for IPv6":    {fortigate.PathAddresses, "", "", "", false},
+		"both":                {fortigate.PathAddresses + " " + fortigate.PathAddresses6, "", `"dstaddr6":[{"name":"a0"}],`, "", true, false},
+		"for its own reasons": {fortigate.PathAddresses, fortigate.PathAddresses6, `"dstaddr6":[{"name":"a0"}],`, "The reason for those for IPv6: ", true, false},
+		"no name for IPv6":    {fortigate.PathAddresses, "", "", "", false, false},
+		"zones":               {fortigate.PathZones + " " + fortigate.PathSDWAN, "", "", "The schedules could not be read completely.", false, true},
+		"services and IPv6":   {fortigate.PathServices + " " + fortigate.PathAddresses6, "", `"dstaddr":[{"name":"all"}],"dstaddr6":[{"name":"a0"}],`, "The schedules could not be read completely.", true, true},
+		"their groups, IPv6":  {fortigate.PathServiceGroups + " " + fortigate.PathAddresses6, "", `"dstaddr":[{"name":"all"}],"dstaddr6":[{"name":"a0"}],`, "The schedules could not be read completely.", true, true},
 	} {
 		m, ts, pin := newLab(t)
 		m.Now = func() time.Time { return now }
@@ -402,13 +408,13 @@ func TestBothListsOfAddressesBreakOff(t *testing.T) {
 		for _, f := range rep.Findings {
 			found = append(found, f.ID)
 		}
-		if notes := fmt.Sprint(rep.Notes, rep.NotChecked); !slices.Contains(found, "FGT-009") || slices.Contains(found, "FGT-003") || strings.Contains(notes, "password policy") || strings.Contains(notes, "\n") || strings.Count(notes, x.reason) != 1 && x.reason != "" {
+		if notes := fmt.Sprint(rep.Notes, rep.NotChecked); slices.Contains(found, "FGT-009") == x.unread || slices.Contains(found, "FGT-003") || strings.Contains(notes, "password policy") != x.unread || strings.Contains(notes, "\n") || strings.Count(notes, x.reason) != 1 && x.reason != "" {
 			t.Errorf("%s: %v, %s", name, found, notes)
 		}
 		if asked != x.asks {
 			t.Errorf("%s: asked for the objects for IPv6: %t, want %t", name, asked, x.asks)
 		}
-		if _, err := d.Policies(t.Context()); err != nil {
+		if _, err := d.Policies(t.Context()); err != nil && !x.unread {
 			t.Errorf("%s, and then: %v", name, err)
 		}
 	}
@@ -516,12 +522,13 @@ func TestSourcesDecidedElsewhere(t *testing.T) {
 		`"srcaddr":[{"name":"name"},{"name":"names"},{"name":"mac"},{"name":"net"}],"dstaddr":[{"name":"all"}]`:                 "",
 		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"srcaddr-negate":"enable"`:                                      "",
 		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"policy-expiry":"enable","policy-expiry-date-utc":"1577836800"`: "",
+		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"schedule":"work"`:                                              "", // nobody can tell whether it is over
 		`"srcaddr":[{"name":"feed"}],"dstaddr":[{"name":"all"}],"action":"deny"`:                                                "",
 	} {
 		rep := reviewSources(t, append([]string{`{"name":"LAN","type":"ipmask","subnet":"10.0.0.0 255.0.0.0"}`}, objects...), groups, nil, nil, lists)
 		notes := strings.Join(rep.Notes, " ")
-		if negated := strings.Contains(lists, "negate"); notJudged(rep) != negated { // everybody but them
-			t.Errorf("%s: not judged is %t: %+v", lists, !negated, rep.NotChecked)
+		if unknown := strings.Contains(lists, "negate") || strings.Contains(lists, "schedule"); notJudged(rep) != unknown { // everybody but them, or nobody knows when
+			t.Errorf("%s: not judged is %t: %+v", lists, !unknown, rep.NotChecked)
 		}
 		if strings.Contains(notes, "Policies let these sources in") != (want != "") || !strings.Contains(notes, want) {
 			t.Errorf("%s: %q, want %q", lists, notes, want)
@@ -862,6 +869,7 @@ func notJudged(rep *fortigate.Report) bool {
 func reviewSources(t *testing.T, objects, groups, objects6, groups6 []string, lists string) *fortigate.Report {
 	t.Helper()
 	conn, m := lab(t, time.Now())
+	m.Hidden[fortigate.PathSchedules] = true // only for a policy with a schedule
 	// Two that FortiOS always has.
 	objects = append([]string{`{"name":"none","type":"ipmask","subnet":"0.0.0.0 255.255.255.255"}`}, objects...)
 	objects6 = append([]string{`{"name":"none","type":"ipprefix","ip6":"::/128"}`}, objects6...)

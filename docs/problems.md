@@ -19,16 +19,13 @@ again: each try with a wrong password counts.
 | `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
 | `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
-| `line 5: ...` behind the name of the config, not in v0.1.0 | There is a mistake in this line of the config, and the message says which | Correct it, and run `besfort check` again |
-| `unknown field "..."`, in v0.1.0 | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
-| `unexpected EOF` or `invalid character` behind the name of the config, in v0.1.0 | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
-| `invalid escape sequence`, in v0.1.0 | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
+| `line 5: ...` behind the name of the config | There is a mistake in this line of the config, and the message says which | Correct it, and run `besfort check` again |
 
 ## The key
 
 | What you see | Why | What to do |
 |---|---|---|
-| `credential must begin with keychain:, dpapi:, systemd: or env:`, in newer versions with more places | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential must begin with keychain:, dpapi:, systemd:, env:, file:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | The same two with `keychain:`, `file:` or `systemd:` | The key was not stored under the name in the config, or stored for another user | Compare the names. [Store the key](fortigate-setup.md#2-rest-api-admin) as the user who runs the relay |
@@ -54,12 +51,12 @@ again: each try with a wrong password counts.
 
 ## The domain controller doesn't answer
 
-**Not in v0.1.0.** Most of the table above goes for a domain, too, but a browser can't open `ldaps://`. These are different:
+**Not in v0.2.0.** Most of the table above goes for a domain, too, but a browser can't open `ldaps://`. These are different:
 
 | What you see | Why | What to do |
 |---|---|---|
 | `the connection broke off before it was encrypted` | The port in `url` is not the one for LDAPS, or the domain controller has no certificate for LDAPS yet | Use port 636, or leave the port out. If it is right, see [step 2 of the guide](active-directory-setup.md#2-the-certificate) |
-| `the name server of the relay's computer could not say where ... is` | The name server doesn't answer | Check it. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
+| `the name server of the relay's computer could not say where ... is` | The name server doesn't answer, or answers with an error | Check it. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
 | `the name ... is not known in the relay's network; check it, and that this computer asks a name server that knows the domain` | The computer asks a name server outside of your network, or the name is misspelled | Compare the name. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
 | `certificate is not made for` | `url` has the IP address or a short name | Use the full name of the domain controller |
 | `ca_file holds no certificate that the relay can read` | The file isn't in Base-64. Windows saves it differently at first | The `certutil` line in [step 2](active-directory-setup.md#2-the-certificate) |
@@ -87,16 +84,16 @@ same terminal. The client can read the key then too. [A better way](linux-ai-cli
 | `[removed by relay: secret]` | The text looked like a password or key | Nothing. If it was none, please [tell us](https://github.com/besfort-ai/relay/issues) what kind of text it was, without the text |
 | `[removed by relay: text looked like instructions to an AI]` | Somebody wrote a text into the FortiGate that an AI could take for an order | Read it on the FortiGate and find out who wrote it |
 | `could not set up this device when it started` | Its key or a password is missing, or a setting is wrong. The other devices work | Run `besfort check` on the computer of the relay. It says what is wrong. Correct it, then restart the relay |
-| `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once. With more than 10 devices it is more, not in v0.1.0 | Wait a minute. `calls_per_minute` in the config changes the number. More about [many FortiGates](fortigate-setup.md#several-fortigates) |
+| `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once. With more than 10 devices it is more | Wait a minute. `calls_per_minute` in the config changes the number. More about [many FortiGates](fortigate-setup.md#several-fortigates) |
 | A check stands under "not checked" | The relay couldn't read what the check needs | The reason is behind it. Often it is the admin's profile |
 | Many policies "with no hits" | The FortiGate counts from its last start | Look again after some weeks |
 | The version "is untested" | The relay is made for FortiOS 7.4 | The answers can still be right. Compare the important ones with the FortiGate |
 
 ## The record of calls
 
-Version v0.1.0 has `besfort audit verify`, which checks the file. The file itself, `audit.jsonl`, has one line for each call.
+`besfort audit verify` checks the file. The file itself, `audit.jsonl`, has one line for each call.
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it: `besfort audit` shows the last 20
+`besfort audit` shows the last 20
 calls: when, what was asked and by whom, which device, and why a call was refused or failed.
 
 | Option | What it shows |
@@ -138,13 +135,10 @@ as long. This is what we measured with four processors:
 
 A million calls are 2,700 on each day of a year. Does the start take too long for you, or does your AI client give up
 before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit`
-(not in v0.1.0) and `besfort audit verify` read the old file as before, when you name it. Keep the number of events and
+and `besfort audit verify` read the old file as before, when you name it. Keep the number of events and
 the last hash that `verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
 
 ## The connection to a server
-
-**Not in v0.1.0:** the messages that name a proxy or `HTTPS_PROXY`, `something on the way
-cut the connection`, and the name of the authority behind `certificate signed by unknown authority`.
 
 | What you see | Why | What to do |
 |---|---|---|
@@ -162,9 +156,6 @@ cut the connection`, and the name of the authority behind `certificate signed by
 `besfort status` says since when the relay is not connected, and why. More is in [its log](connect.md#where-the-relay-writes-what-happens).
 
 ## Nothing here fits
-
-**Not in v0.1.0:** `besfort support`. With that version, send the message, the version from `besfort --version` and your
-system, and take out addresses and names yourself.
 
 1. Make a file about this relay, in the terminal where you run it otherwise:
 

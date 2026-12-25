@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 // Admins are the accounts that may sign in to a FortiGate, as its backup file has them. The FortiGate's
@@ -203,10 +205,8 @@ func openTo(text string) (every, ok bool) {
 	return err == nil && p.Bits() == 0, err == nil
 }
 
-// inTable is inMarkdown for a cell of a table.
-func inTable(text string) string { return cell.Replace(inMarkdown.Replace(text)) }
-
-var cell = strings.NewReplacer(`\`, `\\`, "|", `\|`)
+// inTable is checks.InMarkdown for a cell of a table.
+func inTable(text string) string { return strings.ReplaceAll(checks.InMarkdown(text), "|", `\|`) }
 
 // noSecondFactor reports whether a password or an SSH key of the FortiGate's own is enough.
 func (a Admin) noSecondFactor() bool { return a.SSHKey || a.SecondFactor == "none" }

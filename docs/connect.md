@@ -9,7 +9,7 @@ You open no port. The relay's key is made on this computer and never leaves it.
 The server's page can show your devices: once a minute the relay checks them and tells the server
 their name, address, firmware version, whether they answer, and if not, why. Their credentials stay with the relay.
 
-Does the relay have to run in Docker? Then follow [its own guide](container.md) instead of this page. Version v0.1.0 can't do that yet.
+Does the relay have to run in Docker? Then follow [its own guide](container.md) instead of this page.
 
 ## 1. Connect
 
@@ -21,10 +21,12 @@ built it with Go, copy it there first:
 install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
 ```
 
-Set up your devices first ([FortiGate](fortigate-setup.md)). On Windows and macOS,
-`besfort check` must work; on Linux you run it in step 2. On Windows, do everything on this page
-in a terminal opened with "Run as administrator", also `besfort init` and storing the device tokens:
-the service has its own config in `%ProgramData%\Besfort\relay`, closed for everybody else.
+Set up your devices first: a [FortiGate](fortigate-setup.md), an [OPNsense](opnsense-setup.md), a
+[switch](switch-setup.md) or a [domain](active-directory-setup.md). On Windows and macOS, `besfort check` must work;
+on Linux you run it in step 2. On Windows, do everything on this page in a terminal opened with
+"Run as administrator", also `besfort init` and storing the device tokens: the service has its own config in
+`%ProgramData%\Besfort\relay`, closed for everybody else.
+
 In Besfort, open the page "Relay" and click "Connect a relay". It shows a command with a code that works
 once. Run it on the computer with the relay:
 
@@ -48,9 +50,6 @@ computer that nobody else uses, because another user could take the server's pla
 | macOS | your keychain | yourself |
 
 ### Behind a company proxy
-
-Version v0.1.0 uses a proxy in the same way, but its messages say less. **Not in v0.1.0:** the name of the authority in the
-message about the certificate, and what `besfort status` says about WebSocket.
 
 Best is a rule that lets this computer reach the address of your Besfort server directly, or at least a proxy that
 doesn't open this traffic. A proxy that opens it can read all questions and answers, and can ask questions itself.
@@ -267,7 +266,7 @@ The device tokens are still there. Delete the file of each one, with the NAME fr
 rm /etc/credstore.encrypted/NAME
 ```
 
-Remove the relay on the server too, and delete the API admin on each FortiGate.
+Remove the relay on the server too, and delete the account or key that you made for it on each device.
 
 ## 5. Remove it from Windows
 
@@ -296,7 +295,7 @@ It says that a file is in use? Then an AI client still runs the relay. Close it 
 - Did you use the relay with an AI client on this computer too? Then its own config and tokens are in
   `%LOCALAPPDATA%\Besfort`. [Take that out](start.md#remove-it) as well.
 
-Remove the relay on the server too, and delete the API admin on each FortiGate.
+Remove the relay on the server too, and delete the account or key that you made for it on each device.
 
 ## 6. Remove it from macOS
 
@@ -317,7 +316,7 @@ rm -r "$HOME/Library/Application Support/besfort"
 sudo rm /usr/local/bin/besfort
 ```
 
-Remove the relay on the server too, and delete the API admin on each FortiGate.
+Remove the relay on the server too, and delete the account or key that you made for it on each device.
 
 ## From the relay alone to a server
 
@@ -325,9 +324,9 @@ You used the relay [alone](claude-desktop.md) and now want a server for your tea
 device stays.
 
 1. Choose the computer. The relay has to run whenever somebody asks, so a computer that is always on fits
-   better than a laptop. On another computer, install the relay, copy `config.json` and use a token of its own
-   for each device, with this computer's address under Trusted Hosts. When it works, delete the old API admin
-   on the device.
+   better than a laptop. On another computer, install the relay, copy `config.json` and use a token or an
+   account of its own for each device, with this computer's address where the device asks for one: on a
+   FortiGate under Trusted Hosts, on an OPNsense under Source Networks. When it works, delete the old one on the device.
 2. On Linux, first copy the program as in [step 1](#1-connect), run `besfort init` as root, put the content of
    your config into the file it names, and do steps 2 and 3 as root. On Linux and Windows, store the token
    again even on the same computer: the service has a

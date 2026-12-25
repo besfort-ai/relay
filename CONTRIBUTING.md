@@ -25,7 +25,7 @@ There is no contributor licence agreement.
 - Never log or return a credential. Device output goes through the guard.
 - Tests run against the mock FortiOS API (`mock/fortios`), never a real device.
 - People come from the newest release to the guides on `main`. When a guide describes something that this release doesn't
-  have, that part begins with "Not in" and the version, such as `**Not in v0.1.0.**`
+  have, that part begins with "Not in" and the version, such as `**Not in v0.2.0.**`. The [threat model](docs/threat-model.md) has one list of them at its top
 - Before you push: `make check` (race tests, fuzz, cross-build, lint,
   govulncheck and `scripts/third-party-notices.sh --check`). Pull requests
   only run `make fast`; the full suite is `full.yml`, started by hand and for

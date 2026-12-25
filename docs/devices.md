@@ -3,7 +3,7 @@
 What the relay reads, and on what it was really tried. "Simulated" means a program of ours that answers
 like the device. It can have the same mistake as the relay, so it proves less than a real device.
 
-**Not in v0.1.0:** every device but the FortiGate, address translation, and where an object is used.
+**Not in v0.2.0:** the port of a device over all switches, and the port forwards of an OPNsense.
 
 <!-- Made from the code by: make docs -->
 
@@ -41,6 +41,7 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | List neighbors | | yes | | |
 | List hardware addresses | | yes | | |
 | Find the port of a device | | yes | | |
+| Review a switch | | yes | | |
 | List ports with power over Ethernet | | yes | | |
 | Active Directory domain and password rules | | | yes | |
 | Review an Active Directory domain | | | yes | |

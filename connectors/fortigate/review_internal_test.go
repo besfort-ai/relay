@@ -4,8 +4,11 @@
 package fortigate
 
 import (
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/rules"
 )
 
@@ -99,6 +102,52 @@ func TestWhatIsLeftOutStaysOpen(t *testing.T) {
 	}
 }
 
+// The same for what the review of one policy needs.
+func TestWhatIsLeftOutOfOnePolicy(t *testing.T) {
+	t.Parallel()
+	type answers struct{ allows, from, inside, to, logs answer }
+	for field, want := range map[string]answers{
+		"":           {yes, yes, yes, yes, yes},
+		"action":     {cantTell, yes, yes, yes, yes},
+		"srcintf":    {yes, cantTell, cantTell, yes, yes},
+		"dstintf":    {yes, yes, yes, cantTell, yes},
+		"logtraffic": {yes, yes, yes, yes, cantTell},
+	} {
+		p := Policy{Enabled: true, Action: "accept", From: []string{"wan1"}, To: []string{"wan2"}, Schedule: "always", Logging: "all", NotSent: []string{field}}
+		switch field { // what the reader makes of it
+		case "action":
+			p.Action = ""
+		case "srcintf":
+			p.From = nil
+		case "dstintf":
+			p.To = nil
+		case "logtraffic":
+			p.Logging = ""
+		}
+		f := translator{in: ReviewInput{Policies: []Policy{p}}, services: openedBy{}, inside: func([]string) answer { return yes }, outside: func(names []string) answer {
+			if len(names) > 0 {
+				return yes
+			}
+			return no
+		}}
+		if r := f.rule(0); (answers{r.Allows, r.FromInternet, r.FromInside, r.ToInternet, r.Logs}) != want {
+			t.Errorf("without %q: %d %d %d %d %d, want %v", field, r.Allows, r.FromInternet, r.FromInside, r.ToInternet, r.Logs, want)
+		}
+	}
+}
+
+// A reason that the policy itself gives stays, and the counter adds its own only when there is none.
+func TestWhyNobodyKnowsWhenItWasUsed(t *testing.T) {
+	t.Parallel()
+	for _, x := range []struct{ policy, counter, want string }{{"", "", ""}, {"", "last_used", "last_used"}, {"policyid", "", "policyid"}, {"policyid", "last_used", "policyid"}} {
+		p := Policy{ID: 1, Enabled: true, Action: "accept", Schedule: "always", NotSent: []string{x.policy}}
+		f := translator{in: ReviewInput{Policies: []Policy{p}}, hits: map[int]PolicyHits{1: {NotSent: []string{x.counter}}}, outside: func([]string) answer { return no }, inside: func([]string) answer { return yes }}
+		if got := f.rule(0).Unknown[rules.WhenUsed]; got != x.want {
+			t.Errorf("without %q of the policy and %q of the counter: %q, want %q", x.policy, x.counter, got, x.want)
+		}
+	}
+}
+
 func TestReadable(t *testing.T) {
 	t.Parallel()
 	for name, x := range map[string]struct {
@@ -106,6 +155,7 @@ func TestReadable(t *testing.T) {
 		want bool
 	}{
 		"only DNS":                              {Policy{Services: []string{"DNS"}}, true},
+		"no service at all":                     {Policy{}, false},
 		"to an internet service":                {Policy{Services: []string{"DNS"}, InternetServices: []string{"Mail"}}, false},
 		"to an internet service over IPv6":      {Policy{Services: []string{"DNS"}, to6: []string{"Mail"}}, false},
 		"everything but DNS":                    {Policy{Services: []string{"DNS"}, Negated: true, negatedLists: []string{"service"}}, false},
@@ -150,5 +200,51 @@ func TestInterfaceAddress(t *testing.T) {
 		if got := interfaceAddress(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Two actions that the relay doesn't know can do different things, although a sentence names them alike.
+func TestTwoUnknownActionsAreNotTheSame(t *testing.T) {
+	for second, want := range map[string]Severity{"redirect": High, "learn": Medium} {
+		in := ReviewInput{Now: time.Now(), Policies: []Policy{
+			{ID: 1, Enabled: true, Action: "learn", From: []string{"lan"}, To: []string{"dmz"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always"},
+			{ID: 2, Enabled: true, Action: second, From: []string{"lan"}, To: []string{"dmz"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always"}}}
+		var got []Severity
+		for _, f := range Review(in).Findings {
+			if f.ID == neverApplies.ID {
+				got = append(got, f.Severity)
+			}
+		}
+		if !slices.Equal(got, []Severity{want}) {
+			t.Errorf("learn, then %s: %v, want %s", second, got, want)
+		}
+	}
+}
+
+// Only a text from an answer stands for another name. A real one stays what it is, also when the device has none
+// like it: the answer about one that only looks the same would be about another object.
+func TestAsShown(t *testing.T) {
+	h := &guard.Hide{StandIns: guard.NewStandIns("abc")}
+	names := slices.Values([]string{"LAN", "out-198.51.100.7"})
+	shown := h.Text("out-198.51.100.7")
+	for asked, want := range map[string]string{"out-198-51-100-7": "out-198-51-100-7", "out-198.51.100.7": "out-198.51.100.7", shown: "out-198.51.100.7", " " + shown + " ": "out-198.51.100.7", shown + "0": shown + "0"} {
+		if got, err := asShown(h, asked, names); got != want || err != nil {
+			t.Errorf("%q: %q, %v, want %q", asked, got, err, want)
+		}
+	}
+}
+
+// The first of many is not in the tenth, whatever it stands for, and a text is hidden as the device writes it.
+func TestSearchForAStandIn(t *testing.T) {
+	h := &guard.Hide{StandIns: guard.NewStandIns("abc")}
+	for _, kind := range []string{"user", "mail", "public", "hidden"} {
+		s, err := newSearch(kind+"-abc-1", h)
+		if err != nil || !s.hit("a "+kind+"-abc-1 b") || s.hit("a "+kind+"-abc-10") {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	const name = "Office=anna@example.com"
+	if s, err := newSearch(name, h); err != nil || !s.hit(h.Text(name)) {
+		t.Errorf("%s as %s: %v", name, h.Text(name), err)
 	}
 }

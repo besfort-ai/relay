@@ -32,9 +32,6 @@ is in the [threat model](threat-model.md).
 | Your company proxy, if `HTTPS_PROXY` names one and `NO_PROXY` doesn't leave the server out | `connect` and `run`, instead of the Besfort server | The same. A proxy that opens encrypted traffic [can read it](connect.md#behind-a-company-proxy) |
 | The name server of the computer | Before each of these, if the config holds a name and not an IP address | That name |
 
-**Not in v0.1.0:** OPNsense, switches, Active Directory, OpenBao, Infisical, `support`, the container and the extension for
-Claude Desktop.
-
 These need no connection: `init`, `secret`, `status`, `disconnect`, `audit`, and a review of a
 [backup file](backup-review.md). With an AI client on the same computer, the relay and the client talk directly,
 without the network.
@@ -77,7 +74,7 @@ You host the server yourself, so this goes to a computer of yours.
 - For each question: the name of the device, whether the question failed, and the answer of the tool, after the relay has
   removed secrets.
 - When the server asks what a finding of a firewall review is about: its name, such as `policy 3`, and a fingerprint of the
-  settings behind it. The relay mixes in a secret of its own, so nobody can try out values. **Not in v0.1.0.**
+  settings behind it. The relay mixes in a secret of its own, so nobody can try out values.
 
 ## What stays on the computer
 

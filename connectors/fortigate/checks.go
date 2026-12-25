@@ -3,7 +3,10 @@
 
 package fortigate
 
-import "github.com/besfort-ai/relay/internal/checks"
+import (
+	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
+)
 
 // Where Fortinet describes these things.
 const (
@@ -83,7 +86,7 @@ var (
 		Docs:    docsAdmin,
 		Example: "The interface `wan1` has the role WAN, and HTTPS is ticked under Administrative Access: for IPv4, for IPv6 or for a second address.",
 		Repair:  "Network > Interfaces, edit the interface: Administrative Access, IPv4 and IPv6, and each address under Secondary IP Address. First make sure that you reach the FortiGate from the LAN or over VPN, so that you don't lock yourself out. Trusted hosts: System > Administrators, edit each one, Restrict login to trusted hosts. They count from everywhere, so before you save, put in the addresses you work from yourself, also in the LAN, and those of your monitoring.",
-		Leave:   "For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has (not in v0.1.0). Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way."}
+		Leave:   "For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way."}
 	unprotected = &checks.Check{ID: "FGT-011", Title: "A server open to the internet has no protection against attacks", Severity: checks.Low,
 		Reason:  "Everybody on the internet can reach this server, and the firewall looks only at addresses and ports. IPS looks inside the traffic for known attacks and can stop them. In encrypted traffic it sees little, as long as the FortiGate doesn't look into it.",
 		Fix:     "Choose an IPS profile in the policy, if the license includes it. Keep the server up to date in any case.",
@@ -118,7 +121,7 @@ var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	"To which computer and port a virtual IP leads.",
 	"IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.",
 	"The local-in policies, which can limit or open the access to the FortiGate itself.",
-	"The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. The review of a backup file lists them, without a word about their passwords (not in v0.1.0). FGT-012 only says whether there are rules for passwords, not whether these are strict enough.",
+	"The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. The review of a backup file lists them, without a word about their passwords. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.",
 	"What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.",
 	"Address objects that overlap or lie inside each other. For hidden policies the review compares the names, and sees only whether objects hold every address.",
 	"Policies of other kinds, such as those for the web proxy, for multicast and against floods of traffic (DoS).",
@@ -129,6 +132,15 @@ var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	"Logs, attacks that are going on, and how busy the FortiGate is.",
 	"Everything that doesn't pass the FortiGate, such as a second router, or two computers in the same network.",
 }}
+
+// ruleChecks are those that look at a single policy in the common form of a rule.
+var ruleChecks = rules.Checks{
+	AllowsEverything: allowsEverything, AllowsAllOutbound: allowsAllOutbound, OpensService: opensService, NoLogging: noLogging,
+	NeverApplies: neverApplies, NeverUsed: neverUsed, LongUnused: longUnused, SwitchedOff: switchedOff,
+}
+
+// reportOrder is the order of findings with the same severity about one policy.
+var reportOrder = []*checks.Check{allowsEverything, allowsAllOutbound, opensService, unprotected, noLogging, notInspected, neverApplies, neverUsed, longUnused}
 
 // ruleNames are the names of the checks from before they had an ID. Answers keep them.
 var ruleNames = map[string]string{

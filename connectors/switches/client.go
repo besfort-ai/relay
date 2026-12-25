@@ -10,8 +10,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,8 +64,21 @@ func Unusable(name, address string, why error) *Client {
 	return &Client{name: name, address: address, unusable: why}
 }
 
-// isAddress says whether this can be a host with or without a port. A web address can't.
-func isAddress(s string) bool { return s != "" && !strings.ContainsAny(s, "/@?# ") }
+// isAddress says whether this is an IP address or can be the name of a computer, with or without a port.
+func isAddress(s string) bool {
+	if host, port, err := net.SplitHostPort(s); err == nil {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+		s = host
+	}
+	if ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")); err == nil {
+		return ip.Zone() == "" || hostName.MatchString(ip.Zone())
+	}
+	return len(s) < 254 && hostName.MatchString(s)
+}
+
+var hostName = regexp.MustCompile(`^[\pL\pN_-]+(\.[\pL\pN_-]+)*\.?$`)
 
 // reading is one tool call. It notes what the switch does not offer.
 type reading struct {

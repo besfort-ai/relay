@@ -5,6 +5,7 @@ package fortigate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,6 +37,7 @@ type keyState struct {
 	taken   bool      // the FortiGate took the key before
 	unsure  int       // tries without an answer since then
 	counted time.Time // when the last of them ended
+	newest  time.Time // when the newest question without an answer began
 }
 
 // try is one question to the FortiGate.
@@ -44,6 +46,7 @@ type try struct {
 	alone   bool        // it tries the key after a wait
 	sent    atomic.Bool // there is a connection, so the key is on its way
 	settled bool        // its end is in the state of the key
+	late    chan reply  // what comes after somebody stopped it, nil when nobody waits for that
 }
 
 // patience is how many tries may stay without an answer before the relay waits. A key that worked
@@ -101,13 +104,17 @@ func (c *Client) failed(t *try, e *APIError) error {
 // accepted forgets what was wrong with the key.
 func (k *keyState) accepted() { *k = keyState{taken: true} }
 
-// ended keeps how a question ended that didn't bring an answer about the key.
+// ended keeps how a question ended that didn't bring an answer about the key. A stopped one counts like
+// all others without an answer, until its late answer shows that the key is right.
 func (c *Client) ended(t *try, err error, answered bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	k := &c.key
 	if t.alone {
 		k.trying = false
+	}
+	if !t.settled && err != nil && t.sent.Load() && t.began.After(k.newest) {
+		k.newest = t.began
 	}
 	switch {
 	case t.settled || err == nil || !t.sent.Load():
@@ -130,6 +137,31 @@ func (c *Client) ended(t *try, err error, answered bool) {
 		case k.unsure == k.patience():
 			c.wait(unsureWait, err)
 		}
+	}
+	if t.late != nil {
+		go c.stoppedAnswer(t.late, t.began)
+	}
+}
+
+// stoppedAnswer waits for the answer to a question that somebody stopped. A good one takes the doubt away
+// that the stop left. All others change nothing, and neither does a good one after a newer answer that refused
+// the key or blocked the relay, or after a newer question without an answer: the key can have changed in between.
+func (c *Client) stoppedAnswer(late <-chan reply, began time.Time) {
+	good := false
+	defer func() {
+		_ = recover() // a crash here would end the relay, and nobody waits for this answer
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.goesOn = false
+		if said := (*APIError)(nil); good && !errors.As(c.key.last, &said) && !began.Before(c.key.newest) {
+			c.key.accepted()
+		}
+	}()
+	if a := <-late; a.err == nil && a.crash == nil && a.status == http.StatusOK {
+		var said struct { // only this, because the answer can be large
+			Status string `json:"status"`
+		}
+		good = json.Unmarshal(a.body, &said) == nil && (said.Status == "" || said.Status == "success")
 	}
 }
 

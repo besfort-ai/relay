@@ -4,15 +4,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/config"
 )
 
 // record writes an audit file with these events, one minute apart, and says where it is.
@@ -130,6 +138,71 @@ func TestAuditOfAFolder(t *testing.T) {
 		if out, errOut, code := runCLI(t, args...); code != 1 || out != "" || !strings.Contains(errOut, dir+": this is a folder") {
 			t.Errorf("%v: %d %q %q", args, code, out, errOut)
 		}
+	}
+}
+
+// Somebody presses Ctrl+C while a long file is read.
+func TestStopWhileTheAuditFileIsRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("has no signal that a test can send to one program")
+	}
+	for _, args := range [][]string{{"audit", "verify", "/dev/stdin"}, {"audit", "/dev/stdin"}} {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1")
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// Empty lines count for nothing. A pipe holds less than this, so the program is reading when it is written.
+		if _, err := in.Write(bytes.Repeat([]byte("\n"), 1<<20)); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Process.Signal(os.Interrupt)
+		late := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+		err = cmd.Wait()
+		if !late.Stop() || err == nil || strings.Contains(out.String(), "intact") {
+			t.Errorf("%v after Ctrl+C: %v, %s", args, err, &out)
+		}
+	}
+}
+
+// Somebody stops the relay or a review while it reads its record. Whoever reads on to the end finds the broken line.
+func TestStopWhileTheRecordIsRead(t *testing.T) {
+	s := newBesfortServer(t)
+	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+	cfg, err := config.Load(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := []byte("broken\n")
+	if err := os.WriteFile(cfg.AuditFile, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	quiet := slog.New(slog.DiscardHandler)
+	for name, start := range map[string]struct {
+		run  func(context.Context) error
+		want error
+	}{
+		"mcp":    {func(ctx context.Context) error { return serveMCP(ctx, cfg, quiet) }, nil},
+		"run":    {func(ctx context.Context) error { return keepConnected(ctx, s.cfg, io.Discard) }, nil},
+		"review": {func(ctx context.Context) error { return cmdReview(ctx, s.cfg, nil, io.Discard, io.Discard) }, errStopped},
+	} {
+		if err := start.run(t.Context()); err == nil || !strings.Contains(err.Error(), "move the file to another folder") {
+			t.Errorf("%s does not read the record: %v", name, err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		if err := start.run(ctx); !errors.Is(err, start.want) {
+			t.Errorf("%s was stopped: %v, want %v", name, err, start.want)
+		}
+	}
+	if left, err := os.ReadFile(cfg.AuditFile); err != nil || !bytes.Equal(left, broken) {
+		t.Errorf("the record after it: %q, %v", left, err)
 	}
 }
 

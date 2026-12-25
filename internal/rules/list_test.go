@@ -121,6 +121,13 @@ func TestHidesWithUnclearRules(t *testing.T) {
 		"nobody knows whether it is on":      {but(func(r *Rule) { r.On = CantTell }), &base, CantTell},
 		"nobody filled in whether it is on":  {but(func(r *Rule) { r.On = Rule{}.On }), &base, CantTell},
 		"off, whatever else is missing":      {but(func(r *Rule) { r.On, r.Unknown = No, map[Question]string{WhatComesFirst: "x"} }), &base, No},
+		"left out at times":                  {but(func(r *Rule) { r.Skipped = true }), &base, CantTell},
+		"on, but nobody could read it":       {but(func(r *Rule) { r.Unknown = map[Question]string{WhetherOn: "status"} }), &base, CantTell},
+		"off, but nobody could read it":      {but(func(r *Rule) { r.On, r.Unknown = No, map[Question]string{WhetherOn: "status"} }), &base, CantTell},
+		"after one that is":                  {&base, but(func(r *Rule) { r.Skipped = true }), Yes},
+		"also within a connection":           {but(func(r *Rule) { r.Allows = Yes }), but(func(r *Rule) { r.Midway = true }), CantTell},
+		"both of them":                       {but(func(r *Rule) { r.Allows, r.Midway = Yes, true }), but(func(r *Rule) { r.Midway = true }), Yes},
+		"after one that allows nothing":      {but(func(r *Rule) { r.Allows = No }), but(func(r *Rule) { r.Midway = true }), Yes},
 		"all but one way in":                 {but(func(r *Rule) { r.In = List{Names: []string{"dmz"}, Not: true} }), &base, CantTell},
 		"all but one way out":                {but(func(r *Rule) { r.Out = List{Names: []string{"dmz"}, Not: true} }), &base, CantTell},
 		"another way in, and an unclear out": {but(func(r *Rule) { r.In, r.Out = wan, List{Names: []string{"dmz"}, Not: true} }), &base, No},
@@ -128,6 +135,25 @@ func TestHidesWithUnclearRules(t *testing.T) {
 		if got := Hides(x.a, x.b); got != x.want {
 			t.Errorf("%s: %d, want %d", name, got, x.want)
 		}
+	}
+}
+
+// A rule whose addresses nobody filled in is neither open nor closed.
+func TestRuleWithoutPaths(t *testing.T) {
+	all := List{Names: []string{"all"}, All: true}
+	full := Rule{On: Yes, In: all, Out: all, Services: all, Paths: []Path{{From: all, To: all}, {From: all, To: all}}}
+	empty := full
+	empty.Paths = nil
+	for r, want := range map[*Rule]Answer{&empty: CantTell, &full: Yes} {
+		if all, some := r.Open(); all != want || some != want {
+			t.Errorf("%d paths, open: %v and %v", len(r.Paths), all, some)
+		}
+	}
+	if one, where, unclear := empty.LetsIn([]Service{{Name: "RDP"}}); one != CantTell || where != nil || !unclear {
+		t.Errorf("lets in: %v %v %t", one, where, unclear)
+	}
+	if a, b, c := Hides(&empty, &full), Hides(&full, &empty), Hides(&empty, &empty); a != CantTell || b != CantTell || c != CantTell || Hides(&full, &full) != Yes {
+		t.Errorf("hides: %v %v %v", a, b, c)
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -521,6 +522,34 @@ func TestTimeOutOfRange(t *testing.T) {
 				t.Errorf("%s %d: %v, %v", field, value, err, jerr)
 			}
 		}
+	}
+}
+
+// A counter can have hits and say no time of the last one. Then the review can't tell whether the policy is old.
+func TestHitsWithoutATime(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	var hits []map[string]int64
+	for id := range int64(9) {
+		hits = append(hits, map[string]int64{"policyid": id + 1, "hit_count": 3, "last_used": time.Now().Unix()})
+	}
+	hits[0]["last_used"], hits[2]["last_used"] = 0, 0
+	hits[1]["last_used"], hits[1]["hit_count"] = 0, 0
+	delete(hits[3], "last_used")
+	if err := m.SetResults(fortigate.PathPolicyHits, hits); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-008" })
+	if i < 0 {
+		t.Fatalf("not checked: %+v", rep.NotChecked)
+	}
+	const want = `^Not judged: policies 1 \([^)]*\), 3 \([^)]*\)\. The hit counter there has hits, but no time of the last one\. The FortiGate left out: last_used of policy 4 \(`
+	if got := rep.NotChecked[i].Reason; !regexp.MustCompile(want).MatchString(got) {
+		t.Errorf("got %q", got)
 	}
 }
 

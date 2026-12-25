@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/rules"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -31,19 +34,19 @@ func (a PolicyArgs) filters() bool {
 func certain(ifc string) bool { return ifc != "" && ifc != "any" }
 
 // check refuses what can't be asked, before the FortiGate is asked anything.
-func (a PolicyArgs) check() error {
+func (a PolicyArgs) check(h *guard.Hide) error {
 	if a.PolicyID != 0 && a.filters() {
 		return &sdk.ArgError{Err: errors.New("rule_id asks for one rule, so leave out the filters")}
 	}
-	from, err1 := oneAddress("source_ip", a.SourceIP)
-	to, err2 := oneAddress("destination_ip", a.DestinationIP)
+	from, err1 := oneAddress("source_ip", a.SourceIP, h)
+	to, err2 := oneAddress("destination_ip", a.DestinationIP, h)
 	if from.IsValid() && to.IsValid() && from.Is4() != to.Is4() {
 		return &sdk.ArgError{Err: errors.New("source_ip and destination_ip must both be IPv4 or both be IPv6")}
 	}
 	if a.Search == "" {
 		return errors.Join(err1, err2)
 	}
-	s, err := newSearch(a.Search)
+	s, err := newSearch(a.Search, h)
 	if err == nil && s.ip.IsValid() {
 		err = &sdk.ArgError{Err: errors.New("to find the rules for an IP address, use source_ip or destination_ip in place of search")}
 	}
@@ -51,13 +54,20 @@ func (a PolicyArgs) check() error {
 }
 
 // oneAddress reads the address that somebody asks about.
-func oneAddress(field, text string) (netip.Addr, error) {
+func oneAddress(field, text string, h *guard.Hide) (netip.Addr, error) {
 	if text == "" {
 		return netip.Addr{}, nil
 	}
-	ip, err := netip.ParseAddr(text)
+	ip, err := netip.ParseAddr(h.Address(text))
+	if err != nil && h.Unknown(text) {
+		return netip.Addr{}, &sdk.ArgError{Err: errors.New(field + ": " + unknownNote)}
+	}
 	if err != nil || ip.Zone() != "" {
-		return netip.Addr{}, &sdk.ArgError{Err: fmt.Errorf("%s must be one IP address, such as 192.0.2.10 or 2001:db8::10, not a name or a network", field)}
+		such := ", such as 192.0.2.10 or 2001:db8::10"
+		if h != nil { // each would become a text that looks like an address of this device
+			such = ""
+		}
+		return netip.Addr{}, &sdk.ArgError{Err: fmt.Errorf("%s must be one IP address%s, not a name or a network", field, such)}
 	}
 	return ip.Unmap(), nil
 }
@@ -78,6 +88,7 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 		fits func(*Policy) answer
 	}
 	var ask []question
+	h := c.shown(ctx)
 
 	if certain(a.From) || certain(a.To) {
 		n, err := c.network(ctx, unread)
@@ -91,6 +102,15 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 				named[name] = true
 			}
 		}
+		names := func(yield func(string) bool) {
+			for _, all := range []iter.Seq[string]{maps.Keys(n.ports), maps.Keys(n.zones), maps.Keys(named)} {
+				for name := range all {
+					if !yield(name) {
+						return
+					}
+				}
+			}
+		}
 		for _, x := range []struct {
 			name, asked, field string
 			of                 func(*Policy) []string
@@ -101,13 +121,21 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 			if !certain(x.asked) {
 				continue
 			}
+			var err error
+			if x.asked, err = asShown(h, x.asked, names); err != nil {
+				return nil, nil, &sdk.ArgError{Err: fmt.Errorf("%s: %w", x.name, err)}
+			}
 			if n.elsewhere(x.asked) {
 				return nil, nil, &sdk.ArgError{Err: fmt.Errorf("%s: this interface belongs to another VDOM of %s than the one that the relay reads, and that one has rules of its own", x.name, c.Name())}
 			}
 			if !n.known(x.asked) {
 				notes = append(notes, "The relay could not find out everything about the name in "+x.name+", so rules for others can be in the list too.")
 			} else if _, port := n.ports[x.asked]; !port && n.zones[x.asked] == nil && x.asked != sdwanZone && !named[x.asked] {
-				return nil, nil, &sdk.ArgError{Err: fmt.Errorf("%s: %s has no interface with this name, and no zone with interfaces in it; list_interfaces shows the names of the interfaces", x.name, c.Name())}
+				err := fmt.Errorf("%s: %s has no interface with this name, and no zone with interfaces in it; list_interfaces shows the names of the interfaces", x.name, c.Name())
+				if h.Unknown(x.asked) {
+					err = fmt.Errorf("%w. %s", err, unknownNote)
+				}
+				return nil, nil, &sdk.ArgError{Err: err}
 			}
 			names, alone := n.with(x.asked), false
 			if _, port := n.ports[x.asked]; port && n.zones[x.asked] == nil && !slices.ContainsFunc(names, func(name string) bool { return named[name] || n.inZone(name) }) {
@@ -131,7 +159,7 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 		{"source_ip", a.SourceIP, "srcaddr", "-src", Policy.src},
 		{"destination_ip", a.DestinationIP, "dstaddr", "", Policy.dst},
 	} {
-		ip, err := oneAddress(x.name, x.asked)
+		ip, err := oneAddress(x.name, x.asked, h)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -177,13 +205,13 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 	}
 
 	if a.Search != "" {
-		s, err := newSearch(a.Search)
+		s, err := newSearch(a.Search, h)
 		if err != nil {
 			return nil, nil, err
 		}
 		ask = append(ask, question{"search", func(p *Policy) answer {
 			switch {
-			case s.in(ctx, p.texts()...):
+			case s.in(ctx, append(p.texts(), s.comment(p.Comment))...), s.inUsers(ctx, p.Users):
 				return yes
 			case p.textLeftOut, slices.ContainsFunc(p.NotSent, func(f string) bool { return !slices.Contains(withoutText, f) && !strings.HasSuffix(f, "-negate") }):
 				return cantTell
@@ -332,7 +360,7 @@ func (b *addressBook) has(ctx context.Context, name string, ip netip.Addr) answe
 		return yes
 	}
 	h := b.collect(ctx, []string{name})
-	in := func(r addressRange) bool { return r.from.Compare(ip) <= 0 && ip.Compare(r.to) <= 0 }
+	in := func(r rules.Range) bool { return r.From.Compare(ip) <= 0 && ip.Compare(r.To) <= 0 }
 	switch {
 	case slices.ContainsFunc(h.sure, in):
 		return yes
@@ -372,7 +400,10 @@ func (c *Client) rulesFor(ctx context.Context, all []Policy, a PolicyArgs) (any,
 	}
 	say = append(say, notes...)
 	if a.Search != "" {
-		out.Note = strings.Join(say, " ") + " " + hiddenNote + " The search looks at the names and the comment in a rule, not at its action, status, logging, inspection_mode or expires, not into groups and not at the addresses in its objects. For the name of an object, list_address_objects finds the groups that it is in. So this list doesn't say which traffic is allowed: for that, leave out search and use source_ip and destination_ip."
+		if len(fit) == 0 && c.shown(ctx).Unknown(a.Search) {
+			say = append(say, unknownNote)
+		}
+		out.Note = strings.Join(say, " ") + " " + noteFor(c.shown(ctx)) + " The search looks at the names" + ifShown(c.shown(ctx), " and the comment") + " in a rule, not at its action, status, logging, inspection_mode or expires, not into groups and not at the addresses in its objects. For the name of an object, list_address_objects finds the groups that it is in. So this list doesn't say which traffic is allowed: for that, leave out search and use source_ip and destination_ip."
 		return out, nil
 	}
 	if a.Offset > 0 {

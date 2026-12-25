@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +41,7 @@ type Finding struct {
 
 	partly   bool // Policies lacks some, because the FortiGate left out their numbers
 	hiddenBy int  // the place of the earlier policy, from 1 on
+	place    int  // of the policy in the list, for the order of the report
 }
 
 // Report is the result of review_firewall. The relay computes it; the model
@@ -279,51 +279,13 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 	}
 
-	var uncounted, unclear []string         // policies whose use can't be judged, and those that allow everything to nobody knows where
-	var endless []string                    // policies that end, but not clearly when
-	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
-
-	left := map[*checks.Check]map[string][]string{} // what the FortiGate left out, such as "status of policy", and where
-	lacks := func(c *checks.Check, what, where string) {
-		if left[c] == nil {
-			left[c] = map[string][]string{}
-		}
-		left[c][what] = append(left[c][what], where)
+	add := func(c *checks.Check, f checks.Finding, place, policy int, ifc string) {
+		r.Findings = append(r.Findings, Finding{Finding: f, Rule: ruleNames[c.ID], PolicyID: policy, Interface: ifc, Recommendation: c.Fix, place: place})
 	}
-	// can reports whether the entry has every field that the check needs.
-	can := func(c *checks.Check, kind, name string, notSent []string) bool {
-		for _, f := range notSent {
-			if slices.Contains(neededFields[c], f) {
-				lacks(c, f+" of "+kind, name)
-				return false
-			}
-		}
-		return true
-	}
-
-	add := func(c *checks.Check, f checks.Finding, policy int, ifc string) {
-		r.Findings = append(r.Findings, Finding{Finding: f, Rule: ruleNames[c.ID], PolicyID: policy, Interface: ifc, Recommendation: c.Fix})
-	}
-
-	enabled := 0
-	r.PoliciesEnabled = &enabled
-	mayHide := map[int]bool{}
-	var outbound []wayOut // policies for certain sources only, by the interfaces they lead to
-	wayTo := map[string]int{}
-	var unclearOut []string                // the same, when nobody can tell where they lead
-	var unknownServices bool               // a policy may allow every port, but the services could not be read
-	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
-	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
 	services := openedBy{map[string]Service{}, map[string]opened{}}
 	for _, s := range in.Services {
 		services.services[s.Name] = s
 	}
-	oneWay := in.Status == nil || countsOneWay(in.Status.Firmware)
-	var oneWayUnused []string // VPN policies without hits, when nobody can tell whether they are used
-	var onlyBytes []string    // policies without hits, but with traffic of a session from before the counters started
-	var unresolved []string   // policies from the internet with services nobody can look into
-	carries := map[bool]map[string]answer{true: {}, false: {}}
-	var unclearIn, unknownIn []string // policies to a server, when nobody can tell whether from the internet, or on which ports
 	in.Policies = slices.Clone(in.Policies)
 	v4, v6 := newAddressBook(in.Addresses, false, in.maxSteps), newAddressBook(in.Addresses6, true, in.maxSteps)
 	var decidedElsewhere elsewhere
@@ -334,156 +296,98 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if p.Enabled {
 			var others elsewhere
 			in.Policies[i], others = p.lookInside(ctx, v4, v6)
-			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" {
+			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" && !in.unscheduled(p) {
 				decidedElsewhere.add(others.names...)
 				decidedElsewhere.more = decidedElsewhere.more || others.more
 			}
 		}
 	}
-	forms := make([]rules.Rule, len(in.Policies))
-	for i, p := range in.Policies {
-		forms[i] = p.lists()
-	}
-	for i, p := range in.Policies {
+	translate := translator{in, now, outside, inside, services, hits, in.Status == nil || countsOneWay(in.Status.Firmware)}
+	all := make([]rules.Rule, len(in.Policies))
+	for i := range all {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rule, label := &forms[i], in.policyLabel(i)
-		object := "policy " + label
-		if !can(switchedOff, "policy", label, p.NotSent) { // then nobody knows whether the rest applies
-			for _, c := range Checks.Checks {
-				if c != switchedOff && !slices.Contains(ofDevice, c) {
-					lacks(c, "status of policy", label)
-				}
-			}
-			r.PoliciesEnabled = nil
-			continue
+		all[i] = translate.rule(i)
+	}
+	look, err := rules.Look(ctx, all, rules.Options{Checks: ruleChecks, Words: words, Now: now, Stale: stale, Counters: in.Hits != nil})
+	if err != nil {
+		return nil, err
+	}
+	if look.OnKnown {
+		r.PoliciesEnabled = &look.On
+	}
+	if look.NoNumber {
+		r.HitCountersRead = false
+	}
+	worse := map[int]bool{} // policies with a finding that is worse than unprotected, and about the same opening
+	for _, f := range look.Findings {
+		add(f.Check, f.Finding, f.Place, in.Policies[f.Place].ID, "")
+		last := &r.Findings[len(r.Findings)-1]
+		last.hiddenBy = f.HiddenBy
+		worse[f.Place] = worse[f.Place] || f.Check == allowsEverything || f.Check == opensService
+	}
+	var outbound []wayOut // policies for certain sources only, by the interfaces they lead to
+	wayTo := map[string]int{}
+	for _, k := range look.SomeOut {
+		out := slices.Sorted(slices.Values(in.Policies[k].To))
+		key := strings.Join(out, "\x00")
+		i, there := wayTo[key]
+		if !there {
+			i = len(outbound)
+			wayTo[key], outbound = i, append(outbound, wayOut{to: out})
 		}
-		if !p.Enabled {
-			add(switchedOff, switchedOff.Found(object,
-				"Disabled policy "+label,
-				"The policy is switched off and matches no traffic."), p.ID, "")
-			continue
+		outbound[i].add(in.Policies[k], all[k].Label, all[k].More)
+	}
+	var oneWayUnused []string // VPN policies without hits, when nobody can tell whether they are used
+	var onlyBytes []string    // policies without hits, but with traffic of a session from before the counters started
+	for _, k := range look.MayBeUsed {
+		if in.Policies[k].Action == "ipsec" && translate.oneWay {
+			oneWayUnused = append(oneWayUnused, all[k].Label)
+		} else {
+			onlyBytes = append(onlyBytes, all[k].Label)
 		}
-		enabled++
-		over, when, unclearEnd := in.ending(p, now)
-		if over != "" {
-			add(switchedOff, switchedOff.Found(object, "Policy "+label+" has run out", over+" It matches no traffic any more."), p.ID, "")
-			continue
-		}
-		if unclearEnd {
-			endless = append(endless, label)
-		}
-		accept := p.Action == "accept"
-		when = p.inside + when
+	}
 
-		// found reports the policy when it is open for sure, and names it when a further condition
-		// limits what is open.
-		found := func(open answer, c *checks.Check, f checks.Finding) {
-			if open != yes || p.limited() {
-				limited[c] = append(limited[c], label)
-				return
+	lacks, limited := look.Lacks, look.Limited
+	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
+	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
+	carries := map[bool]map[string]answer{true: {}, false: {}}
+	var unclearIn, unknownIn []string // policies to a server, when nobody can tell whether from the internet, or on which ports
+	for i, p := range in.Policies {
+		rule, label := &all[i], all[i].Label
+		if rule.Unknown[rules.WhetherOn] != "" {
+			for _, c := range []*checks.Check{notInspected, unprotected} {
+				lacks(c, "status of policy", label)
 			}
-			add(c, f, p.ID, "")
 		}
 		// A policy that blocks can't be one of these findings, whatever is missing.
-		if accept || slices.Contains(p.NotSent, "action") {
-			for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, noLogging, notInspected, unprotected} {
-				can(c, "policy", label, p.NotSent)
+		if !look.Active[i] || rule.Allows == no {
+			continue
+		}
+		for _, c := range []*checks.Check{notInspected, unprotected} {
+			if missing := p.firstMissing(neededFields[c]); missing != "" {
+				lacks(c, missing+" of policy", label)
 			}
 		}
-		whom, to, from := !p.missing(whomFields), outside(p.To), outside(p.From)
-		before := len(r.Findings)
-		every := services.every(p.Services)
-		rule.EveryPort = every
-		open, some := rule.Open()
-		if in.ServicesUnread != nil && !every && whom && accept && slices.ContainsFunc(p.Services, func(n string) bool { return !riskyInbound[n] || strings.HasPrefix(n, "ALL_") }) {
-			wider := *rule
-			wider.EveryPort = true // if they were every port
-			all, certain := wider.Open()
-			unknownServices = unknownServices || all != no || certain != no && to != no && inside(p.From) != no
+		if _, unclear := slices.BinarySearch(look.Unclear[noLogging], i); !unclear || p.Logging == "" {
+			// It is clear, or the logging itself is missing.
+		} else if p.ProfileGroup != "" {
+			groups[noLogging] = append(groups[noLogging], label+" with "+checks.Name(p.ProfileGroup))
+		} else {
+			lacks(noLogging, "security profiles of policy", label)
 		}
-		wide := "service ALL"
-		if every && !slices.Contains(p.Services, "ALL") {
-			wide = "every port, through " + strings.Join(checks.Names(p.Services), ",")
+		if rule.Allows != yes {
+			continue
 		}
-		switch {
-		case !whom || !accept:
-		case open == yes || open == cantTell && (some != yes || to != yes || from != no):
-			c, title := allowsEverything, "Policy "+label+" allows everything"
-			if to == yes && from == no {
-				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
-			}
-			if wide != "service ALL" { // TCP and UDP are not everything
-				title = "Policy " + label + " allows every port from everywhere to everywhere"
-				if c == allowsAllOutbound {
-					title = "Outbound policy " + label + " allows every port to the internet"
-				}
-			}
-			if open == yes && !p.limited() && to != no && from != yes && (to == cantTell || from == cantTell) {
-				unclear = append(unclear, label)
-			} else {
-				found(open, c, c.Found(object, title,
-					fmt.Sprintf("Source all, destination all, %s, from %s to %s.%s", wide, strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","), when)))
-			}
-		case some == no || to == no || inside(p.From) == no: // it doesn't lead to the internet, or all of it comes from there
-		case some == cantTell || p.limited():
-			limited[allowsAllOutbound] = append(limited[allowsAllOutbound], label)
-		case to == cantTell || inside(p.From) == cantTell:
-			unclearOut = append(unclearOut, label)
-		default:
-			out := slices.Sorted(slices.Values(p.To))
-			key := strings.Join(out, "\x00")
-			i, there := wayTo[key]
-			if !there {
-				i = len(outbound)
-				wayTo[key], outbound = i, append(outbound, wayOut{to: out})
-			}
-			outbound[i].add(p, label, when)
-		}
+		object, when, to, from := "policy "+label, rule.More, rule.ToInternet, rule.FromInternet
 
-		if whom && accept && from == yes {
-			var risky, unknown []rules.Service
-			var plain openPorts
-			var certain []somewhere
-			// The destinations in a service are for IPv4.
-			everywhere := rule.Paths[0].From.Everything() && rule.Paths[0].To.Everything()
-			for _, s := range p.Services {
-				all := services.of(s)
-				o := all.to(everywhere)
-				plain, certain = plain|all.ports, also(certain, o.somewhere)
-				if len(o.risky) > 0 {
-					risky = append(risky, rules.Service{Name: s, Shown: described(s, o.risky)})
-				}
-				if !o.sure {
-					unknown = append(unknown, rules.Service{Name: s, Shown: checks.Name(s)})
-				}
-			}
-			open, where, partly := rule.LetsIn(risky)
-			if open != no {
-				note := services.onlyFor(certain, plain) + when
-				found(open, opensService, opensService.Found(object,
-					"Policy "+label+" opens "+rules.Texts(risky)+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), note)))
-			}
-			if open == yes && partly && !p.limited() { // a finding for IPv4, and nobody knows about IPv6, or the other way round
-				limited[opensService] = append(limited[opensService], label)
-			}
-			// When LetsIn can't say which services these are, the policy already counts as unclear.
-			unclearAnyway, _, _ := rule.LetsIn(nil)
-			if open, _, _ := rule.LetsIn(unknown); open != no && unclearAnyway == no {
-				unresolved = append(unresolved, label+" with "+rules.Texts(unknown))
-			}
-		}
-
-		// Another finding about the same opening is worse, and enough.
-		worse := slices.ContainsFunc(r.Findings[before:], func(f Finding) bool { return f.ID == allowsEverything.ID || f.ID == opensService.ID })
-		if way := min(from, inside(p.To)); whom && accept && way != no && !p.againstAttacks && !worse {
-			everywhere := rule.Paths[0].From.Everything() && rule.Paths[0].To.Everything()
-			var sure, some, all []rules.Service
+		if way := min(from, inside(p.To)); rule.Unknown[rules.WhoGoesWhere] == "" && way != no && !p.againstAttacks && !worse[i] {
+			everywhere := toEverywhere(rule)
+			var sure, some, every []rules.Service
 			for _, name := range p.Services {
 				s := rules.Service{Name: name, Shown: checks.Name(name)}
-				all = append(all, s)
+				every = append(every, s)
 				switch services.carries(name, everywhere, carries[everywhere]) {
 				case yes:
 					sure = append(sure, s)
@@ -493,19 +397,19 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 			open, where, partly := rule.LetsIn(sure)
 			maybe, _, _ := rule.LetsIn(append(some, sure...))
-			anyway, _, half := rule.LetsIn(all) // without a look at what the services open
+			anyway, _, half := rule.LetsIn(every) // without a look at what the services open
 			group := p.ProfileGroup != ""
 			left := p.missing([]string{"profile-type", "profile-group", "ips-sensor"}) && (len(p.SecurityProfiles) > 0 || p.NoProfileChosen)
 			switch {
 			case maybe == no: // nobody reaches a port of a server
-			case way == yes && open == yes && !p.limited() && !group && !left && !p.missing(utmFields[:1]):
+			case way == yes && open == yes && !rule.Limited && !group && !left && !p.missing(utmFields[:1]):
 				if partly { // sure for IPv4, and nobody knows about IPv6, or the other way round
 					limited[unprotected] = append(limited[unprotected], label)
 				}
 				add(unprotected, unprotected.Found(object,
 					"Policy "+label+" lets the whole internet reach "+rules.Places(where)+" without IPS",
 					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s. Neither IPS nor a web application firewall looks at it.%s",
-						strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), when)), p.ID, "")
+						strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), when)), i, p.ID, "")
 			default: // each reason that there is, and a missing utm-status is named above already
 				if group {
 					groups[unprotected] = append(groups[unprotected], label+" with "+checks.Name(p.ProfileGroup))
@@ -516,7 +420,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				if way != yes {
 					unclearIn = append(unclearIn, label)
 				}
-				if p.limited() || open == cantTell || anyway == cantTell || half {
+				if rule.Limited || open == cantTell || anyway == cantTell || half {
 					limited[unprotected] = append(limited[unprotected], label)
 				}
 				if open == no {
@@ -525,128 +429,33 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 		}
 
-		// Without a profile, "Security events" logs nothing.
-		none, unsent := "it has no security profile", p.missing(utmFields[:1]) || p.NoProfileChosen && p.missing(utmFields)
-		if p.NoProfileChosen {
-			none = "security profiles are switched on, but none is chosen"
+		if p.missing(neededFields[notInspected]) || to != yes || from != no {
+			continue
 		}
-		if accept && p.Logging == "disable" {
-			add(noLogging, noLogging.Found(object,
-				"Policy "+label+" does not log traffic",
-				"Allowed traffic leaves no log entry, so it cannot be investigated later."+when), p.ID, "")
-		} else if accept && p.Logging == "utm" && p.ProfileGroup != "" {
-			groups[noLogging] = append(groups[noLogging], label+" with "+checks.Name(p.ProfileGroup))
-		} else if accept && p.Logging == "utm" && !p.inspected() {
-			if unsent {
-				lacks(noLogging, "security profiles of policy", label)
-			} else {
-				add(noLogging, noLogging.Found(object,
-					"Policy "+label+" does not log traffic",
-					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."+when), p.ID, "")
+		switch {
+		case !p.inspected() && p.profilesUnsent():
+			lacks(notInspected, "security profiles of policy", label)
+		case !p.inspected():
+			detail := "No antivirus, web filter, IPS or application control profile is applied"
+			if p.NoProfileChosen {
+				detail += ": " + p.noProfile()
 			}
+			add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."+when), i, p.ID, "")
+		case p.ProfileGroup != "":
+			groups[notInspected] = append(groups[notInspected], label+" with "+checks.Name(p.ProfileGroup))
+		case p.readable():
+			// Nothing to decrypt.
+		case slices.Contains(p.NotSent, "ssl-ssh-profile"):
+			lacks(notInspected, "ssl-ssh-profile of policy", label)
+		case p.SSLInspection == "" || p.SSLInspection == "no-inspection":
+			add(notInspected, notInspected.Found(object,
+				"Encrypted internet traffic in policy "+label+" is not inspected",
+				"It has security profiles, but no SSL inspection. So they see nothing of encrypted traffic, such as HTTPS."+when), i, p.ID, "")
+		case p.SSLInspection == "certificate-inspection":
+			serverOnly = append(serverOnly, label)
+		case p.SSLInspection != "deep-inspection": // the only one with this name that nobody can change
+			unread = append(unread, label+" with "+checks.Name(p.SSLInspection))
 		}
-
-		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no {
-			switch {
-			case !p.inspected() && unsent:
-				lacks(notInspected, "security profiles of policy", label)
-			case !p.inspected():
-				detail := "No antivirus, web filter, IPS or application control profile is applied"
-				if p.NoProfileChosen {
-					detail += ": " + none
-				}
-				add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."+when), p.ID, "")
-			case p.ProfileGroup != "":
-				groups[notInspected] = append(groups[notInspected], label+" with "+checks.Name(p.ProfileGroup))
-			case p.readable():
-				// Nothing to decrypt.
-			case slices.Contains(p.NotSent, "ssl-ssh-profile"):
-				lacks(notInspected, "ssl-ssh-profile of policy", label)
-			case p.SSLInspection == "" || p.SSLInspection == "no-inspection":
-				add(notInspected, notInspected.Found(object,
-					"Encrypted internet traffic in policy "+label+" is not inspected",
-					"It has security profiles, but no SSL inspection. So they see nothing of encrypted traffic, such as HTTPS."+when), p.ID, "")
-			case p.SSLInspection == "certificate-inspection":
-				serverOnly = append(serverOnly, label)
-			case p.SSLInspection != "deep-inspection": // the only one with this name that nobody can change
-				unread = append(unread, label+" with "+checks.Name(p.SSLInspection))
-			}
-		}
-
-		shadowed, clear := false, can(neverApplies, "policy", label, p.NotSent)
-		var hiding []int // the places of earlier policies that may hide this one
-		for k, earlier := range in.Policies[:i] {
-			if !clear {
-				break
-			}
-			if k%100 == 0 && ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if over, _, _ := in.ending(earlier, now); over != "" {
-				continue
-			}
-			if earlier.missing(neededFields[neverApplies]) {
-				continue // it was named itself
-			}
-			switch rules.Hides(&forms[k], rule) {
-			case no:
-				continue
-			case cantTell:
-				hiding = append(hiding, k)
-				continue
-			}
-			sev := neverApplies.Severity
-			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", in.policyLabel(k))
-			if earlier.Action != p.Action {
-				sev = High
-				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", actionName(earlier.Action), actionName(p.Action))
-			}
-			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
-			f.Severity = sev
-			add(neverApplies, f, p.ID, "")
-			r.Findings[len(r.Findings)-1].hiddenBy = k + 1
-			shadowed = true
-			break
-		}
-		for _, k := range hiding {
-			if !shadowed {
-				mayHide[k] = true
-			}
-		}
-		// A shadowed policy has no hits because of the shadow; say that once.
-		if in.Hits != nil && !shadowed {
-			h := hits[p.ID]
-			// The counters go up when a new connection matches. A session that is still open is use too.
-			open, unsaid := h.ActiveSessions != nil && *h.ActiveSessions > 0, ""
-			if h.ActiveSessions == nil {
-				unsaid = " The FortiGate did not say whether a session is still open."
-			}
-			switch {
-			case !can(neverUsed, "policy", label, p.NotSent): // without its number, no counter is its own
-				can(longUnused, "policy", label, p.NotSent)
-				r.HitCountersRead = false
-			case h.HitCount == nil:
-				uncounted = append(uncounted, label)
-			case open:
-			case *h.HitCount == 0 && oneWay && p.Action == "ipsec":
-				oneWayUnused = append(oneWayUnused, label)
-			case *h.HitCount == 0 && h.Bytes != nil && *h.Bytes > 0:
-				onlyBytes = append(onlyBytes, label)
-			case *h.HitCount == 0:
-				add(neverUsed, neverUsed.Found(object,
-					"Policy "+label+" has no hits",
-					"No connection matched it since the counters were last reset (reboot or manual reset)."+unsaid+when), p.ID, "")
-			case !can(longUnused, "policy", label, h.NotSent):
-			case h.LastUsed == nil || now.Sub(*h.LastUsed) <= stale:
-			case oneWay && p.Action == "ipsec":
-				oneWayUnused = append(oneWayUnused, label)
-			default:
-				add(longUnused, longUnused.Found(object,
-					"Policy "+label+" last matched a new connection on "+h.LastUsed.Format("2 Jan 2006"),
-					fmt.Sprintf("No new connection matched it for %d days.%s%s", int(now.Sub(*h.LastUsed).Hours()/24), unsaid, when)), p.ID, "")
-			}
-		}
-
 	}
 
 	for _, zone := range slices.Sorted(maps.Keys(in.Zones)) {
@@ -685,7 +494,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				lacks(c, unsent, label)
 			}
 		}
-		if ifc.Role != "wan" || !can(adminFromInternet, "interface", label, ifc.NotSent) {
+		if ifc.Role != "wan" { // without the role it is named already
 			continue
 		}
 		if ifc.accessUnread {
@@ -733,20 +542,24 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 			f := adminFromInternet.Found("interface "+label, "Admin access on internet interface "+label+": "+strings.Join(bad, "; "), detail)
 			f.Severity = sev
-			add(adminFromInternet, f, 0, checks.Field(ifc.Name))
+			add(adminFromInternet, f, len(in.Policies), 0, checks.Field(ifc.Name))
 		}
 	}
 
 	for _, w := range outbound {
 		f := w.finding()
+		f.place = len(in.Policies) + 1
 		r.Findings = append(r.Findings, f)
 	}
 	if f, found := r.passwords(in.PasswordPolicy, in.PasswordsUnread); found {
-		add(noPasswordRules, f, 0, "")
+		add(noPasswordRules, f, len(in.Policies)+2, 0, "")
 	}
 
-	sort.SliceStable(r.Findings, func(a, b int) bool {
-		return slices.Index(checks.Severities, r.Findings[a].Severity) < slices.Index(checks.Severities, r.Findings[b].Severity)
+	place := func(id string) int {
+		return slices.IndexFunc(reportOrder, func(c *checks.Check) bool { return c.ID == id })
+	}
+	slices.SortStableFunc(r.Findings, func(a, b Finding) int {
+		return cmp.Or(slices.Index(checks.Severities, a.Severity)-slices.Index(checks.Severities, b.Severity), a.place-b.place, place(a.ID)-place(b.ID))
 	})
 	for _, s := range checks.Severities {
 		r.Counts[string(s)] = 0
@@ -806,7 +619,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if len(in.Policies) > 1 {
 			r.alsoGap(why+" A policy that names such a one can hide later ones.", neverApplies)
 		}
-		r.Notes = append(r.Notes, "There are too many names in the address groups to look at all of them. The review did not look into all of them, and `not_checked` names the policies that it can't judge because of that.")
+		r.Notes = append(r.Notes, "There are too many names in the address groups to look at all of them. The review did not look into all of them, and the list of what was not checked names the policies that it can't judge because of that.")
 	}
 	if others := decidedElsewhere; others.names != nil {
 		some := checks.Names(others.names)
@@ -819,10 +632,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The services could not be read, so of those open to the internet the review recognizes only some of FortiOS's own risky ones by name, such as RDP and SSH. The reason: "+in.ServicesUnread.Error()+".")
 	}
 	if in.SchedulesUnread != nil {
-		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
+		r.Notes = append(r.Notes, "The schedules could not be read completely. A policy with a schedule that the relay doesn't know can be over, so the review doesn't judge it. The reason: "+in.SchedulesUnread.Error()+".")
 	}
-	if len(endless) > 0 {
-		r.alsoGap("Not judged: whether "+these("policy", endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
+	if len(look.Endless) > 0 {
+		r.alsoGap("Not judged: whether "+these("policy", look.Endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
 	}
 	switch {
 	case in.FromBackup:
@@ -834,11 +647,11 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			note += " The reason: " + in.HitsUnread.Error() + "."
 		}
 		r.Notes = append(r.Notes, note)
-	case uncounted != nil:
+	case look.NoCounter != nil:
 		r.HitCountersRead = false
-		which := these("policy", uncounted)
-		if len(uncounted) > 5 {
-			which = fmt.Sprintf("%d policies", len(uncounted))
+		which := these("policy", look.NoCounter)
+		if len(look.NoCounter) > 5 {
+			which = fmt.Sprintf("%d policies", len(look.NoCounter))
 		}
 		why := "The FortiGate sent no hit counter for " + which
 		if numberless > 0 {
@@ -846,6 +659,13 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		r.gap(why+".", neverUsed, longUnused)
 		r.Notes = append(r.Notes, why+", so these were not checked for use.")
+	}
+	if look.TimesUnread != nil {
+		for _, c := range Checks.Checks {
+			if !slices.Contains(ofDevice, c) {
+				r.alsoGap("Not judged: "+these("policy", look.TimesUnread)+". The relay could not read the schedule, so nobody can tell whether it is over.", c)
+			}
+		}
 	}
 	if len(oneWayUnused) > 0 {
 		for _, c := range []*checks.Check{neverUsed, longUnused} {
@@ -856,6 +676,15 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		for _, c := range []*checks.Check{neverUsed, longUnused} {
 			r.alsoGap("Not judged: whether "+these("policy", onlyBytes)+" is still used. The FortiGate counted traffic, but no new connection.", c)
 		}
+	}
+	var timeless []string // policies with hits, but no time of the last one
+	for _, i := range look.Unclear[longUnused] {
+		if all[i].Hits != nil {
+			timeless = append(timeless, all[i].Label)
+		}
+	}
+	if timeless != nil {
+		r.alsoGap("Not judged: "+these("policy", timeless)+". The hit counter there has hits, but no time of the last one.", longUnused)
 	}
 	if len(in.Policies) == 0 {
 		note := noPolicies + ", so there was nothing to review."
@@ -884,15 +713,15 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. "+step)
 	}
-	if unknownServices { // after the reasons why a check was not done at all
+	if look.PortsUnread { // after the reasons why a check was not done at all
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
-			r.alsoGap("Not judged: whether services with other names than `ALL` open every port in a policy. The services could not be read.", c)
+			r.alsoGap("Not judged: whether services with other names than ALL open every port in a policy. The services could not be read.", c)
 		}
 	}
 	for _, c := range Checks.Checks {
 		var all []string
-		for _, what := range slices.Sorted(maps.Keys(left[c])) {
-			all = append(all, these(what, left[c][what]))
+		for _, what := range slices.Sorted(maps.Keys(look.Left[c])) {
+			all = append(all, these(what, look.Left[c][what]))
 		}
 		if all != nil {
 			r.alsoGap("The FortiGate left out: "+strings.Join(all, "; ")+". Without it this can't be checked there.", c)
@@ -910,23 +739,23 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	if len(accessUnread) > 0 {
 		r.alsoGap("Not judged: "+these("interface", accessUnread)+". The list of admin access there is too long to read, or doesn't look like one. Look at it on the FortiGate.", adminFromInternet)
 	}
-	if unclear != nil {
+	if look.NoSide != nil {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
-			r.alsoGap("Not judged: "+these("policy", unclear)+". Each allows everything, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet (FGT-002) or not (FGT-001).", c)
+			r.alsoGap("Not judged: "+these("policy", look.NoSide)+". Each allows everything, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet (FGT-002) or not (FGT-001).", c)
 		}
 	}
-	if unclearOut != nil {
-		r.alsoGap("Not judged: "+these("policy", unclearOut)+". Each allows every port to every destination, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet.", allowsAllOutbound)
+	if look.SomeNoSide != nil {
+		r.alsoGap("Not judged: "+these("policy", look.SomeNoSide)+". Each allows every port to every destination, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet.", allowsAllOutbound)
 	}
 	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, unprotected} {
 		if l := limited[c]; l != nil {
 			r.alsoGap("Not judged: "+these("policy", l)+". How open it is depends on more than the names in its lists: see users, negated, internet services and other_limits in the list of policies, and the address objects.", c)
 		}
 	}
-	if len(mayHide) > 0 {
+	if len(look.MayHide) > 0 {
 		var l []string
-		for _, k := range slices.Sorted(maps.Keys(mayHide)) {
-			l = append(l, in.policyLabel(k))
+		for _, k := range look.MayHide {
+			l = append(l, all[k].Label)
 		}
 		hide := " hides"
 		if len(l) > 1 {
@@ -959,12 +788,12 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		r.alsoGap("Not judged: whether a server is open to the internet in "+these("policy", unknownIn)+". "+why, unprotected)
 	}
-	if len(unresolved) > 0 {
+	if len(look.Unresolved) > 0 {
 		why := "The relay cannot tell all that these services let through."
 		if in.Services == nil {
 			why = "The services could not be read."
 		}
-		r.alsoGap("Not judged: which ports are open to the internet in "+these("policy", unresolved)+". "+why, opensService)
+		r.alsoGap("Not judged: which ports are open to the internet in "+these("policy", look.Unresolved)+". "+why, opensService)
 	}
 	if len(unread) > 0 {
 		r.alsoGap("Not judged: whether encrypted traffic is inspected in "+these("policy", unread)+". The relay does not read what is set in there.", notInspected)
@@ -984,6 +813,12 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	return r, nil
 }
 
+// unscheduled reports whether a policy has a schedule that could not be read.
+func (in ReviewInput) unscheduled(p Policy) bool {
+	_, read := in.ScheduleEnds[p.Schedule]
+	return in.SchedulesUnread != nil && p.Schedule != "" && p.Schedule != "always" && !read
+}
+
 // ending says when a policy stops by itself: why it is over already, or when that will be, or that
 // this is not clear.
 func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, unclear bool) {
@@ -998,7 +833,7 @@ func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, uncle
 			return "Its schedule " + checks.Name(p.Schedule) + " ended on " + end.Format(day) + ".", "", false
 		case ends && !end.IsZero():
 			later += ", which ends on " + end.Format(day)
-		case ends || nameless || in.SchedulesUnread != nil:
+		case ends || nameless:
 			unclear = true
 		}
 		later += "."
@@ -1031,17 +866,10 @@ func (p Policy) readable() bool {
 		!slices.ContainsFunc(p.Services, func(n string) bool { return !neverEncrypted[n] })
 }
 
-// neededFields are the fields without which a check would guess.
+// neededFields are the fields without which a check of the policies' own settings would guess.
 var neededFields = map[*checks.Check][]string{
-	allowsEverything: whomFields, allowsAllOutbound: whomFields, opensService: whomFields,
-	unprotected:       append(slices.Clone(whomFields), "utm-status"),
-	noLogging:         {"action", "logtraffic"},
-	notInspected:      {"action", "srcintf", "dstintf", "utm-status"},
-	neverApplies:      neededFor[rules.WhatComesFirst],
-	switchedOff:       neededFor[rules.WhetherOn],
-	neverUsed:         {"policyid"},
-	longUnused:        {"policyid", "last_used"},
-	adminFromInternet: {"role"}, // each list of admin access is looked at on its own
+	unprotected:  append(slices.Clone(whomFields), "utm-status"),
+	notInspected: {"action", "srcintf", "dstintf", "utm-status"},
 }
 
 func (p Policy) missing(fields []string) bool { return p.firstMissing(fields) != "" }
@@ -1143,19 +971,15 @@ func (in ReviewInput) policyLabel(i int) string {
 	return label
 }
 
-// inMarkdown is for a text that can hold something from the device. It stays on its line, and can
-// neither hide what comes after it, nor hide an address behind other words, nor show a picture.
-var inMarkdown = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "<", "&lt;", "](", "]&#40;")
-
 // Markdown renders the report for people, for the command-line review.
 func (r *Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Firewall review: %s\n\n", inMarkdown.Replace(r.Device))
+	fmt.Fprintf(&b, "# Firewall review: %s\n\n", checks.InMarkdown(r.Device))
 	switch {
 	case r.Hostname != "":
-		fmt.Fprintf(&b, "Device %s, firmware %s. ", inMarkdown.Replace(r.Hostname), inMarkdown.Replace(r.Firmware))
+		fmt.Fprintf(&b, "Device %s, firmware %s. ", checks.InMarkdown(r.Hostname), checks.InMarkdown(r.Firmware))
 	case r.Firmware != "": // a backup of one VDOM may have no host name
-		fmt.Fprintf(&b, "Firmware %s. ", inMarkdown.Replace(r.Firmware))
+		fmt.Fprintf(&b, "Firmware %s. ", checks.InMarkdown(r.Firmware))
 	}
 	fmt.Fprintf(&b, "Generated %s. %d policies", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.PoliciesReviewed)
 	if r.PoliciesEnabled != nil {
@@ -1178,12 +1002,12 @@ func (r *Report) Markdown() string {
 		reasons[c.ID] = c.Reason
 	}
 	for _, f := range r.Findings {
-		detail := inMarkdown.Replace(f.Detail)
+		detail := checks.InMarkdown(f.Detail)
 		if len(f.Policies) > 5 { // the detail names only the first ones
 			detail += "\n\nAll of them: " + strings.Trim(strings.ReplaceAll(fmt.Sprint(f.Policies), " ", ", "), "[]") + "."
 		}
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
-			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, detail, reasons[f.ID], f.Recommendation)
+			strings.ToUpper(string(f.Severity)), checks.InMarkdown(f.Title), f.ID, detail, reasons[f.ID], f.Recommendation)
 	}
 	if r.Admins != nil {
 		r.Admins.markdown(&b)
@@ -1191,13 +1015,13 @@ func (r *Report) Markdown() string {
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Not checked, or not completely\n\n")
 		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, inMarkdown.Replace(g.Reason))
+			fmt.Fprintf(&b, "- %s (%s): %s\n", g.Title, g.ID, checks.InMarkdown(g.Reason))
 		}
 		b.WriteString("\n")
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", inMarkdown.Replace(n))
+		fmt.Fprintf(&b, "- %s\n", checks.InMarkdown(n))
 	}
 	return b.String()
 }

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -59,6 +60,8 @@ type DeviceConfig struct {
 	PinSHA256 string
 	// Timeout per request. Zero means 20 seconds.
 	Timeout time.Duration
+	// Hide keeps users, e-mail addresses and public IP addresses in the relay, and comments too.
+	Hide bool
 }
 
 // Client is a read-only FortiOS REST API client.
@@ -66,6 +69,7 @@ type Client struct {
 	name  string
 	base  *url.URL
 	vdom  string
+	hide  *sdk.Hide // nil when everything may leave the relay
 	token string
 	http  *http.Client
 	now   func() time.Time
@@ -80,6 +84,7 @@ type Client struct {
 	version  string // of FortiOS, from the last answer
 	key      keyState
 	checking *statusCheck // the one under way
+	goesOn   bool         // a question that somebody stopped waits for its answer
 }
 
 // ErrNotReadOnly is returned when anything tries a request that is not GET.
@@ -130,6 +135,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 		name:  cfg.Name,
 		base:  u,
 		vdom:  cfg.VDOM,
+		hide:  cfg.hide(),
 		token: cfg.Token,
 		now:   time.Now,
 		http: &http.Client{
@@ -151,7 +157,15 @@ func Unusable(cfg DeviceConfig, why error) *Client {
 	if err != nil {
 		base = &url.URL{} // the list shows no address that is not a right one
 	}
-	return &Client{name: cfg.Name, base: base, vdom: cfg.VDOM, unusable: why}
+	return &Client{name: cfg.Name, base: base, vdom: cfg.VDOM, hide: cfg.hide(), unusable: why}
+}
+
+// hide names the fields for people in the answers of this connector.
+func (cfg DeviceConfig) hide() *sdk.Hide {
+	if !cfg.Hide {
+		return nil
+	}
+	return &sdk.Hide{Users: []string{"users"}, Comments: []string{"comment", "description"}}
 }
 
 // address reads the URL. It takes nothing else than https://host[:port].
@@ -258,8 +272,77 @@ func (c *Client) get(ctx context.Context, path string, results any) (_ *envelope
 	if err != nil {
 		return nil, err
 	}
-	answered := false
-	defer func() { c.ended(t, err, answered) }()
+	var a reply
+	defer func() { c.ended(t, err, a.whole) }()
+	if a = c.ask(ctx, t, path); a.crash != nil {
+		panic(a.crash) // as if it had happened here
+	}
+	if a.err != nil {
+		return nil, a.err
+	}
+	if len(a.body) > largeAnswer {
+		if err := sdk.Room(ctx); err != nil {
+			t.settled = true // the FortiGate is not the reason
+			return nil, fmt.Errorf("fortigate %s: GET %s: the relay was busy with other large answers: %w", c.name, path, err)
+		}
+	}
+	return c.decode(t, path, a.status, a.body, results)
+}
+
+// reply is what came back for one question.
+type reply struct {
+	status int
+	body   []byte
+	whole  bool // the FortiGate said all that matters, also when err is set
+	err    error
+	crash  *crash.Error
+}
+
+// ask sends one question and waits for its answer, or for the end of ctx. Whoever stops is free at once.
+// The question itself goes on when the key is on its way already, because a late answer still
+// shows that the key is right. Only one does that at a time, the others end.
+func (c *Client) ask(ctx context.Context, t *try, path string) reply {
+	free, giveUp := context.WithCancel(context.WithoutCancel(ctx))
+	came := make(chan reply, 1)
+	go func() {
+		var a reply
+		defer func() {
+			if v := recover(); v != nil { // nobody else would catch it here
+				a = reply{crash: &crash.Error{Place: crash.Where(v)}}
+			}
+			giveUp()
+			came <- a
+		}()
+		a = c.send(free, t, path)
+	}()
+	select {
+	case a := <-came:
+		return a
+	case <-ctx.Done():
+		select {
+		case a := <-came: // in the same moment
+			return a
+		default:
+		}
+	}
+	stopped := reply{err: fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, devicetls.Error(ctx.Err(), ErrNotReadOnly))}
+	c.mu.Lock()
+	if t.sent.Load() && !c.goesOn {
+		c.goesOn, t.late = true, came
+	}
+	c.mu.Unlock()
+	if t.late != nil {
+		return stopped
+	}
+	giveUp()
+	if a := <-came; a.whole || a.crash != nil { // it was faster
+		return a
+	}
+	return stopped // and now it is clear whether the key went out
+}
+
+// send is one request and the reading of its answer.
+func (c *Client) send(ctx context.Context, t *try, path string) (a reply) {
 	u := *c.base
 	u.Path = path
 	if c.vdom != "" {
@@ -268,7 +351,7 @@ func (c *Client) get(ctx context.Context, path string, results any) (_ *envelope
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { t.sent.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, err
+		return reply{err: err}
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -277,34 +360,28 @@ func (c *Client) get(ctx context.Context, path string, results any) (_ *envelope
 		if broken := (*net.OpError)(nil); errors.As(err, &broken) && broken.Op == "remote error" {
 			t.sent.Store(false) // it refused the connection, so nobody there read the key
 		}
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, devicetls.Error(err, ErrNotReadOnly))
+		return reply{err: fmt.Errorf("fortigate %s: GET %s: %w", c.name, path, devicetls.Error(err, ErrNotReadOnly))}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK { // it says enough, also when the rest never comes
-		answered = true
-		return c.decode(t, path, resp.StatusCode, nil, results)
+	a.status = resp.StatusCode
+	if a.status != http.StatusOK { // it says enough, also when the rest never comes
+		a.whole = true
+		return a
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, devicetls.Error(err, ErrNotReadOnly))
+	if a.body, err = io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1)); err != nil {
+		a.err = fmt.Errorf("fortigate %s: GET %s: %w: %w", c.name, path, ErrIncomplete, devicetls.Error(err, ErrNotReadOnly))
+		return a
 	}
-	answered = true
-	if len(body) > maxResponseBytes {
-		return nil, fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
+	if a.whole = true; len(a.body) > maxResponseBytes {
+		a.err = fmt.Errorf("fortigate %s: GET %s: %w: it is larger than %d MB, the most the relay reads", c.name, path, ErrIncomplete, maxResponseBytes>>20)
 	}
-	if len(body) > largeAnswer {
-		if err := sdk.Room(ctx); err != nil {
-			t.settled = true // the FortiGate is not the reason
-			return nil, fmt.Errorf("fortigate %s: GET %s: the relay was busy with other large answers: %w", c.name, path, err)
-		}
-	}
-	return c.decode(t, path, resp.StatusCode, body, results)
+	return a
 }
 
-// decode reads the answer to one question.
-func (c *Client) decode(t *try, path string, status int, body []byte, results any) (*envelope, error) {
+// open reads the outside of an answer. An APIError means that the FortiGate refused the question.
+func (c *Client) open(path string, status int, body []byte) (*envelope, error) {
 	if status != http.StatusOK {
-		return nil, c.failed(t, &APIError{Device: c.name, Path: path, Status: status})
+		return nil, &APIError{Device: c.name, Path: path, Status: status}
 	}
 	if c.backup == nil { // a backup file has its own limits
 		if err := tooMany(body); err != nil {
@@ -323,7 +400,19 @@ func (c *Client) decode(t *try, path string, status int, body []byte, results an
 		if st == 0 {
 			st = status
 		}
-		return nil, c.failed(t, &APIError{Device: c.name, Path: path, Status: st})
+		return nil, &APIError{Device: c.name, Path: path, Status: st}
+	}
+	return &env, nil
+}
+
+// decode reads the answer to one question.
+func (c *Client) decode(t *try, path string, status int, body []byte, results any) (*envelope, error) {
+	env, err := c.open(path, status, body)
+	if refused := (*APIError)(nil); errors.As(err, &refused) {
+		return nil, c.failed(t, refused)
+	}
+	if err != nil {
+		return nil, err
 	}
 	c.mu.Lock()
 	c.key.accepted()
@@ -357,7 +446,7 @@ func (c *Client) decode(t *try, path string, status int, body []byte, results an
 	if c.vdom != "" && env.VDOM != c.vdom && path != PathInterfaces && path != PathSystemStatus && path != PathAdminRules {
 		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate did not answer for the VDOM in the settings; check vdom there, also capital and small letters", c.name, path)
 	}
-	return &env, nil
+	return env, nil
 }
 
 // tooMany counts the entries of the results, all objects and all values, before anything is made of them. It

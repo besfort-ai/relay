@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 
@@ -287,6 +288,10 @@ func (c *Client) Uses(ctx context.Context, a UsesArgs) (*ObjectUses, error) {
 		all.unread, all.partly, all.empty = append(all.unread, g.unread...), append(all.partly, g.partly...), append(all.empty, g.empty...)
 	}
 	spaces[len(spaces)-1].vips = services
+	name, err = asShown(c.shown(ctx), name, namesIn(spaces, policies))
+	if err != nil {
+		return nil, &sdk.ArgError{Err: fmt.Errorf("name: %w", err)}
+	}
 	if trimmed := strings.TrimSpace(name); trimmed != name && !slices.ContainsFunc(spaces, func(s *space) bool { return s.has(name, policies) }) {
 		name = trimmed // a space around it is mostly not part of the name
 	}
@@ -359,6 +364,9 @@ func (c *Client) Uses(ctx context.Context, a UsesArgs) (*ObjectUses, error) {
 	}
 	missing := all.say(len(policies), len(unsure))
 	if len(out.Kinds) == 0 && out.GroupsTotal == 0 && out.VIPsTotal == 0 && sure == 0 {
+		if c.shown(ctx).Unknown(a.Name) {
+			missing = append(missing, unknownNote)
+		}
 		if len(unsure) > 0 { // there is no list of rules in this answer
 			missing[0] = fmt.Sprintf("The object could be in a rule all the same: the FortiGate left out what is in a list of %d of the rules, such as %s.", len(unsure), strings.Join(unsure[:min(len(unsure), 10)], ", "))
 		}
@@ -379,6 +387,38 @@ func (c *Client) Uses(ctx context.Context, a UsesArgs) (*ObjectUses, error) {
 	}
 	out.Note = usesNote(out, sure, missing)
 	return out, nil
+}
+
+// namesIn are all names of the objects and of what rules, groups and virtual IPs name.
+func namesIn(spaces []*space, policies []Policy) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, s := range spaces {
+			for name := range s.kinds {
+				if !yield(name) {
+					return
+				}
+			}
+			for name := range s.groups {
+				if !yield(name) {
+					return
+				}
+			}
+			for _, v := range s.vips {
+				if !yield(v.name) {
+					return
+				}
+			}
+			for i := range policies {
+				for _, f := range s.fields {
+					for _, name := range f.of(&policies[i]) {
+						if !yield(guard.Visible(name)) {
+							return
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 // has reports whether an object, a group, a virtual IP or a rule has this name.

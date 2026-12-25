@@ -4,6 +4,7 @@
 package switches
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -187,13 +188,15 @@ type Interface struct {
 	TaggedVLAN   []uint32 `json:"tagged_vlans,omitzero"`
 	VLANs        []uint32 `json:"vlans,omitzero"` // when the switch doesn't say which ones are tagged
 
-	changed *uint64 // the time of the last change of the state, on the clock of the switch
+	changed *uint64    // the time of the last change of the state, on the clock of the switch
+	in, out [3]*uint64 // whole packets to one, to a group and to all; only for the review
 }
 
 // interfaceFields are the fields that a switch may not offer, in the order of the answer.
 var interfaceFields = []field[*Interface]{
 	{"type", func(f *Interface) bool { return f.Type != "" }},
 	{"enabled", func(f *Interface) bool { return f.Enabled != nil }},
+	{"state", func(f *Interface) bool { return f.State != "" }},
 	{"state_for_seconds", func(f *Interface) bool { return f.StateFor != nil }},
 	{"speed_mbps", func(f *Interface) bool { return f.SpeedMbps != nil }},
 	{"duplex", func(f *Interface) bool { return f.Duplex != "" }},
@@ -207,9 +210,10 @@ var interfaceFields = []field[*Interface]{
 }
 
 var (
-	states     = []string{1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant", 6: "not present", 7: "lower layer down"}
-	duplexes   = []string{1: "unknown", 2: "half", 3: "full"}
-	interfaces = map[uint64]string{6: "ethernet", 24: "loopback", 53: "virtual", 131: "tunnel", 135: "vlan", 136: "vlan", 161: "port group"}
+	states   = []string{1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant", 6: "not present", 7: "lower layer down"}
+	duplexes = []string{1: "unknown", 2: "half", 3: "full"}
+	// Ethernet has old numbers, too (RFC 3635).
+	interfaces = map[uint64]string{6: "ethernet", 7: "ethernet", 11: "ethernet", 62: "ethernet", 69: "ethernet", 117: "ethernet", 24: "loopback", 53: "virtual", 131: "tunnel", 135: "vlan", 136: "vlan", 161: "port group"}
 )
 
 func nameOf(names []string, n uint64) string {
@@ -226,16 +230,24 @@ func (r *reading) names() ([]*Interface, error) {
 	}
 	var all []*Interface
 	byIndex := map[uint32]*Interface{}
+	// Each column can name an interface. When a switch leaves one out, the interface is still there.
+	is := func(i snmp.OID) *Interface {
+		at := one(i)
+		if at != 0 && byIndex[at] == nil {
+			byIndex[at] = &Interface{Index: at}
+			all = append(all, byIndex[at])
+		}
+		return byIndex[at]
+	}
 	name := func(i snmp.OID, b []byte) {
-		if f := byIndex[one(i)]; f != nil && f.Name == "" {
+		if f := is(i); f != nil && f.Name == "" {
 			f.Name = text(b)
 		}
 	}
 	if err := r.columns(
 		column{oid: ifOperStatus, number: func(i snmp.OID, n uint64) {
-			if at := one(i); at != 0 {
-				byIndex[at] = &Interface{Index: at, State: nameOf(states, n)}
-				all = append(all, byIndex[at])
+			if f := is(i); f != nil {
+				f.State = nameOf(states, n)
 			}
 		}},
 		column{oid: ifName, octets: name},
@@ -251,6 +263,7 @@ func (r *reading) names() ([]*Interface, error) {
 			f.Name = fmt.Sprintf("interface %d", f.Index)
 		}
 	}
+	slices.SortFunc(all, func(a, b *Interface) int { return cmp.Compare(a.Index, b.Index) })
 	r.interfaceNames = all
 	return all, nil
 }
@@ -279,56 +292,13 @@ func pick(ctx context.Context, all []*Interface, port string) (*Interface, error
 func (c *Client) Interfaces(ctx context.Context, port string, offset, limit int) (*Page[*Interface], error) {
 	p := &Page[*Interface]{Device: c.name}
 	missing, err := c.read(ctx, func(r *reading) error {
-		all, err := r.names()
+		all, err := r.interfaces(false)
 		if err != nil {
 			return err
 		}
 		byIndex := map[uint32]*Interface{}
 		for _, f := range all {
 			byIndex[f.Index] = f
-		}
-		var columns []column
-		add := func(o snmp.OID, set func(f *Interface, n uint64)) {
-			columns = append(columns, column{oid: o, number: func(i snmp.OID, n uint64) {
-				if f := byIndex[one(i)]; f != nil {
-					set(f, n)
-				}
-			}})
-		}
-		add(ifType, func(f *Interface, n uint64) {
-			if f.Type = interfaces[n]; f.Type == "" {
-				f.Type = fmt.Sprintf("other (%d)", n)
-			}
-		})
-		add(ifAdminStatus, func(f *Interface, n uint64) { on := n == 1; f.Enabled = &on })
-		add(ifLastChange, func(f *Interface, n uint64) { f.changed = &n })
-		add(ifHighSpeed, func(f *Interface, n uint64) { f.SpeedMbps = &n })
-		add(duplexStatus, func(f *Interface, n uint64) { f.Duplex = nameOf(duplexes, n) })
-		add(ifInOctets, func(f *Interface, n uint64) { f.InBytes = &n })
-		add(ifOutOctets, func(f *Interface, n uint64) { f.OutBytes = &n })
-		add(ifInErrors, func(f *Interface, n uint64) { f.InErrors = &n })
-		add(ifOutErrors, func(f *Interface, n uint64) { f.OutErrors = &n })
-		add(ifInDiscards, func(f *Interface, n uint64) { f.InDiscards = &n })
-		add(ifOutDiscards, func(f *Interface, n uint64) { f.OutDiscards = &n })
-		if err := r.columns(append(columns, column{oid: ifAlias, octets: func(i snmp.OID, b []byte) {
-			if f := byIndex[one(i)]; f != nil {
-				f.Description = textOf(b)
-			}
-		}})...); err != nil {
-			return err
-		}
-		// The clock comes last: a port that changed in between would be later than it.
-		up, err := r.Get(sysUpTime)
-		if err != nil {
-			return err
-		}
-		if now, known := number(up[0].Value); known {
-			for _, f := range all {
-				if f.changed != nil && *f.changed <= now { // otherwise the clock has started again since
-					n := (now - *f.changed) / 100
-					f.StateFor = &n
-				}
-			}
 		}
 		noted(r, all, interfaceFields)
 		if port != "" {
@@ -346,6 +316,67 @@ func (c *Client) Interfaces(ctx context.Context, port string, offset, limit int)
 	}
 	p.NotOffered = missing
 	return p, nil
+}
+
+// interfaces reads all of them without their VLANs. withPackets also counts what went through.
+func (r *reading) interfaces(withPackets bool) ([]*Interface, error) {
+	all, err := r.names()
+	if err != nil {
+		return nil, err
+	}
+	byIndex := map[uint32]*Interface{}
+	for _, f := range all {
+		byIndex[f.Index] = f
+	}
+	var columns []column
+	add := func(o snmp.OID, set func(f *Interface, n uint64)) {
+		columns = append(columns, column{oid: o, number: func(i snmp.OID, n uint64) {
+			if f := byIndex[one(i)]; f != nil {
+				set(f, n)
+			}
+		}})
+	}
+	add(ifType, func(f *Interface, n uint64) {
+		if f.Type = interfaces[n]; f.Type == "" {
+			f.Type = fmt.Sprintf("other (%d)", n)
+		}
+	})
+	add(ifAdminStatus, func(f *Interface, n uint64) { on := n == 1; f.Enabled = &on })
+	add(ifLastChange, func(f *Interface, n uint64) { f.changed = &n })
+	add(ifHighSpeed, func(f *Interface, n uint64) { f.SpeedMbps = &n })
+	add(duplexStatus, func(f *Interface, n uint64) { f.Duplex = nameOf(duplexes, n) })
+	add(ifInOctets, func(f *Interface, n uint64) { f.InBytes = &n })
+	add(ifOutOctets, func(f *Interface, n uint64) { f.OutBytes = &n })
+	add(ifInErrors, func(f *Interface, n uint64) { f.InErrors = &n })
+	add(ifOutErrors, func(f *Interface, n uint64) { f.OutErrors = &n })
+	add(ifInDiscards, func(f *Interface, n uint64) { f.InDiscards = &n })
+	add(ifOutDiscards, func(f *Interface, n uint64) { f.OutDiscards = &n })
+	if withPackets {
+		for _, p := range packetCounters {
+			add(p.oid, func(f *Interface, n uint64) { *p.to(f) = &n })
+		}
+	}
+	if err := r.columns(append(columns, column{oid: ifAlias, octets: func(i snmp.OID, b []byte) {
+		if f := byIndex[one(i)]; f != nil {
+			f.Description = textOf(b)
+		}
+	}})...); err != nil {
+		return nil, err
+	}
+	// The clock comes last: a port that changed in between would be later than it.
+	up, err := r.Get(sysUpTime)
+	if err != nil {
+		return nil, err
+	}
+	if now, known := number(up[0].Value); known {
+		for _, f := range all {
+			if f.changed != nil && *f.changed <= now { // otherwise the clock has started again since
+				n := (now - *f.changed) / 100
+				f.StateFor = &n
+			}
+		}
+	}
+	return all, nil
 }
 
 // interfaceVLANs reads which VLANs are on these interfaces.
@@ -433,6 +464,7 @@ type VLAN struct {
 	Untagged []string `json:"untagged_ports,omitzero"`
 	Tagged   []string `json:"tagged_ports,omitzero"`
 	Ports    []string `json:"ports,omitzero"` // when the switch doesn't say which ones are tagged
+	Note     string   `json:"note,omitempty"` // what is missing for this VLAN and not for all
 
 	ports, untagged portList // nil when the switch doesn't say it
 }
@@ -517,6 +549,9 @@ func (c *Client) VLANs(ctx context.Context, offset, limit int) (*Page[*VLAN], er
 			return names, r.ctx.Err()
 		}
 		for _, v := range p.Items {
+			if (v.untagged == nil || v.ports == nil) && !slices.Contains(r.missing, "tagged_ports") {
+				v.Note = "for this VLAN the switch doesn't say which ports are tagged"
+			}
 			if v.untagged == nil {
 				if v.Ports, err = list(v.ports.has); err != nil {
 					return err

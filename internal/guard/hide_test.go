@@ -18,6 +18,8 @@ func newHide() *Hide {
 }
 
 func TestHideInAText(t *testing.T) {
+	const stuck = "198.51.100.72001:db8::1f"
+	long := "a@b.fd00:2001:db8::00000:" + strings.Repeat("0:0:0:0:ffff:0:0:0:0:0:ffff:900:0:", 3)
 	for in, want := range map[string]string{
 		"from 198.51.100.7.":                      "from public-abc-1.",
 		"198.51.100.7":                            "public-abc-1",
@@ -119,6 +121,12 @@ func TestHideInAText(t *testing.T) {
 		"fd00::1 wan-fd10:2001:db8::1":                                "fd00::1 wan-fd10:public-abc-1",
 		// Many of them stuck together.
 		strings.Repeat("198.51.100.72001:db8::1f", 12): "hidden-abc-1public-abc-1public-abc-2",
+		// Only up to the blanks around them. Different ones have different stand-ins.
+		"wan1 is down\nBob from 10.0.0.1\nname=" + stuck + stuck + " up\tport2":                       "wan1 is down\nBob from 10.0.0.1\nhidden-abc-1public-abc-1public-abc-2 up\tport2",
+		stuck + stuck + "\u00a0" + strings.Repeat("203.0.113.92001:db8::2f", 2) + " " + stuck + stuck: "hidden-abc-1public-abc-1public-abc-2\u00a0hidden-abc-2public-abc-3public-abc-4 hidden-abc-1public-abc-1public-abc-2",
+		"wan1 up\n" + long + " port2": "wan1 up\nmail-abc-1:hidden-abc-1hidden-abc-2 port2",
+		// A public one right behind a private one.
+		"fd00::1 ::ffff:c633:6407": "fd00::1 public-abc-1",
 		// Everything here stays: private, shared, or no address at all.
 		"10.0.0.1 172.16.5.4 192.168.1.1/24 100.64.0.1 127.0.0.1 169.254.1.1 224.0.0.5 0.0.0.0/0": "",
 		"fd00::1 fe80::1 ::1 ::/0 ff02::1 2000::/3":                                               "",
@@ -152,25 +160,40 @@ func TestHideTakesNoLongTime(t *testing.T) {
 		return time.Since(start)
 	}
 	// 64 times the text takes about as long as the text 64 times. Whatever else keeps the computer busy, it does so in both.
-	evenly := func(part string, size int, end string, limit time.Duration) {
+	// front stands once in front of each.
+	evenly := func(front, part string, size int, end string, limit time.Duration) {
 		text := strings.Repeat(part, size/len(part))
 		for try := 1; ; try++ {
-			short, long := took(text, 64), took(strings.Repeat(text, 64)+end, 1)
+			short, long := took(front+text, 64), took(front+strings.Repeat(text, 64)+end, 1)
 			if long < 100*time.Millisecond || long < limit*short {
 				break
 			}
 			if try == 3 {
-				t.Errorf("%q%s: 64 times %s, and 64 times the text %s", part, end, short, long)
+				t.Errorf("%s%q%s: 64 times %s, and 64 times the text %s", front, part, end, short, long)
 				break
 			}
 		}
 	}
 	for _, part := range []string{"=", "a=", "ffff:", "0:", "'", "\"", "fe01:", ":", "::", "1.", "1-", "a:", "a@", "a@b.", "a.", "198.51.100.7:", "2001:db8::1 ", "12-", "2001:", "::ffff:", "1", "f:f"} {
-		evenly(part, 1<<12, "", 3)
+		evenly("", part, 1<<12, "", 3)
 	}
 	// Private addresses beside public ones in another form, and some at the end that are stuck together.
-	evenly("fd00::1 ::ffff:c633:6407 ", 1<<14, "", 3)
-	evenly("fd00::ffff:c633:6407 ", 1<<13, " "+strings.Repeat("198.51.100.72001:db8::1f", 5), 5)
+	evenly("", "fd00::1 ::ffff:c633:6407 ", 1<<14, "", 3)
+	evenly("", "fd00::ffff:c633:6407 ", 1<<13, " "+strings.Repeat("198.51.100.72001:db8::1f", 5), 5)
+	// Many in one word.
+	evenly("a@b.fd00:2001:db8::00000:", "0:0:0:0:ffff:0:0:0:0:0:ffff:900:0:", 1<<13, "", 3)
+}
+
+// An e-mail address can hold a blank. Then it goes on behind the word that it begins in.
+func TestWordsWithABlankInAPlace(t *testing.T) {
+	const s = `up 198.51.100.7"a b"@example.com down`
+	found := once(s)
+	if len(found) < 2 {
+		t.Fatalf("found %v", found)
+	}
+	if got := words(s, found); len(got) != 1 || got[0].value != `198.51.100.7"a b"@example.com` {
+		t.Errorf("got %v", got)
+	}
 }
 
 func TestHasPublicAddress(t *testing.T) {

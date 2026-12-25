@@ -1,7 +1,5 @@
 # Active Directory setup: read-only account
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay signs in to a domain controller with an ordinary account and reads over LDAPS.
 It needs no admin rights and no software on the server.
 
@@ -25,8 +23,8 @@ New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort
 LDAPS works as soon as the domain controller has a certificate for its name, for example
 from Active Directory Certificate Services. The relay never connects without encryption
 and never skips the check. Does `besfort check` or `besfort fingerprint` say that the connection broke off before it
-was encrypted? Then look at the port first, LDAPS uses 636. If that is right, the domain controller probably has no
-certificate for LDAPS yet.
+was encrypted (v0.2.0 says it in other words)? Then look at the port first, LDAPS uses 636. If that is right, the domain
+controller probably has no certificate for LDAPS yet.
 
 There are two ways to say which certificate is the right one:
 
