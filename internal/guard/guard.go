@@ -372,11 +372,14 @@ func hidden(r rune) bool {
 // maxErrorBytes is the longest error message the relay passes on.
 const maxErrorBytes = 2000
 
+// CutSign stands at the end of an error message that was longer.
+const CutSign = " [cut by relay: message too long]"
+
 // Error checks an error message, because an error can quote the device. It
 // returns the message to pass on, on one line and cut when it is too long, and
 // how many texts were removed from it.
 func Error(err error) (msg string, removed int) {
-	clean, reason := shorten(err.Error(), maxErrorBytes, " [cut by relay: message too long]")
+	clean, reason := shorten(err.Error(), maxErrorBytes, CutSign)
 	if reason == "" {
 		return clean, 0
 	}

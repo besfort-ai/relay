@@ -194,7 +194,7 @@ func TestOthersCouldChangeTheFiles(t *testing.T) {
 			_, err = ReadFile(file)
 			refused("the config", err)
 			users, _ := account("S-1-5-32-545")
-			if said := strings.Contains(err.Error(), "A file that was moved"); said != strings.HasPrefix(way, "moved") || !strings.Contains(err.Error(), users+" can change it") || strings.Contains(err.Error(), "icacls") {
+			if said := strings.Contains(err.Error(), "A file that was moved"); said != strings.HasPrefix(way, "moved") || !strings.Contains(err.Error(), users+`" can change it`) || strings.Contains(err.Error(), "icacls") {
 				t.Errorf("the advice for %s: %v", users, err)
 			}
 			if !strings.HasPrefix(way, "moved") {
@@ -231,7 +231,7 @@ func TestOwnAccountCanChangeTheFolder(t *testing.T) {
 	}
 	for _, folder := range []string{filepath.Dir(dir), dir} {
 		_, err := ReadFile(file)
-		if err == nil || !strings.Contains(err.Error(), name+" can change it") || !strings.Contains(err.Error(), `icacls "`+folder+`" /remove:g *`+mine+")") || !strings.Contains(err.Error(), "In every other case: In a terminal") {
+		if err == nil || !strings.Contains(err.Error(), name+`" can change it`) || !strings.Contains(err.Error(), `icacls "`+folder+`" /remove:g *`+mine+")") || !strings.Contains(err.Error(), "In every other case: In a terminal") {
 			t.Fatalf("%s: %v", folder, err)
 		}
 		if out, err := exec.Command("icacls", folder, "/remove:g", "*"+mine).CombinedOutput(); err != nil {
