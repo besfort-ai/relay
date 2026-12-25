@@ -268,13 +268,13 @@ const (
 var (
 	nameInText = regexp.MustCompile(`[\pL\pN_.-]+`)
 	// "api key" and "community string" are one name in two words. "room key" is not.
-	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community|key)$`)
+	firstWord = regexp.MustCompile(`(?i)^(?:api|private|(?:pre-?)?shared|secret|encryption|auth|authentication|access|signing|master|client|snmp|community|key|wi-?fi|wlan|wireless|wpa[23]?(?:-psk)?|wep)$`)
 	// These two words name a code that lets somebody in. "status code" does not.
 	codeWords = regexp.MustCompile(`(?i)^(?:activation|recovery|backup|verification) codes?$|^(?:nt|lm|ntlm) hash(?:es)?$`)
 	capitals  = regexp.MustCompile(`^[A-Z0-9-]{6,}$`)
 	inMark    = regexp.MustCompile(mark + `$`)
 	// These two words together are never anything else.
-	sureWords  = regexp.MustCompile(`(?i)^(?:(?:pre-?)?shared keys?|snmp community)$`)
+	sureWords  = regexp.MustCompile(`(?i)^(?:(?:(?:pre-?)?shared|wi-?fi|wlan|wireless|wpa[23]?(?:-psk)?|wep) keys?|snmp community)$`)
 	secondWord = regexp.MustCompile(`(?i)^(?:keys?|materials?|string)(?:[_-]?(?:value|data|string|text|hex|material)s?)?$`) // also "api keyValue", but not "encryption key_length"
 	// What stands between a name and its value. The quotes can be escaped, as in JSON inside a text.
 	// The name can stand in brackets, as in "user[password]=", and signs can be written as in an address: "%3D".
