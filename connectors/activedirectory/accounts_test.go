@@ -137,6 +137,41 @@ func TestSignInsOutOfSight(t *testing.T) {
 	}
 }
 
+func TestLargeDomainIsComplete(t *testing.T) {
+	const people = 20_000
+	l := newLab(t, people)
+	seen := map[string]bool{}
+	for offset := 0; ; offset += 5000 {
+		p := must(call[accounts](l, l.conn, "list_directory_users", fmt.Sprintf(`{"offset":%d,"limit":200}`, offset)))
+		if p.Total != people {
+			t.Fatalf("total %d", p.Total)
+		}
+		for _, u := range p.Items {
+			seen[u.DN] = true
+		}
+		if !p.More {
+			break
+		}
+	}
+	if len(seen) != 800 {
+		t.Errorf("four pages hold %d different users, want 800", len(seen))
+	}
+	// A group with more members than the directory sends at once, two of them out of sight.
+	list := []string{"CN=First,DC=other,DC=example", directory.GroupDN("Project South")}
+	for i := range 3200 {
+		list = append(list, directory.UserDN(i))
+	}
+	l.dir.Set(directory.GroupDN("Project North"), "member", append(list, "CN=Last,DC=other,DC=example")...)
+	p := must(call[members](l, l.conn, "get_directory_group_members", `{"group":"Project North","offset":3190,"limit":200}`))
+	if p.Total != 3202+1 { // and the other project group, which contains this one
+		t.Errorf("a group with 3,202 members has %d", p.Total)
+	}
+	l.again.Store(true)
+	if _, err := call[members](l, l.conn, "get_directory_group_members", `{"group":"Project North"}`); !errors.Is(err, activedirectory.ErrIncomplete) {
+		t.Errorf("a list that never ends: %v", err)
+	}
+}
+
 func TestGroups(t *testing.T) {
 	l := newLab(t, 30)
 	p := must(call[activedirectory.Page[activedirectory.Group]](l, l.conn, "list_directory_groups", `{"search":"files"}`))

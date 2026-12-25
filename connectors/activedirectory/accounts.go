@@ -40,6 +40,8 @@ type Account struct {
 	DNSName       string     `json:"dns_name,omitempty"`
 	System        string     `json:"system,omitempty"`
 	SystemVersion string     `json:"system_version,omitempty"`
+	SupportEnded  string     `json:"support_ended,omitempty"`
+	SupportUnsure bool       `json:"support_unknown,omitempty"` // nobody knows here whether it still gets updates
 	DomainControl bool       `json:"domain_controller,omitempty"`
 	sid           []byte
 }
