@@ -531,6 +531,36 @@ func TestObjectsWithTheNameOfAnAddress(t *testing.T) {
 	}
 }
 
+// The text of FGT-004 says when a policy ends and that its objects hold every address. When that
+// changes, the finding opens again.
+func TestObjectsOfAPolicyWithoutLogs(t *testing.T) {
+	conn, m := lab(t, objectsDay)
+	list, by := table(t, "firewall_policy.json", "policyid")
+	addresses, address := table(t, "firewall_address.json", "name")
+	mark := func() string {
+		t.Helper()
+		if err := errors.Join(m.SetResults(fortigate.PathPolicies, list), m.SetResults(fortigate.PathAddresses, addresses)); err != nil {
+			t.Fatal(err)
+		}
+		return marks(t, conn, "one")["FGT-004 root/policy 2"]
+	}
+	by["2"]["srcaddr"] = refsTo("LAN-Subnet")
+	seen := map[string]string{mark(): "the policy as it is"}
+	by["2"]["policy-expiry"], by["2"]["policy-expiry-date-utc"] = "enable", "1803859200"
+	next := func(what string) {
+		t.Helper()
+		if m := mark(); m == "" || seen[m] != "" {
+			t.Errorf("%s: %q, the same as %s", what, m, seen[m])
+		} else {
+			seen[m] = what
+		}
+	}
+	next("with an end")
+	by["2"]["policy-expiry"] = "disable"
+	address["LAN-Subnet"]["subnet"] = "0.0.0.0 0.0.0.0"
+	next("for every address")
+}
+
 // The relay's check of every answer takes some names for the name of a secret, and would put the
 // same words in place of each fingerprint. Then there is none.
 func TestObjectsWithTheNameOfASecret(t *testing.T) {
