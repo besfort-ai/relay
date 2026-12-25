@@ -10,6 +10,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,6 +87,8 @@ type Tools struct {
 	list    []*tool
 	denied  denied
 	devices devices
+	// standIns are what an AI client gets in place of users and addresses.
+	standIns *guard.StandIns
 }
 
 // maxRooms is how many calls work on a large answer at the same time. With 5,000 firewall rules, one of
@@ -148,7 +152,7 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	if opts.CheckTime <= 0 {
 		opts.CheckTime = time.Minute
 	}
-	ts := &Tools{opts: opts, rooms: make(chan struct{}, maxRooms)}
+	ts := &Tools{opts: opts, rooms: make(chan struct{}, maxRooms), standIns: guard.NewStandIns(strings.ToLower(rand.Text()[:3]))}
 	count := 0
 	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
@@ -273,6 +277,9 @@ func (a *asked) device() string {
 var errTime = errors.New("the time limit of the call is over, so the relay stopped it. If the tool has a filter, use it. " +
 	"A smaller limit does not make a review faster: \"besfort review\" in a terminal has no time limit")
 
+// hiddenNotice stands behind each answer in which something was hidden.
+const hiddenNotice = `{"hidden_notice":"This device is set to keep people and public addresses in the company. A text such as user-abc-1 stands for a user or a group of users, mail-abc-1 for an e-mail address and public-abc-1 for a public IP address. hidden-abc-1 stands for a piece of text in which nobody can say where an address begins. The same text always means the same one until the relay restarts. A question can have such a text where a tool takes an address, a name or a text to search for. Comments are left out. If it matters who or what it is, tell the user where it stands, for example in which rule, so that they can look it up on the device."}`
+
 // maxArgs is how long the arguments of a call can be in the audit file. Longer ones are refused, so
 // that no call runs whose line doesn't say what was asked.
 const maxArgs = 4096
@@ -296,7 +303,7 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 	defer ts.leave(&place)
 	ctx, stop := context.WithCancel(context.WithValue(ctx, onlyKey{}, only))
 	defer stop() // before leave, so that nobody waits for a place any more then
-	ctx = sdk.OnAsks(ctx, func(device string) {
+	ctx = sdk.OnAsks(guard.WithStandIns(ctx, ts.standIns), func(device string) {
 		about.note(device)
 		if !only.has(device) { // before the connector asks it
 			outside.Store(true)
@@ -350,12 +357,12 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 	// failed notes an error in the audit line. Every error passes here, because
 	// it can quote the device. It returns the message that may be passed on.
 	failed := func(err error) string {
-		msg, removed := guard.Error(err)
+		msg, removed := ts.hideFor(&about).Error(err)
 		ev.Outcome, ev.Error, ev.Removed = audit.Failed, guard.Cut(msg, 500), removed
 		return msg
 	}
 
-	checked, withheld, err := ts.run(ctx, t, args, maxBytes)
+	checked, withheld, err := ts.run(ctx, t, args, maxBytes, &about)
 	if outside.Load() {
 		ts.opts.Logger.Error("a tool asked a device that the call was not allowed to read, so the relay withheld the result", "tool", t.Name)
 		ev.Outcome, ev.Reason = audit.Failed, "a device that this AI client may not read"
@@ -404,13 +411,16 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		})
 		texts = append(texts, string(notice))
 	}
+	if checked.Hidden || t.Name == "list_devices" && ts.standIns.In(checked.JSON) { // this tool hides by itself, because it is about all of them
+		texts = append(texts, hiddenNotice)
+	}
 	return finish(false, texts...)
 }
 
 // run calls the tool and checks what it returns. withheld says that there is a result, but
 // it cannot be checked. A crash is an error like any other, so that the call still gets its
 // audit line.
-func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxBytes int) (res *guard.Result, withheld bool, err error) {
+func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxBytes int, about *asked) (res *guard.Result, withheld bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", crash.Where(v))
@@ -423,9 +433,10 @@ func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxByte
 	}
 	ctx, stop := context.WithTimeout(ctx, ts.opts.CheckTime)
 	defer stop()
-	res, err = guard.CheckContext(ctx, out, maxBytes)
+	hide := ts.hideFor(about)
+	res, err = hide.CheckContext(ctx, out, maxBytes)
 	if p, ok := out.(sdk.Marked); ok && err == nil && res.Truncated && sdk.Fingerprint(ctx) != nil {
-		res, err = guard.CheckContext(ctx, p.WithoutObjects(), maxBytes) // the result counts more than its fingerprints
+		res, err = hide.CheckContext(ctx, p.WithoutObjects(), maxBytes) // the result counts more than its fingerprints
 	}
 	return res, err != nil, err
 }

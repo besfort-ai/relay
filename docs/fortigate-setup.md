@@ -270,6 +270,66 @@ Don't give the key more rights for it.
 To check your admins, look under System > Administrators on the FortiGate. The
 [review of a backup file](backup-review.md#3-look-at-the-admins) lists them.
 
+## Keep users and public addresses in the company
+
+**Not in v0.2.0,** so [build the relay yourself](start.md#newer-than-the-release) for it.
+
+Your AI client sends what a tool answers to its provider. If the provider shouldn't get to know who works for
+you and which public addresses are yours, set this for the FortiGate in the config and restart the relay:
+
+```json
+"hide_users_and_public_addresses": true
+```
+
+**These still go out,** so this doesn't make the answers nameless:
+
+- every name that somebody gave to an object, a rule, an interface, a tunnel or the FortiGate itself. A rule
+  "Allow Anna" keeps its name
+- names of computers and domains, such as `mail.example.com`
+- the name that you give the FortiGate in the config. The AI needs it for its questions, so the relay doesn't
+  start when a public address is in it
+- an address in a way that the table below doesn't name, for example only a part of it (`198.51.100.*`), backwards as
+  in DNS, as one number, with spaces or two kinds of signs in it, or `anna@office` without a domain
+- private addresses, and the serial number of the FortiGate
+- what you write to your AI client yourself
+
+**These stay in the relay:**
+
+| What | What the AI gets |
+|---|---|
+| Users and groups of users in a rule | `user-abc-1` |
+| E-mail addresses, also inside of a name or as a user | `mail-abc-1` |
+| Public IPv4 and IPv6 addresses, also inside of a name, and also as `198-51-100-7` or `198_51_100_7`. The size of a network stays: `public-abc-1/29` | `public-abc-1` |
+| Comments of rules and objects, and descriptions of interfaces | nothing |
+
+Four numbers in a name can look like an address, such as `ports-20-21-22-25`. They get such a text too. When more
+numbers stand in a row, nobody can tell which of them are the address. Then the row gets a text such as
+`hidden-abc-1`, and that can happen to a private address, a date or a phone number too. A version with four parts, such
+as `7.4.14.1`, looks like an address as well. In `office=anna@example.com`, the word in front gets a text of its own,
+because an e-mail address can have `=` and `/` in it. A private IPv6 address right behind a word, as in
+`ip:fd12:3456::1`, can get one for a part of it.
+
+The same text stands for the same value in every answer, until the relay restarts. The AI knows that and can tell you
+in which rule `user-abc-1` stands. Look there on the FortiGate to see who it is. The relay keeps the list only in
+memory.
+
+The AI can ask with these texts too, for example which rules are for `public-abc-1` or where `user-abc-1` stands.
+You can also ask for a real public address, and then your AI provider knows this one. The answer still says which
+rules are for it, so an AI client that guesses an address learns that much.
+
+The AI can do less with it: the search never looks into comments, and it finds nobody by a part of a name or an address.
+It finds a user only by the whole text that stands for them. An e-mail address or a public address in a name can also be
+found by the whole real one, so an AI client that guesses one learns that much. When two names look the same because of this,
+the relay asks for the real name. The AI doesn't recognize a well-known address such as a public name server. It can
+tell that two public addresses are next to each other only when an object or a network holds both. The checks of `review_firewall` work with the real
+values, so they find the same as before. `besfort review` shows the real values, because you read it on your own computer.
+
+The setting is there for each FortiGate, and it is off if you leave it out. Switches, Active Directory and OPNsense
+don't have it, and neither has the extension for Claude Desktop. A Besfort server gets the same answers as the AI, and the
+list of devices without the public address. A network too large to say whose it is, such as `8.0.0.0/7`, stays as it is.
+
+An AI client that may run commands on this computer can start `besfort review` itself and read the real values there.
+
 ## What the relay never does
 
 It sends only `GET` requests, never passes the token in a URL, never follows

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/rules"
 )
 
@@ -217,5 +218,33 @@ func TestTwoUnknownActionsAreNotTheSame(t *testing.T) {
 		if !slices.Equal(got, []Severity{want}) {
 			t.Errorf("learn, then %s: %v, want %s", second, got, want)
 		}
+	}
+}
+
+// Only a text from an answer stands for another name. A real one stays what it is, also when the device has none
+// like it: the answer about one that only looks the same would be about another object.
+func TestAsShown(t *testing.T) {
+	h := &guard.Hide{StandIns: guard.NewStandIns("abc")}
+	names := slices.Values([]string{"LAN", "out-198.51.100.7"})
+	shown := h.Text("out-198.51.100.7")
+	for asked, want := range map[string]string{"out-198-51-100-7": "out-198-51-100-7", "out-198.51.100.7": "out-198.51.100.7", shown: "out-198.51.100.7", " " + shown + " ": "out-198.51.100.7", shown + "0": shown + "0"} {
+		if got, err := asShown(h, asked, names); got != want || err != nil {
+			t.Errorf("%q: %q, %v, want %q", asked, got, err, want)
+		}
+	}
+}
+
+// The first of many is not in the tenth, whatever it stands for, and a text is hidden as the device writes it.
+func TestSearchForAStandIn(t *testing.T) {
+	h := &guard.Hide{StandIns: guard.NewStandIns("abc")}
+	for _, kind := range []string{"user", "mail", "public", "hidden"} {
+		s, err := newSearch(kind+"-abc-1", h)
+		if err != nil || !s.hit("a "+kind+"-abc-1 b") || s.hit("a "+kind+"-abc-10") {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	const name = "Office=anna@example.com"
+	if s, err := newSearch(name, h); err != nil || !s.hit(h.Text(name)) {
+		t.Errorf("%s as %s: %v", name, h.Text(name), err)
 	}
 }

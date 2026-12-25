@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,11 +58,42 @@ func (ts *Tools) listDevices() *sdk.Tool {
 					if !only.has(d.Name) {
 						continue
 					}
-					all = append(all, device{Name: d.Name, Type: d.Type, URL: d.URL, VDOM: d.VDOM})
+					all = append(all, device{Name: d.Name, Type: d.Type, URL: ts.hide(d).Text(d.URL), VDOM: ts.hide(d).Text(d.VDOM)})
 				}
 			}
 			return all, nil
 		})
+}
+
+// hide says what has to stay in the relay of the devices, or nothing.
+func (ts *Tools) hide(devices ...sdk.Device) *guard.Hide {
+	var h *guard.Hide
+	for _, d := range devices {
+		if d.Hide == nil {
+			continue
+		}
+		if h == nil {
+			h = &guard.Hide{StandIns: ts.standIns}
+		}
+		h.Users, h.Comments = append(h.Users, d.Hide.Users...), append(h.Comments, d.Hide.Comments...)
+	}
+	return h
+}
+
+// hideFor is hide for the devices that a call is about.
+func (ts *Tools) hideFor(a *asked) *guard.Hide {
+	a.mu.Lock()
+	names := slices.Clone(a.devices)
+	a.mu.Unlock()
+	var all []sdk.Device
+	for _, c := range ts.devices.listers {
+		for _, d := range c.Devices() {
+			if slices.Contains(names, d.Name) {
+				all = append(all, d)
+			}
+		}
+	}
+	return ts.hide(all...)
 }
 
 // Devices checks the devices of all connectors. It fits [link.Relay.Devices].
@@ -75,7 +107,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 	for _, c := range ds.listers {
 		for _, d := range c.Devices() {
 			keys = append(keys, c.Name()+"/"+d.Name)
-			all = append(all, link.Device{Name: guard.Cut(d.Name, maxDeviceName), Type: guard.Cut(d.Type, 120), Address: address(d.Address)})
+			all = append(all, link.Device{Name: guard.Cut(d.Name, maxDeviceName), Type: guard.Cut(d.Type, 120), Address: address(ts.hide(d).Text(d.Address))})
 			known = append(known, d)
 		}
 	}
@@ -88,7 +120,7 @@ func (ts *Tools) Devices(ctx context.Context) []link.Device {
 			version, err := ts.checkDevice(ctx, keys[i], known[i].Check)
 			all[i].Reachable, all[i].Version = err == nil, guard.Cut(version, 120)
 			if err != nil {
-				msg, _ := guard.Error(err) // the same text an AI client gets
+				msg, _ := ts.hide(known[i]).Error(err) // the same text an AI client gets
 				all[i].Problem = guard.Cut(msg, link.MaxDeviceText-3)
 			}
 		})

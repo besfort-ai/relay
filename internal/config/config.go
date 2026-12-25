@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
 
@@ -153,6 +154,9 @@ type FortiGate struct {
 	CAFile string `json:"ca_file,omitempty"`
 	// TimeoutSeconds per request. Default 20.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// HideUsersAndPublicAddresses keeps users, e-mail addresses and public IP addresses in the relay,
+	// and leaves comments out.
+	HideUsersAndPublicAddresses bool `json:"hide_users_and_public_addresses,omitempty"`
 }
 
 // Timeout returns the request timeout.
@@ -380,7 +384,11 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, f := range c.FortiGate {
-		check(which("fortigate", f.Name, i), "https://192.0.2.1", f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		where := which("fortigate", f.Name, i)
+		check(where, "https://192.0.2.1", f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		if f.HideUsersAndPublicAddresses && guard.HasPublicAddress(f.Name) {
+			errs = append(errs, fmt.Errorf("%s: with hide_users_and_public_addresses, name can't have a public address in it: an AI client gets the name and asks with it", where))
+		}
 	}
 	for i, s := range c.Switches {
 		where := which("switch", s.Name, i)

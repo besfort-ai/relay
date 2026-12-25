@@ -60,6 +60,8 @@ type DeviceConfig struct {
 	PinSHA256 string
 	// Timeout per request. Zero means 20 seconds.
 	Timeout time.Duration
+	// Hide keeps users, e-mail addresses and public IP addresses in the relay, and comments too.
+	Hide bool
 }
 
 // Client is a read-only FortiOS REST API client.
@@ -67,6 +69,7 @@ type Client struct {
 	name  string
 	base  *url.URL
 	vdom  string
+	hide  *sdk.Hide // nil when everything may leave the relay
 	token string
 	http  *http.Client
 	now   func() time.Time
@@ -132,6 +135,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 		name:  cfg.Name,
 		base:  u,
 		vdom:  cfg.VDOM,
+		hide:  cfg.hide(),
 		token: cfg.Token,
 		now:   time.Now,
 		http: &http.Client{
@@ -153,7 +157,15 @@ func Unusable(cfg DeviceConfig, why error) *Client {
 	if err != nil {
 		base = &url.URL{} // the list shows no address that is not a right one
 	}
-	return &Client{name: cfg.Name, base: base, vdom: cfg.VDOM, unusable: why}
+	return &Client{name: cfg.Name, base: base, vdom: cfg.VDOM, hide: cfg.hide(), unusable: why}
+}
+
+// hide names the fields for people in the answers of this connector.
+func (cfg DeviceConfig) hide() *sdk.Hide {
+	if !cfg.Hide {
+		return nil
+	}
+	return &sdk.Hide{Users: []string{"users"}, Comments: []string{"comment", "description"}}
 }
 
 // address reads the URL. It takes nothing else than https://host[:port].
