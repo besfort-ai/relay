@@ -1,5 +1,16 @@
 # Tools and checks
 
+**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
+
+- the tool `list_nat_rules`
+- in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
+- in `list_interfaces`, the zones
+- in `get_device_status`, until when Fortinet supports the version
+- in `list_service_objects`, whether a service is only for certain destinations or applications
+- in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
+  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 passes over these policies
+  without a word
+
 | Tool | Reads | Answers |
 |---|---|---|
 | `list_devices` | relay config | Which devices can I ask about, and what are they? |

@@ -14,8 +14,6 @@ Take the file for your system from the [latest release](https://github.com/besfo
 | Mac with an Intel chip | `macos-amd64.tar.gz` |
 | Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM) |
 
-On Linux you can also take a [package](linux-packages.md), `.deb` or `.rpm`.
-
 In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.1.0-windows-amd64.zip`.
 
 Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.49 or
@@ -123,7 +121,7 @@ In `nano`, Ctrl+O and Enter save the file, and Ctrl+X closes it.
 besfort secret set keychain:fortigate-fw1
 ```
 
-**Windows:** this asks for the key and stores it encrypted, for your account only.
+**Windows:** this asks for the key and stores it encrypted. Only programs that run as you can read it.
 
 ```powershell
 & "C:\Program Files\Besfort\besfort.exe" secret set dpapi:fortigate-fw1
@@ -135,6 +133,10 @@ one. Run this, paste the key and press Enter. Nothing appears while you paste:
 ```sh
 read -rs FGT_KEY && export FGT_KEY
 ```
+
+**Every program that you start from this terminal can read the key,** not only the relay. So use a terminal of its own
+for `besfort check` and `besfort review`, and close it afterwards. While a program from it runs, your other programs can read
+the key too.
 
 To keep it running on Linux, set it up as a service and [connect it to a server](connect.md). The service has a stored key.
 
@@ -157,13 +159,27 @@ This runs on your computer, without any AI.
 
 ## 7. Ask your assistant
 
-For Claude Code on macOS and Linux:
+**First: who can read the key?** An assistant that runs commands on your computer, such as Claude Code or the Code tab of
+Claude Desktop, runs them as you. What you can read, they can read:
+
+- **macOS and Windows:** the store gives the key to every program that runs as you and asks for it. That is so since step 5,
+  whether or not you add the relay to the assistant.
+- **Linux:** every program that you start from the terminal with the key has it. While one of them runs, your other programs
+  can read it too.
+
+The key can only read, and only from the address in its trusted host. But whoever has it reads the FortiGate past the relay:
+nothing is hidden then, and nothing is written down.
+
+If you don't want an assistant to be able to read the key, don't run it under the account that has the key. To stop here, close
+the terminal and everything you started from it on Linux. On macOS and Windows, [delete the stored key](#remove-it).
+
+**Then add the relay.** For Claude Code on macOS and Linux:
 
 ```sh
 claude mcp add besfort -- /usr/local/bin/besfort mcp
 ```
 
-On Linux, start `claude` in the terminal where you entered the key.
+On Linux, open a new terminal, enter the key there as in step 5, and start `claude` in it.
 
 For Claude Desktop, Windows and other clients, see [Connect an AI client](claude-desktop.md). Then ask:
 "What should we fix first on our firewall?"
@@ -180,3 +196,16 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 3. Delete the stored key. On Windows it was in the folder of step 2. On macOS, open Keychain Access and search
    for `besfort`. On Linux nothing was stored: close the terminal.
 4. Delete the API admin on the FortiGate.
+
+## Newer than the release
+
+The guides here are always the newest ones, so that corrections reach you. So some parts are about something that the newest
+release, v0.1.0, doesn't have. Each of them begins with **Not in v0.1.0**. If you need one of them now, build the relay
+yourself, with [Go](https://go.dev/dl/) 1.27.5 or newer:
+
+```sh
+go install github.com/besfort-ai/relay/cmd/besfort@main
+```
+
+This is the state of today and not a release. The program is in `~/go/bin`, on Windows in `%USERPROFILE%\go\bin`. Put it where
+the downloaded one is, as in step 2. Without a path, `besfort --version` shows which one your terminal finds.

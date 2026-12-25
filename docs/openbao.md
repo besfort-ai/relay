@@ -1,5 +1,7 @@
 # Keep the keys in OpenBao
 
+**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
+
 If your company runs [OpenBao](https://openbao.org), the relay can read the keys of the FortiGates from there. It asks
 once at each start, keeps the keys in memory and writes none of them to the disk. It only reads.
 

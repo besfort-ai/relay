@@ -1,5 +1,7 @@
 # Update the relay
 
+So far there is one release, v0.1.0. This page is for the day when there is a newer one.
+
 The relay doesn't update itself, and it doesn't look for new versions. To hear of one by mail, open the
 [page of the relay](https://github.com/besfort-ai/relay) on GitHub, signed in, and choose Watch > Custom > Releases.
 
@@ -65,6 +67,7 @@ Go on only when every device says `ok`. Windows doesn't let anybody replace a pr
 
 ```powershell
 Stop-ScheduledTask -TaskName "Besfort relay"
+Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
 Copy-Item .\besfort.exe .\besfort-old.exe
 Move-Item -Force .\besfort-new.exe .\besfort.exe
 Start-ScheduledTask -TaskName "Besfort relay"
@@ -74,8 +77,8 @@ Start-ScheduledTask -TaskName "Besfort relay"
 Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`.
 
 `Move-Item` says that the file is in use? Then an AI client or another window still runs the relay, or Windows has just
-started it again by itself, as it does every five minutes. Close the client, run the first line again, and go on with
-`Move-Item`.
+started it again by itself, as it does every five minutes. Close the client, run the first two lines again, and go on
+with `Move-Item`.
 
 ## 4. Without a server
 
@@ -106,7 +109,8 @@ systemctl start besfort
 
 After some seconds, `besfort status` says `Connected since` again.
 
-On Windows, stop the task, move the audit file and `besfort-old.exe` in the same way, and start the task again.
+On Windows, run the lines of step 3 that stop the task and wait. Then move the audit file and `besfort-old.exe` in the
+same way, and start the task again.
 `besfort check` says where the audit file is. Without a server, close the AI client first, move both files, and open it again.
 
 **Keep the moved file.** It is the record of your calls. Its name has the date and the time, and `mv -n` replaces no file,

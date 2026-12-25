@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestEnvAndSystemd(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "fortigate-fw1"), []byte("xyz"), 0o600)
 	t.Setenv("CREDENTIALS_DIRECTORY", dir)
-	if v, err := r.Resolve(ctx, "systemd:fortigate-fw1"); err != nil || v != "xyz" {
+	if v, err := r.Resolve(ctx, "systemd:fortigate-fw1"); runtime.GOOS == "linux" && (err != nil || v != "xyz") {
 		t.Fatalf("systemd = %q, %v", v, err)
 	}
 	t.Setenv("BESFORT_EMPTY", "")
@@ -49,8 +50,36 @@ func TestEnvAndSystemd(t *testing.T) {
 			}
 		}
 	}
+	if runtime.GOOS != "linux" {
+		return // only Linux looks into the folder
+	}
 	if _, err := r.Resolve(ctx, "systemd:"+token); err == nil || !strings.Contains(err.Error(), filepath.Join(unreadable, "NAME")) {
 		t.Errorf("the error does not say where the relay looked: %v", err)
+	}
+}
+
+// Each system has one place of its own. The other two don't work there, and that shows without a secret.
+func TestPlacesOfOtherSystems(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fw1"), []byte("xyz"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	r := NewResolver()
+	for backend, system := range map[string]string{"keychain": "darwin", "dpapi": "windows", "systemd": "linux"} {
+		ref := backend + ":fw1"
+		if system == runtime.GOOS {
+			if err := r.Check(ref); err != nil {
+				t.Errorf("%s: %v", ref, err)
+			}
+			continue
+		}
+		if err := r.Check(ref); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: %v", ref, err)
+		}
+		if v, err := r.Resolve(t.Context(), ref); v != "" || !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: %q, %v", ref, v, err)
+		}
 	}
 }
 

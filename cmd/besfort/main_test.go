@@ -119,6 +119,60 @@ func TestCheckWithoutADevice(t *testing.T) {
 	}
 }
 
+// Without its audit file the relay doesn't start, so the check says when it can't be written.
+func TestCheckLooksAtTheAuditFile(t *testing.T) {
+	ts := httptest.NewTLSServer(nil)
+	defer ts.Close()
+	cfg := writeConfig(t, ts)
+	file := filepath.Join(filepath.Dir(cfg), "audit.jsonl")
+	if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 0 || strings.Contains(out, "FAILED") {
+		t.Errorf("no file yet: %d %s %s", code, out, errOut)
+	}
+	if left, err := filepath.Glob(filepath.Join(filepath.Dir(cfg), "*")); err != nil || len(left) != 1 {
+		t.Errorf("the check left something behind: %q, %v", left, err)
+	}
+	if err := os.Mkdir(file, 0o700); err != nil { // nobody can write to it, not even root
+		t.Fatal(err)
+	}
+	out, errOut, code := runCLI(t, "--config", cfg, "check")
+	if code != 1 || !strings.Contains(out, "The audit file: FAILED: ") || !strings.Contains(errOut, "cannot write the audit file") {
+		t.Errorf("a folder in its place: %d %s %s", code, out, errOut)
+	}
+
+	// A device that fails too is not lost.
+	other := writeConfig(t, ts, "fw1")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(other), "audit.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := runCLI(t, "--config", other, "check"); code != 1 || !strings.Contains(errOut, "cannot write the audit file") || !strings.Contains(errOut, "1 of 1 devices failed") {
+		t.Errorf("both: %d %s", code, errOut)
+	}
+
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root can write everywhere, and Windows has other rights")
+	}
+	closed := t.TempDir()
+	if err := os.Chmod(closed, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(closed, "besfort", "audit.jsonl")
+	if err := os.WriteFile(cfg, fmt.Appendf(nil, `{"audit_file": %q}`, missing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 1 || !strings.Contains(out, "FAILED: audit: the folder of the audit file is not there") {
+		t.Errorf("a wrong folder: %d %s %s", code, out, errOut)
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	before := serviceState
+	t.Cleanup(func() { serviceState = before })
+	serviceState = filepath.Dir(missing)
+	if out, errOut, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, "The folder "+serviceState+" is not there yet. systemd makes it") {
+		t.Errorf("the folder of the service: %d %s %s", code, out, errOut)
+	}
+}
+
 func TestKeyAge(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
 	for _, c := range []struct {
@@ -462,6 +516,18 @@ func TestNothingBehindTheCommand(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a config was written: %v", err)
+	}
+}
+
+// Each system gets a way that exists there.
+func TestKeyInAVariable(t *testing.T) {
+	for system, want := range map[string]string{"linux": "read -rs NAME && export NAME", "darwin": "secret set keychain:fortigate-fw1", "windows": "secret set dpapi:fortigate-fw1"} {
+		if got := notInEnv(system); !strings.Contains(got, want) || strings.Contains(got, "read -rs") != (system == "linux") {
+			t.Errorf("%s: %s", system, got)
+		}
+	}
+	if _, errOut, code := runCLI(t, "secret", "set", "env:FGT_KEY"); code != 1 || !strings.Contains(errOut, "Never write the key itself") {
+		t.Errorf("%d %s", code, errOut)
 	}
 }
 

@@ -10,3 +10,5 @@ import "context"
 type keychainStore struct{}
 
 func (keychainStore) Get(context.Context, string) (string, error) { return "", ErrUnsupported }
+
+func (keychainStore) elsewhere() bool { return true }

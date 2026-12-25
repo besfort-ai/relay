@@ -401,39 +401,39 @@ func TestMissingRight(t *testing.T) {
 		open   string
 		unread string // the addresses that the end has to name
 	}{
-		"interfaces and SD-WAN, wrong values": {func(m *fortios.Server) { m.NoNetwork = true }, "FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/system/interface, cmdb/system/sdwan"},
-		"interfaces, 403":                     {func(m *fortios.Server) { m.Hidden[fortigate.PathInterfaces] = true }, "FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/system/interface"},
-		"zones, 403":                          {func(m *fortios.Server) { m.Hidden[fortigate.PathZones] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/zone"},
-		"SD-WAN, 403":                         {func(m *fortios.Server) { m.Hidden[fortigate.PathSDWAN] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
+		"interfaces and SD-WAN, wrong values": {func(m *fortios.Server) { m.NoNetwork = true }, "FGT-002 FGT-003 FGT-005 FGT-010 FGT-011", "cmdb/system/interface, cmdb/system/sdwan"},
+		"interfaces, 403":                     {func(m *fortios.Server) { m.Hidden[fortigate.PathInterfaces] = true }, "FGT-002 FGT-003 FGT-005 FGT-010 FGT-011", "cmdb/system/interface"},
+		"zones, 403":                          {func(m *fortios.Server) { m.Hidden[fortigate.PathZones] = true }, "FGT-002 FGT-003 FGT-005 FGT-011", "cmdb/system/zone"},
+		"SD-WAN, 403":                         {func(m *fortios.Server) { m.Hidden[fortigate.PathSDWAN] = true }, "FGT-002 FGT-003 FGT-005 FGT-011", "cmdb/system/sdwan"},
 		"interfaces and services, 403": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "status": "enable", "srcintf": []object{{"name": "lan"}}, "dstintf": []object{{"name": "wan1"}},
 				"srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "HTTPS"}}}})
 			m.Hidden[fortigate.PathInterfaces], m.Hidden[fortigate.PathServices] = true, true
-		}, "FGT-001 FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/firewall.service/custom, cmdb/system/interface"},
+		}, "FGT-001 FGT-002 FGT-003 FGT-005 FGT-010 FGT-011", "cmdb/firewall.service/custom, cmdb/system/interface"},
 		"SD-WAN, no zone": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathSDWAN, object{"zone": []any{}, "members": []any{}})
-		}, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
-		"addresses, 403":      {func(m *fortios.Server) { m.Hidden[fortigate.PathAddresses] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
-		"address groups, 403": {func(m *fortios.Server) { m.Hidden[fortigate.PathAddrGroups] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/addrgrp"},
-		"addresses, none":     {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathAddresses, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
+		}, "FGT-002 FGT-003 FGT-005 FGT-011", "cmdb/system/sdwan"},
+		"addresses, 403":      {func(m *fortios.Server) { m.Hidden[fortigate.PathAddresses] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address"},
+		"address groups, 403": {func(m *fortios.Server) { m.Hidden[fortigate.PathAddrGroups] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/addrgrp"},
+		"addresses, none":     {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathAddresses, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address"},
 		"addresses, 403, only a destination": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "server"}}}})
 			m.Hidden[fortigate.PathAddresses] = true
-		}, "FGT-001 FGT-002 FGT-003", "cmdb/firewall/address"},
+		}, "FGT-001 FGT-002 FGT-003 FGT-011", "cmdb/firewall/address"},
 		"addresses, 403, two policies with the same names": {func(m *fortios.Server) {
 			one := object{"policyid": 1, "srcaddr": []object{{"name": "LAN"}}, "dstaddr": []object{{"name": "all"}}}
 			two := maps.Clone(one)
 			two["policyid"] = 2
 			_ = m.SetResults(fortigate.PathPolicies, []object{one, two})
 			m.Hidden[fortigate.PathAddresses] = true
-		}, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address"},
+		}, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address"},
 		"IPv6 addresses, none": {func(m *fortios.Server) {
 			over6(t, m, "srv6")
 			_ = m.SetResults(fortigate.PathAddresses6, []object{})
-		}, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address6"},
-		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/address6"},
-		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006", "cmdb/firewall/addrgrp6"},
-		"no policies":              {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009", ""},
+		}, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address6"},
+		"IPv6 addresses, 403":      {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddresses6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/address6"},
+		"IPv6 address groups, 403": {func(m *fortios.Server) { over6(t, m, "srv6"); m.Hidden[fortigate.PathAddrGroups6] = true }, "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011", "cmdb/firewall/addrgrp6"},
+		"no policies":              {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicies, []object{}) }, "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009 FGT-011", ""},
 		"counters, 403":            {func(m *fortios.Server) { m.Hidden[fortigate.PathPolicyHits] = true }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 		"counters, wrong values":   {func(m *fortios.Server) { _ = m.SetResults(fortigate.PathPolicyHits, mark) }, "FGT-007 FGT-008", "monitor/firewall/policy"},
 	} {

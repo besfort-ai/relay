@@ -305,14 +305,14 @@ func addressesUnread(t *testing.T, rep *fortigate.Report, reason string) {
 	t.Helper()
 	notes := strings.Join(rep.Notes, " ")
 	_, why, _ := strings.Cut(notes, "The address objects could not be read. The reason: ")
-	want := 3
+	want := 4
 	if rep.PoliciesReviewed > 1 { // one policy alone can't hide another one
-		want = 4
+		want = 5
 	}
 	if n := strings.Count(fmt.Sprint(rep.NotChecked), "The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet."); n != want || !strings.Contains(why, reason) {
 		t.Errorf("%d of %d checks say that the address objects are missing, want %q: %+v %q", n, want, reason, rep.NotChecked, notes)
 	}
-	if said := strings.Contains(fmt.Sprint(rep.NotChecked), "A policy that names such a one can hide later ones."); said != (want == 4) {
+	if said := strings.Contains(fmt.Sprint(rep.NotChecked), "A policy that names such a one can hide later ones."); said != (want == 5) {
 		t.Errorf("%d policies, and the check for hidden ones says that the address objects are missing: %t", rep.PoliciesReviewed, said)
 	}
 }
@@ -527,7 +527,7 @@ func TestTooMuchInGroups(t *testing.T) {
 			}
 		}
 		slices.Sort(gaps)
-		want := []string{"FGT-001", "FGT-002", "FGT-003", "FGT-006"}
+		want := []string{"FGT-001", "FGT-002", "FGT-003", "FGT-006", "FGT-011"}
 		if x.all {
 			want = nil
 		}

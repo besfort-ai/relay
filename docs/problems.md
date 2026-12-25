@@ -14,6 +14,7 @@ besfort check
 | macOS or Windows warns you, or refuses to start it | The programs have no signature from Apple or Microsoft | [Check that it is the file we built](start.md#1-download). Then allow it. macOS: System Settings > Privacy & Security > [Open Anyway](https://support.apple.com/en-us/102445). Windows: right-click the downloaded zip, Properties, tick Unblock, and [unpack and copy it again](start.md#2-unpack) |
 | `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
+| `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
 | `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
 | `unexpected EOF` or `invalid character` behind the name of the config | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
 | `invalid escape sequence` | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
@@ -22,7 +23,7 @@ besfort check
 
 | What you see | Why | What to do |
 |---|---|---|
-| `credential must begin with keychain:, dpapi:, systemd:, env:, file:, openbao: or infisical:` | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
+| `credential must begin with keychain:, dpapi:, systemd: or env:`, in newer versions with more places | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
 | `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
@@ -54,7 +55,8 @@ besfort check
 3. Quit the client completely and open it again. Closing the window isn't enough for Claude Desktop.
 4. Look into the client's log. The relay writes there why it stopped. [Where it is](claude-desktop.md#where-things-are)
 
-On Linux, a key that you typed into a terminal is only there. Start the client in the same terminal.
+On Linux, a key that you typed into a terminal is only there, so the relay finds it only when the client is started in the
+same terminal. [The client can read the key then too](start.md#7-ask-your-assistant).
 
 ## The answers look odd
 
@@ -69,7 +71,10 @@ On Linux, a key that you typed into a terminal is only there. Start the client i
 
 ## The record of calls
 
-`besfort audit` shows the last 20 calls: when, what was asked and by whom, which device, and why a call was refused or failed.
+Version v0.1.0 has `besfort audit verify`, which checks the file. The file itself, `audit.jsonl`, has one line for each call.
+
+**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it: `besfort audit` shows the last 20
+calls: when, what was asked and by whom, which device, and why a call was refused or failed.
 
 | Option | What it shows |
 |---|---|
@@ -83,6 +88,11 @@ A refused call didn't get to a device, so `--device` leaves most of them out. Lo
 has all of them. What looks like a secret is left out. As a service, the relay keeps its record where only root or an
 administrator can read it, so open a terminal as one of them.
 
+`this user cannot write the audit file` in `besfort check` means that the relay wouldn't start for this user, because it
+answers nothing that it can't write down. The line above says why. Give the user the right to write there, or name another
+place with `audit_file` in the config. The check looks with the rights of whoever starts it. So on Linux, let
+[systemd start it](connect.md#linux), with the user of the service.
+
 `line 5: hash does not match its content` means that somebody or something changed the audit file. The relay then
 doesn't start, because the record would no longer prove anything.
 
@@ -94,6 +104,9 @@ doesn't start, because the record would no longer prove anything.
 An [older version of the relay](connect.md#3-look-move-disconnect) can say the same about a file of a newer one.
 
 ## The connection to a server
+
+**Not in v0.1.0:** the messages that name a proxy or `HTTPS_PROXY`, `something on the way
+cut the connection`, and the name of the authority behind `certificate signed by unknown authority`.
 
 | What you see | Why | What to do |
 |---|---|---|

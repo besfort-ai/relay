@@ -3,6 +3,8 @@
 What the reviews look for. A check runs only when somebody asks for a review.
 An ID never gets another meaning. "Why it matters" and "What to do" are the same words as in a report.
 
+**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 is new.
+
 <!-- Made from the code by: make docs -->
 
 ## FortiGate
@@ -104,18 +106,29 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 - Fine to leave: For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review can't see them, so the finding stays. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening)
 
+### FGT-011: A server open to the internet has no protection against attacks
+
+- Severity: low
+- Example: A policy from `wan1` to `Web-Server` with source `all` and service `HTTPS`, without IPS and without a web application firewall. Antivirus or a web filter alone doesn't count.
+- Why it matters: Everybody on the internet can reach this server, and the firewall looks only at addresses and ports. IPS looks inside the traffic for known attacks and can stop them. In encrypted traffic it sees little, as long as the FortiGate doesn't look into it.
+- What to do: Choose an IPS profile in the policy, if the license includes it. Keep the server up to date in any case.
+- Where: Policy & Objects > Firewall Policy, edit the policy: Security Profiles, IPS. For HTTPS also SSL Inspection: a profile that is set to `Protecting SSL Server` and has the certificate of your server. Do it at a quiet hour, and then try whether the server still answers.
+- Fine to leave: When the policy leads to something that protects the server itself, such as a web proxy of your own. A protection service on the internet is no reason: whoever knows the address of your server goes past it. Allow only the addresses of that service as the source, then this finding goes away too.
+- [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/55107/protecting-an-ssl-server)
+
 ### What the FortiGate review does not look at
 
 No finding about these does not mean that they are fine.
 
 - Policies that allow every service to certain destinations only, and those between your own networks that are for certain sources only. FGT-001 needs `all` as the source and as the destination, and FGT-002 as the destination.
 - Services that open every port of TCP or of UDP, but not of both. FGT-001 and FGT-002 also pass over a service of your own that the relay can't read completely, or that is limited to certain destinations, applications or source ports. They don't say when somebody limited the service `ALL` itself.
-- Whether traffic from the internet to your own servers has security profiles. FGT-005 looks only at traffic to the internet.
-- Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005 and FGT-010 only the role counts, and the SD-WAN zone `virtual-wan-link`.
-- Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS.
+- Whether an SSL inspection profile has the certificate of your server. Without it, IPS sees little of encrypted traffic to the server.
+- Interfaces to the internet without the role WAN, as soon as another one has it. For FGT-002, FGT-003, FGT-005, FGT-010 and FGT-011 only the role counts, and the SD-WAN zone `virtual-wan-link`.
+- Services other than those of FGT-003 that are open to the whole internet, such as a website over HTTPS. FGT-011 names them only when nothing protects them against attacks.
 - Whether a service that is only for certain destinations leads anywhere, unless the policy is for all destinations, and which ports a service for certain applications opens. The report names such a policy under "not checked" when a port of FGT-003 can be open.
 - Services that are open to some addresses of the internet only. That is often right, and only you know whose addresses they are.
 - To which computer and port a virtual IP leads.
+- IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.
 - The local-in policies, which can limit or open the access to the FortiGate itself.
 - The admins: who they are, their trusted hosts, their passwords, and whether they need a second factor.
 - What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.

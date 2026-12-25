@@ -224,6 +224,80 @@ func (o openedBy) of(name string) opened {
 	return r
 }
 
+// carries says whether a service opens a TCP or UDP port to everybody, from which somebody could
+// attack a server. The two ports of IPsec don't count, because IPS finds little there. everywhere
+// says that the policy is for every destination. known holds what was found so far.
+func (o openedBy) carries(name string, everywhere bool, known map[string]answer) answer {
+	if a, ok := known[name]; ok {
+		return a
+	}
+	known[name] = cantTell // for a group inside itself
+	a := o.carriesNow(name, everywhere, known)
+	known[name] = a
+	return a
+}
+
+func (o openedBy) carriesNow(name string, everywhere bool, known map[string]answer) answer {
+	s, ok := o.services[name]
+	switch {
+	case !ok && (riskyInbound[name] || attackable[name]):
+		return yes // FortiOS has these itself
+	case !ok && harmless[name]:
+		return no
+	case !ok, s.ByApp:
+		return cantTell
+	}
+	result := no
+	if len(s.NotSent) > 0 && !strings.HasPrefix(s.Protocol, "ICMP") {
+		result = cantTell
+	}
+	switch {
+	case s.Kind == "group":
+		for _, m := range s.Members {
+			result = max(result, o.carries(m, everywhere, known))
+		}
+	case s.Protocol == "IP":
+		if s.Number == nil {
+			result = cantTell
+		} else if n := *s.Number; n == 0 || n == 6 || n == 17 {
+			result = yes
+		} else if !slices.Contains([]int64{1, 50, 51, 58}, n) { // ping and the parts of IPsec
+			result = max(result, cantTell)
+		}
+	case strings.HasPrefix(s.Protocol, "ICMP"):
+	case strings.HasPrefix(s.Protocol, "TCP"):
+		for _, part := range strings.Fields(s.TCP) {
+			if _, to, ok := ports(part); !ok {
+				result = max(result, cantTell)
+			} else if to > 0 { // port 0 alone stands for none, as in the service NONE of FortiOS
+				result = yes
+			}
+		}
+		for _, part := range strings.Fields(s.UDP) {
+			if from, to, ok := ports(part); !ok {
+				result = max(result, cantTell)
+			} else if to > 0 && (from != to || from != 500 && from != 4500) {
+				result = yes
+			}
+		}
+		if s.SCTP != "" || s.UDPLite != "" { // rare, and the relay doesn't know what answers there
+			result = max(result, cantTell)
+		}
+	default: // for the web proxy
+		result = cantTell
+	}
+	if len(s.OnlyTo) > 0 && !everywhere {
+		result = min(result, cantTell) // nobody knows whether the policy leads to any of them
+	}
+	return result
+}
+
+// attackable and harmless are services of FortiOS, for when the list of them can't be read.
+var (
+	attackable = map[string]bool{"HTTP": true, "HTTPS": true, "SMTP": true, "SMTPS": true, "IMAP": true, "IMAPS": true, "POP3": true, "POP3S": true, "DNS": true}
+	harmless   = map[string]bool{"PING": true, "PING6": true, "ALL_ICMP": true, "ALL_ICMP6": true, "IKE": true, "ESP": true, "AH": true, "NONE": true}
+)
+
 func (o openedBy) workOut(name string) (out opened) {
 	s, ok := o.services[name]
 	if !ok {

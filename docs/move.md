@@ -29,8 +29,9 @@ The old relay runs on during all of this.
    - `credential`: another system keeps the tokens in another place, `systemd:` on Linux, `dpapi:` on Windows,
      `keychain:` on macOS.
    - `ca_file`: copy the file too, and correct the path.
-   - `audit_file`: on Linux always `/var/lib/besfort/audit.jsonl`, because the service can write nowhere else, and
-     `besfort check` doesn't notice that. On Windows and macOS, leave it out or take a path on the new computer.
+   - `audit_file`: on Linux always `/var/lib/besfort/audit.jsonl`, because the service can write nowhere else.
+     `besfort check` doesn't notice every wrong place. On Windows and macOS, leave it out or take a path on the new
+     computer.
 5. Store the new tokens with `besfort secret set`, under the names in the config.
 6. Check the devices: `besfort check`. On Linux, set up the service first and
    [let systemd start the check](connect.md#linux). Don't start the service yet.
@@ -41,10 +42,10 @@ Go on only when every device says `ok`.
 
 1. In Besfort, open the page "Relay" and click "Get a code for a new relay" under "Replace it". Don't click
    "Disconnect", or the old relay is off too early. The code works once and for 10 minutes.
-2. Go on only if `besfort check` on the new computer said `ok` for every device: `connect` doesn't look at the config.
-   Then run the line from the page on the new computer. Add `--ca-file` if the old relay needed it. From this moment the
-   server refuses the old relay. It stops by itself, and its log says: "this relay is not known to the server, or it was
-   disconnected there".
+2. Go on only if `besfort check` on the new computer said `ok` for every device: `connect` finds mistakes in the config,
+   but it doesn't look for the keys, and it doesn't ask the devices. Then run the line from the page on the new computer.
+   Add `--ca-file` if the old relay needed it. From this moment the server refuses the old relay. It stops by itself, and
+   its log says: "this relay is not known to the server, or it was disconnected there".
 3. Start the new relay ([keep it running](connect.md#2-keep-it-running)).
 4. `besfort status` says "Connected since", and the page "Relay" says "Connected". Ask a question in your AI client that
    needs a device.

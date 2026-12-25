@@ -1,5 +1,8 @@
 # Threat model
 
+This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, the container, and a
+server that lets an AI client read only some of the devices.
+
 Scope: the relay with its read-only FortiGate tools, as a local MCP server, and `besfort review` with
 a connected FortiGate or a [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
 [connection to a server](#connection-to-a-besfort-server) have sections of their own. The repository also
@@ -124,6 +127,11 @@ can read and change what goes through, if the relay trusts that authority.
 
 ## Known gaps
 
+- An AI client that runs commands runs them as the person who started it. On Linux, a token in an environment variable goes
+  to the client and to all its commands, and while one of these programs runs, every other program of that person can read it.
+  The macOS Keychain and DPAPI give a token to every program of that person that asks
+  for it. Whoever has the token can read the device without the guard and without the audit file. The profile on the device
+  still allows only reading, and only from its trusted hosts.
 - Someone with admin rights on the relay machine can read the token from the OS
   store. Whoever can write the audit file can delete it, cut off events at the end, or
   change it and compute all later hashes anew. `audit verify` does not notice that.
