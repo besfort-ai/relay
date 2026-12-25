@@ -269,7 +269,8 @@ func TestText(t *testing.T) {
 		front, again string
 		times        int
 	}{{"", "%5D", 8}, {"", "%255D", 8}, {"", "%2525252525255D", 8}, {"", "a%5D", 8}, {"", "a]", 8}, {"", "][0]", 8}, {"", `a\`, 8}, {"enable secret ", `\`, 32}, {`"enable secret `, `\`, 32}, {`"enable secret `, `\"`, 32},
-		{"", "standby authentication x\n", 32}, {"", "interface a\n standby authentication x\n", 32}, {"", " standby authentication x\n", 32}, {"", "curl -su a:b ", 32}, {"curl", " -u a:b", 32}, {"curl", " \\\n", 32}, {"curl -s", "s", 32}, {"[", "a-ui", 32}} {
+		{"", "standby authentication x\n", 32}, {"", "interface a\n standby authentication x\n", 32}, {"", " standby authentication x\n", 32}, {"", "curl -su a:b ", 32}, {"curl", " -u a:b", 32}, {"curl", " \\\n", 32}, {"curl -s", "s", 32}, {"[", "a-ui", 32},
+		{"curl\n", "args=-u a:b ", 8}, {"curl\n", "args=- args=-u a:b ", 8}, {"curl\n", `args=-u "a:`, 8}, {"curl\n", "args=-u a:b\n", 8}} {
 		begin := time.Now()
 		secret.In(r.front + strings.Repeat(r.again, 8<<10/len(r.again)))
 		short := time.Since(begin)

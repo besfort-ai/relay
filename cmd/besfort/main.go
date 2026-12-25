@@ -50,33 +50,28 @@ const usage = `besfort: read-only bridge between AI clients and the devices on y
 
 Usage:
   besfort [--config FILE] <command> [arguments]
-  besfort --version
+  besfort help <command>      all options of a command, and an example
 
-Commands:
-  init                 write an example config file
-  fingerprint URL      show the SHA-256 fingerprint of a device certificate, for pin_sha256
-  secret set REF       store a device credential (REF like keychain:fortigate-fw1)
+Set up:
+  init                 write an example config file, and say what to do next
+  fingerprint URL      show the fingerprint of a device's certificate, for the config
+  secret set REF       store the key of a device
   check                check the config and connect to every device
-  review [--device N] [--json]
-                       look for common mistakes in a firewall or an Active Directory
-  review --backup FILE [--json]
-                       review a FortiGate from its backup file, without
-                       a connection to it and without settings
-  mcp [--socket PATH]  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client).
-                       With --socket it needs neither config nor key, and hands everything to a relay
-                       that runs under a user of its own
-  extension            the same as mcp for the extension of Claude Desktop, which
-                       hands over the address and the key
-  connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
-                       connect this relay to a Besfort server, with a one-time code from
-                       there; --key-in-file is for a container
-  run [--log]          keep the relay connected until you stop it, with --log it
-                       writes its messages to relay.log next to its default config
+
+Use:
+  review               look for common mistakes in a firewall, a switch or
+                       an Active Directory
+  mcp                  the connection for an AI client on this computer, which starts it
+  extension            the same for the extension of Claude Desktop
+  audit                show the last calls, and check the record of all calls
+
+With a Besfort server:
+  connect SERVER CODE  connect this relay, with a one-time code from there
+  run                  keep the relay connected until you stop it
   status               show whether the relay is connected
   disconnect           delete the relay's key and forget the server
-  audit [--last N] [--day YYYY-MM-DD] [--device N] [--refused] [FILE]
-                       show the last calls, and check the audit file on the way
-  audit verify [FILE]  check the hash chain of the audit file
+
+When something is wrong:
   support              write a file for somebody who helps you, without the names,
                        addresses and keys of your network
   version              print the version
@@ -135,7 +130,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	// Whoever asks a command for help wants nothing done. A command that doesn't exist stays an error.
 	if slices.Contains(commands, rest[0]) && slices.ContainsFunc(rest[1:], func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
-		rest = []string{"help"}
+		rest = []string{"help", rest[0]}
 	}
 	if len(rest) > 1 && slices.Contains(alone, rest[0]) {
 		fmt.Fprintf(stderr, "error: besfort %s takes nothing behind it, so nothing was done. --config belongs before the command: besfort --config FILE %[1]s\n", rest[0])
@@ -178,11 +173,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "disconnect":
 		err = cmdDisconnect(ctx, *cfgPath, stdout)
 	case "audit":
+		stop() // it only reads, so Ctrl+C may end it at once, also in the middle of a long file
 		err = cmdAudit(*cfgPath, rest[1:], stdout)
 	case "support":
 		err = cmdSupport(ctx, *cfgPath, stdout)
-	case "help", "-h", "--help":
-		global.Usage()
+	case "help":
+		if len(rest) == 1 {
+			global.Usage()
+			break
+		}
+		page, ok := helps[rest[1]]
+		if !ok {
+			fmt.Fprintf(stderr, "unknown command %q\n\n", rest[1])
+			global.Usage()
+			return 2
+		}
+		fmt.Fprint(stderr, page)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n", rest[0])
 		global.Usage()
@@ -837,7 +843,10 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if err != nil {
 		return err
 	}
-	log, err := audit.Open(cfg.AuditFile)
+	log, err := audit.OpenContext(ctx, cfg.AuditFile)
+	if errors.Is(err, context.Canceled) {
+		return errStopped
+	}
 	if err != nil {
 		return err
 	}
@@ -952,6 +961,16 @@ func (d devices) review(name string) (*review, error) {
 			return r, 0, err
 		}, &fortigate.Report{}})
 	}
+	for _, s := range d.switches.Devices() {
+		names = append(names, s.Name)
+		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
+			r, err := d.switches.Review(ctx, s.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &switches.Report{}})
+	}
 	for _, a := range d.directory.Devices() {
 		names = append(names, a.Name)
 		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
@@ -969,7 +988,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate and an Active Directory")
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, a switch and an Active Directory")
 	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
@@ -996,7 +1015,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)
@@ -1015,7 +1034,10 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 }
 
 func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, connectors ...sdk.Connector) error {
-	log, err := audit.Open(cfg.AuditFile)
+	log, err := audit.OpenContext(ctx, cfg.AuditFile)
+	if errors.Is(err, context.Canceled) {
+		return nil // stopped while it read a long file
+	}
 	if err != nil {
 		return err
 	}

@@ -612,7 +612,7 @@ func TestReviewShowsNamesAsText(t *testing.T) {
 	r.Findings = append(r.Findings, checks.Finding{ID: "AD-001", Title: "One more", Detail: "Its group is g<b>\n[x](y)."})
 	r.Notes = append(r.Notes, "a note\u2028[about](it)")
 	text := r.Markdown()
-	for _, want := range []string{"# Active Directory review: dc&lt;b>\n", "Domain corp&lt;b>. Generated ", "The password of a]&#40;https://example.com)&lt;b> never expires", "PC04 runs Windows 7 [help]&#40;https://example.com)&lt;b>", "- AD-001, A check: nobody&lt;b> # knows\n", "\n\nIts group is g&lt;b> [x]&#40;y).\n", "- a note [about]&#40;it)\n"} {
+	for _, want := range []string{"# Active Directory review: dc&lt;b>\n", "Domain corp&lt;b>. Generated ", "The password of a]&#40;https:/&#47;example.com)&lt;b> never expires", "PC04 runs Windows 7 [help]&#40;https:/&#47;example.com)&lt;b>", "- AD-001, A check: nobody&lt;b> # knows\n", "\n\nIts group is g&lt;b> [x]&#40;y).\n", "- a note [about]&#40;it)\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("without %q:\n%s", want, text)
 		}

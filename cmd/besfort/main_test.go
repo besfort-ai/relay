@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -397,7 +398,7 @@ func TestStoppedReview(t *testing.T) {
 
 // A person gets every finding, however many there are.
 func TestReviewOfManyRules(t *testing.T) {
-	const rules = 3000
+	const rules = 1000 // about 400 KB, more than an AI client gets
 	m, err := fortios.New("lab-token")
 	if err != nil {
 		t.Fatal(err)
@@ -534,17 +535,80 @@ func TestInit(t *testing.T) {
 func TestHelpDoesNothingElse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.json")
 	for _, command := range []string{"", "init", "fingerprint", "secret set", "check", "review", "review --backup", "mcp", "connect", "run", "status",
-		"disconnect", "audit verify", "version"} {
+		"disconnect", "audit verify", "extension", "support", "version", "help"} {
+		want := "Set up:\n"
+		if name, _, _ := strings.Cut(command, " "); name != "" {
+			want = helps[name]
+		}
 		for _, help := range []string{"-h", "-help", "--help"} {
 			args := append(append([]string{"--config", path}, strings.Fields(command)...), help)
 			out, errOut, code := runCLI(t, args...)
-			if code != 0 || out != "" || strings.Count(errOut, "Commands:") != 1 || strings.Contains(errOut, "error:") {
+			if code != 0 || out != "" || want == "" || strings.Count(errOut, want) != 1 || strings.Contains(errOut, "error:") {
 				t.Errorf("%v: exit code %d\n%s%s", args, code, out, errOut)
 			}
 		}
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a config was written: %v", err)
+	}
+}
+
+// Every command has a page with an example, and the page has exactly the options that the command takes.
+func TestHelpForEachCommand(t *testing.T) {
+	inCode := map[string][]string{}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	option := regexp.MustCompile(`\.(?:String|Bool|Int)(?:Var)?\((?:&[\w.]+, )?"([a-z-]+)"`)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), `flag.NewFlagSet("`)
+		for _, part := range parts[1:] {
+			command, _, _ := strings.Cut(part, `"`)
+			body, _, _ := strings.Cut(part, "\n}\n")
+			for _, m := range option.FindAllStringSubmatch(body, -1) {
+				inCode[command] = append(inCode[command], "--"+m[1])
+			}
+		}
+	}
+	if len(inCode["audit"]) != 4 || len(helps) != len(commands) {
+		t.Fatalf("found %v in the code, %d pages for %d commands", inCode, len(helps), len(commands))
+	}
+	explained := regexp.MustCompile(`(?m)^  (--[a-z-]+) `)
+	for _, command := range commands {
+		page := helps[command]
+		about, examples, ok := strings.Cut(page, "\nExample")
+		if !strings.HasPrefix(page, "besfort "+command) || !ok || !strings.Contains(examples, "besfort "+command) && !strings.Contains(examples, "besfort --config ./config.json "+command) {
+			t.Errorf("%s: its page has no title or no example:\n%s", command, page)
+		}
+		var options []string
+		for _, m := range explained.FindAllStringSubmatch(about, -1) {
+			options = append(options, m[1])
+		}
+		slices.Sort(options)
+		slices.Sort(inCode[command])
+		if !slices.Equal(options, inCode[command]) {
+			t.Errorf("%s: the page explains %q, the command takes %q", command, options, inCode[command])
+		}
+		title, _, _ := strings.Cut(page, "\n\n")
+		for _, o := range options {
+			if !strings.Contains(title, "["+o) && !strings.Contains(title, o+" FILE") {
+				t.Errorf("%s: %s isn't in the first lines", command, o)
+			}
+		}
+		if !strings.Contains(usage, "\n  "+command+" ") && command != "help" {
+			t.Errorf("%s: not in the list of commands", command)
+		}
+	}
+	if _, errOut, code := runCLI(t, "help", "nope"); code != 2 || !strings.Contains(errOut, `unknown command "nope"`) {
+		t.Errorf("help for no command: %d %s", code, errOut)
 	}
 }
 

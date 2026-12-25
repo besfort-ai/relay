@@ -619,7 +619,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if len(in.Policies) > 1 {
 			r.alsoGap(why+" A policy that names such a one can hide later ones.", neverApplies)
 		}
-		r.Notes = append(r.Notes, "There are too many names in the address groups to look at all of them. The review did not look into all of them, and `not_checked` names the policies that it can't judge because of that.")
+		r.Notes = append(r.Notes, "There are too many names in the address groups to look at all of them. The review did not look into all of them, and the list of what was not checked names the policies that it can't judge because of that.")
 	}
 	if others := decidedElsewhere; others.names != nil {
 		some := checks.Names(others.names)
@@ -715,7 +715,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	}
 	if look.PortsUnread { // after the reasons why a check was not done at all
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
-			r.alsoGap("Not judged: whether services with other names than `ALL` open every port in a policy. The services could not be read.", c)
+			r.alsoGap("Not judged: whether services with other names than ALL open every port in a policy. The services could not be read.", c)
 		}
 	}
 	for _, c := range Checks.Checks {

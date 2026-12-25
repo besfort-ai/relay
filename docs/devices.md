@@ -41,6 +41,7 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | List neighbors | | yes | | |
 | List hardware addresses | | yes | | |
 | Find the port of a device | | yes | | |
+| Review a switch | | yes | | |
 | List ports with power over Ethernet | | yes | | |
 | Active Directory domain and password rules | | | yes | |
 | Review an Active Directory domain | | | yes | |

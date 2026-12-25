@@ -206,9 +206,7 @@ func openTo(text string) (every, ok bool) {
 }
 
 // inTable is checks.InMarkdown for a cell of a table.
-func inTable(text string) string { return cell.Replace(checks.InMarkdown(text)) }
-
-var cell = strings.NewReplacer(`\`, `\\`, "|", `\|`)
+func inTable(text string) string { return strings.ReplaceAll(checks.InMarkdown(text), "|", `\|`) }
 
 // noSecondFactor reports whether a password or an SSH key of the FortiGate's own is enough.
 func (a Admin) noSecondFactor() bool { return a.SSHKey || a.SecondFactor == "none" }

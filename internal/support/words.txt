@@ -73,6 +73,7 @@ area
 argument
 arguments
 as
+aside
 ask
 asked
 asks
@@ -132,15 +133,16 @@ certificate
 certificate-----
 certificates
 certutil
-chain
 challenge
 change
 changed
+changes
 characters
 check
 checked
 checks
 chmod
+choice
 choose
 chosen
 clean
@@ -161,6 +163,7 @@ colon
 colons
 column
 come
+comes
 comma
 command
 commands
@@ -277,6 +280,7 @@ entry
 env
 environment
 error
+ethernet
 even
 evenly
 event
@@ -285,7 +289,9 @@ ever
 every
 everybody
 everything
+exactly
 example
+examples
 exists
 exit
 expected
@@ -325,6 +331,7 @@ folder
 follow
 for
 forget
+forgets
 form
 format
 fortigate
@@ -337,6 +344,7 @@ front
 future
 gaps
 gave
+generated
 get
 gets
 give
@@ -349,13 +357,14 @@ group
 groups
 guests
 guide
-hands
+hand
 happened
 happens
 has
 hash
 have
 hello
+help
 helps
 here
 hexadecimal
@@ -397,6 +406,7 @@ invisible
 ip
 ips
 is
+isn
 issue
 it
 items
@@ -457,7 +467,6 @@ lists
 little
 lldp
 loadcredentialencrypted
-local
 lock
 locked
 locks
@@ -473,6 +482,7 @@ looks
 lower
 lowercase
 mac
+machines
 macos
 made
 make
@@ -489,6 +499,7 @@ max_result_kb
 may
 maybe
 mb
+mbit/s
 mcp
 mcpserver
 mean
@@ -521,10 +532,14 @@ name
 named
 names
 namespace
+naming
 necessary
 need
+needed
 needs
 negative
+neighbor
+neighbors
 neither
 network
 never
@@ -545,6 +560,7 @@ not_offered
 not_sent
 note
 nothing
+notice
 now
 null
 number
@@ -605,6 +621,7 @@ place
 places
 please
 podman
+point
 policies
 policy
 policyid
@@ -615,6 +632,7 @@ possible
 pppoe
 prev_hash
 print
+prints
 priv
 priv_credential
 problem
@@ -659,6 +677,7 @@ remove
 removed
 rename
 renamed
+repair
 repeats
 replaced
 report
@@ -666,6 +685,7 @@ reported
 request
 requests
 required
+reset
 restart
 restarts
 result
@@ -694,6 +714,7 @@ said
 same
 save
 saved
+saw
 say
 says
 schedule
@@ -750,6 +771,7 @@ source_ip
 sources
 speak
 special
+speed
 ssh
 stand
 stands
@@ -763,7 +785,6 @@ state_unknown
 status
 stay
 stays
-stdin/stdout
 step
 still
 stop
@@ -772,6 +793,7 @@ stops
 storage
 store
 stored
+stores
 straight
 such
 sudo
@@ -790,6 +812,7 @@ systems
 t
 tab
 table
+tagged
 take
 takes
 tell
@@ -832,6 +855,7 @@ try
 trying
 twice
 two
+type
 under
 underscore
 understand
@@ -871,6 +895,7 @@ verify
 version
 version_note
 virtual
+vlan
 wait
 waits
 wan
@@ -891,6 +916,7 @@ which
 while
 who
 whole
+whom
 whose
 why
 window
@@ -909,11 +935,13 @@ write
 writes
 written
 wrong
+wrote
 yaml
 year
 yet
 you
 your
+yourself
 yyyy-mm-dd
 z
 zone
