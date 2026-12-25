@@ -91,6 +91,29 @@ its name or password is wrong, that the password has expired or that it is locke
 **Correct that before you run it again.** Each `besfort check` and each start of the relay is one more try, and a
 domain locks an account after some wrong ones. A relay that already runs tries a refused account only once more.
 
+## 4. Ask
+
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
+Start with these:
+
+- "Review our domain. What should we clean up first, and why?"
+- "Who has the rights of an administrator in our domain, and through which groups?"
+- "Which accounts have not been used for 90 days?"
+- "Which computers run a Windows without free updates?"
+
+**The answers name people:** their account, their name, often the department, and the last sign-in. What the assistant reads goes to the
+company that runs its AI model, unless the model runs on your own computer. Decide first whether that is fine for you.
+
+You can also have the review without any AI:
+
+```sh
+besfort review --device office > review.md
+```
+
+It starts with what it could not check, and why, and then ends with exit code 3. [All checks](checks.md) are on a page of their own. The report names
+accounts and their weak points, so treat it like a password list: keep it where only administrators can read it.
+
 ## What the relay reads
 
 Names, descriptions, account state, sign-in and password dates, groups with their members,

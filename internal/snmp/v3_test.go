@@ -514,6 +514,9 @@ func TestWrongIDInOneOfTwoSessions(t *testing.T) {
 		if rows, err := s.readV3(wrong, answer(wrong), 7, 7); !errors.Is(err, errOutOfStep) || c.engine != &r || wrong.confirmed {
 			t.Errorf("the answer of another device: %+v, %v", rows, err)
 		}
+		if s.known(wrong) || c.engine != &r {
+			t.Error("a late failure with the wrong id made the relay forget the right one")
+		}
 		c.engine = nil // as after a restart of the device
 		if c.keep(wrong) != nil || c.engine != nil {
 			t.Error("the wrong id is noted again")
