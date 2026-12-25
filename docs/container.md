@@ -118,9 +118,9 @@ The record of all calls is `/srv/besfort/record/audit.jsonl`. Keep it, also when
 The page works with Podman too, as root: write `podman` instead of `docker` in each command. For step 4 you also need Docker
 Compose, which `podman compose` starts, and `systemctl enable --now podman.socket`. Two things are different:
 
-- **After a restart of the computer** Podman starts only containers with `restart: always`, and only with this service. So
-  change `restart: unless-stopped` in `compose.yaml` to `restart: always`, and run
-  `systemctl enable podman-restart`.
+- **After a restart of the computer** Podman starts containers only with a service of its own, and before Podman 5.8.2 only those
+  with `restart: always`. So change `restart: unless-stopped` in `compose.yaml` to `restart: always`, which works with each
+  version, and run `systemctl enable podman-restart`.
 - **Fedora, Red Hat and others with SELinux** don't let a container into a folder that isn't marked for it. Podman marks it when
   `:Z` stands behind the folder, such as `/srv/besfort/record:/var/lib/besfort:Z`, or `:ro,Z` where `:ro` is. Nobody has tried that
   with the relay yet.
