@@ -13,6 +13,8 @@
   address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 says nothing about policies
   for certain sources that allow every port to the internet, or about services that open every port only together
 
+Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
+
 ## FortiGate firewalls
 
 | Tool | Reads | Answers |

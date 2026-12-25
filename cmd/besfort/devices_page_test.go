@@ -1,0 +1,46 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/besfort-ai/relay/connectors/activedirectory"
+	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/opnsense"
+	"github.com/besfort-ai/relay/connectors/switches"
+	"github.com/besfort-ai/relay/internal/tried"
+)
+
+// The page about devices and versions is made from the connectors that the relay really has.
+func TestDevicesPage(t *testing.T) {
+	const path = "../../docs/devices.md"
+	d := devices{fortigate: new(fortigate.Connector), switches: new(switches.Connector), directory: new(activedirectory.Connector), opnsense: new(opnsense.Connector)}
+	about := map[string]tried.Kind{"fortigate": fortigate.Tried, "switches": switches.Tried, "activedirectory": activedirectory.Tried, "opnsense": opnsense.Tried}
+	var kinds []tried.Kind
+	for _, c := range d.all() {
+		k, ok := about[c.Name()]
+		if !ok {
+			t.Fatalf("%s says nothing about its versions", c.Name())
+		}
+		k.Tools = c.Tools()
+		for _, text := range []string{k.Name, k.MadeFor, k.Tried, k.NotTried, k.Others} {
+			if text == "" || strings.ContainsAny(text, "|\n") {
+				t.Errorf("%s: %q doesn't fit into the table", c.Name(), text)
+			}
+		}
+		kinds = append(kinds, k)
+	}
+	want := tried.Page(kinds)
+	if os.Getenv("BESFORT_WRITE_DOCS") == "1" {
+		if err := os.WriteFile(path, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Errorf("docs/devices.md is out of date, run: make docs. Is a tool newer than the release? Then name it in internal/tried/tried.go, too (%v)", err)
+	}
+}

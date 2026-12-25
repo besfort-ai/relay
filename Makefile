@@ -28,9 +28,9 @@ check:
 	scripts/third-party-notices.sh --check
 	go test -count=1 ./...
 
-# docs: writes docs/checks.md from the checks in the code.
+# docs: writes docs/checks.md and docs/devices.md from the code.
 docs:
-	BESFORT_WRITE_DOCS=1 go test -count=1 -run TestChecksPage ./cmd/besfort
+	BESFORT_WRITE_DOCS=1 go test -count=1 -run "TestChecksPage|TestDevicesPage" ./cmd/besfort
 
 # release: builds the files of a release into dist/, for example make release VERSION=v0.1.0
 release:
