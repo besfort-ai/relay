@@ -21,6 +21,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -155,7 +156,11 @@ func TestAProxyInTheWay(t *testing.T) {
 				c.connect = c.enroll
 			}
 			r := &Relay{Server: s.url, Network: s.network, ID: id, Key: key, Version: "1.2.3", Tools: readTools, Run: (&tools{}).run, times: fast}
-			err = r.once(tries, s.url)
+			var reached atomic.Bool
+			err = r.once(tries, s.url, &reached)
+			if reached.Load() != (c.proxy != nil) { // each of these proxies takes the connection, whatever it does then
+				t.Errorf("reached is %v", reached.Load())
+			}
 			if name == "no WebSocket" {
 				err = fmt.Errorf("the server cannot be reached: %w", err)
 			}
