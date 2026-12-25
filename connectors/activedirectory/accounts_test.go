@@ -20,6 +20,7 @@ type (
 )
 
 func TestUserFilters(t *testing.T) {
+	t.Parallel()
 	const people = 300
 	l := newLab(t, people)
 	count := func(is func(i int) bool) (n int) {
@@ -138,6 +139,7 @@ func TestSignInsOutOfSight(t *testing.T) {
 }
 
 func TestLargeDomainIsComplete(t *testing.T) {
+	t.Parallel()
 	const people = 20_000
 	l := newLab(t, people)
 	seen := map[string]bool{}

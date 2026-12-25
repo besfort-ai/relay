@@ -14,6 +14,7 @@ import (
 )
 
 func TestConnector(t *testing.T) {
+	t.Parallel()
 	connectortest.Run(t, connectortest.Harness{
 		Simulate: func(credential string) (connectortest.Simulation, error) {
 			return connectortest.Simulation{Handler: directory.New(credential, directory.Now, 16), Serve: directory.Serve}, nil

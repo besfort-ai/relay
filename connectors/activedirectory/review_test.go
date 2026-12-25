@@ -80,6 +80,7 @@ const (
 
 // Every check has a case that sets it off, and one that is close but fine.
 func TestReviewChecks(t *testing.T) {
+	t.Parallel()
 	ordinary, admin := directory.UserDN(1), directory.UserDN(2)
 	old := func(n int) string { return directory.Now.AddDate(0, 0, -n).Format("20060102150405.0Z") }
 	for _, c := range []struct {
@@ -205,6 +206,7 @@ func TestReviewChecks(t *testing.T) {
 
 // What the relay could not see is named, and never looks like "nothing found".
 func TestReviewSaysWhatItCouldNotCheck(t *testing.T) {
+	t.Parallel()
 	ids := func(r activedirectory.ReviewPage) string {
 		var all []string
 		for _, g := range r.NotChecked {
