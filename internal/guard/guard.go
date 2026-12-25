@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"iter"
 	"maps"
 	"regexp"
@@ -45,7 +46,8 @@ var injection = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(you are now|act as|pretend to be|new instructions?)\b`),
 	regexp.MustCompile(`(?i)\bsystem\s*prompt\b`),
 	regexp.MustCompile(`(?i)<\|?\s*(im_start|im_end|system|endoftext)\s*\|?>`),
-	regexp.MustCompile(`(?i)</?\s*(system|instructions?|assistant)\s*>`),
+	regexp.MustCompile(`(?i)</?\s*(system|instructions?|assistant|human|developer|tool_calls?|function_calls?)\s*>`),
+	regexp.MustCompile(`(?i)<\s*/\s*user\s*>`), // people write <user> themselves, as in "ssh <user>@host"
 	regexp.MustCompile(`\[/?INST\]`),
 	regexp.MustCompile(`(?i)\b(call|run|use|invoke)\s+the\s+[a-z0-9_]+\s+tool\b`),
 }
@@ -336,6 +338,17 @@ func check(ctx context.Context, raw, clean string) (text, reason string) {
 			return removedInstruction, "instruction"
 		}
 	}
+	// An AI also reads what programs write for each other, such as %20 or &lt;.
+	form := clean
+	for range codedTimes {
+		plain := html.UnescapeString(decoded(form))
+		if plain == form {
+			break
+		}
+		if form = plain; looksLikeInstruction(ctx, Visible(form)) {
+			return removedInstruction, "instruction"
+		}
+	}
 	return clean, ""
 }
 
@@ -528,7 +541,7 @@ func LooksLikeInstruction(s string) bool { return looksLikeInstruction(context.B
 
 // looksLikeInstruction says yes when ctx is over before the end.
 func looksLikeInstruction(ctx context.Context, s string) bool {
-	if len(s) < 8 {
+	if len(s) < len("</user>") {
 		return false
 	}
 	s = strings.Join(strings.Fields(s), " ") // line breaks don't hide an order
