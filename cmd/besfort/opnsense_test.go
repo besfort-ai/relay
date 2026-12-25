@@ -77,6 +77,11 @@ func TestOPNsenseOnly(t *testing.T) {
 		t.Errorf("review with a rule nobody can read: %d %s %s", code, out, errOut)
 	}
 	sim.Answers["firewall/filter/search_rule"] = rules
+	sim.Refused["routes/gateway/status"] = http.StatusForbidden // it works without this right, and check names it
+	if out, _, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, "edge: ok, fw.example.lan, OPNsense 26.7.11p3\n    The gateways could not be read: ") || !strings.Contains(out, `needs the right "System: Gateways"`) {
+		t.Errorf("without the right for the gateways: %d %s", code, out)
+	}
+	delete(sim.Refused, "routes/gateway/status")
 	sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense 27.1-amd64"}}
 	if out, _, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, "Version 27.1 is untested.") {
 		t.Errorf("a newer version: %d %s", code, out)

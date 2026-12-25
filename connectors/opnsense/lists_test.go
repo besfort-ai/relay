@@ -141,6 +141,25 @@ func TestStoppedVPN(t *testing.T) {
 	}
 }
 
+// An instance of WireGuard shows when it is down, and when it has no peer.
+func TestInstanceOfWireGuard(t *testing.T) {
+	instance := func(name, state string) any {
+		return map[string]any{"type": "interface", "name": name, "ifname": name, "status": state, "peer-status": "offline"}
+	}
+	sim, c, _, _ := start(t, 0, nil)
+	sim.Answers["wireguard/service/show"] = []any{map[string]any{"type": "peer", "name": "kim", "ifname": "Phones", "peer-status": "online"}, instance("Phones", "up"), instance("Old", "down"), instance("New", "up"), instance("Off", "down"),
+		map[string]any{"type": "peer", "name": "sam", "ifname": "Off", "peer-status": "offline"}}
+	got, err := call(t, c, "list_vpn_tunnels", `{}`)
+	for _, want := range []string{`{"name":"Old","kind":"wireguard","status":"down"`, `{"name":"New","kind":"wireguard","status":"waiting"`, `{"name":"Off","kind":"wireguard","status":"down"`, `{"name":"Off / sam","kind":"wireguard","status":"down"`, `{"name":"Phones / kim","kind":"wireguard","status":"up"`} {
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("%s is missing: %v %s", want, err, got)
+		}
+	}
+	if strings.Contains(got, `"name":"Phones"`) {
+		t.Errorf("an instance with a peer stands there twice: %s", got)
+	}
+}
+
 // Also an entry that is not shown any more says something about the others.
 func TestLongAliasFromTheWeb(t *testing.T) {
 	sim, c, _, _ := start(t, 0, nil)

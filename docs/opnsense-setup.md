@@ -120,6 +120,11 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 - OPNsense calls an IPsec connection "connected" while it only tries. The relay says `up` only when there is
   a tunnel for traffic. One tunnel is enough for that: others of the same connection can still be missing.
 - OPNsense lists IPsec and WireGuard only while the service runs. When there is none, the answer says so.
+  An instance of WireGuard is listed on its own when it is down, or when it has no peer. Not in v0.2.0.
+- Without the right "System: Gateways", `besfort check` and `get_device_status` still give the name and the
+  version, and a note names the right. Not in v0.2.0.
+- For rules of a group of interfaces, OPNsense doesn't say which interfaces are in it. The answer says how many
+  such rules there are. Not in v0.2.0.
 - An OpenVPN client without an address in the VPN is `unknown`: it may only be trying to sign in.
 - An alias can come from a web page. The relay shows only the name of that web server, because a password or a
   key can stand anywhere in the rest of the address. When an entry of the alias can be a part of such an

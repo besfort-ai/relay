@@ -247,15 +247,28 @@ func (c *Client) wireguard(ctx context.Context) ([]Tunnel, error) {
 		Type     string `json:"type"`
 		Name     text   `json:"name"`
 		Instance text   `json:"ifname"`
-		Status   text   `json:"peer-status"`
+		State    text   `json:"status"`      // of an instance
+		Status   text   `json:"peer-status"` // of a peer
 		Remote   text   `json:"endpoint"`
 		Last     text   `json:"latest-handshake-epoch"`
 		In       text   `json:"transfer-rx"`
 		Out      text   `json:"transfer-tx"`
 	}](ctx, c, wireguardPath)
 	var all []Tunnel
+	peers := map[text]bool{} // instances with a peer in the answer
+	for _, r := range rows {
+		peers[r.Instance] = peers[r.Instance] || r.Type == "peer"
+	}
 	for _, r := range rows {
 		if r.Type != "peer" {
+			switch t := (Tunnel{Name: string(r.Instance), Kind: "wireguard"}); {
+			case r.State == "down":
+				t.Status, t.Detail = "down", "This instance is switched on, but its interface is down."
+				all = append(all, t)
+			case !peers[r.Instance]:
+				t.Status, t.Detail = "waiting", "This instance runs, and has no peer."
+				all = append(all, t)
+			}
 			continue
 		}
 		if r.Remote == "(none)" {
