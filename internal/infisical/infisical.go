@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/keyserver"
@@ -29,9 +28,7 @@ type store struct {
 	cfg    config.Infisical
 	own    *secrets.Resolver // where the relay's own client secret is kept
 	server *keyserver.Server
-
-	mu    sync.Mutex
-	token string // of this start, after the first question
+	start  keyserver.Start
 }
 
 // Add lets res find what begins with "infisical:", if the config names an Infisical.
@@ -50,7 +47,7 @@ func Add(res *secrets.Resolver, cfg *config.Config) (*secrets.Resolver, error) {
 // What the relay says never quotes Infisical, because an answer can hold a secret.
 var (
 	// It gives the same answer for all of these.
-	errLogin    = errors.New("it refused client_id with the client secret of the relay: one of them is wrong, the client secret is used up or too old, the identity is switched off, or the sign-in is locked after a few wrong tries. Stop the relay, correct it, and wait until the lock is over, five minutes without other settings")
+	errLogin    = errors.New("it refused client_id with the client secret of the relay: one of them is wrong, the client secret is used up or too old, the identity is switched off, or the sign-in is locked after a few wrong tries. Correct that before the relay starts again, and wait until the lock is over, five minutes without other settings")
 	errAddress  = errors.New("it does not let this computer sign in: its address is missing in the trusted IPs of the client secret")
 	errToken    = errors.New("it no longer takes what it gave the relay at the sign-in: look at the limits for the access token of the relay's identity, such as the number of uses")
 	errRefused  = errors.New("it refused the relay: the relay's identity is not in this project, its role does not allow to read this secret, or it may not come from this computer. Look at project_id, environment and path in the config too")
@@ -63,7 +60,7 @@ var (
 
 // Get returns the value of the secret.
 func (s *store) Get(ctx context.Context, key string) (string, error) {
-	token, err := s.signIn(ctx)
+	token, err := s.start.Token(func() (string, error) { return s.signIn(ctx) })
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +80,7 @@ func (s *store) Get(ctx context.Context, key string) (string, error) {
 	}, http.Header{"Authorization": {"Bearer " + token}}, nil, &got)
 	switch {
 	case err != nil:
-		return "", err
+		return "", s.start.Failed(err)
 	case status == http.StatusNotFound:
 		return "", fmt.Errorf("%w: look at project_id, environment and path in the config too. An Infisical before 0.150.0 gives the same answer, because it does not know the question", secrets.ErrNotFound)
 	case status == http.StatusUnauthorized:
@@ -104,14 +101,9 @@ func (s *store) Get(ctx context.Context, key string) (string, error) {
 	return got.Secret.Value, nil
 }
 
-// signIn returns the token for the questions of this start. It never tries twice, because Infisical
+// signIn gets the token for the questions of this start. It never tries twice, because Infisical
 // locks the sign-in after a few wrong tries.
 func (s *store) signIn(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.token != "" {
-		return s.token, nil
-	}
 	own, err := s.own.Resolve(ctx, s.cfg.Credential)
 	if err != nil {
 		return "", fmt.Errorf("the relay's own %w", err)
@@ -130,8 +122,7 @@ func (s *store) signIn(ctx context.Context) (string, error) {
 	case status != http.StatusOK || got.Token == "":
 		return "", s.server.NotIt()
 	}
-	s.token = got.Token
-	return s.token, nil
+	return got.Token, nil
 }
 
 func (s *store) ask(ctx context.Context, method, path string, query url.Values, header http.Header, body, out any) (status int, err error) {

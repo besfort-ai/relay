@@ -1,0 +1,208 @@
+# Switch setup: a read-only SNMP user
+
+**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
+
+The relay reads network switches of any brand over SNMP. It asks for the standard tables, so it
+knows what every switch can tell, and nothing that only the maker's own pages show.
+
+**Tested with simulated switches only.** Status, interfaces and neighbors were also read from the
+SNMP and LLDP services of a Linux computer. No real switch was read yet, so compare the first
+answers with the switch.
+
+You need the address of the switch, a sign-in as its administrator, and the computer that runs the relay. That
+computer must reach the switch on UDP port 161.
+
+## 1. SNMPv3 user on the switch
+
+SNMP is a way to read values from network devices. In version 3 it has users with passwords, like a
+sign-in. The relay needs a user of its own that can only read. Each maker has its own page or commands
+for this. Look for "SNMPv3 user" in the guide of your switch and set:
+
+| Setting | Value |
+|---|---|
+| User name | `besfort` |
+| Rights | read only. In many switches: a group with a read view and no write view |
+| Security level | sign-in and encryption, often called `authPriv` |
+| Sign-in | SHA-256, or SHA-224, SHA-384, SHA-512 |
+| Encryption | AES-128, or AES-256 |
+| Two passwords | long, random, and not the same. The relay takes none under 8 characters |
+| Allowed address | the computer that runs the relay, if the switch can limit it |
+| SNMPv1 and SNMPv2c | off, and no community such as `public`, if no other program needs them. They send everything readable |
+
+Use long random passwords. Who records the traffic between the relay and the switch can try out
+passwords on it later. Give each switch passwords of its own: with the same ones, somebody who gets
+into one switch can answer for all of them.
+
+A switch that only has MD5 or SHA-1 for the sign-in doesn't work with the relay today.
+
+This makes a good password. Run it twice, once for the sign-in and once for the encryption:
+
+```sh
+openssl rand -hex 16
+```
+
+### Three examples
+
+**These commands follow the makers' own pages. Nobody tried them with the relay on a real switch yet.** They can
+differ in your version, so compare them with the page of your version first. Put your own passwords in place of
+`SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`, and save the configuration of the switch afterwards.
+
+**Cisco Catalyst with IOS XE.** SHA-256 is there from version 17.10 on, says Cisco's
+[SNMP guide](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/snmp/configuration/xe-17-x/snmp-xe-17-book/nm-snmp-cfg-snmp-support.html).
+The guides of some switches name only MD5 and SHA. When the switch doesn't take `sha-2`, it doesn't work
+with the relay. Stay with SHA-256 and AES-128 here: Cisco
+[warns](https://www.cisco.com/c/en/us/support/docs/csa/cisco-sa-snmpv3-qKEYvzsy.html) that some versions can lose
+SNMPv3 settings with long keys, such as those for AES-256, when the switch starts again.
+
+```text
+snmp-server view BESFORT-READ iso included
+snmp-server group BESFORT v3 priv read BESFORT-READ
+snmp-server user besfort BESFORT v3 auth sha-2 256 SIGN-IN-PASSWORD priv aes 128 ENCRYPTION-PASSWORD
+```
+
+**HPE Aruba Networking CX.** From the page about
+[snmpv3 user](https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/HTML/snmp_mib/Content/Chp_SNMP/SNMP_cmds/snm-use.htm)
+in AOS-CX 10.15. Older versions such as 10.09 only have MD5 and SHA-1. `ro` means read only. SNMP is off until
+`snmp-server vrf` switches it on, here for the management port. A password can have up to 32 characters.
+
+**Keep the first line, and before the second.** Without it the switch may also answer everybody who asks over SNMPv1 or
+SNMPv2c with the community `public`, which HPE says is there
+[as long as you set no other](https://arubanetworking.hpe.com/techdocs/AOS-CX/AOSCX-CLI-Bank/cli_6000-6100/Content/Chp_SNMP/SNMP_cmds/snm-ser-com.htm).
+The line ends SNMPv1 and SNMPv2c for all other programs too. If your version doesn't know it, don't go on: ask HPE how to
+close them first.
+
+```text
+snmp-server snmpv3-only
+snmp-server vrf mgmt
+snmpv3 security-level auth-privacy
+snmpv3 user besfort auth sha256 auth-pass plaintext SIGN-IN-PASSWORD priv aes priv-pass plaintext ENCRYPTION-PASSWORD access-level ro
+```
+
+**Juniper EX with Junos.** From Juniper's pages about
+[SNMPv3](https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configure-snmpv3.html) and
+[SHA-256](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/authentication-sha256-edit-snmp.html),
+which is there from version 21.1 on. The group has no view for writing. Set the engine ID before the user, because the
+keys are made from it. **If the switch already has SNMPv3 users, leave out the first line:** a new engine ID makes their
+passwords invalid.
+
+```text
+set snmp engine-id use-mac-address
+set snmp view besfort-read oid .1 include
+set snmp v3 usm local-engine user besfort authentication-sha256 authentication-password SIGN-IN-PASSWORD
+set snmp v3 usm local-engine user besfort privacy-aes128 privacy-password ENCRYPTION-PASSWORD
+set snmp v3 vacm security-to-group security-model usm security-name besfort group besfort
+set snmp v3 vacm access group besfort default-context-prefix security-model usm security-level privacy read-view besfort-read
+```
+
+## 2. Config
+
+Store both passwords on the computer that runs the relay. The
+[FortiGate guide](fortigate-setup.md#2-rest-api-admin) says which store to use. `keychain:` is the one of macOS. On
+Windows and Linux put the other name in its place, here and in the config:
+
+```sh
+besfort secret set keychain:sw1-auth    # the password for the sign-in
+besfort secret set keychain:sw1-priv    # the password for the encryption
+```
+
+If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read both
+from there, each as a secret of its own.
+
+`besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
+have none, take the whole `fortigate` part out. Put your switches into one list, next to `fortigate` or without it:
+
+```json
+{
+  "switches": [
+    {
+      "name": "sw1",
+      "address": "192.168.1.2",
+      "user": "besfort",
+      "auth_credential": "keychain:sw1-auth",
+      "priv_credential": "keychain:sw1-priv"
+    }
+  ]
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `auth` | `sha224`, `sha256`, `sha384` or `sha512`. Without it: `sha256` |
+| `priv` | `aes128` or `aes256`. Without it: `aes128`. AES-256 needs at least SHA-256 |
+| `address` | add the port if it is not 161, as in `192.168.1.2:1161` |
+| `timeout_seconds` | how long the relay waits for one answer. Without it: 10 |
+
+Makers don't all make the key for AES-256 in the same way. If the switch refuses the encryption with
+the right password, try AES-128.
+
+## 3. Check
+
+```sh
+besfort check
+```
+
+| Text | What to look at |
+|---|---|
+| there is no secret under this name | the password of the setting in the brackets: store it under the name from the config. The other devices work without it. Start the relay again afterwards |
+| did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. When the text goes on with "It told its id before": the second password and `priv` |
+| nothing answers at this address and port | SNMP is off on the switch |
+| does not know this user | the user name |
+| refuses the sign-in | the first password and `auth` |
+| can't decrypt the request | the second password and `priv` |
+| does not allow this user with sign-in and encryption | the security level of the user, `authPriv` |
+| does not even tell its name | the read view of the user, or of the community |
+| another device answers at this address | whether the switch was replaced or set up again. If so, start the relay again. If not, find out who has this address now |
+
+A switch that says `ok` answers with its name. That doesn't mean yet that the user may read everything else. Ask
+the questions below to see that.
+
+**Still no answer?** Go through these in order:
+
+1. Is SNMP switched on, also for the port or the network that the relay comes from?
+2. Does the switch allow the address of the relay's computer?
+3. Does a firewall between the two let UDP port 161 through?
+4. Is the user stored on the switch, with both passwords? Some switches forget it when their SNMP id changes. Then
+   make the user again.
+
+## 4. Ask
+
+Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md), and start with these:
+
+- "Which ports of sw1 are down, and since when?"
+- "Which ports of sw1 have errors?"
+- "What is connected to sw1, and on which port?"
+
+An answer can have the list `not_offered`. It names what the switch gave no data for: it doesn't
+have it, or the user may not read it. Then look at the read view of the user on the switch.
+
+**What the relay can't read:**
+
+- the configuration of the switch, its log, and who changed something
+- what only the maker's own tables hold, such as temperature, fans, licences or a stack in detail
+- hardware addresses in every VLAN on every switch. Some makers show them for one VLAN only. The answer then
+  says so in `not_offered`
+- neighbors that don't use LLDP. On some switches LLDP is off at first
+
+## Older switches: SNMPv2c
+
+**SNMPv2c protects nothing.** The community, which works like a password, and every answer go over
+the network readable. Use it only if the switch has no SNMPv3, on a network for management that
+nobody else is in, and with a community that can only read. The relay takes it only when you say so
+for this one switch:
+
+```json
+{
+  "name": "sw2",
+  "address": "192.168.1.3",
+  "allow_unencrypted_snmp_v2c": true,
+  "community_credential": "keychain:sw2-community"
+}
+```
+
+`besfort check` and the status of the switch then say each time that the connection is readable.
+SNMPv1 doesn't work.
+
+## What the relay never does
+
+It sends only the three SNMP requests that read: Get, GetNext and GetBulk. The code can't build a
+request that sets a value.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -37,11 +38,12 @@ func cmdExtension(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	device, key := fromExtension()
 	// The record of the calls lies where it always does, so it outlives the extension.
 	cfg := &config.Config{AuditFile: filepath.Join(filepath.Dir(cfgPath), "audit.jsonl"), FortiGate: []config.FortiGate{device}}
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	conn, err := extensionConnector(device, key)
 	if err != nil {
-		return serveMCP(ctx, cfg, &unfinished{device: device, missing: err}, stderr)
+		return serveMCP(ctx, cfg, logger, &unfinished{device: device, missing: err})
 	}
-	return serveMCP(ctx, cfg, conn, stderr)
+	return serveMCP(ctx, cfg, logger, conn)
 }
 
 // fromExtension takes the settings out of the environment, so that no other program gets the key.
@@ -100,7 +102,7 @@ func extensionConnector(device config.FortiGate, key string) (sdk.Connector, err
 	if _, err := devicetls.ParsePin(device.PinSHA256); device.PinSHA256 != "" && err != nil {
 		return nil, errors.New("the fingerprint must have 64 digits and letters from A to F; colons in between don't matter")
 	}
-	client, err := newClient(device, key)
+	client, err := fortigate.NewClient(firewall(device, key))
 	if err != nil {
 		return nil, errors.New(strings.TrimPrefix(err.Error(), "fortigate "+extensionDevice+": "))
 	}

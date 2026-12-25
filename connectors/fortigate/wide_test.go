@@ -344,29 +344,62 @@ func TestServicesForEveryPort(t *testing.T) {
 	}
 }
 
-// When several requests are refused, the check has the reason of each. The one that explains why there
+// When several things are missing, a check has the reason of each. The one that explains why there
 // is no finding must not be missing.
 func TestWidePolicyWithSeveralRefused(t *testing.T) {
-	in := wideOffice(1, func(int, *fortigate.Policy) {})
+	in := wideOffice(3, func(i int, p *fortigate.Policy) {
+		switch i {
+		case 1:
+			p.From, p.To, p.Services = []string{"virtual-wan-link"}, []string{"lan"}, []string{"RDP"}
+		case 2:
+			p.To, p.SecurityProfiles, p.ProfileGroup = []string{"virtual-wan-link"}, nil, "office"
+		}
+	})
 	in.Interfaces, in.InterfacesUnread, in.AddressesUnread = nil, true, errors.New("HTTP 403")
+	reasons := map[string]string{}
 	for _, g := range fortigate.Review(in).NotChecked {
-		if g.ID == "FGT-002" && strings.Contains(g.Reason, "may not read the interfaces") && strings.Contains(g.Reason, "address objects could not be read") {
-			return
+		reasons[g.ID] = g.Reason
+	}
+	for id, second := range map[string]string{"FGT-002": "address objects could not be read", "FGT-003": "address objects could not be read", "FGT-005": "are in the profile group"} {
+		if !strings.Contains(reasons[id], "may not read the interfaces") || !strings.Contains(reasons[id], second) {
+			t.Errorf("%s has to say both, %q too: %s", id, second, reasons[id])
 		}
 	}
-	t.Errorf("a reason is missing under FGT-002: %+v", fortigate.Review(in).NotChecked)
 }
 
-// Without the role WAN, nobody knows whether a member of the SD-WAN is one of your own networks.
+// Without the role WAN, a member of the SD-WAN without a role can lead anywhere. One with the role
+// LAN or DMZ is your own, for what goes out and for what comes in.
 func TestWidePolicyBetweenSDWANMembers(t *testing.T) {
-	for role, want := range map[string]int{"wan": 1, "undefined": 0} {
-		in := wideOffice(1, func(_ int, p *fortigate.Policy) {
+	for _, c := range []struct {
+		wan1, port5 string
+		want        int
+	}{{"wan", "undefined", 1}, {"undefined", "undefined", 0}, {"undefined", "", 0}, {"undefined", "lan", 1}, {"undefined", "dmz", 1}, {"", "lan", 1}} {
+		in := wideOffice(2, func(i int, p *fortigate.Policy) {
 			p.From, p.To = []string{"virtual-wan-link"}, []string{"virtual-wan-link"}
+			if i == 1 { // a server for the whole internet, without IPS
+				p.Sources, p.Services, p.SecurityProfiles = []string{"all"}, []string{"HTTPS"}, []string{}
+			}
 		})
-		in.Interfaces = []fortigate.Interface{{Name: "wan1", Role: role}, {Name: "port5", Role: "undefined"}}
+		in.Interfaces = nil
+		for name, role := range map[string]string{"wan1": c.wan1, "port5": c.port5} {
+			ifc := fortigate.Interface{Name: name, Role: role}
+			if role == "" {
+				ifc.NotSent = []string{"role"}
+			}
+			in.Interfaces = append(in.Interfaces, ifc)
+		}
 		in.Zones = map[string][]string{"virtual-wan-link": {"wan1", "port5"}}
-		if got := wide(fortigate.Review(in)); len(got) != want {
-			t.Errorf("role %s: %d findings, want %d: %+v", role, len(got), want, got)
+		if got := wide(fortigate.Review(in)); len(got) != c.want {
+			t.Errorf("roles %q and %q: %d findings, want %d: %+v", c.wan1, c.port5, len(got), c.want, got)
+		}
+		open := 0
+		for _, f := range fortigate.Review(in).Findings {
+			if f.ID == "FGT-011" && strings.HasPrefix(f.Title, "Policy 2 ") {
+				open++
+			}
+		}
+		if open != c.want {
+			t.Errorf("roles %q and %q: %d findings about the server, want %d", c.wan1, c.port5, open, c.want)
 		}
 	}
 }

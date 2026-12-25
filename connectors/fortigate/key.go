@@ -151,6 +151,9 @@ func (c *Client) wait(d time.Duration, err error) {
 // because a late answer still shows that the key is right. A stopped question would leave a slow
 // FortiGate in doubt after each check. While one is under way, no second one starts.
 func (c *Client) check(ctx context.Context) (string, error) {
+	if c.unusable != nil {
+		return "", c.unusable
+	}
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("fortigate %s: %w", c.name, devicetls.Error(ctx.Err()))
 	}

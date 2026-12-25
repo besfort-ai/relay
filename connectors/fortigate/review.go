@@ -168,6 +168,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	// Without its role an interface can be one to the internet. Without its name, every name that
 	// no other interface has can be this one.
 	wan, maybe, others, nameless := map[string]bool{"virtual-wan-link": true}, map[string]bool{}, map[string]bool{}, false
+	own := map[string]bool{} // by their role, also when no interface has the role WAN
 	for _, ifc := range in.Interfaces {
 		noRole := slices.Contains(ifc.NotSent, "role")
 		switch {
@@ -179,6 +180,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			wan[ifc.Name] = true
 		default:
 			others[ifc.Name] = true
+			own[ifc.Name] = ifc.Role == "lan" || ifc.Role == "dmz"
 		}
 	}
 	noRole := len(wan) == 1 // only the SD-WAN zone is known
@@ -209,7 +211,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				return slices.ContainsFunc(in.Zones[n], func(m string) bool { return outside([]string{m}) == is })
 			}
 			switch leads := outside([]string{n}); {
-			case n == "any" || leads == no || member(no) && !noRole: // without the role WAN nobody knows which member is your own
+			case n == "any" || leads == no || member(no) && !noRole || slices.ContainsFunc(in.Zones[n], func(m string) bool { return own[m] }): // without the role WAN, a member without a role can lead anywhere
 				return yes
 			case leads == cantTell || member(cantTell):
 				result = cantTell

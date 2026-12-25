@@ -1,7 +1,8 @@
 # When something doesn't work
 
 Look for what you see, then read what to do. The relay's own messages mostly say it too. Start with this
-command. It asks every FortiGate in your config once:
+command. It asks every device in your config once. For a switch, the [switch guide](switch-setup.md#3-check) has the
+messages:
 
 ```sh
 besfort check
@@ -16,6 +17,8 @@ besfort check
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
 | `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
 | `unknown field "..."` | A name in the config is misspelled | Correct it. The example from `besfort init` has the right names |
+| `... is there twice` | The config has the same setting or list two times, often after an example was pasted | Keep one. Put all firewalls into one list `fortigate`, and all switches into one list `switches` |
+| `there is more text after the last bracket` | Something stands behind the end of the config, often a second example that was pasted there | Put it inside the first one, or remove it |
 | `unexpected EOF` or `invalid character` behind the name of the config | A bracket, a comma or a quotation mark is missing or too many. Or the file isn't saved as plain UTF-8 | Compare it with the example from `besfort init`. In the Windows Notepad, save it with the encoding "UTF-8" |
 | `invalid escape sequence` | A Windows path has single backslashes | Write each one twice: `C:\\Certs\\ca.pem` |
 
@@ -47,9 +50,9 @@ besfort check
 
 ## The AI client shows no tools
 
-1. Run `besfort check`. When it stops at once with `error:` and a message about the config or a key, the client can't
-   start the relay either. `FAILED` behind a FortiGate is not the reason: the relay starts then too, and its answers
-   say what is wrong.
+1. Run `besfort check`. When it stops at once with `error:` and a message about the config, the client can't start the
+   relay either. The same is true when the key or a password is missing for every device. `FAILED` behind one device is
+   not the reason: the relay starts then too, and its answers say what is wrong.
    Run `besfort audit verify` as well. When the [record of calls](#the-record-of-calls) was changed, the relay doesn't start.
 2. Look at the path in the client's settings. It has to be the whole path to the program, not just `besfort`.
 3. Quit the client completely and open it again. Closing the window isn't enough for Claude Desktop.
@@ -64,6 +67,7 @@ same terminal. The client can read the key then too. [A better way](linux-ai-cli
 |---|---|---|
 | `[removed by relay: secret]` | The text looked like a password or key | Nothing. If it was none, please [tell us](https://github.com/besfort-ai/relay/issues) what kind of text it was, without the text |
 | `[removed by relay: text looked like instructions to an AI]` | Somebody wrote a text into the FortiGate that an AI could take for an order | Read it on the FortiGate and find out who wrote it |
+| `could not set up this device when it started` | Its key or a password is missing, or a setting is wrong. The other devices work | Run `besfort check` on the computer of the relay. It says what is wrong. Correct it, then restart the relay |
 | `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once | Wait a minute. `calls_per_minute` in the config changes the number |
 | A check stands under "not checked" | The relay couldn't read what the check needs | The reason is behind it. Often it is the admin's profile |
 | Many policies "with no hits" | The FortiGate counts from its last start | Look again after some weeks |

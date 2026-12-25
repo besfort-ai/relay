@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -219,6 +220,63 @@ func TestWhatGoesWrongWithOpenBao(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A device without its key doesn't stop the others, so the relay asks for the next key, too. OpenBao must not
+// see a wrong secret id again and again, and nobody waits for each device when it is away.
+func TestOneTryForAllDevices(t *testing.T) {
+	c, _ := server(t, nil)
+	for name, x := range map[string]struct {
+		config func(*config.OpenBao)
+		own    string
+		answer func(http.ResponseWriter)
+		want   string
+		asked  int64
+	}{
+		"a wrong secret id":     {func(c *config.OpenBao) { c.RoleID = "role" }, "wrong", nil, "one of them is wrong", 1},
+		"away at the sign-in":   {func(c *config.OpenBao) { c.RoleID = "role" }, secretID, hangUp, "OpenBao", 1},
+		"away at the first key": {func(*config.OpenBao) {}, ownToken, hangUp, "OpenBao", 1},
+		"a key that is missing": {func(*config.OpenBao) {}, ownToken, nil, "namespace, mount and folder", 5},
+		"a key it may not read": {func(*config.OpenBao) {}, ownToken, func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) }, "it refused the relay", 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int64
+			var bad config.OpenBao
+			bad, _ = server(t, func(w http.ResponseWriter, _ *http.Request) bool {
+				asked.Add(1)
+				if x.answer != nil {
+					x.answer(w)
+				}
+				return x.answer != nil
+			})
+			x.config(&bad)
+			t.Setenv("BAO", x.own)
+			res, err := openbao.Add(secrets.NewResolver(), &config.Config{OpenBao: &bad})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range 5 {
+				if _, err := res.Resolve(t.Context(), fmt.Sprintf("openbao:sw%d", i)); err == nil || !strings.Contains(err.Error(), x.want) {
+					t.Errorf("device %d: %v", i, err)
+				}
+			}
+			if asked.Load() != x.asked {
+				t.Errorf("asked %d times", asked.Load())
+			}
+		})
+	}
+	// A new start tries again.
+	t.Setenv("BAO", ownToken)
+	if _, err := resolve(t, t.Context(), c, "openbao:fw1"); err != nil {
+		t.Error(err)
+	}
+}
+
+// hangUp closes the connection without an answer.
+func hangUp(w http.ResponseWriter) {
+	if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+		_ = c.Close()
 	}
 }
 

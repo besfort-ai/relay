@@ -31,6 +31,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -39,6 +40,7 @@ import (
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
+	"github.com/besfort-ai/relay/internal/snmp"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -331,36 +333,134 @@ func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// loadDevices reads the config and builds the FortiGate connector.
-func loadDevices(ctx context.Context, cfgPath string) (*config.Config, *fortigate.Connector, error) {
+// devices are the connectors for everything in the config.
+type devices struct {
+	fortigate *fortigate.Connector
+	switches  *switches.Connector
+	broken    []notSetUp
+}
+
+func (d devices) all() []sdk.Connector { return []sdk.Connector{d.fortigate, d.switches} }
+
+// loadDevices reads the config and builds the connectors.
+func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, error) {
 	cfg, res, err := loadConfig(cfgPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, devices{}, err
 	}
+	var broken []notSetUp
+	firewalls, err := loadFortiGates(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	sw, err := loadSwitches(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, broken}, nil
+}
+
+// notSetUp is a device that the relay can't ask, for example because its password is missing. The
+// others still work.
+type notSetUp struct {
+	device string
+	why    error
+}
+
+// Error goes to the AI client and to a Besfort server, so the reason, which can name folders of
+// this computer, stays out.
+func (e notSetUp) Error() string {
+	return "the relay could not set up this device when it started. On the relay's computer, besfort check says why. Then start the relay again"
+}
+
+// reason is err for the person at this computer.
+func reason(err error) error {
+	var e notSetUp
+	if errors.As(err, &e) {
+		return e.why
+	}
+	return err
+}
+
+// serve says which devices don't work. When none does, the relay doesn't start: often the store
+// of the secrets isn't there yet, and a later start finds it.
+func (d devices) serve(cfg *config.Config, logger *slog.Logger) error {
+	if len(d.broken) > 0 && len(d.broken) == cfg.Devices() {
+		return fmt.Errorf("device %s: %w", d.broken[0].device, d.broken[0].why)
+	}
+	for _, b := range d.broken {
+		logger.Error("this device is not set up, the others are", "device", b.device, "error", shownError(b.why).Error())
+	}
+	return nil
+}
+
+func loadFortiGates(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*fortigate.Connector, error) {
 	var clients []*fortigate.Client
 	for _, d := range cfg.FortiGate {
-		tok, err := res.Resolve(ctx, d.Credential)
-		if err != nil {
-			return nil, nil, fmt.Errorf("device %s: %w", d.Name, err)
+		var cl *fortigate.Client
+		token, err := res.Resolve(ctx, d.Credential)
+		device := firewall(d, token)
+		if err == nil {
+			cl, err = fortigate.NewClient(device)
 		}
-		cl, err := newClient(d, tok)
 		if err != nil {
-			return nil, nil, err
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = fortigate.Unusable(device, notSetUp{d.Name, err})
 		}
 		clients = append(clients, cl)
 	}
-	conn, err := fortigate.New(clients...)
-	if err != nil {
-		return nil, nil, err
-	}
-	return cfg, conn, nil
+	return fortigate.New(clients...)
 }
 
-func newClient(d config.FortiGate, token string) (*fortigate.Client, error) {
-	return fortigate.NewClient(fortigate.DeviceConfig{
+func firewall(d config.FortiGate, token string) fortigate.DeviceConfig {
+	return fortigate.DeviceConfig{
 		Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: token,
 		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
-	})
+	}
+}
+
+func loadSwitches(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*switches.Connector, error) {
+	var clients []*switches.Client
+	for _, d := range cfg.Switches {
+		access, err := switchAccess(ctx, d, res)
+		var cl *switches.Client
+		if err == nil {
+			cl, err = switches.NewClient(switches.DeviceConfig{Name: d.Name, SNMP: access})
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = switches.Unusable(d.Name, d.Address, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return switches.New(clients...)
+}
+
+// switchAccess reads the passwords of a switch, or its community. The error names each that is missing.
+func switchAccess(ctx context.Context, d config.Switch, res *secrets.Resolver) (snmp.Config, error) {
+	access := snmp.Config{Address: d.Address, User: d.User, Timeout: d.Timeout()}
+	if !d.AllowUnencrypted {
+		access.Auth, access.Priv = cmp.Or(d.Auth, "sha256"), cmp.Or(d.Priv, "aes128")
+	}
+	var missing error
+	for _, c := range []struct {
+		field, ref string
+		to         *string
+	}{{"auth_credential", d.AuthCredential, &access.AuthPassword}, {"priv_credential", d.PrivCredential, &access.PrivPassword}, {"community_credential", d.CommunityCredential, &access.Community}} {
+		if c.ref == "" {
+			continue // the config says which ones are needed
+		}
+		var err error
+		if *c.to, err = res.Resolve(ctx, c.ref); err == nil {
+			continue
+		}
+		err = fmt.Errorf("%w (setting %s)", err, c.field) // "auth_credential: …" would look like a secret
+		if missing != nil {
+			err = fmt.Errorf("%w; %w", missing, err)
+		}
+		missing = err
+	}
+	return access, missing
 }
 
 // loadConfig reads the config, and says where the keys of its devices are.
@@ -387,7 +487,7 @@ func checkConfig(cfgPath string) error {
 		return err
 	}
 	for _, d := range cfg.FortiGate {
-		if _, err := newClient(d, "nobody has looked for the key"); err != nil {
+		if _, err := fortigate.NewClient(firewall(d, "nobody has looked for the key")); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 		if err := res.Check(d.Credential); err != nil {
@@ -419,13 +519,13 @@ func madeBySystemd(path string) bool {
 // oldKey is the age in days from which on the check advises a new key.
 const oldKey = 180
 
-// keyAge is the line about the age of a device's key. It is empty when nobody knows when the key was
+// keyAge is the line about the age of a device's key or password. It is empty when nobody knows when the key was
 // stored. An old key is no fault, so the check doesn't fail because of it.
-func keyAge(stored, now time.Time) string {
+func keyAge(what string, stored, now time.Time) string {
 	if stored.IsZero() {
 		return ""
 	}
-	line := "    Key stored on " + stored.Local().Format("2 Jan 2006")
+	line := "    " + what + " stored on " + stored.Local().Format("2 Jan 2006")
 	if days := int(now.Sub(stored).Hours() / 24); days >= oldKey {
 		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n", line, days)
 	}
@@ -445,32 +545,69 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	} else if unwritable != nil {
 		fmt.Fprintf(stdout, "  The audit file: FAILED: %v\n", shownError(unwritable))
 	}
-	if len(cfg.FortiGate) == 0 {
+	if cfg.Devices() == 0 {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
 	res := openStores()
 	failed := 0
-	for _, d := range cfg.FortiGate {
-		cl, _ := conn.Device(d.Name)
-		st, err := cl.SystemStatus(ctx)
+	report := func(name, what, note, key string, err error) {
 		if err != nil {
 			failed++
-			fmt.Fprintf(stdout, "  %s: FAILED: %v\n", d.Name, shownError(err))
-			fmt.Fprint(stdout, keyAge(res.Stored(ctx, d.Credential), time.Now()))
+			fmt.Fprintf(stdout, "  %s: FAILED: %v\n%s", name, shownError(reason(err)), key)
+			return
+		}
+		fmt.Fprintf(stdout, "  %s: ok, %s\n", name, what)
+		if note != "" {
+			fmt.Fprintf(stdout, "    %s\n", shown(note))
+		}
+		fmt.Fprint(stdout, key)
+	}
+	// age is the line for what the relay signs in with. Of several passwords the oldest counts.
+	age := func(what string, refs ...string) string {
+		var oldest time.Time
+		for _, ref := range refs {
+			if at := res.Stored(ctx, ref); oldest.IsZero() || !at.IsZero() && at.Before(oldest) {
+				oldest = at
+			}
+		}
+		return keyAge(what, oldest, time.Now())
+	}
+	for _, d := range cfg.FortiGate {
+		key := age("Key", d.Credential)
+		cl, err := conn.fortigate.Device(d.Name)
+		var st *fortigate.SystemStatus
+		if err == nil {
+			st, err = cl.SystemStatus(ctx)
+		}
+		if err != nil {
+			report(d.Name, "", "", key, err)
 			continue
 		}
-		build := ""
+		what := shown(shown(st.Hostname) + " " + shown(st.Model) + ", firmware " + cmp.Or(shown(st.Firmware), "unknown"))
 		if st.Build != 0 {
-			build = fmt.Sprintf(" build %d", st.Build)
+			what += fmt.Sprintf(" build %d", st.Build)
 		}
-		fmt.Fprintf(stdout, "  %s: ok, %s%s\n", d.Name, shown(shown(st.Hostname)+" "+shown(st.Model)+", firmware "+cmp.Or(shown(st.Firmware), "unknown")), build)
-		if st.VersionNote != "" {
-			fmt.Fprintf(stdout, "    %s\n", shown(st.VersionNote))
+		report(d.Name, what, st.VersionNote, key, nil)
+	}
+	for _, d := range cfg.Switches {
+		key := age("Password", d.AuthCredential, d.PrivCredential, d.CommunityCredential)
+		cl, err := conn.switches.Device(d.Name)
+		var st *switches.Status
+		if err == nil {
+			st, err = cl.Status(ctx)
 		}
-		fmt.Fprint(stdout, keyAge(res.Stored(ctx, d.Credential), time.Now()))
+		if err != nil {
+			report(d.Name, "", "", key, err)
+			continue
+		}
+		what := "switch without a name"
+		if st.Name != nil && *st.Name != "" {
+			what = "switch " + shown(*st.Name)
+		}
+		report(d.Name, what, st.Connection, key, nil)
 	}
 	if failed > 0 {
-		err = fmt.Errorf("%d of %d devices failed", failed, len(cfg.FortiGate))
+		err = fmt.Errorf("%d of %d devices failed", failed, cfg.Devices())
 	}
 	if unwritable != nil {
 		err = errors.Join(errors.New("this user cannot write the audit file, and without it the relay does not start"), err)
@@ -498,7 +635,7 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		}
 		return reviewBackup(ctx, *backup, *asJSON, stdout)
 	}
-	cfg, conn, err := loadDevices(ctx, cfgPath)
+	cfg, loaded, err := loadDevices(ctx, cfgPath)
 	if err != nil {
 		return err
 	}
@@ -507,9 +644,10 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		return err
 	}
 	defer log.Close()
+	conn := loaded.fortigate
 	d, err := conn.Device(*device)
 	if err != nil {
-		return err
+		return reason(err)
 	}
 	start := time.Now()
 	argJSON, _ := json.Marshal(map[string]string{"device": d.Name()})
@@ -615,15 +753,18 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 }
 
 func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
 		return err
 	}
-	return serveMCP(ctx, cfg, conn, stderr)
+	if err := conn.serve(cfg, logger); err != nil {
+		return err
+	}
+	return serveMCP(ctx, cfg, logger, conn.all()...)
 }
 
-func serveMCP(ctx context.Context, cfg *config.Config, conn sdk.Connector, stderr io.Writer) error {
-	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, connectors ...sdk.Connector) error {
 	log, err := audit.Open(cfg.AuditFile)
 	if err != nil {
 		return err
@@ -635,12 +776,12 @@ func serveMCP(ctx context.Context, cfg *config.Config, conn sdk.Connector, stder
 		MaxResultBytes: cfg.MaxResultBytes(),
 		CallsPerMinute: cfg.Rate(),
 		Logger:         logger,
-	}, conn)
+	}, connectors...)
 	if err != nil {
 		return err
 	}
 	defer tools.Flush() // before the audit log is closed
-	logger.Info("besfort serving MCP on stdio", "version", version, "devices", len(cfg.FortiGate), "audit_file", cfg.AuditFile)
+	logger.Info("besfort serving MCP on stdio", "version", version, "devices", cfg.Devices(), "audit_file", cfg.AuditFile)
 	err = tools.Server().Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
 		return nil

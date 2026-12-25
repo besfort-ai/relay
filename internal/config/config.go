@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,7 +37,9 @@ type Config struct {
 	// Infisical is the same for infisical:.
 	Infisical *Infisical `json:"infisical,omitempty"`
 	// FortiGate lists the FortiGates the relay may read.
-	FortiGate []FortiGate `json:"fortigate"`
+	FortiGate []FortiGate `json:"fortigate,omitempty"`
+	// Switches lists the network switches the relay may read over SNMP.
+	Switches []Switch `json:"switches,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -158,6 +162,60 @@ func (f FortiGate) Timeout() time.Duration {
 	return time.Duration(f.TimeoutSeconds) * time.Second
 }
 
+// Switch is one network switch. The three credentials are references such as keychain:sw1-auth.
+type Switch struct {
+	Name    string `json:"name"`
+	Address string `json:"address"` // host, or host:port when the port is not 161
+	// For SNMPv3. Auth is sha224, sha256 (the default), sha384 or sha512. Priv is aes128 (the
+	// default) or aes256.
+	User           string `json:"user,omitempty"`
+	Auth           string `json:"auth,omitempty"`
+	AuthCredential string `json:"auth_credential,omitempty"`
+	Priv           string `json:"priv,omitempty"`
+	PrivCredential string `json:"priv_credential,omitempty"`
+	// AllowUnencrypted has to be set for SNMPv2c, which protects nothing. The community then
+	// takes the place of the user.
+	AllowUnencrypted    bool   `json:"allow_unencrypted_snmp_v2c,omitempty"`
+	CommunityCredential string `json:"community_credential,omitempty"`
+	// TimeoutSeconds per request. Default 10.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+}
+
+// Timeout returns the request timeout.
+func (s Switch) Timeout() time.Duration {
+	if s.TimeoutSeconds <= 0 {
+		return 10 * time.Second
+	}
+	return time.Duration(s.TimeoutSeconds) * time.Second
+}
+
+func (s Switch) validate() error {
+	var errs []error
+	if s.Address == "" {
+		errs = append(errs, errors.New("address is missing"))
+	}
+	if strings.Contains(s.Address, "/") {
+		errs = append(errs, errors.New("address must be only the name or the IP address, such as 192.168.1.2, and the port when it is not 161"))
+	}
+	v3 := s.User != "" || s.AuthCredential != "" || s.PrivCredential != "" || s.Auth != "" || s.Priv != ""
+	switch {
+	case s.AllowUnencrypted && v3:
+		errs = append(errs, errors.New("allow_unencrypted_snmp_v2c is for a switch without SNMPv3: remove it, or remove user, auth, auth_credential, priv and priv_credential"))
+	case s.AllowUnencrypted && s.CommunityCredential == "":
+		errs = append(errs, errors.New("community_credential is missing"))
+	case s.AllowUnencrypted:
+	case s.CommunityCredential != "":
+		errs = append(errs, errors.New("a community is for SNMPv2c, which sends it and every answer unencrypted: use SNMPv3 with user, auth_credential and priv_credential, or set allow_unencrypted_snmp_v2c to true"))
+	default:
+		for _, f := range []struct{ name, value string }{{"user", s.User}, {"auth_credential", s.AuthCredential}, {"priv_credential", s.PrivCredential}} {
+			if f.value == "" {
+				errs = append(errs, fmt.Errorf("%s is missing", f.name))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // DefaultPath is where the relay looks for its config when none is given.
@@ -188,6 +246,9 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
+	if err := once(b); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
 	if c.AuditFile == "" {
 		c.AuditFile = filepath.Join(filepath.Dir(path), "audit.jsonl")
 	} else if !filepath.IsAbs(c.AuditFile) {
@@ -210,6 +271,55 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
+// once refuses a field that is there twice, and anything after the config. Go would take the
+// second list of devices, fill its gaps from the first one, and not say a word about it.
+func once(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var value func(where string) error
+	value = func(where string) error {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t {
+		case json.Delim('['):
+			for i := 0; dec.More(); i++ {
+				if err := value(fmt.Sprintf("%s[%d]", where, i)); err != nil {
+					return err
+				}
+			}
+		case json.Delim('{'):
+			var seen []string
+			for dec.More() {
+				t, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				name, _ := t.(string)
+				// Go takes "Switches" for "switches".
+				if slices.ContainsFunc(seen, func(s string) bool { return strings.EqualFold(s, name) }) {
+					return fmt.Errorf("%s is there twice: keep one, and put all its entries into it", strings.TrimPrefix(where+"."+name, "."))
+				}
+				seen = append(seen, name)
+				if err := value(strings.TrimPrefix(where+"."+name, ".")); err != nil {
+					return err
+				}
+			}
+		default:
+			return nil
+		}
+		_, err = dec.Token() // the end of the list or of the object
+		return err
+	}
+	if err := value(""); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("there is more text after the last bracket of the config: remove it, or put it inside")
+	}
+	return nil
+}
+
 // Validate checks the values.
 func (c *Config) Validate() error {
 	var errs []error
@@ -219,53 +329,79 @@ func (c *Config) Validate() error {
 	if c.CallsPerMinute < 0 || c.CallsPerMinute > 600 {
 		errs = append(errs, errors.New("calls_per_minute must be between 1 and 600"))
 	}
-	opens := map[string]string{} // the relay's own credential for each server with keys
 	if c.OpenBao != nil {
 		errs = append(errs, c.OpenBao.validate())
-		opens["OpenBao"] = c.OpenBao.Credential
 	}
 	if c.Infisical != nil {
 		errs = append(errs, c.Infisical.validate())
-		opens["Infisical"] = c.Infisical.Credential
-		if own := opens["OpenBao"]; own != "" && strings.EqualFold(own, c.Infisical.Credential) {
+		if c.OpenBao != nil && c.OpenBao.Credential != "" && strings.EqualFold(c.OpenBao.Credential, c.Infisical.Credential) {
 			errs = append(errs, errors.New("openbao and infisical have the same credential, so each would get the secret that opens the other: give each its own"))
 		}
 	}
-	seen := map[string]bool{}
-	for i, f := range c.FortiGate {
-		where := fmt.Sprintf("fortigate[%d]", i)
-		if !nameRE.MatchString(f.Name) {
+	seen := map[string]bool{} // over all kinds of devices, because a call names only the device
+	checkName := func(where, name string) {
+		if !nameRE.MatchString(name) {
 			errs = append(errs, fmt.Errorf("%s: name must be lowercase letters, digits, dash or underscore", where))
 		}
-		if seen[f.Name] {
-			errs = append(errs, fmt.Errorf("%s: name %q used twice", where, f.Name))
+		if seen[name] {
+			errs = append(errs, fmt.Errorf("%s: name %q used twice", where, name))
 		}
-		seen[f.Name] = true
+		seen[name] = true
+	}
+	for i, f := range c.FortiGate {
+		where := fmt.Sprintf("fortigate[%d]", i)
+		checkName(where, f.Name)
 		if f.URL == "" {
 			errs = append(errs, fmt.Errorf("%s: url is missing", where))
 		}
 		if f.Credential == "" {
 			errs = append(errs, fmt.Errorf("%s: credential is missing", where))
 		}
-		if err := secrets.ForDevice(f.Credential); err != nil {
+		if err := c.forDevice(f.Credential); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
-		}
-		for server, own := range opens {
-			if f.Credential != "" && strings.EqualFold(f.Credential, own) {
-				errs = append(errs, fmt.Errorf("%s: its credential is the one that opens %s, and the FortiGate would get it: name the FortiGate's own key, for example %s:fortigate-fw1", where, server, strings.ToLower(server)))
-			}
-		}
-		if server := onServer(f.Credential); server != "" {
-			if _, ok := opens[server]; !ok {
-				errs = append(errs, fmt.Errorf("%s: the credential is in %s, but the config has no part %q that says where that is", where, server, strings.ToLower(server)))
-			}
 		}
 		if f.PinSHA256 != "" && f.CAFile != "" {
 			errs = append(errs, fmt.Errorf("%s: set pin_sha256 or ca_file, not both", where))
 		}
 	}
+	for i, s := range c.Switches {
+		where := fmt.Sprintf("switches[%d]", i)
+		checkName(where, s.Name)
+		all := []error{s.validate()}
+		for _, ref := range []string{s.AuthCredential, s.PrivCredential, s.CommunityCredential} {
+			all = append(all, c.forDevice(ref))
+		}
+		if err := errors.Join(all...); err != nil { // Join leaves out what is nil
+			errs = append(errs, fmt.Errorf("%s: %w", where, err))
+		}
+	}
 	return errors.Join(errs...)
 }
+
+// forDevice refuses a credential that must not go to a device, or that nobody can find.
+func (c *Config) forDevice(ref string) error {
+	opens := map[string]string{} // the relay's own credential for each server with keys
+	if c.OpenBao != nil {
+		opens["OpenBao"] = c.OpenBao.Credential
+	}
+	if c.Infisical != nil {
+		opens["Infisical"] = c.Infisical.Credential
+	}
+	for server, own := range opens {
+		if ref != "" && strings.EqualFold(ref, own) {
+			return fmt.Errorf("its credential is the one that opens %s, and the device would get it: name the device's own key, for example %s:fortigate-fw1", server, strings.ToLower(server))
+		}
+	}
+	if server := onServer(ref); server != "" {
+		if _, ok := opens[server]; !ok {
+			return fmt.Errorf("the credential is in %s, but the config has no part %q that says where that is", server, strings.ToLower(server))
+		}
+	}
+	return secrets.ForDevice(ref)
+}
+
+// Devices returns how many devices the config has.
+func (c *Config) Devices() int { return len(c.FortiGate) + len(c.Switches) }
 
 // MaxResultBytes returns the result cap in bytes.
 func (c *Config) MaxResultBytes() int {

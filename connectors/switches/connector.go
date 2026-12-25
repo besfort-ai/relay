@@ -42,6 +42,9 @@ func (c *Connector) Devices() []sdk.Device {
 	for _, name := range c.order {
 		d := c.devices[name]
 		out = append(out, sdk.Device{Name: name, Type: "Switch", Address: d.address, Check: func(ctx context.Context) (string, error) {
+			if d.unusable != nil {
+				return "", d.unusable
+			}
 			st, err := d.Status(ctx)
 			if err != nil || len(st.Units) == 0 || st.Units[0].Software == nil {
 				return "", err
@@ -55,17 +58,19 @@ func (c *Connector) Devices() []sdk.Device {
 // ask is Device for a call, whose record then names the device.
 func (c *Connector) ask(ctx context.Context, name string) (*Client, error) {
 	d, err := c.Device(name)
-	if err == nil {
+	if d != nil {
 		sdk.Asks(ctx, d.Name())
 	}
 	return d, err
 }
 
-// Device returns the switch with this name. The name may be empty when there is only one.
+// Device returns the switch with this name. The name may be empty when there is only one. For an
+// [Unusable] one the error says why.
 func (c *Connector) Device(name string) (*Client, error) {
+	if name == "" && len(c.order) == 1 {
+		name = c.order[0]
+	}
 	switch {
-	case name == "" && len(c.order) == 1:
-		return c.devices[c.order[0]], nil
 	case len(c.order) == 0:
 		return nil, errors.New("no switch is configured")
 	case name == "":
@@ -73,7 +78,7 @@ func (c *Connector) Device(name string) (*Client, error) {
 	case c.devices[name] == nil:
 		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(c.order, ", "))
 	}
-	return c.devices[name], nil
+	return c.devices[name], c.devices[name].unusable
 }
 
 type deviceArg struct {
