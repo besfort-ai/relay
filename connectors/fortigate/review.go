@@ -32,6 +32,7 @@ type Finding struct {
 	checks.Finding
 	Rule           string `json:"rule"` // the name of the check from before it had an ID
 	PolicyID       int    `json:"policy_id,omitempty"`
+	Policies       []int  `json:"policies,omitempty"` // when it is about several policies: the number of each
 	Interface      string `json:"interface,omitempty"`
 	Recommendation string `json:"recommendation"`
 }
@@ -199,6 +200,26 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		return result
 	}
+	// inside reports whether traffic of your own can come in through one of these. "any" is all of
+	// them, and of several, one is enough, also of those in a zone.
+	inside := func(names []string) answer {
+		result := no
+		for _, n := range names {
+			member := func(is answer) bool {
+				return slices.ContainsFunc(in.Zones[n], func(m string) bool { return outside([]string{m}) == is })
+			}
+			switch leads := outside([]string{n}); {
+			case n == "any" || leads == no || member(no) && !noRole: // without the role WAN nobody knows which member is your own
+				return yes
+			case leads == cantTell || member(cantTell):
+				result = cantTell
+			}
+		}
+		if len(names) == 0 {
+			return yes
+		}
+		return result
+	}
 	var zones []string                                        // those with an interface to the internet
 	for _, zone := range slices.Sorted(maps.Keys(in.Zones)) { // one without a name comes first, because the others depend on it
 		switch leads := outside(in.Zones[zone]); {
@@ -255,6 +276,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	enabled := 0
 	r.PoliciesEnabled = &enabled
 	mayHide := map[int]bool{}
+	var outbound []wayOut // policies for certain sources only, by the interfaces they lead to
+	wayTo := map[string]int{}
+	var unclearOut []string                // the same, when nobody can tell where they lead
+	var unknownServices bool               // a policy may allow every port, but the services could not be read
 	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
 	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
 	services := openedBy{map[string]Service{}, map[string]opened{}}
@@ -330,17 +355,49 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 		}
 		whom, to, from := !p.missing(whomFields), outside(p.To), outside(p.From)
-		if open := p.open(); whom && accept && open != no {
+		every := services.every(p.Services)
+		open, some := p.open(every)
+		if in.ServicesUnread != nil && !every && whom && accept && slices.ContainsFunc(p.Services, func(n string) bool { return !riskyInbound[n] || strings.HasPrefix(n, "ALL_") }) {
+			all, certain := p.open(true) // if they were every port
+			unknownServices = unknownServices || all != no || certain != no && to != no && inside(p.From) != no
+		}
+		wide := "service ALL"
+		if every && !slices.Contains(p.Services, "ALL") {
+			wide = "every port, through " + strings.Join(checks.Names(p.Services), ",")
+		}
+		switch {
+		case !whom || !accept:
+		case open == yes || open == cantTell && (some != yes || to != yes || from != no):
 			c, title := allowsEverything, "Policy "+label+" allows everything"
 			if to == yes && from == no {
 				c, title = allowsAllOutbound, "Outbound policy "+label+" allows every service to the internet"
+			}
+			if wide != "service ALL" { // TCP and UDP are not everything
+				title = "Policy " + label + " allows every port from everywhere to everywhere"
+				if c == allowsAllOutbound {
+					title = "Outbound policy " + label + " allows every port to the internet"
+				}
 			}
 			if open == yes && !p.limited() && to != no && from != yes && (to == cantTell || from == cantTell) {
 				unclear = append(unclear, label)
 			} else {
 				found(open, c, c.Found(object, title,
-					fmt.Sprintf("Source all, destination all, service ALL, from %s to %s.%s", strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","), when)))
+					fmt.Sprintf("Source all, destination all, %s, from %s to %s.%s", wide, strings.Join(checks.Names(p.From), ","), strings.Join(checks.Names(p.To), ","), when)))
 			}
+		case some == no || to == no || inside(p.From) == no: // it doesn't lead to the internet, or all of it comes from there
+		case some == cantTell || p.limited():
+			limited[allowsAllOutbound] = append(limited[allowsAllOutbound], label)
+		case to == cantTell || inside(p.From) == cantTell:
+			unclearOut = append(unclearOut, label)
+		default:
+			out := slices.Sorted(slices.Values(p.To))
+			key := strings.Join(out, "\x00")
+			i, there := wayTo[key]
+			if !there {
+				i = len(outbound)
+				wayTo[key], outbound = i, append(outbound, wayOut{to: out})
+			}
+			outbound[i].add(p, label, when)
 		}
 
 		if whom && accept && from == yes {
@@ -579,6 +636,11 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 	}
 
+	for _, w := range outbound {
+		f := w.finding()
+		r.Findings = append(r.Findings, f)
+	}
+
 	sort.SliceStable(r.Findings, func(a, b int) bool {
 		return slices.Index(checks.Severities, r.Findings[a].Severity) < slices.Index(checks.Severities, r.Findings[b].Severity)
 	})
@@ -703,13 +765,20 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		case unsure:
 			why, admin, step = "The FortiGate left out roles or names of interfaces, and no other one has the role WAN", "", "Look the roles up on the FortiGate."
 		}
-		r.gap(why+".", allowsAllOutbound, opensService, notInspected)
+		for _, c := range []*checks.Check{allowsAllOutbound, opensService, notInspected} {
+			r.alsoGap(why+".", c)
+		}
 		if admin != "" { // else each interface without a role is named below
 			r.gap(why+".", adminFromInternet)
 		}
 		r.Notes = append(r.Notes, why+", so the review doesn't know which ones face the internet. "+admin+
 			"Findings about services open to the internet and about internet traffic that is not inspected can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. "+step)
+	}
+	if unknownServices { // after the reasons why a check was not done at all
+		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
+			r.alsoGap("Not judged: whether services with other names than `ALL` open every port in a policy. The services could not be read.", c)
+		}
 	}
 	for _, c := range Checks.Checks {
 		var all []string
@@ -727,6 +796,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound} {
 			r.alsoGap("Not judged: "+these("policy", unclear)+". Each allows everything, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet (FGT-002) or not (FGT-001).", c)
 		}
+	}
+	if unclearOut != nil {
+		r.alsoGap("Not judged: "+these("policy", unclearOut)+". Each allows every port to every destination, but the FortiGate left out the role of an interface, or the name of an interface or a zone. So nobody can tell whether it leads to the internet.", allowsAllOutbound)
 	}
 	for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService} {
 		if l := limited[c]; l != nil {
@@ -862,6 +934,56 @@ func these(what string, labels []string) string {
 	return what + " " + strings.Join(numbers, ", ")
 }
 
+// wayOut is where policies lead that allow every port to the internet for some sources, not all.
+// There can be one for each network, so the review reports them together.
+type wayOut struct {
+	to     []string // the interfaces
+	ids    []int    // the numbers of the policies, without those that the FortiGate left out
+	labels []string // the first five policies
+	count  int
+	notes  string
+}
+
+func (w *wayOut) add(p Policy, label, when string) {
+	w.count++
+	if !slices.Contains(p.NotSent, "policyid") {
+		w.ids = append(w.ids, p.ID)
+	}
+	if len(w.labels) < 5 {
+		w.labels = append(w.labels, label)
+		if when != "" {
+			w.notes += " Policy " + label + ":" + when
+		}
+	}
+}
+
+func (w *wayOut) finding() Finding {
+	names := checks.Names(w.to)
+	object, to := "policies to "+strings.Join(names, ","), strings.Join(names, ",")
+	if more := len(names) - 3; more > 0 {
+		to = fmt.Sprintf("%s and %d more", strings.Join(names[:3], ","), more)
+	}
+	if len(w.to) == 1 && w.to[0] == "any" {
+		to = "any interface"
+	}
+	title, list := fmt.Sprintf("%d policies for certain sources allow every port to the internet through ", w.count), "They are policies "
+	if w.count == 1 {
+		title, list = "One policy for certain sources allows every port to the internet through ", "It is policy "
+	}
+	list += strings.Join(w.labels, ", ")
+	if more := w.count - len(w.labels); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	list += "."
+	if n := w.count - len(w.ids); n > 0 {
+		list += fmt.Sprintf(" The FortiGate left out the numbers of %d.", n)
+	}
+	c := allowsAllOutbound
+	return Finding{Finding: c.Found(object, title+to,
+		"Destination all, and every service or at least every TCP and UDP port, but only for certain sources. "+list+w.notes),
+		Rule: ruleNames[c.ID], Policies: w.ids, Recommendation: c.Fix}
+}
+
 // policyLabel is the number and the name of the policy at this place.
 func (in ReviewInput) policyLabel(i int) string {
 	p := in.Policies[i]
@@ -910,8 +1032,12 @@ func (r *Report) Markdown() string {
 		reasons[c.ID] = c.Reason
 	}
 	for _, f := range r.Findings {
+		detail := inMarkdown.Replace(f.Detail)
+		if len(f.Policies) > 5 { // the detail names only the first ones
+			detail += "\n\nAll of them: " + strings.Trim(strings.ReplaceAll(fmt.Sprint(f.Policies), " ", ", "), "[]") + "."
+		}
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
-			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, inMarkdown.Replace(f.Detail), reasons[f.ID], f.Recommendation)
+			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, detail, reasons[f.ID], f.Recommendation)
 	}
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Not checked, or not completely\n\n")

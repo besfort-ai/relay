@@ -160,8 +160,20 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 			}
 			all = all || family
 		}
-		if got := p.open(); got == no && strangers || got == yes && !all || got != no && !strangers {
+		got, some := p.open(false)
+		if got == no && strangers || got == yes && !all || got != no && !strangers {
 			t.Fatalf("open to strangers is %t, to all %t, but the answer is %d\n%+v", strangers, all, got, p)
+		}
+		somebody := false // one source that reaches everything
+		for _, six := range []bool{false, true} {
+			for _, from := range []string{"LAN", "DMZ", "Tor", "Mail", "other"} {
+				somebody = somebody || !slices.ContainsFunc(world, func(x packet) bool {
+					return x.six == six && x.from == from && x.fromPort == "port1" && !lets(p, x)
+				})
+			}
+		}
+		if some == no && somebody || some == yes && !somebody {
+			t.Fatalf("somebody reaches everything: %t, but the answer is %d\n%+v", somebody, some, p)
 		}
 		reached := slices.ContainsFunc(world, func(x packet) bool { return x.from == "other" && x.port == "HTTPS" && lets(p, x) })
 		unknown := slices.Contains(p.negatedLists, "service") || len(p.InternetServices)+len(p.to6) > 0

@@ -405,6 +405,11 @@ func TestMissingRight(t *testing.T) {
 		"interfaces, 403":                     {func(m *fortios.Server) { m.Hidden[fortigate.PathInterfaces] = true }, "FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/system/interface"},
 		"zones, 403":                          {func(m *fortios.Server) { m.Hidden[fortigate.PathZones] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/zone"},
 		"SD-WAN, 403":                         {func(m *fortios.Server) { m.Hidden[fortigate.PathSDWAN] = true }, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
+		"interfaces and services, 403": {func(m *fortios.Server) {
+			_ = m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "status": "enable", "srcintf": []object{{"name": "lan"}}, "dstintf": []object{{"name": "wan1"}},
+				"srcaddr": []object{{"name": "all"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "HTTPS"}}}})
+			m.Hidden[fortigate.PathInterfaces], m.Hidden[fortigate.PathServices] = true, true
+		}, "FGT-001 FGT-002 FGT-003 FGT-005 FGT-010", "cmdb/firewall.service/custom, cmdb/system/interface"},
 		"SD-WAN, no zone": {func(m *fortios.Server) {
 			_ = m.SetResults(fortigate.PathSDWAN, object{"zone": []any{}, "members": []any{}})
 		}, "FGT-002 FGT-003 FGT-005", "cmdb/system/sdwan"},
@@ -791,6 +796,40 @@ func TestFiles(t *testing.T) {
 	}
 	if n, out := check(t, d, folder, ""); n != 1 || !strings.Contains(out, "The device did not answer.") {
 		t.Errorf("an error: %d\n%s", n, out)
+	}
+}
+
+// One finding can be about several policies. It has to name the right ones.
+func TestFindingAboutSeveralPolicies(t *testing.T) {
+	m, d, ask := lab(t)
+	wide := func(id any, to string) object {
+		p := object{"action": "accept", "status": "enable", "srcintf": []object{{"name": "lan"}}, "dstintf": []object{{"name": to}}, "srcaddr": []object{{"name": "office"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "ALL"}},
+			"logtraffic": "all", "schedule": "always", "utm-status": "enable", "ips-sensor": "default", "ssl-ssh-profile": "deep-inspection"}
+		if id != nil {
+			p["policyid"] = id
+		}
+		return p
+	}
+	must("", errors.Join(m.SetResults(fortigate.PathPolicies, []object{wide(1, "wan1"), wide(2, "wan1"), wide(3, "wan2")}), m.SetResults(fortigate.PathPolicyHits, []object{}),
+		m.SetResults(fortigate.PathInterfaces, []object{{"name": "lan", "role": "lan"}, {"name": "wan1", "role": "wan"}, {"name": "wan2", "role": "wan"}})))
+	const expected = "FGT-002 medium policies 1+2, FGT-002 medium policies 3, FGT-006 medium policy 2"
+	if n, out := check(t, d, ask, expected); n != 0 {
+		t.Errorf("%d\n%s", n, out)
+	}
+	for old, wrong := range map[string]string{`"policies":[1,2]`: `"policies":[1,3]`, `"policies":[3]`: `"policies":[9]`, `"policies":[1,2],`: `"policies":[1,2,9],`, `"object":"policies to wan2"`: `"object":"policies to wan1"`} {
+		other := changed(ask, "review_firewall", func(pages []string) ([]string, string) {
+			if !strings.Contains(pages[0], old) {
+				t.Errorf("no %s in %s", old, pages[0])
+			}
+			return []string{strings.Replace(pages[0], old, wrong, 1)}, ""
+		})
+		if n, out := check(t, d, other, ""); n == 0 {
+			t.Errorf("%s: %s", wrong, out)
+		}
+	}
+	must("", m.SetResults(fortigate.PathPolicies, []object{wide(nil, "wan1")}))
+	if n, out := check(t, d, ask, ""); n != 0 {
+		t.Errorf("without a number: %d\n%s", n, out)
 	}
 }
 

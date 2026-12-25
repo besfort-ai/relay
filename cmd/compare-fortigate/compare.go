@@ -1181,7 +1181,7 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 			label += " (" + n + ")"
 		}
 		if id == "" {
-			unnamed[label] = true
+			unnamed[label], unnamed[leadsTo(p)] = true, true
 		} else {
 			labels[id] = label
 		}
@@ -1213,11 +1213,16 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 				r.differ("%s: the FortiGate has no interface %s", where, ifc)
 			}
 			want = short
+		} else if several, ok := f["policies"].([]any); ok { // one for all policies that lead to the same place
+			short, want = "policies", r.wayOut(where, policies, several)
+			for i, n := range several {
+				short += map[bool]string{true: " ", false: "+"}[i == 0] + fmt.Sprint(n)
+			}
 		} else {
 			want = cmp.Or(labels[fmt.Sprint(f["policy_id"])], "a policy or an interface of the FortiGate")
 		}
 		list = append(list, fmt.Sprintf("%v %v %s", f["id"], f["severity"], short))
-		if f["object"] != plain(cleaned(want)) && (f["policy_id"] != nil || f["interface"] != nil || !unnamed[f["object"]]) {
+		if f["object"] != plain(cleaned(want)) && (f["policy_id"] != nil || f["interface"] != nil || f["policies"] != nil || !unnamed[f["object"]]) {
 			r.differ("%s: it is about %v, but should be about %s", where, f["object"], want)
 		}
 	}
@@ -1263,6 +1268,38 @@ func (r *report) review(name string, before map[string]*reading, pages []string,
 	for _, n := range first.Notes {
 		fmt.Fprintf(r.out, "  note: %s\n", n)
 	}
+}
+
+// wayOut says what a finding about several policies is about: the interfaces that each of them
+// leads to.
+func (r *report) wayOut(where string, policies []object, numbers []any) (out string) {
+	for i, n := range numbers {
+		at := slices.IndexFunc(policies, func(p object) bool {
+			e := entry{raw: p, used: map[string]bool{}}
+			return e.text("policyid") == fmt.Sprint(n)
+		})
+		if at < 0 {
+			r.differ("%s: the FortiGate has no policy %v", where, n)
+			continue
+		}
+		if one := leadsTo(policies[at]); i == 0 {
+			out = one
+		} else if one != out {
+			r.differ("%s: policy %v is not one of the %s", where, n, out)
+		}
+	}
+	return out
+}
+
+// leadsTo is what a finding about several policies calls the place where this one leads.
+func leadsTo(policy object) string {
+	e := entry{raw: policy, used: map[string]bool{}}
+	var to []string
+	for _, name := range e.names("dstintf") {
+		to = append(to, fmt.Sprint(name))
+	}
+	slices.Sort(to)
+	return "policies to " + strings.Join(to, ",")
 }
 
 // leftOut are the checks that the review can't do, or not completely, with what the FortiGate sent.
