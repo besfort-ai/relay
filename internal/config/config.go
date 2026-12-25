@@ -111,7 +111,7 @@ func keyServer(part, name, own, address, credential, pin, caFile string) error {
 	var errs []error
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		errs = append(errs, fmt.Errorf("%s: url must be just https://host[:port]", part))
+		errs = append(errs, fmt.Errorf("%s: url must be just https://host[:port], without anything behind it", part))
 	}
 	switch {
 	case credential == "":
@@ -356,17 +356,21 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: name must be lowercase letters, digits, dash or underscore", where))
 		}
 		if seen[name] {
-			errs = append(errs, fmt.Errorf("%s: name used twice", where))
+			errs = append(errs, fmt.Errorf("%s: name used twice: give each device its own", where))
 		}
 		seen[name] = true
 	}
-	check := func(where, name, url, credential, pin, caFile string) { // what is reached over TLS
+	check := func(where, example, name, url, credential, pin, caFile string) { // what is reached over TLS
 		checkName(where, name)
 		if url == "" {
-			errs = append(errs, fmt.Errorf("%s: url is missing", where))
+			errs = append(errs, fmt.Errorf("%s: url is missing: the address of the device, for example %s", where, example))
 		}
 		if credential == "" {
-			errs = append(errs, fmt.Errorf("%s: credential is missing", where))
+			example := "fw1"
+			if nameRE.MatchString(name) { // anything else could be a key that somebody pasted
+				example = name
+			}
+			errs = append(errs, fmt.Errorf("%s: credential is missing: it says where the key or password is kept, for example keychain:%s", where, example))
 		}
 		if err := c.forDevice(credential); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
@@ -376,7 +380,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, f := range c.FortiGate {
-		check(which("fortigate", f.Name, i), f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		check(which("fortigate", f.Name, i), "https://192.0.2.1", f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
 	}
 	for i, s := range c.Switches {
 		where := which("switch", s.Name, i)
@@ -389,8 +393,8 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 	}
-	withUser := func(where string, a ActiveDirectory) {
-		check(where, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
+	withUser := func(where, example string, a ActiveDirectory) {
+		check(where, example, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
 		if a.User == "" {
 			errs = append(errs, fmt.Errorf("%s: user is missing", where))
 		}
@@ -398,7 +402,7 @@ func (c *Config) Validate() error {
 	users := map[string]bool{}
 	for i, a := range c.ActiveDirectory {
 		where := which("active_directory", a.Name, i)
-		withUser(where, a)
+		withUser(where, "ldaps://dc1.example.lan", a)
 		if hasControl(a.User) {
 			errs = append(errs, fmt.Errorf(`%s: user: \ has to stand twice, as in "OFFICE\\besfort"`, where))
 		}
@@ -410,7 +414,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, o := range c.OPNsense {
-		withUser(which("opnsense", o.Name, i), ActiveDirectory(o))
+		withUser(which("opnsense", o.Name, i), "https://192.0.2.1", ActiveDirectory(o))
 	}
 	return errors.Join(errs...)
 }

@@ -297,7 +297,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		case "systemd":
 			return errors.New("systemd: run  systemd-creds encrypt --name=NAME - /etc/credstore.encrypted/NAME  and add  LoadCredentialEncrypted=NAME  to the unit, with your name for NAME")
 		}
-		return fmt.Errorf("%s: cannot store secrets on %s", backend, runtime.GOOS)
+		return fmt.Errorf("%s: %w", backend, secrets.ErrUnsupported)
 	}
 	if backend == "keychain" {
 		fmt.Fprintln(stderr, "macOS asks for the API token or password now (it is not shown while you type).")

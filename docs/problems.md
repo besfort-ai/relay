@@ -31,7 +31,8 @@ again: each try with a wrong password counts.
 | `credential must begin with keychain:, dpapi:, systemd: or env:`, in newer versions with more places | The key itself is in the config, or a name without its beginning | The config only says where the key is. [Store the key](fortigate-setup.md#2-rest-api-admin) and take it out of the file. If the file was shared, make a new key |
 | `credential in env: there is no secret under this name` | This terminal doesn't have the key. It is only in the one where you typed it | Enter it again in this terminal |
 | `credential in env: the secret is empty` | Nothing was pasted before you pressed Enter | Enter the key again |
-| `secret backend not available on this system` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
+| The same two with `keychain:`, `file:` or `systemd:` | The key was not stored under the name in the config, or stored for another user | Compare the names. [Store the key](fortigate-setup.md#2-rest-api-admin) as the user who runs the relay |
+| `this place for keys is not on this system`, in v0.1.0 `secret backend not available` | `keychain:` is for macOS, `dpapi:` for Windows, `systemd:` for Linux | Use the one for your system |
 | `CREDENTIALS_DIRECTORY is not set` | On Linux, only a service can read a key stored with `systemd:` | [Let systemd start the check](connect.md#linux). Do you only want to try the relay? Then do [step 4 of the start](start.md#4-tell-the-relay-about-your-fortigate) as your normal user, not as root |
 | `HTTP 401: token refused` | The key is old or wrong, its admin is off, the FortiGate doesn't expect this computer, or it is just starting | Compare the admin's trusted hosts with the address of this computer. Over a VPN it is often another one. After a start of the FortiGate, wait until it is up, then restart the relay |
 | `HTTP 429` | The FortiGate blocks this computer for a while | Wait. [How long, and why](fortigate-setup.md#4-check) |
@@ -48,6 +49,7 @@ again: each try with a wrong password counts.
 | `not signed by an authority this relay trusts`, and the config has neither `pin_sha256` nor `ca_file` | Mostly the FortiGate made its certificate itself. But somebody else can answer too, for example a company proxy | [Compare the certificate with the one on the FortiGate](fortigate-setup.md#3-certificate). Only when both are the same, add its fingerprint |
 | The same message, and the config has a `ca_file` | The certificate doesn't come from your authority. The FortiGate has another one now, or somebody else answers | Find out which certificate answers there, and why. Don't change to a fingerprint because of this message |
 | `answer is not FortiOS JSON` or `the answer leads to another page` | Something else answers there, often the page for VPN users | Use the port of the admin page |
+| `url must be just https://host[:port]` | Something stands behind the address in the config, for example `/login` | Take it away. `https://192.0.2.1:8443` is enough |
 | `does not know this VDOM` | `vdom` in the config is misspelled | Compare it with the FortiGate, also capital and small letters |
 
 ## The AI client shows no tools

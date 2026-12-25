@@ -163,7 +163,7 @@ func TestSupportWithSwitches(t *testing.T) {
 		"device 1: FortiGate, ", "device 2: switch, SNMPv3 with sha256 and aes128, passwords in env and env, time limit 10 s\n    ok after ",
 		"device 3: switch, SNMPv2c without encryption, community in env, time limit 10 s\n    ok after ",
 		"device 4: switch, SNMPv3 with [...] and aes128", "the sign-in must be sha224, sha256, sha384 or sha512",
-		"there is no secret under this name (setting auth_credential)",
+		"start the relay from there (setting auth_credential)",
 		"failed, list_power_ports, device 3, 0 ms\n    device device 3: the device did not answer in time",
 	} {
 		if !strings.Contains(got, want) {
