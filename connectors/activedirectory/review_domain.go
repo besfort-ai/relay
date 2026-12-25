@@ -4,6 +4,7 @@
 package activedirectory
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -54,10 +55,10 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 			if strings.Contains(p.System, "Server") {
 				severity = checks.High
 			}
-			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it ended on "+p.SupportEnded+".")
+			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" ended on "+p.SupportEnded+".")
 		}
 		if p.SupportEnds != "" {
-			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it end on "+p.SupportEnds+".")
+			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" end on "+p.SupportEnds+".")
 		}
 		if p.System == "" && !standsForMore(p) && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
 			silent++
@@ -104,7 +105,7 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 		r.Notes = append(r.Notes, fmt.Sprintf("Accounts that are no single computer don't count as unused (%s). There are %d: names of a cluster, storage accounts of Azure, AZUREADSSOACC and AzureADKerberos for the sign-in with Microsoft Entra ID, and accounts with a service name that never signed in. They can be in use without a sign-in in the directory.", checkOldComputer.ID, others))
 	}
 	if unjudged > 0 {
-		r.Notes = append(r.Notes, fmt.Sprintf("The relay can't tell for %d computers whether they still get free updates (%s), such as those with Windows 11. The list of computers names their systems.", unjudged, checkOldWindows.ID))
+		r.Notes = append(r.Notes, fmt.Sprintf("The relay can't tell for %d computers whether they still get free updates (%s). The list of computers names their systems.", unjudged, checkOldWindows.ID))
 	}
 }
 
