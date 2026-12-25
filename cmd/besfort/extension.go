@@ -19,6 +19,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -36,6 +37,7 @@ const extensionDevice = "fortigate" // people have one there, so it needs no nam
 // cmdExtension is besfort mcp for one FortiGate, without a config file.
 func cmdExtension(ctx context.Context, cfgPath string, stderr io.Writer) error {
 	device, key := fromExtension()
+	guard.Own(key) // it comes on another way than those of a config
 	// The record of the calls lies where it always does, so it outlives the extension.
 	cfg := &config.Config{AuditFile: filepath.Join(filepath.Dir(cfgPath), "audit.jsonl"), FortiGate: []config.FortiGate{device}}
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))

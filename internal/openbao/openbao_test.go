@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/openbao"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
@@ -95,10 +96,10 @@ func server(t *testing.T, change func(w http.ResponseWriter, r *http.Request) bo
 				return
 			}
 			logins.Add(1)
-			_, _ = io.WriteString(w, `{"auth":{"client_token":"of-this-start"}}`)
+			_, _ = io.WriteString(w, `{"auth":{"client_token":"words-of-this-start-only"}}`)
 		case r.Method != http.MethodGet:
 			t.Errorf("the relay asks with %s", r.Method)
-		case token != ownToken && token != "of-this-start":
+		case token != ownToken && token != "words-of-this-start-only":
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = io.WriteString(w, `{"errors":["`+token+`"]}`)
 		case r.URL.Path == "/v1/kv/data/network/fw1" && r.Header.Get("X-Vault-Namespace") == "it":
@@ -141,6 +142,9 @@ func TestKeyFromOpenBao(t *testing.T) {
 	t.Setenv("BAO", secretID)
 	if got, err := resolve(t, t.Context(), c, "openbao:fw1", "openbao:fw1"); err != nil || got != deviceKey || logins.Load() != 1 {
 		t.Errorf("with a role: %q, %v, signed in %d times", got, err, logins.Load())
+	}
+	if _, reason := guard.Text(t.Context(), "a name with words-of-this-start-only in it"); reason == "" {
+		t.Error("the token of this start could get into an answer")
 	}
 	// Without a part "openbao" nothing changes.
 	res, err := openbao.Add(secrets.NewResolver(), &config.Config{})

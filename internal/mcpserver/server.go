@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
@@ -140,9 +141,10 @@ func (ts *Tools) Server() *mcp.Server {
 	})
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			// The library answers a call to an unknown tool itself.
+			// The library would answer a call to an unknown tool itself, with its name unchecked.
 			if c, ok := req.(*mcp.CallToolRequest); ok && c.Params != nil && ts.find(c.Params.Name) == nil {
 				ts.refused(audit.Event{Client: clientName(c)}, c.Params.Name, link.ErrUnknownTool)
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", guard.Cut(c.Params.Name, 120))}
 			}
 			return next(ctx, method, req)
 		}

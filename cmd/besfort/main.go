@@ -757,11 +757,11 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	report := func(name, key string) {
 		a := next()
 		if a.err != nil {
-			failed = append(failed, name)
-			fmt.Fprintf(stdout, "  %s: FAILED: %v\n%s", name, shownError(reason(a.err)), key)
+			failed = append(failed, shown(name))
+			fmt.Fprintf(stdout, "  %s: FAILED: %v\n%s", shown(name), shownError(reason(a.err)), key)
 			return
 		}
-		fmt.Fprintf(stdout, "  %s: ok, %s\n", name, a.what)
+		fmt.Fprintf(stdout, "  %s: ok, %s\n", shown(name), a.what)
 		if a.note != "" {
 			fmt.Fprintf(stdout, "    %s\n", shown(a.note))
 		}
@@ -819,11 +819,11 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	defer log.Close()
 	chosen, err := loaded.review(*device)
 	if err != nil {
-		return reason(err)
+		return shownError(reason(err))
 	}
 	start := time.Now()
 	argJSON, _ := json.Marshal(map[string]string{"device": chosen.device})
-	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: chosen.tool, Access: "read", Args: argJSON, Device: chosen.device, Decision: audit.Allowed}
+	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: chosen.tool, Access: "read", Args: guard.Arguments(argJSON), Device: guard.Cut(chosen.device, 120), Decision: audit.Allowed}
 	rep, gaps, err := chosen.run(ctx)
 	if err != nil {
 		return failReview(log, ev, start, reason(err))
