@@ -193,7 +193,7 @@ func (r *reading) port(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := pick(all, name)
+	f, err := pick(r.ctx, all, name)
 	if err != nil {
 		return "", err
 	}

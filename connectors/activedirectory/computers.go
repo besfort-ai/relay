@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -93,17 +94,27 @@ func (a *Account) judge(now time.Time) {
 
 // unjudged names the systems that nobody here knows the end of support for, the most common first.
 func unjudged(ctx context.Context, all []Account) (notes []string) {
-	total, count := 0, map[string]int{}
+	total, sent := 0, map[string]int{}
 	for _, a := range all {
 		if a.SupportUnsure {
 			total++
-			count[a.System]++
+			sent[a.System]++
 		}
+	}
+	count := map[string]int{} // by what is shown
+	for s, n := range sent {
+		clean, reason := guard.Text(ctx, s)
+		if reason != "" {
+			clean = guard.LeftOut(reason)
+		}
+		count[clean] += n
 	}
 	if total == 0 {
 		return nil
 	}
-	systems := slices.SortedFunc(maps.Keys(count), func(a, b string) int { return cmp.Or(cmp.Compare(count[b], count[a]), strings.Compare(a, b)) })
+	systems := slices.Sorted(maps.Keys(count))
+	sortShown(ctx, systems, itself, nil)
+	slices.SortStableFunc(systems, func(a, b string) int { return cmp.Compare(count[b], count[a]) })
 	var shown []string
 	for _, s := range systems[:min(len(systems), 10)] {
 		shown = append(shown, fmt.Sprintf("%s (%d)", cmp.Or(checks.Name(s), "no system named"), count[s]))
@@ -117,7 +128,7 @@ func unjudged(ctx context.Context, all []Account) (notes []string) {
 // ComputerArgs filter the computers. All filters apply together.
 type ComputerArgs struct {
 	PageArgs
-	Search       string `json:"search,omitempty" jsonschema:"Only computers with this text in the name or the system, for example Windows Server 2016."`
+	Search       string `json:"search,omitempty" jsonschema:"Only computers with this text in the name or the system, for example Windows Server 2016. A text that the relay hides can't be found."`
 	OldSystem    bool   `json:"old_system,omitempty" jsonschema:"Only computers with a Windows that gets no more free updates, or gets them for at most 180 more days."`
 	InactiveDays int    `json:"inactive_days,omitempty" jsonschema:"Only computers that have not signed in for this many days. At most 36500."`
 }
@@ -135,7 +146,9 @@ func (c *Connector) listComputers() *sdk.Tool {
 				if err := age.filter(a.InactiveDays); err != nil {
 					return nil, err
 				}
-				all, err := s.accounts("(&(objectCategory=computer)" + containing(a.Search, "sAMAccountName", "operatingSystem") + ")")
+				all, err := s.accounts("(&(objectCategory=computer)"+containing(a.Search, "sAMAccountName", "operatingSystem")+")", func(p Account) bool {
+					return a.Search == "" || found(ctx, having(a.Search), false, p.sent, p.System)
+				})
 				if err != nil {
 					return nil, err
 				}

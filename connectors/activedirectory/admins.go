@@ -85,7 +85,7 @@ func (s *session) privileged() (all, wide []Privileged, missing, empty []string,
 		}
 		filter += ")"
 	}
-	groups, err := s.accounts(filter + ")")
+	groups, err := s.accounts(filter+")", nil)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

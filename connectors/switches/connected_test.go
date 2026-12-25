@@ -37,6 +37,8 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(localPort+"4.7", "text", description)
 		}
 	}
+	const hiddenPort = `{"port":"password=Ahorn77xQ"}`
+	hiddenName := func(v mock.Values) { v.Set(names+"102", "text", "password=Ahorn77xQ") }
 	for name, c := range map[string]struct {
 		change           func(mock.Values)
 		tool, args, want string
@@ -53,12 +55,15 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(names+"101", "text", "1/1/2")
 			local(7, "312f312f33", "1/1/2")(v)
 		}, "list_neighbors", `{}`, `"items":[{"port":"1/1/3","name":"phone-20"`},
-		"no neighbors, a wrong port": {without(neighborID), "list_neighbors", `{"port":"9/9/9"}`, "no interface with this name"},
-		"no addresses, a wrong port": {without(addresses), "list_mac_addresses", `{"port":"9/9/9"}`, "no interface with this name"},
-		"one table":                  {oneTable, "list_mac_addresses", `{}`, `"items":[{"mac":"00:1b:21:00:00:01","port":"1/1/1","kind":"learned"}],"more":false,"not_offered":["vlans of the addresses","addresses of other VLANs"]`},
-		"no VLAN for the tables":     {without(vlanTable), "list_mac_addresses", onPort2, `{"mac":"00:1b:21:00:00:20","port":"1/1/2","address_table":1020,"kind":"learned"}],"more":false,"not_offered":["vlans of the addresses"]`},
-		"VLANs with one table":       {func(v mock.Values) { v.Set(vlanTable+"10", "gauge", 1020) }, "list_mac_addresses", `{"mac":"00:1b:21:00:00:20"}`, `"vlans":[10,20]`},
-		"an address without a port":  {func(v mock.Values) { v.Address(10, "0.27.33.0.0.2", 0) }, "list_mac_addresses", `{"mac":"00:1b:21:00:00:02"}`, `"items":[{"mac":"00:1b:21:00:00:02","vlans":[10],"kind":"learned"}]`},
+		"an interface with a hidden name": {hiddenName, "list_interfaces", hiddenPort, "error: switch sw1: it has no interface with this name"},
+		"its neighbors":                   {hiddenName, "list_neighbors", hiddenPort, "error: switch sw1: it has no interface with this name"},
+		"its addresses":                   {hiddenName, "list_mac_addresses", hiddenPort, "error: switch sw1: it has no interface with this name"},
+		"no neighbors, a wrong port":      {without(neighborID), "list_neighbors", `{"port":"9/9/9"}`, "no interface with this name"},
+		"no addresses, a wrong port":      {without(addresses), "list_mac_addresses", `{"port":"9/9/9"}`, "no interface with this name"},
+		"one table":                       {oneTable, "list_mac_addresses", `{}`, `"items":[{"mac":"00:1b:21:00:00:01","port":"1/1/1","kind":"learned"}],"more":false,"not_offered":["vlans of the addresses","addresses of other VLANs"]`},
+		"no VLAN for the tables":          {without(vlanTable), "list_mac_addresses", onPort2, `{"mac":"00:1b:21:00:00:20","port":"1/1/2","address_table":1020,"kind":"learned"}],"more":false,"not_offered":["vlans of the addresses"]`},
+		"VLANs with one table":            {func(v mock.Values) { v.Set(vlanTable+"10", "gauge", 1020) }, "list_mac_addresses", `{"mac":"00:1b:21:00:00:20"}`, `"vlans":[10,20]`},
+		"an address without a port":       {func(v mock.Values) { v.Address(10, "0.27.33.0.0.2", 0) }, "list_mac_addresses", `{"mac":"00:1b:21:00:00:02"}`, `"items":[{"mac":"00:1b:21:00:00:02","vlans":[10],"kind":"learned"}]`},
 		"a neighbor's port by its address": {func(v mock.Values) {
 			v.Set(neighborID+"6.900.7.1", "int", 3)
 			v.Set(neighborID+"7.900.7.1", "hex", "001b21000021")

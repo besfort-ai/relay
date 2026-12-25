@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/snmp"
 )
 
@@ -250,11 +251,14 @@ func (r *reading) names() ([]*Interface, error) {
 	return all, nil
 }
 
-// pick returns the interface with this name.
-func pick(all []*Interface, port string) (*Interface, error) {
+// pick returns the interface with this name. One whose name the relay hides can't be asked for.
+func pick(ctx context.Context, all []*Interface, port string) (*Interface, error) {
 	var found []*Interface
 	for _, f := range all {
-		if strings.EqualFold(f.Name, strings.TrimSpace(port)) {
+		if !strings.EqualFold(f.Name, strings.TrimSpace(port)) {
+			continue
+		}
+		if _, hidden := guard.Text(ctx, f.Name); hidden == "" {
 			found = append(found, f)
 		}
 	}
@@ -324,7 +328,7 @@ func (c *Client) Interfaces(ctx context.Context, port string, offset, limit int)
 		}
 		noted(r, all, interfaceFields)
 		if port != "" {
-			f, err := pick(all, port)
+			f, err := pick(ctx, all, port)
 			if err != nil {
 				return err
 			}
