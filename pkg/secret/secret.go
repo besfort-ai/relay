@@ -305,6 +305,9 @@ var (
 		// The quotes with one "\\", and in them others with three.
 		`\\"((?:[^"\\\n]|(?:\\\\){1,2}[^"\\\n]|\\\\\\"|\\[^"\\\n]|\\\\\\\\)+)\\"|\\'((?:[^'\\\n]|(?:\\\\){1,2}[^'\\\n]|\\\\\\'|\\[^'\\\n]|\\\\\\\\)+)\\'|\\+"((?:[^"\\\n]|\\+[^"\\\n])+)\\+"|\\+'((?:[^'\\\n]|\\+[^'\\\n])+)\\+')` +
 		`[^<>{}]{0,200}?[^\pL\pN_.-](?:name|key)\\*["']?\s*[:=]\s*\\*["']([^"'\\<>{}\n]+)\\*["']`)
+	// The same with a number that has no quotes: {"value":123456,"name":"password"}.
+	numberAndName = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.-])value\\*["']?\s*[:=]\s*([0-9]{4,})` +
+		`[,;\s](?:[^<>{}]{0,200}?[^\pL\pN_.-])?(?:name|key)\\*["']?\s*[:=]\s*\\*["']([^"'\\<>{}\n]+)\\*["']`)
 	keyword      = regexp.MustCompile(`(?i)(?:name|key)\\*["']?\s*[:=]\s*\\*["']$`) // right before the name
 	onPage       = regexp.MustCompile(`(?i)<(?:a|label|legend|button|option|select|div|span|p|h[1-6]|li|t[dh]|strong|form|fieldset)\s[^<>]*$`)
 	button       = regexp.MustCompile(`(?i)^[^<>{}]{0,200}?\stype\s*=\s*["']?(?:submit|button|reset|image)\b`)
@@ -519,9 +522,14 @@ func valueOf(s, before string, from, begin, end int) int {
 }
 
 // valueFirst finds a secret whose name stands behind it in the same object or tag.
-func valueFirst(text string) (found [][2]int) {
+func valueFirst(text string) [][2]int {
+	return joined(append(inFront(valueAndName, text), inFront(numberAndName, text)...))
+}
+
+// inFront finds the values that stand in front of their name.
+func inFront(names *regexp.Regexp, text string) (found [][2]int) {
 	const near = 200
-	for _, m := range valueAndName.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range names.FindAllStringSubmatchIndex(text, -1) {
 		var from, to int
 		for i := 2; i < len(m)-2; i += 2 {
 			if m[i] >= 0 {

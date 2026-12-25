@@ -30,7 +30,10 @@ const (
 	kind = `(?:(?:[0-9]|encrypted) )?` // how the value is stored
 	algo = `(?:md5|sha[0-9-]*(?: [0-9]{3})?|hmac-\S+|cmac-\S+)`
 	// Where OSPF has its keys.
-	ospf = `(?:ip )?ospf (?:[0-9]+ )?|area \S+ virtual-link \S+ `
+	ospf  = `(?:ip )?ospf (?:[0-9]+ )?|area \S+ virtual-link \S+ (?:(?:` + times + `|authentication(?: (?:message-digest|null))?) )*`
+	times = `(?:hello-interval|dead-interval|retransmit-interval|transmit-delay|ttl-security hops) [0-9]+`
+	// What follows the key of a RADIUS server.
+	radius = `[a-z-]+ [0-9]+|authentication|accounting|dot1x`
 	// What a trap is about.
 	traps = `aaa_?server|alarms?|all|bgp|config|config-copy|cpu|critical|debug|eigrp|entity|envmon|errdisable|flash|frame-relay|hsrp|ipsec|isakmp|isis|license|mac-notification|memory|not-info|none|ospf|pim|port-security|snmp|storm-control|stpx|syslog|trap-level|tty|vlan-membership|vtp`
 )
@@ -41,23 +44,35 @@ var lines = []form{
 	{[]string{"password", "passwd", "secret", "key", "ascii", "hex"}, true, stored},
 	{[]string{"username"}, true, line(`username `+value+` (?:(?:privilege|role|group|view|algorithm-type) \S+ )*(?:password|secret) `+kind, `role|privilege|group|(?:nt-)?encrypted|mschap|pbkdf2`)},
 	{[]string{"user"}, true, line(`(?:local-)?user `+value+` (?:(?:group|class) \S+ )?password `+stores, ``)},
-	{[]string{"login user"}, true, line(`set system login user `+value+` authentication (?:encrypted-password|plaintext-password|plain-text-password-value) `, ``)},
-	{[]string{"password"}, true, line(`password (?:manager|operator) (?:user-name \S+ )?`+stores, ``)},
+	{[]string{"login user"}, true, line(`set system login user `+value+` (?:class \S+ )?authentication (?:encrypted-password|plaintext-password|plain-text-password-value) `, ``)},
+	{[]string{"root-authentication"}, true, careful(`set system root-authentication (?:encrypted-password|plain-text-password-value) `, ``)},
+	{[]string{"password"}, true, line(`password (?:manager|operator) (?:user-name `+value+` )?`+stores, ``)},
+	{[]string{"password"}, true, careful(`(?:super|set authentication) password (?:(?:level|role) \S+ )?`+stores, ``)},
+	{[]string{"password"}, true, inPlace(`password simple `)},
 	{[]string{"password"}, true, line(`password `+stores, never)},
 	{[]string{"snmp-server"}, true, line(`snmp-server community `+kind, `(?i:ro|rw)|view|group|ipv6|use-acl|vrf|operator|manager|[0-9]+`, oneWord)},
-	{[]string{"snmp"}, true, line(`(?:set (?:service )?snmp community|snmp-agent community(?: (?:read|write))?) (?:(?:cipher|simple) )?`, `acl|alias|authorization|clients?|mib-view|network|user-role|view`)},
+	{[]string{"snmp"}, true, line(`(?:set (?:service )?snmp community|snmp-agent community(?: (?:read|write))?) (?:(?:cipher|simple) )?`, `acl|alias|authorization|clients?|group|mib-view|network|user-role|view`)},
+	{[]string{"usm-user"}, true, careful(`snmp-agent usm-user [^\n]*?authentication-mode `+algo+` (?:(?:cipher|simple) )?`, `acl|privacy-mode`)},
+	{[]string{"usm-user"}, true, careful(`snmp-agent usm-user [^\n]*?privacy-mode \S+ (?:(?:cipher|simple) )?`, `acl`)},
+	{[]string{"set service snmp"}, true, careful(`set service snmp v3 user \S+ (?:auth|privacy) (?:plaintext|encrypted)-(?:password|key) `, ``)},
 	{[]string{"snmp-server"}, true, line(`snmp-server host \S+ (?:(?:traps|informs|vrf \S+) )*(?:version (?:1|2c|3 (?:no)?auth|3 priv) )?`, `udp-port|`+traps)},
 	{[]string{"snmp-server"}, true, line(`snmp-server host [^\n]*?community `+kind, `version|udp-port|`+traps)},
 	{[]string{"snmp-server"}, true, line(`snmp-server user [^\n]*?auth `+algo+` `+kind, `priv|access|localizedkey`)},
 	{[]string{"snmp-server"}, true, line(`snmp-server user [^\n]*?priv (?:(?:3?des|aes)(?:-?[0-9]+)? (?:[0-9]{3} )?)?`, `access|localizedkey`)},
 	{[]string{"isakmp"}, true, line(`(?:crypto )?isakmp key `+kind, `address|hostname`)},
 	{[]string{"pre-shared-"}, true, line(`(?:ikev[12] |set (?:vpn|security) [^\n]*?)?(?:(?:local|remote)-authentication )?pre-shared-(?:key|secret) (?:(?:local|remote|ascii-text|hexadecimal) |(?:address|hostname) \S+ (?:\S+ )?key )?`+kind, ``)},
-	{[]string{"radius-server", "tacacs-server"}, true, line(`(?:radius|tacacs)-server (?:(?:host \S+(?: [0-9]\S*)?|[a-z-]+ [0-9]+|single-connection|non-standard) )*key `+kind, `[a-z-]+ [0-9]+|authentication|accounting|dot1x`)},
-	{[]string{"-key"}, true, line(`(?:`+ospf+`|ntp )?(?:message-digest|authentication)-key [0-9]+ `+algo+` `+kind, `[0-9]+`)},
-	{[]string{"-key"}, true, line(`(?:`+ospf+`)authentication-key `+kind, ``)},
+	{[]string{"set vpn"}, true, careful(`set vpn (?:ipsec authentication psk \S+ secret|l2tp [^\n]*?username \S+ password) `, ``)},
+	{[]string{"set protocols"}, true, careful(`set protocols [^\n]*?authentication-key `, ``)},
+	{[]string{"set system"}, true, careful(`set system (?:radius-server|tacplus-server|login (?:radius|tacacs) server) \S+ (?:port [0-9]+ )?(?:secret|key) `, ``)},
+	{[]string{"radius-server", "tacacs-server"}, true, line(`(?:radius|tacacs)-server (?:(?:host \S+(?: [0-9]\S*)?|[a-z-]+ [0-9]+|single-connection|non-standard) )*key `+kind, radius)},
+	{[]string{"radius-server", "tacacs-server"}, true, careful(`(?:radius|tacacs)-server (?:(?:host \S+(?: [0-9]\S*)?|[a-z-]+ [0-9]+|single-connection|non-standard) )*key `+stores, radius)},
+	{[]string{"-key"}, true, line(`(?:`+ospf+`|ntp )?(?:message-digest|authentication)-key [0-9]+ `+algo+` `+kind, `[0-9]+|`+times)},
+	{[]string{"-key"}, true, line(`(?:`+ospf+`)authentication-key `+kind, times)},
 	{[]string{"isis", "-password"}, true, line(`(?:isis |area-|domain-)password `+kind, `level-[12]|authenticate`)},
 	{[]string{"isis"}, true, line(`isis authentication key `+kind, `level-[12]`)},
-	{[]string{"nhrp", "vrrp", "standby"}, true, line(`(?:ip nhrp|(?:vrrp|standby) [0-9]+) authentication (?:text |md5 key-string )?`+kind, ``)},
+	{[]string{"glbp"}, true, careful(`glbp [0-9]+ authentication (?:text |md5 key-string )?`+kind, `timeout [0-9]+`)},
+	{[]string{"nhrp", "vrrp", "standby"}, true, line(`(?:ip nhrp|(?:vrrp|standby) [0-9]+) authentication (?:text |md5 key-string )?`+kind, `timeout [0-9]+`)},
+	{[]string{"standby"}, true, inPlace(`standby authentication (?:text |md5 key-string )?`+kind, `timeout [0-9]+`)},
 	{[]string{"key-string"}, true, line(`key-string `+kind, ``)},
 	{[]string{"neighbor", "ppp"}, true, line(`(?:neighbor \S+|ppp (?:chap|pap)(?: sent-username \S+)?) password `+kind, ``)},
 	{[]string{"enable"}, true, line(`enable (?:password|secret) (?:level [0-9]+ )?`+kind, never)},
@@ -89,6 +104,7 @@ var (
 	aboutIt = regexp.MustCompile(`(?i)^(?:` + little + `|community|configuration|configured|does|exchange|failed|failure|key|lifetime|mismatch|missing|names?|policy|port|protected|protection|required|rotation|settings?|strings?|traps|unreachable|version|wrong` +
 		`|changed|down|expired|forgotten|incorrect|invalid|lost|offline|rejected|refused|removed|reset|rotated|unknown|updated|used` +
 		`|abgelaufen|entfernt|erreichbar|falsch|fehlt|fehlerhaft|geändert|gesperrt|unbekannt|ungültig|vergessen)$`)
+	aboutMore = regexp.MustCompile(`(?i)^(?:algorithm|check|detected|disabled|enabled|enough|errors?|format|length|method|now|rollover|strength|suite|type)$`)
 )
 
 var (
@@ -125,7 +141,7 @@ var (
 
 // front is what can stand before a command in its line: a number, a quote, the sign of a diff, a prompt
 // such as "sw1(config)#", and words that belong to every command. The line can also be a text in quotes.
-var front = regexp.MustCompile(`(?i)(^|[\r\n"'])[ \t]*(?:[0-9]{1,6}(?:[:|]|\.?[ \t])[ \t]*)?(?:[+<>-][ \t]*)?(?:(?:[\pL\pN_.@:/()~-]{1,80}[#>$]|\[[\pL\pN_.@:/()~-]{1,80}\])[ \t]*)?(?:(?:no|do|default)[ \t]+)*$`)
+var front = regexp.MustCompile(`(?i)(^|[\r\n"'])[ \t]*(?:[0-9]{1,6}(?:[:|]|\.?[ \t])[ \t]*)?(?:[+<>-][ \t]*)?(?:(?:[\pL\pN_.@:/()~-]{1,80}(?: \([\pL\pN_./:-]{1,40}\))?[#>$]|\[\*?[\pL\pN_.@:/()~-]{1,80}\])[ \t]*)?(?:(?:no|do|default)[ \t]+)*$`)
 
 // startsLine reports whether a command begins here, and not a sentence. quote is the one that the line is in.
 func startsLine(text string, at int) (quote string, ok bool) {
@@ -177,6 +193,50 @@ func slashesBefore(s string) int { return len(s) - len(strings.TrimRight(s, `\`)
 
 // line finds the value behind a command. More are the words that can follow it, and last what else can.
 func line(command, more string, last ...string) func(string) [][2]int {
+	return find(command, more, func(string) judge { return func(int, string) bool { return true } }, last...)
+}
+
+// careful is a line whose value can also be one of the words in aboutMore, and then it is no secret.
+func careful(command, more string) func(string) [][2]int {
+	return find(command, more, func(string) judge { return func(_ int, v string) bool { return !aboutMore.MatchString(v) } })
+}
+
+// inPlace is for a line that can also be the name of a rule. It looks at the settings around the line, and at
+// the prompt that a switch shows there.
+func inPlace(command string, more ...string) func(string) [][2]int {
+	return find(command, strings.Join(more, "|"), func(text string) judge {
+		blocks := settings.FindAllStringIndex(text, -1)
+		return func(at int, v string) bool {
+			for len(blocks) > 0 && blocks[0][1] <= at {
+				blocks = blocks[1:]
+			}
+			const deep = 120
+			if aboutMore.MatchString(v) {
+				return false
+			}
+			before := text[max(0, at-deep):at]
+			// In quotes, the line belongs to the settings only when they stand in quotes, too, and when it is an
+			// entry of a list and not the value of a field.
+			if quote, _ := startsLine(text, at); len(blocks) > 0 && blocks[0][0] < at && (quote == "" || strings.HasSuffix(quote, text[blocks[0][0]:blocks[0][0]+1]) && !valueOfField.MatchString(before)) {
+				return true
+			}
+			return deepPrompt.MatchString(before)
+		}
+	})
+}
+
+var (
+	settings     = regexp.MustCompile(`(?m)(?:^|["'])[ \t]*(?:interface|user-interface|line|local-user)[ \t][^\n]*\n(?:[ \t]+[^\n]*\n?)+`)
+	valueOfField = regexp.MustCompile(`[\pL\pN_:=][ \t]*\\*["'][^"'\n]*$`)
+	deepPrompt   = regexp.MustCompile(`(?:\(config-[\pL\pN-]{1,40}\)#|\[\*?[\pL\pN_.@:/()~-]{0,80}-(?:line|luser|ui)[\pL\pN_.@:/()~-]{0,80}\])[ \t]*(?:(?:no|do|default)[ \t]+)*$`)
+)
+
+// judge looks at the place of a command and at the value behind it. It is asked from the start of a text to
+// its end.
+type judge func(at int, value string) bool
+
+// find does the work for these three.
+func find(command, more string, judgeFor func(text string) judge, last ...string) func(string) [][2]int {
 	re := regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.-]|(?:^|\n)[ \t]*-)(` + strings.ReplaceAll(command, " ", gap) + `)` + value)
 	last = append(last, `$`, `[\r\n!]`, `\\*["'][ \t]*(?:$|[\r\n\]}),;])`)
 	if more != "" {
@@ -184,15 +244,20 @@ func line(command, more string, last ...string) func(string) [][2]int {
 	}
 	end := regexp.MustCompile(`^[ \t]*(?:` + strings.Join(last, "|") + `)`)
 	return func(text string) (found [][2]int) {
-		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		all := re.FindAllStringSubmatchIndex(text, -1)
+		if all == nil {
+			return nil
+		}
+		fits := judgeFor(text)
+		for _, m := range all {
 			last := len(m) - 2
-			v, ok := valueAt(text, m[last], m[last+1])
-			if !ok {
+			v, there := valueAt(text, m[last], m[last+1])
+			if !there {
 				continue
 			}
 			quote, command := startsLine(text, m[2])
 			words, user := text[m[2]:m[3]], ""
-			if last > 4 {
+			if last > 4 && m[4] >= 0 {
 				user = text[m[4]:m[5]]
 				words = text[m[2]:m[4]] + text[m[5]:m[3]]
 			}
@@ -205,11 +270,11 @@ func line(command, more string, last ...string) func(string) [][2]int {
 				if v == "" || address(v) {
 					break
 				}
-				if unusual(v) || ordinary && (more != never || strings.Trim(v, "0123456789.") == "") && end.MatchString(text[to:]) && !aboutIt.MatchString(v) {
+				if unusual(v) || ordinary && (more != never || strings.Trim(v, "0123456789.") == "") && end.MatchString(text[to:]) && !aboutIt.MatchString(v) && fits(m[2], v) {
 					found = append(found, [2]int{m[last], to})
 					break
 				}
-				if aboutIt.MatchString(v) && !unusual(text[m[last]:whole]) { // a sentence about it, in a list
+				if !fits(m[2], v) || aboutIt.MatchString(v) && !unusual(text[m[last]:whole]) { // a sentence about it, in a list
 					break
 				}
 			}
@@ -220,10 +285,11 @@ func line(command, more string, last ...string) func(string) [][2]int {
 
 var (
 	lineBlock    = regexp.MustCompile(`(?m)^[ \t]*line[ \t]+(?:vty|con|console|aux|tty)\b[^\n]*\n(?:[ \t]+[^\n]*\n?)+`)
-	linePassword = regexp.MustCompile(`(?m)^([ \t]*password[ \t]+(?:[0-9][ \t]+)?)` + value + `[ \t\r]*$`)
+	linePassword = regexp.MustCompile(`(?m)^((?:[ \t]*[\pL\pN_.@:/~-]{1,80} ?(\(config-line\))[#>])?[ \t]*password[ \t]+(?:[0-9][ \t]+)?)` + value + `[ \t\r]*$`)
 )
 
-// ofLine finds "password x", which stands alone in its line. It looks at the lines around it.
+// ofLine finds "password x", which stands alone in its line. It looks at the lines around it,
+// and at the prompt that a switch shows there.
 func ofLine(text string) (found [][2]int) {
 	blocks := lineBlock.FindAllStringIndex(text, -1)
 	for _, m := range linePassword.FindAllStringSubmatchIndex(text, -1) {
@@ -231,8 +297,9 @@ func ofLine(text string) (found [][2]int) {
 			blocks = blocks[1:]
 		}
 		below := len(blocks) > 0 && blocks[0][0] < m[0]
-		if v, ok := valueAt(text, m[4], m[5]); ok && !address(v) && (unusual(v) || below && !aboutIt.MatchString(v)) {
-			found = append(found, [2]int{m[4], m[4] + len(v)})
+		below = below || m[4] >= 0
+		if v, ok := valueAt(text, m[6], m[7]); ok && !address(v) && (unusual(v) || below && v != "?" && !aboutIt.MatchString(v)) {
+			found = append(found, [2]int{m[6], m[6] + len(v)})
 		}
 	}
 	return found
@@ -308,18 +375,33 @@ var options = eachValue(`(?:^|[\s"'(` + "`" + `])--([\pL][\pL\pN_.-]*)` + gap)
 // A quote inside a word belongs to the password, as in pass"word.
 const inWord = `(?:[^\s"']|["'][^\s"',;)}\]])`
 
-var curl = regexp.MustCompile(`(?i)\bcurl\b[^\n]*?\s(?:-u|(?:--user|--proxy-user)[= \t])[ \t]*(?:` +
-	`"[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"[^":\n]*:(` + escaped + `)|\\*'[^':\n]*:([^'\n]+)|[^\s:"']*:((?:"(?:[^"\\\n,;)}\]]|\\[^\n])(?:[^"\\\n]|\\[^\n])*"|'[^'\n,;)}\]][^'\n]*'|\\+"` + escaped + `\\+")` + inWord + `*|` + inWord + `+))`)
+var (
+	// A command goes on in the next line behind a "\", or behind a "`" or "^" after a blank.
+	curl = regexp.MustCompile("(?i:\\bcurl\\b)(?:[ \\t](?:\\\\+|[`^])[ \\t]*\\r?\\n|\\\\[ \\t]*\\r?\\n[ \\t]|\\n-(?:[uU]|(?i:-user|-proxy-user))|[^\\n])*")
+	// Several options of one letter can stand together, as in "-sku". Those that take a value are not in the
+	// list, because what follows them belongs to them. An option in quotes has a branch of its own: its second
+	// quote does not begin the name.
+	curlSignIn = regexp.MustCompile(`\s(?:["'](?:-` + letters + `["']?|` + long + `(?:["'][ \t]|[= \t]))[ \t]*[^\s:"']*:(` + inWord + `+)|` +
+		`(?:-` + letters + `|` + long + `[= \t])[ \t]*(?:` +
+		`"[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"[^":\n]*:(` + escaped + `)|\\*'[^':\n]*:([^'\n]+)|(?:[^\s:"']*|"[^":\n]*"|'[^':\n]*'):((?:"(?:[^"\\\n,;)}\]]|\\[^\n])(?:[^"\\\n]|\\[^\n])*"|'[^'\n,;)}\]][^'\n]*'|\\+"` + escaped + `\\+")` + inWord + `*|` + inWord + `+)))`)
+)
 
-// curlUser finds the password in "curl --user name:password". In quotes it goes up to the last one.
+const (
+	letters = `[#:0-46afgijklnpqsvBGIJLMNORSVZ]*[uU]`
+	long    = `(?i:--user|--proxy-user)`
+)
+
+// curlUser finds each password in "curl --user name:password". In quotes it goes up to the last one.
 func curlUser(text string) (found [][2]int) {
-	for _, m := range curl.FindAllStringSubmatchIndex(text, -1) {
-		for i := 2; i < len(m); i += 2 {
-			if m[i] < 0 {
-				continue
-			}
-			if _, ok := valueAt(text, m[i], m[i+1]); ok {
-				found = append(found, [2]int{m[i], m[i+1]})
+	for _, c := range curl.FindAllStringIndex(text, -1) {
+		for _, m := range curlSignIn.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
+			for i := 2; i < len(m); i += 2 {
+				if m[i] < 0 {
+					continue
+				}
+				if _, ok := valueAt(text, c[0]+m[i], c[0]+m[i+1]); ok {
+					found = append(found, [2]int{c[0] + m[i], c[0] + m[i+1]})
+				}
 			}
 		}
 	}
