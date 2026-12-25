@@ -123,6 +123,12 @@ func TestMissingField(t *testing.T) {
 	_, complete := review(nil)
 	for _, c := range cases {
 		rep, found := review(map[string][]string{c.path: {c.field}})
+		if unknown := c.path == fortigate.PathPolicies && c.field == "status"; unknown != (rep.PoliciesEnabled == nil) {
+			t.Errorf("without %s: whether the number of enabled policies is unknown: %t", c.field, !unknown)
+		}
+		if countersGone := c.path == fortigate.PathPolicyHits && c.field != "last_used" || c.path == fortigate.PathPolicies && c.field == "policyid"; rep.HitCountersRead == countersGone {
+			t.Errorf("without %s: whether the hit counters were read: %t", c.field, rep.HitCountersRead)
+		}
 		if strings.Contains(strings.Join(rep.Notes, " "), "Set the role") {
 			t.Errorf("without %s: the review says that the roles are not set", c.field)
 		}

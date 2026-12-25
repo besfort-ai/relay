@@ -3,7 +3,10 @@
 
 package fortigate
 
-import "github.com/besfort-ai/relay/internal/checks"
+import (
+	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
+)
 
 // Where Fortinet describes these things.
 const (
@@ -129,6 +132,15 @@ var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	"Logs, attacks that are going on, and how busy the FortiGate is.",
 	"Everything that doesn't pass the FortiGate, such as a second router, or two computers in the same network.",
 }}
+
+// ruleChecks are those that look at a single policy in the common form of a rule.
+var ruleChecks = rules.Checks{
+	AllowsEverything: allowsEverything, AllowsAllOutbound: allowsAllOutbound, OpensService: opensService, NoLogging: noLogging,
+	NeverApplies: neverApplies, NeverUsed: neverUsed, LongUnused: longUnused, SwitchedOff: switchedOff,
+}
+
+// reportOrder is the order of findings with the same severity about one policy.
+var reportOrder = []*checks.Check{allowsEverything, allowsAllOutbound, opensService, unprotected, noLogging, notInspected, neverApplies, neverUsed, longUnused}
 
 // ruleNames are the names of the checks from before they had an ID. Answers keep them.
 var ruleNames = map[string]string{

@@ -1,0 +1,313 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package rules
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/checks"
+)
+
+// Everybody but some addresses, and a service that nobody can look into: the rule is named.
+func TestLookNamesAServiceNobodyKnows(t *testing.T) {
+	service, lan, lost := &checks.Check{ID: "service"}, List{Names: []string{"lan"}}, List{Names: []string{"Lost"}}
+	r := Rule{Label: "7", On: Yes, Allows: Yes, Logs: Yes, FromInternet: Yes, ToInternet: No, In: lan, Out: lan, Unknown: map[Question]string{}, Services: lost,
+		Paths: []Path{{From: List{Names: []string{"Blocked"}, Not: true}, To: List{Names: []string{"all"}, All: true}}}, Unresolved: []Service{{Name: "Lost", Shown: "Lost"}}}
+	got, err := Look(t.Context(), []Rule{r}, Options{Checks: Checks{OpensService: service}, Words: Words{Rule: "rule"}, Now: time.Now(), Stale: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Unresolved, []string{"7 with Lost"}) || len(got.Findings) != 0 {
+		t.Errorf("named are %q, found %+v", got.Unresolved, got.Findings)
+	}
+}
+
+// A rule with an answer that nobody knows never looks fine: a check that needs the answer names it.
+func TestLookNamesWhatNobodyKnows(t *testing.T) {
+	c := Checks{AllowsEverything: &checks.Check{ID: "everything"}, AllowsAllOutbound: &checks.Check{ID: "outbound"}, OpensService: &checks.Check{ID: "service"}, NoLogging: &checks.Check{ID: "logging"},
+		NeverApplies: &checks.Check{ID: "hidden"}, NeverUsed: &checks.Check{ID: "unused"}, LongUnused: &checks.Check{ID: "stale"}, SwitchedOff: &checks.Check{ID: "off"}}
+	lan, anyone := List{Names: []string{"lan"}}, List{Names: []string{"all"}, All: true}
+	good := func() Rule {
+		return Rule{Label: "1", On: Yes, Allows: Yes, Logs: Yes, FromInternet: No, ToInternet: No, In: lan, Out: lan, Paths: []Path{{From: lan, To: lan}}, Services: lan, Unknown: map[Question]string{}}
+	}
+	all := []*checks.Check{c.SwitchedOff, c.AllowsEverything, c.AllowsAllOutbound, c.OpensService, c.NoLogging, c.NeverApplies, c.NeverUsed, c.LongUnused}
+	reach := []*checks.Check{c.AllowsEverything, c.AllowsAllOutbound, c.OpensService, c.NoLogging}
+	for name, x := range map[string]struct {
+		change  func(*Rule)
+		unclear []*checks.Check // named without a reason
+		left    []*checks.Check // named with the reason
+		on      int
+	}{
+		"everything is known":              {func(*Rule) {}, nil, nil, 1},
+		"whether it is on":                 {func(r *Rule) { r.On = CantTell }, all, nil, 0},
+		"whether it is on, with a reason":  {func(r *Rule) { r.On, r.Unknown[WhetherOn] = CantTell, "status" }, nil, all, 0},
+		"only the reason is there":         {func(r *Rule) { r.Unknown[WhetherOn] = "status" }, nil, all, 0},
+		"whether it lets anything through": {func(r *Rule) { r.Allows = CantTell }, reach, nil, 1},
+		"the same with a reason": {func(r *Rule) {
+			r.Allows, r.Unknown[WhoGoesWhere], r.Unknown[WhatIsLogged] = CantTell, "action", "action"
+		}, nil, reach, 1},
+		"whether it logs":                     {func(r *Rule) { r.Logs = CantTell }, reach[3:], nil, 1},
+		"whether it logs, with a reason":      {func(r *Rule) { r.Logs, r.Unknown[WhatIsLogged] = CantTell, "log" }, nil, reach[3:], 1},
+		"whether it logs, but it blocks":      {func(r *Rule) { r.Allows, r.Logs = No, CantTell }, nil, nil, 1},
+		"who goes where, but it blocks":       {func(r *Rule) { r.Allows, r.Unknown[WhoGoesWhere] = No, "x" }, nil, nil, 1},
+		"what comes first":                    {func(r *Rule) { r.Unknown[WhatComesFirst] = "schedule" }, nil, []*checks.Check{c.NeverApplies}, 1},
+		"which counter is its own":            {func(r *Rule) { r.Unknown[WhetherUsed], r.Unknown[WhenUsed] = "number", "number" }, nil, []*checks.Check{c.NeverUsed, c.LongUnused}, 1},
+		"when it was used, and it never was":  {func(r *Rule) { r.Unknown[WhenUsed] = "last use"; r.Hits = new(int64) }, nil, nil, 1},
+		"when it was used, and it was at all": {func(r *Rule) { r.Unknown[WhenUsed] = "last use"; r.Hits = new(int64); *r.Hits = 3 }, nil, []*checks.Check{c.LongUnused}, 1},
+		"the same without a reason":           {func(r *Rule) { r.Hits = new(int64); *r.Hits = 3 }, []*checks.Check{c.LongUnused}, nil, 1},
+		"whether RDP is open to the internet": {func(r *Rule) { r.FromInternet, r.Paths[0].From, r.Risky = CantTell, anyone, []Service{{Name: "lan"}} }, reach[2:3], nil, 1},
+		"the same for a service nobody knows": {func(r *Rule) {
+			r.FromInternet, r.Paths[0].From, r.Unresolved = CantTell, anyone, []Service{{Name: "lan"}}
+		}, reach[2:3], nil, 1},
+		"the same for a list of the maker": {func(r *Rule) {
+			r.FromInternet, r.Paths[0].From, r.Paths[0].To = CantTell, anyone, List{Names: []string{"x"}, Makers: true}
+		}, reach[2:3], nil, 1},
+		"the same for harmless services": {func(r *Rule) { r.FromInternet, r.Paths[0].From = CantTell, anyone }, nil, nil, 1},
+		"RDP, but only for some":         {func(r *Rule) { r.FromInternet, r.Risky = CantTell, []Service{{Name: "lan"}} }, nil, nil, 1},
+		"RDP, with a reason": {func(r *Rule) {
+			r.FromInternet, r.Paths[0].From, r.Risky, r.Unknown[WhoGoesWhere] = CantTell, anyone, []Service{{Name: "lan"}}, "source"
+		}, nil, reach[:3], 1},
+	} {
+		r := good()
+		x.change(&r)
+		got, err := Look(t.Context(), []Rule{r}, Options{Checks: c, Words: Words{Rule: "rule"}, Now: time.Now(), Stale: time.Hour, Counters: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.On != x.on || got.OnKnown != (x.on == 1) || got.Active[0] != (x.on == 1) {
+			t.Errorf("%s: %d are on, known is %t, active is %t", name, got.On, got.OnKnown, got.Active[0])
+		}
+		for _, one := range all {
+			if named := len(got.Unclear[one]) > 0; named != slices.Contains(x.unclear, one) {
+				t.Errorf("%s: %s names it without a reason is %t", name, one.ID, named)
+			}
+			if named := len(got.Left[one]) > 0; named != slices.Contains(x.left, one) {
+				t.Errorf("%s: %s names it with a reason is %t: %v", name, one.ID, named, got.Left[one])
+			}
+		}
+	}
+}
+
+// What a rule lets through is a finding only when it is sure that it lets something through.
+func TestLookFindsOnlyWhatIsSure(t *testing.T) {
+	everything, c := List{Names: []string{"all"}, All: true}, Checks{AllowsEverything: &checks.Check{ID: "everything"}, AllowsAllOutbound: &checks.Check{ID: "outbound"}, LongUnused: &checks.Check{ID: "stale"}, NeverUsed: &checks.Check{ID: "unused"}}
+	now, hits := time.Now(), int64(3)
+	for name, x := range map[string]struct {
+		change   func(*Rule)
+		found    string
+		limited  int
+		noNumber bool
+		noSide   int
+	}{
+		"open":                           {func(*Rule) {}, "everything", 0, false, 0},
+		"to the internet":                {func(r *Rule) { r.ToInternet = Yes }, "outbound", 0, false, 0},
+		"from the internet to it":        {func(r *Rule) { r.FromInternet, r.ToInternet = Yes, Yes }, "everything", 0, false, 0},
+		"maybe from the internet to it":  {func(r *Rule) { r.FromInternet, r.ToInternet = CantTell, Yes }, "", 0, false, 1},
+		"the same, but limited":          {func(r *Rule) { r.FromInternet, r.ToInternet, r.Limited = CantTell, Yes, true }, "", 1, false, 0},
+		"nobody knows what it does":      {func(r *Rule) { r.Allows = CantTell }, "", 0, false, 0},
+		"nobody knows who goes where":    {func(r *Rule) { r.Unknown[WhoGoesWhere] = "source" }, "", 0, false, 0},
+		"its counter can't be told":      {func(r *Rule) { r.Unknown[WhetherUsed] = "number" }, "everything", 0, true, 0},
+		"used exactly at the limit":      {func(r *Rule) { r.LastUsed = new(time.Time); *r.LastUsed = now.Add(-time.Hour) }, "everything", 0, false, 0},
+		"used a moment before the limit": {func(r *Rule) { r.LastUsed = new(time.Time); *r.LastUsed = now.Add(-time.Hour - 1) }, "everything stale", 0, false, 0},
+	} {
+		r := Rule{Label: "1", On: Yes, Allows: Yes, Logs: Yes, FromInternet: No, ToInternet: No, In: everything, Out: everything, Paths: []Path{{From: everything, To: everything}}, Services: everything, Hits: &hits, Unknown: map[Question]string{}}
+		x.change(&r)
+		got, err := Look(t.Context(), []Rule{r}, Options{Checks: c, Words: Words{Rule: "rule"}, Now: now, Stale: time.Hour, Counters: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, f := range got.Findings {
+			found = append(found, f.Check.ID)
+		}
+		if strings.Join(found, " ") != x.found || len(got.Limited[c.AllowsEverything]) != x.limited || got.NoNumber != x.noNumber || len(got.NoSide) != x.noSide {
+			t.Errorf("%s: found %v, limited %v, no number %t, no side %v", name, found, got.Limited, got.NoNumber, got.NoSide)
+		}
+	}
+}
+
+// A rule may hide a later one only when what comes first is known of both, and a counter counts only when
+// it was read.
+func TestLookAtTwoRules(t *testing.T) {
+	c := Checks{NeverApplies: &checks.Check{ID: "hidden"}, NeverUsed: &checks.Check{ID: "unused"}}
+	lan := List{Names: []string{"lan"}}
+	for name, x := range map[string]struct {
+		change  func(earlier, later *Rule)
+		counted bool
+		found   string
+		mayHide int
+	}{
+		"the same rule twice":                {func(_, _ *Rule) {}, true, "unused hidden", 0},
+		"nobody read the counters":           {func(_, _ *Rule) {}, false, "hidden", 0},
+		"the earlier one is limited":         {func(earlier, _ *Rule) { earlier.Limited = true }, false, "", 1},
+		"of the earlier one nobody knows it": {func(earlier, _ *Rule) { earlier.Unknown[WhatComesFirst] = "schedule" }, false, "", 0},
+		"of the later one nobody knows it":   {func(_, later *Rule) { later.Unknown[WhatComesFirst] = "schedule" }, false, "", 0},
+	} {
+		var both [2]Rule
+		for i := range both {
+			both[i] = Rule{On: Yes, Allows: No, In: lan, Out: lan, Paths: []Path{{From: lan, To: lan}}, Services: lan, Hits: new(int64), Unknown: map[Question]string{}}
+		}
+		x.change(&both[0], &both[1])
+		got, err := Look(t.Context(), both[:], Options{Checks: c, Words: Words{Rule: "rule"}, Now: time.Now(), Stale: time.Hour, Counters: x.counted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, f := range got.Findings {
+			found = append(found, f.Check.ID)
+		}
+		if strings.Join(found, " ") != x.found || len(got.MayHide) != x.mayHide {
+			t.Errorf("%s: found %v, may hide %v", name, found, got.MayHide)
+		}
+	}
+}
+
+// A rule for certain sources is a way out when it opens every port to the internet.
+func TestLookForAWayOut(t *testing.T) {
+	list := func(names ...string) List { return List{Names: names, All: slices.Contains(names, "all")} }
+	c := Checks{AllowsEverything: &checks.Check{ID: "everything"}, AllowsAllOutbound: &checks.Check{ID: "outbound"}}
+	for name, x := range map[string]struct {
+		change               func(*Rule)
+		out, noSide, limited int
+		unread               bool
+		title                string // the end of the title of a finding
+		services             string // what its text says about the services
+	}{
+		"for some":                           {func(*Rule) {}, 1, 0, 0, false, "", ""},
+		"to a server":                        {func(r *Rule) { r.Paths[0].To = list("server") }, 0, 0, 0, false, "", ""},
+		"not to the internet":                {func(r *Rule) { r.ToInternet = No }, 0, 0, 0, false, "", ""},
+		"nothing from inside":                {func(r *Rule) { r.FromInside = No }, 0, 0, 0, false, "", ""},
+		"nobody knows where it leads":        {func(r *Rule) { r.ToInternet = CantTell }, 0, 1, 0, false, "", ""},
+		"nobody knows where it comes from":   {func(r *Rule) { r.FromInside = CantTell }, 0, 1, 0, false, "", ""},
+		"limited":                            {func(r *Rule) { r.Limited = true }, 0, 0, 1, false, "", ""},
+		"all but maybe everybody":            {func(r *Rule) { r.Paths[0].From.Not, r.Paths[0].From.Unclear = true, true }, 0, 0, 1, false, "", ""},
+		"for nobody, as far as is known":     {func(r *Rule) { r.Paths[0].From = List{Names: []string{"none"}, Nobody: true, Unclear: true} }, 0, 0, 1, false, "", ""},
+		"all but the lan":                    {func(r *Rule) { r.Paths[0].From.Not = true }, 1, 0, 0, false, "", ""},
+		"the same from next to the internet": {func(r *Rule) { r.Paths[0].From.Not, r.FromInternet = true, Yes }, 0, 0, 1, false, "", ""},
+		"one port":                           {func(r *Rule) { r.Services = list("web") }, 0, 0, 0, false, "", ""},
+		"every port by other names":          {func(r *Rule) { r.Services, r.EveryPort = list("low", "high"), true }, 1, 0, 0, false, "", ""},
+		"maybe every port":                   {func(r *Rule) { r.Services, r.MayBeEveryPort = list("low"), true }, 0, 0, 0, true, "", ""},
+		"maybe every port, not out":          {func(r *Rule) { r.Services, r.MayBeEveryPort, r.ToInternet = list("low"), true, No }, 0, 0, 0, false, "", ""},
+		"maybe every port, not from inside":  {func(r *Rule) { r.Services, r.MayBeEveryPort, r.FromInside = list("low"), true, No }, 0, 0, 0, false, "", ""},
+		"maybe every port for everybody": {func(r *Rule) {
+			r.Services, r.MayBeEveryPort, r.ToInternet, r.Paths[0].From = list("low"), true, No, list("all")
+		}, 0, 0, 0, true, "", ""},
+		"everybody": {func(r *Rule) { r.Paths[0].From = list("all") }, 0, 0, 0, false, "allows every service to the internet", ", every service, "},
+		"everybody by other names": {func(r *Rule) { r.Paths[0].From, r.Services, r.EveryPort = list("all"), list("low", "high"), true }, 0, 0, 0, false,
+			"allows every port to the internet", ", every port, through "},
+		"everybody by other names, not out": {func(r *Rule) {
+			r.Paths[0].From, r.Services, r.EveryPort, r.ToInternet = list("all"), list("low", "high"), true, No
+		}, 0, 0, 0, false, "allows every port from everywhere to everywhere", ", every port, through "},
+		"by both names": {func(r *Rule) { r.Paths[0].From, r.Services, r.EveryPort = list("all"), list("low", "all"), true }, 0, 0, 0, false,
+			"allows every service to the internet", ", every service, "},
+	} {
+		r := Rule{Label: "1", On: Yes, Allows: Yes, Logs: Yes, FromInternet: No, ToInternet: Yes, FromInside: Yes, In: list("lan"), Out: list("wan"),
+			Paths: []Path{{From: list("lan"), To: list("all")}}, Services: list("all"), Unknown: map[Question]string{}}
+		x.change(&r)
+		got, err := Look(t.Context(), []Rule{r}, Options{Checks: c, Words: Words{Rule: "rule", Everywhere: "All", EveryService: "every service"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		limited := len(got.Limited[c.AllowsAllOutbound]) + len(got.Limited[c.AllowsEverything])
+		if len(got.SomeOut) != x.out || len(got.SomeNoSide) != x.noSide || limited != x.limited || got.PortsUnread != x.unread || len(got.NoSide) > 0 || len(got.Findings) > 1 || (len(got.Findings) == 1) != (x.title != "") {
+			t.Errorf("%s: out %v, no side %v, limited %d, unread %t, found %+v", name, got.SomeOut, got.SomeNoSide, limited, got.PortsUnread, got.Findings)
+		} else if x.title != "" && (!strings.HasSuffix(got.Findings[0].Title, x.title) || !strings.HasPrefix(got.Findings[0].Detail, "All"+x.services)) {
+			t.Errorf("%s: %q, %q", name, got.Findings[0].Title, got.Findings[0].Detail)
+		}
+	}
+}
+
+// One rule with services that nobody could look into is enough, wherever it stands.
+func TestLookRemembersUnreadPorts(t *testing.T) {
+	unread := Rule{Label: "1", On: Yes, Allows: Yes, Logs: Yes, FromInternet: No, ToInternet: Yes, FromInside: Yes, MayBeEveryPort: true,
+		Paths: []Path{{From: List{Names: []string{"lan"}}, To: List{Names: []string{"all"}, All: true}}}, Services: List{Names: []string{"low"}}}
+	other := unread
+	other.Label, other.ToInternet, other.Services = "2", No, List{Names: []string{"high"}}
+	for _, all := range [][]Rule{{unread, other}, {other, unread}} {
+		if got, err := Look(t.Context(), all, Options{Words: Words{Rule: "rule"}}); err != nil || !got.PortsUnread {
+			t.Errorf("%s comes first: %t, %v", all[0].Label, got.PortsUnread, err)
+		}
+	}
+}
+
+// A counter without a hit is no finding when something goes through the rule, or when the counter proves nothing.
+func TestLookAtTheCounter(t *testing.T) {
+	now, never := time.Now(), int64(0)
+	c := Checks{NeverUsed: &checks.Check{ID: "unused"}, LongUnused: &checks.Check{ID: "stale"}}
+	for name, x := range map[string]struct {
+		change           func(*Rule)
+		found            string
+		maybe, uncounted int
+	}{
+		"never": {func(*Rule) {}, "unused", 0, 0},
+		"long ago": {func(r *Rule) {
+			r.Hits, r.LastUsed = new(int64), new(time.Time)
+			*r.Hits, *r.LastUsed = 2, now.Add(-2*time.Hour)
+		}, "stale", 0, 0},
+		"never, and it is in use":     {func(r *Rule) { r.InUse = true }, "", 0, 0},
+		"never, which proves nothing": {func(r *Rule) { r.MayBeUsed = true }, "", 1, 0},
+		"long ago, which proves nothing": {func(r *Rule) {
+			r.MayBeUsed, r.Hits, r.LastUsed = true, new(int64), new(time.Time)
+			*r.Hits, *r.LastUsed = 2, now.Add(-2*time.Hour)
+		}, "", 1, 0},
+		"a moment ago, which proves it": {func(r *Rule) { r.MayBeUsed, r.Hits, r.LastUsed = true, new(int64), &now; *r.Hits = 2 }, "", 0, 0},
+		"no counter, and it is in use":  {func(r *Rule) { r.InUse, r.Hits = true, nil }, "", 0, 1},
+	} {
+		r := Rule{Label: "1", On: Yes, Allows: No, Hits: &never, UseNote: " So it is.", More: " And more.", Unknown: map[Question]string{}}
+		x.change(&r)
+		got, err := Look(t.Context(), []Rule{r}, Options{Checks: c, Words: Words{Rule: "rule"}, Now: now, Stale: time.Hour, Counters: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, f := range got.Findings {
+			found = append(found, f.Check.ID)
+			if !strings.HasSuffix(f.Detail, ". So it is. And more.") {
+				t.Errorf("%s: %q", name, f.Detail)
+			}
+		}
+		if strings.Join(found, " ") != x.found || len(got.MayBeUsed) != x.maybe || len(got.NoCounter) != x.uncounted {
+			t.Errorf("%s: found %v, may be used %v, no counter %v", name, found, got.MayBeUsed, got.NoCounter)
+		}
+	}
+}
+
+// The finding says which rule is the one that comes first, for whoever wants to say more about both.
+func TestLookNamesTheRuleThatHides(t *testing.T) {
+	hidden := &checks.Check{ID: "hidden"}
+	everything := List{Names: []string{"all"}, All: true}
+	rule := func(label string, from List) Rule {
+		return Rule{Label: label, On: Yes, Action: "accept", In: from, Out: everything, Services: everything, Paths: []Path{{From: everything, To: everything}}}
+	}
+	list := []Rule{rule("other", List{Names: []string{"dmz"}}), rule("first", List{Names: []string{"lan"}}), rule("second", List{Names: []string{"lan"}})}
+	got, err := Look(t.Context(), list, Options{Checks: Checks{NeverApplies: hidden}, Words: Words{Rule: "rule"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Findings) != 1 || got.Findings[0].Place != 2 || got.Findings[0].HiddenBy != 2 || !strings.Contains(got.Findings[0].Detail, "Rule first comes first") {
+		t.Errorf("found %+v", got.Findings)
+	}
+}
+
+// A rule that has run out hides nothing, and nobody has to look whether it does.
+func TestLookPastARuleThatHasRunOut(t *testing.T) {
+	hidden := &checks.Check{ID: "hidden"}
+	list := List{Names: []string{"lan"}}
+	first := Rule{Label: "1", On: Yes, Ends: true, In: list, Out: list, Services: list, Paths: []Path{{From: list, To: list}}}
+	second := first
+	second.Label, second.Ends = "2", false
+	for over, mayHide := range map[string]int{"": 1, "It ended.": 0} {
+		first.Over = over
+		got, err := Look(t.Context(), []Rule{first, second}, Options{Checks: Checks{NeverApplies: hidden, SwitchedOff: &checks.Check{ID: "off"}}, Words: Words{Rule: "rule"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.MayHide) != mayHide || slices.ContainsFunc(got.Findings, func(f Finding) bool { return f.Check == hidden }) {
+			t.Errorf("%q: may hide %v, found %+v", over, got.MayHide, got.Findings)
+		}
+	}
+}

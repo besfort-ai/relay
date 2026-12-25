@@ -173,6 +173,19 @@ func TestEveryCheck(t *testing.T) {
 			t.Errorf("%s in the worse case: %+v", id, f)
 		}
 	}
+	// Findings of the same severity for one policy stand in the order of their IDs.
+	if f := review(func(r *fortigate.ReviewInput) { cases["FGT-005"].bad(r); hits(0, nil)(r) }); len(f) != 2 || f[0].ID != "FGT-005" || f[1].ID != "FGT-007" {
+		t.Errorf("not inspected and never used: %+v", f)
+	}
+	// What comes from the internet and goes back to it is not a way out for the network behind.
+	for _, c := range []struct{ services, id string }{{"HTTPS", ""}, {"ALL", "FGT-001"}} {
+		f := review(policy(func(p *fortigate.Policy) {
+			p.From, p.Sources, p.Services, p.SecurityProfiles = []string{out}, all, []string{c.services}, nil
+		}))
+		if c.id == "" && len(f) != 0 || c.id != "" && !slices.ContainsFunc(f, func(f fortigate.Finding) bool { return f.ID == c.id }) || slices.ContainsFunc(f, func(f fortigate.Finding) bool { return f.ID == "FGT-002" || f.ID == "FGT-005" }) {
+			t.Errorf("from the internet to the internet with %s: %+v", c.services, f)
+		}
+	}
 }
 
 // People choose the names of address objects. One that sounds like a secret doesn't cost it its address.
@@ -362,5 +375,23 @@ func TestTrafficWithoutAHit(t *testing.T) {
 		if got != c.want || gaps == 1 {
 			t.Errorf("%+v: %q and %d gaps, want %q", c, got, gaps, c.want)
 		}
+	}
+}
+
+// From 7.4.5 on the counters see what comes in through a VPN policy, so there bytes without a hit mean the same as elsewhere.
+func TestVPNTrafficWithoutAHit(t *testing.T) {
+	none, bytes := int64(0), int64(900)
+	rep := fortigate.Review(fortigate.ReviewInput{Status: &fortigate.SystemStatus{Firmware: "v7.4.5"},
+		Policies: []fortigate.Policy{{ID: 7, Enabled: true, Action: "ipsec", From: []string{"lan"}, To: []string{"wan"},
+			Sources: []string{"LAN"}, Destinations: []string{"branch"}, Services: []string{"HTTPS"}, Schedule: "always", Logging: "all"}},
+		Hits: []fortigate.PolicyHits{{ID: 7, HitCount: &none, Bytes: &bytes, ActiveSessions: &none}}})
+	named := 0
+	for _, g := range rep.NotChecked {
+		if strings.Contains(g.Reason, "whether policy 7 is still used. The FortiGate counted traffic, but no new connection.") {
+			named++
+		}
+	}
+	if named != 2 {
+		t.Errorf("named for %d checks, want 2: %+v", named, rep.NotChecked)
 	}
 }

@@ -5,12 +5,13 @@
 // review asks about one. The reader of each kind of firewall translates its rules into this form.
 //
 // Every field can be unknown, and unknown is never taken for good or bad: an Answer is then
-// CantTell, and Unknown says what the firewall left out.
+// CantTell, a number or a time is nil, and Unknown says what the firewall left out.
 package rules
 
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/besfort-ai/relay/internal/checks"
 )
@@ -28,19 +29,49 @@ const (
 // Rule is one rule of a firewall. Its place in the list is the order in which the firewall looks at
 // the rules, and the first one that fits decides. Numbers that the maker gives play no part in that.
 type Rule struct {
+	Label string // how sentences name it, such as "3 (guest)"
+
 	On     Answer
+	Over   string // a sentence that says why the rule has ended by itself, if it has
 	Period string // the name of the times in which it applies, or empty for always
 	Ends   bool   // it stops by itself one day, or nobody knows when
+	// EndUnclear says that the rule may have ended already.
+	EndUnclear bool
 
 	Action string // in the maker's words
+	// Allows says whether the rule simply lets its traffic through. No stands also for one that does
+	// something else with it, such as sending it into a tunnel: the checks of what a rule lets
+	// through don't look at those.
+	Allows Answer
 
-	In, Out  List   // the interfaces
-	Paths    []Path // for IPv4 and for IPv6, in the same order in every rule
-	Services List
-	// EveryPort says that its services open every port together, whatever they are called.
-	EveryPort bool
+	In, Out                  List // the interfaces
+	FromInternet, ToInternet Answer
+	FromInside               Answer // whether traffic of your own can come in there, also next to the internet
+	Paths                    []Path // for IPv4 and for IPv6, in the same order in every rule
+	Services                 List
+	// EveryPort says that its services open every port together, whatever they are called. MayBeEveryPort
+	// says that they may, because nobody could look into them.
+	EveryPort, MayBeEveryPort bool
 	// Limited says that the rule applies to less than all of this says, for example only to some users.
 	Limited bool
+
+	// Risky are those of its services that should not be open to the internet, and Unresolved those that
+	// nobody can look into. They play a part unless FromInternet is No.
+	Risky, Unresolved []Service
+	RiskyNote         string // a sentence for a finding about Risky, with a space in front
+
+	Logs  Answer
+	NoLog string // a sentence that says why nothing is logged
+
+	Hits     *int64     // nil when the rule has no counter
+	LastUsed *time.Time // nil when it was never used or nobody knows
+	InUse    bool       // something goes through it right now, whatever the counter says
+	// MayBeUsed says that a counter without a hit, or an old last use, proves nothing for this rule.
+	MayBeUsed bool
+	UseNote   string // a sentence about the counter, with a space in front
+
+	// More are sentences for the reader of a finding, each with a space in front.
+	More string
 
 	// Unknown has what the firewall left out, in its own words, by the question that needs it. Who
 	// translates a rule fills it. An empty field here can then mean anything.
@@ -53,7 +84,10 @@ type Question int
 const (
 	WhetherOn      Question = iota
 	WhoGoesWhere            // the action, the lists and everything that limits them
+	WhatIsLogged            // the action and the logging
 	WhatComesFirst          // the same as WhoGoesWhere, and when the rule applies
+	WhetherUsed
+	WhenUsed
 )
 
 // Path is where the traffic comes from and where it goes, for one kind of address.
