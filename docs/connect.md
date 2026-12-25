@@ -225,6 +225,7 @@ This is not the record of the calls. That one is the audit file.
 - Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
   version can write something into a line that the older one doesn't know. The older one then takes the file for
   changed and doesn't start. Keep the file: the newer version can still check it.
+  [All steps](update.md#5-go-back) are in the guide for updates.
 
 If the server removed the relay, `besfort run` ends and says so. Connect it with a new code.
 More messages, and what to do: [the connection to a server](problems.md#the-connection-to-a-server)
