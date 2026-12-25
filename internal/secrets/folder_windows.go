@@ -221,13 +221,13 @@ func (p place) changeable(path, who string) error {
 		advice = fmt.Sprintf("If that is your own account, for example because you opened the folder in Explorer and clicked \"Continue\", read the files. If they are right, "+
 			"take the right away in a terminal opened with \"Run as administrator\" (icacls \"%s\" /remove:g *%s) and try again. In every other case: ", path, who)
 	}
-	return p.refuse(path, ": "+name+" can change it", advice)
+	return p.refuse(path, `: "`+name+`" can change it`, advice)
 }
 
 // moved refuses a file that who can change by a right from a folder.
 func (p place) moved(path, who string) error {
 	name, _ := account(who)
-	return p.refuse(path, ": "+name+" can change it", "A file that was moved keeps the rights from its old folder. If you moved it there yourself, read it. If it is right, "+
+	return p.refuse(path, `: "`+name+`" can change it`, "A file that was moved keeps the rights from its old folder. If you moved it there yourself, read it. If it is right, "+
 		"copy it under a new name in a terminal opened with \"Run as administrator\", delete the moved one and give the copy its name. In every other case: ")
 }
 
