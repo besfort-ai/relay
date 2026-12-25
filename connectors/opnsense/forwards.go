@@ -108,6 +108,8 @@ func stops(earlier []rules.Rule, rule *rules.Rule) rules.Answer {
 }
 
 // reached is the port that somebody reaches inside. When a range is forwarded, inside_ports is only the first one.
+// That goes for a range that is written out: all ports of an alias outside go to the one port inside.
+// https://github.com/opnsense/core/blob/stable/26.7/src/opnsense/mvc/app/library/OPNsense/Firewall/ForwardRule.php
 // OPNsense takes "any" there for the port that was asked for.
 func (r *NATRule) reached() string {
 	if r.InsidePorts == "" || r.InsidePorts == "any" {
