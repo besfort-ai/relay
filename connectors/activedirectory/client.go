@@ -49,7 +49,7 @@ var readable = []string{
 	"name", "minPwdLength", "pwdHistoryLength", "pwdProperties", "maxPwdAge", "minPwdAge", "lockoutThreshold", "lockoutDuration", "lockOutObservationWindow",
 	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
-	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion",
+	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 }
 
 // searchable are attributes that only stand in filters. A filter on a secret attribute would tell

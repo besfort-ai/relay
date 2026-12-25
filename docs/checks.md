@@ -140,3 +140,166 @@ No finding about these does not mean that they are fine.
 - Whether the firmware has known bugs, and whether licenses and signatures are up to date. The report names the version, and says when the relay was not tested with it.
 - Logs, attacks that are going on, and how busy the FortiGate is.
 - Everything that doesn't pass the FortiGate, such as a second router, or two computers in the same network.
+
+## Active Directory
+
+Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
+
+### AD-001: A password never expires
+
+- Severity: low, medium for an administrator
+- Example: The account `svc-backup` has "Password never expires" ticked, and its password is from 2017.
+- Why it matters: Whoever learns this password can use it for as long as nobody changes it by hand. Service accounts often have it, and their passwords are old and known to many.
+- What to do: For a service, use a group managed service account: Windows then changes the password by itself. For a person, turn the option off, or make sure of a second factor and change the password as soon as it may be known.
+- Where: Active Directory Users and Computers, the account's Properties, Account tab, Account options: "Password never expires". A group managed service account is made with PowerShell: `New-ADServiceAccount`.
+- Fine to leave: For a person with a long password of their own and a second factor. Never for an administrator.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview)
+
+### AD-002: An account needs no password
+
+- Severity: medium, high for an administrator
+- Example: The account `kiosk` has the option PASSWD_NOTREQD. Older programs that make accounts often leave it behind.
+- Why it matters: The password rules don't apply to this account. It can have an empty password, and nobody notices.
+- What to do: Set a password first, then turn the option off: Set-ADUser NAME -PasswordNotRequired $false.
+- Where: In PowerShell, because the Account tab doesn't show it: `Set-ADUser NAME -PasswordNotRequired $false`.
+- Fine to leave: Never. It costs nothing to turn it off, once the account has a password.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+
+### AD-003: Passwords are stored so that they can be turned back
+
+- Severity: high
+- Example: The option is ticked for one account, or it is turned on in the password rules of the whole domain.
+- Why it matters: Whoever gets a copy of the directory, for example from a backup, can read these passwords as they are typed.
+- What to do: Turn off "Store password using reversible encryption", then change the password. Until then the old one stays stored that way.
+- Where: Active Directory Users and Computers, the account's Properties, Account tab, Account options: "Store password using reversible encryption". For the whole domain: Group Policy Management, Default Domain Policy, Password Policy.
+- Fine to leave: Only as long as a program needs it that can't sign in any other way, such as an old dial-in with CHAP. Then give those people an account for nothing else.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/store-passwords-using-reversible-encryption)
+
+### AD-004: An account signs in without Kerberos pre-authentication
+
+- Severity: medium, high for an administrator
+- Example: The account `svc-old` has "Do not require Kerberos preauthentication" ticked.
+- Why it matters: Anybody on the network can ask for data that is encrypted with this password, and then guess the password on their own computer without being seen or locked out.
+- What to do: Turn off "Do not require Kerberos preauthentication" and set a long new password. If an old program needs the option, replace the program.
+- Where: Active Directory Users and Computers, the account's Properties, Account tab, Account options: "Do not require Kerberos preauthentication".
+- Fine to leave: Hardly ever. Only for an old program that can't do it, with a long random password and without any admin rights.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+
+### AD-005: An account may only use DES encryption
+
+- Severity: medium, high for an administrator
+- Example: The account `svc-unix` has the option for DES ticked, from a time when a Unix server needed it.
+- Why it matters: DES was broken long ago. What it protects can be read, and new Windows versions refuse it.
+- What to do: Turn off "Use only Kerberos DES encryption types for this account", then change the password so that new keys are made.
+- Where: Active Directory Users and Computers, the account's Properties, Account tab, Account options: "Use only Kerberos DES encryption types for this account".
+- Fine to leave: Never. What still needs DES should be replaced.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+
+### AD-006: An account was not used for 90 days
+
+- Severity: low, medium for an administrator
+- Example: Pat Example left in spring. The account is still enabled, and its last sign-in is from March.
+- Why it matters: Often the person has left. Nobody notices when somebody else uses the account.
+- What to do: Ask whether it is still needed. If not, disable it, and delete it some weeks later.
+- Where: Active Directory Users and Computers: right-click the account, Disable Account.
+- Fine to leave: For somebody who is away for long, or for an account kept for emergencies that is locked away. Disable the first one until the person is back.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
+
+### AD-007: An account is older than 30 days and was never used
+
+- Severity: low, medium for an administrator
+- Example: An account made in January for a trainee who never came. It is enabled, and nobody has ever signed in with it.
+- Why it matters: It often still has its first password, which more than one person knows.
+- What to do: Ask who it was made for. Disable it if nobody needs it, or give it a new password.
+- Where: Active Directory Users and Computers: right-click the account, Disable Account or Reset Password.
+- Fine to leave: For an account kept for emergencies, when its password is locked away and somebody checks it once a year.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
+
+### AD-008: A description may hold a password
+
+- Severity: medium, high for an administrator
+- Example: The description of `scanner` says `Password: Example-2019`.
+- Why it matters: Every account of the domain can read descriptions. The relay looks for words such as "password" and for texts that look like one, so it can be wrong.
+- What to do: Look at the description in Active Directory Users and Computers. If it is a password, change the password first, then delete the text.
+- Where: Active Directory Users and Computers, the account's Properties, General tab, Description. Reset Password is in the menu of the right mouse button.
+- Fine to leave: When you have looked and the text is no password.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts)
+
+### AD-009: Domain Admins has more than five members
+
+- Severity: medium
+- Example: Domain Admins has nine enabled members, three of them through another group.
+- Why it matters: Each of them can do everything in the domain. One stolen password is enough.
+- What to do: Keep a few accounts that are used for nothing else. Give everybody else only the rights they need, for example for a part of the domain.
+- Where: Active Directory Users and Computers, the group's Properties, Members tab. For smaller rights: right-click a part of the domain, Delegate Control.
+- Fine to leave: In a large organization with many administrators, when each of them has an account of its own for this and uses another one for daily work.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-f--securing-domain-admins-groups-in-active-directory)
+
+### AD-010: A disabled account is still in an admin group
+
+- Severity: low
+- Example: A former colleague's account is disabled, and still a member of Domain Admins.
+- Why it matters: Whoever enables it again, by mistake or on purpose, gets an administrator at once.
+- What to do: Take it out of the group.
+- Where: Active Directory Users and Computers, the account's Properties, Member Of tab: select the group, Remove.
+- Fine to leave: For the built-in Administrator, when you disabled it on purpose: it can't leave the group Administrators.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)
+
+### AD-011: An administrator's password is older than a year
+
+- Severity: medium
+- Example: The password of `admin-pat` is 700 days old, and the account is in Domain Admins.
+- Why it matters: The longer it stays the same, the more places and people may know it: old scripts, notes, former colleagues.
+- What to do: Change it, and look for scripts and services that still use the old one.
+- Where: Active Directory Users and Computers: right-click the account, Reset Password.
+- Fine to leave: For an account kept for emergencies, with a long random password that is locked away and was not used since.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)
+
+### AD-012: An administrator has a service name
+
+- Severity: high
+- Example: The account that a SQL Server runs with has a service name and is in Domain Admins.
+- Why it matters: Every account of the domain can ask for data that is encrypted with the password of an account with a service name (SPN), and then guess the password without being seen or locked out. Here that would make somebody an administrator.
+- What to do: Run the service with an account of its own that has no admin rights, best a group managed service account, and remove the service name from this one.
+- Where: `setspn -L OLD` lists the service names. Give the service the new account. Then take the name from the old one with `setspn -D SPN OLD`, and at once give it to the new one with `setspn -S SPN NEW`. In between, Kerberos sign-ins to the service can fail.
+- Fine to leave: Never.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview)
+
+### AD-013: The password of krbtgt is older than 180 days
+
+- Severity: medium
+- Example: The password of krbtgt is from the day the domain was made.
+- Why it matters: All sign-ins of the domain rest on this one password. Whoever once stole it can sign in as anybody until it is changed twice.
+- What to do: Change it. Wait until all domain controllers have it, and at least ten hours, or longer when a ticket in your domain is valid for longer. Then change it a second time. Follow Microsoft's guide.
+- Where: Active Directory Users and Computers: turn on View, Advanced Features, or krbtgt stays hidden. Then Users: right-click krbtgt, Reset Password. What you type there doesn't matter, Windows makes its own.
+- Fine to leave: Never for long. But don't change it twice in a hurry: that breaks all sign-ins until people and services sign in again.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password)
+
+### AD-021: Everybody is in an admin group
+
+- Severity: high
+- Example: Authenticated Users is in the group Administrators, because a program did not work without it.
+- Why it matters: Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator.
+- What to do: Take it out of the group, and give the few people who need these rights accounts of their own for it.
+- Where: Active Directory Users and Computers, the group's Properties, Members tab: select the identity, Remove.
+- Fine to leave: Never.
+- [Documentation of the maker](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)
+
+### What the Active Directory review does not look at
+
+No finding about these does not mean that they are fine.
+
+- Passwords and service names of computers and managed service accounts in an admin group. Windows changes these passwords by itself, so AD-011 and AD-012 look only at users. AD-009 and AD-010 count them all.
+- Rights on single accounts and groups, such as who may reset the password of an administrator. Somebody can be as powerful as an administrator that way without being in an admin group.
+- Admin groups of your own, and DnsAdmins. The review knows eleven groups that Windows brings along, such as Domain Admins, Administrators and Backup Operators, with everybody who is in them through other groups.
+- Whether a password is easy to guess, or known to others. The relay never sees passwords or their hashes.
+- Service names of ordinary accounts. AD-012 looks at administrators only.
+- Disabled accounts, except those in an admin group (AD-010).
+- The passwords of read-only domain controllers, whose accounts are called krbtgt with a number. AD-013 looks at krbtgt itself.
+- Password rules for single groups. Only administrators can read them.
+- The certificate service of Windows and its templates.
+- Other domains of the same forest, and trust between domains.
+- Accounts in Microsoft Entra ID.
+- Who signs in when and from where, and attacks that are going on.
+- Backups of the domain controllers, and whether they pass changes on to each other.
+- The computers, and the settings of the domain other than its password for krbtgt.

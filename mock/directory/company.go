@@ -113,8 +113,11 @@ func (s *Server) fill(people int) {
 	s.group("CN=Domain Users,"+users, 513, global, "All people")
 	s.group("CN=Schema Admins,"+users, 518, global, "")
 	s.group("CN=Enterprise Admins,"+users, 519, global, "")
+	s.group("CN=Group Policy Creator Owners,"+users, 520, global, "")
 	s.group("CN=Administrators,"+builtin, 544, domainLocal, "")
 	s.group("CN=Account Operators,"+builtin, 548, domainLocal, "")
+	s.group("CN=Server Operators,"+builtin, 549, domainLocal, "")
+	s.group("CN=Print Operators,"+builtin, 550, domainLocal, "")
 	s.group("CN=Backup Operators,"+builtin, 551, domainLocal, "")
 	for i, name := range Departments {
 		s.group(GroupDN(name), 2000+uint32(i), global, "Everybody in "+name)

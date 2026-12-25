@@ -139,6 +139,7 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 | Tool | Answers |
 |---|---|
+| `review_directory` | Which common mistakes are there with accounts and administrators? |
 | `get_directory_domain` | What are the password and lockout rules? |
 | `list_directory_users` | Who is disabled, locked, never signed in, or hasn't for 90 days? Whose password never expires? |
 | `list_directory_groups` | Which groups are there? |
@@ -148,6 +149,17 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 Lists come in pages and say how many there are in all. If a part of the domain controller's
 answer is missing, there is an error and no list with gaps.
+
+The review runs in the relay as well: `besfort review --device NAME`, or ask your AI client.
+[All checks](checks.md) says what it looks for.
+
+A check the relay can't answer is never shown as fine. The report starts with these checks
+and the reason, for example that the relay's account may not read something, or that a member of an
+admin group belongs to another domain. `besfort review` then ends with exit code 3.
+
+The last sign-in in the directory can be up to 14 days too old. So an account counts as not used
+for 90 days only when the directory says 104. A description that may hold a password is never
+shown, only the name of the account.
 
 ## Safety rules in the code
 
