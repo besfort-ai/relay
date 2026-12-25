@@ -119,33 +119,14 @@ type vip struct {
 func (c *Client) NATRules(ctx context.Context) ([]NATRule, error) {
 	out := []NATRule{}
 	for _, six := range []bool{false, true} {
-		vips, groups, pools := PathVIPs, PathVIPGroups, PathIPPools
+		forwards, err := c.forwards(ctx, six)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, forwards...)
+		pools := PathIPPools
 		if six {
-			vips, groups, pools = PathVIPs6, PathVIPGroups6, PathIPPools6
-		}
-		var raw []entry[vip]
-		if _, err := c.get(ctx, vips, &raw); err != nil {
-			return nil, err
-		}
-		for _, e := range raw {
-			out = append(out, forward(e, six))
-		}
-		var g []entry[struct {
-			Name      string    `json:"name"`
-			Interface string    `json:"interface"`
-			Member    []nameRef `json:"member"`
-			Comments  string    `json:"comments"`
-		}]
-		if _, err := c.get(ctx, groups, &g); err != nil {
-			return nil, err
-		}
-		for _, e := range g {
-			r := NATRule{Kind: "group", Name: e.raw.Name, Interfaces: some(e.raw.Interface), Members: names(e.raw.Member), Comment: e.raw.Comments,
-				NotSent: append(e.notSent("name"), e.without("member")...)}
-			if !six { // a group for IPv6 has no interface
-				r.NotSent = append(r.NotSent, e.notSent("interface")...)
-			}
-			out = append(out, r)
+			pools = PathIPPools6
 		}
 		var p []entry[struct {
 			Name     string `json:"name"`
@@ -170,6 +151,39 @@ func (c *Client) NATRules(ctx context.Context) ([]NATRule, error) {
 			}
 			out = append(out, r)
 		}
+	}
+	return out, nil
+}
+
+// forwards are the virtual IPs and their groups, for IPv4 or with six for IPv6.
+func (c *Client) forwards(ctx context.Context, six bool) (out []NATRule, _ error) {
+	vips, groups := PathVIPs, PathVIPGroups
+	if six {
+		vips, groups = PathVIPs6, PathVIPGroups6
+	}
+	var raw []entry[vip]
+	if _, err := c.get(ctx, vips, &raw); err != nil {
+		return nil, err
+	}
+	for _, e := range raw {
+		out = append(out, forward(e, six))
+	}
+	var g []entry[struct {
+		Name      string    `json:"name"`
+		Interface string    `json:"interface"`
+		Member    []nameRef `json:"member"`
+		Comments  string    `json:"comments"`
+	}]
+	if _, err := c.get(ctx, groups, &g); err != nil {
+		return nil, err
+	}
+	for _, e := range g {
+		r := NATRule{Kind: "group", Name: e.raw.Name, Interfaces: some(e.raw.Interface), Members: names(e.raw.Member), Comment: e.raw.Comments,
+			NotSent: append(e.notSent("name"), e.without("member")...)}
+		if !six { // a group for IPv6 has no interface
+			r.NotSent = append(r.NotSent, e.notSent("interface")...)
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }
