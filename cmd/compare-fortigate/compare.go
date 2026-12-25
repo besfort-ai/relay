@@ -1311,14 +1311,14 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 		}
 	}
 	if len(before["cmdb/firewall/policy"].entries) == 0 {
-		add("FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-006", "FGT-007", "FGT-008", "FGT-009")
+		add("FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-006", "FGT-007", "FGT-008", "FGT-009", "FGT-011")
 	}
 	i := before["cmdb/system/interface"]
 	if !i.read() || !slices.ContainsFunc(i.entries, func(o object) bool { return o["role"] == "wan" || o["role"] == nil }) {
-		add("FGT-002", "FGT-003", "FGT-005", "FGT-010")
+		add("FGT-002", "FGT-003", "FGT-005", "FGT-010", "FGT-011")
 	}
 	if refusedList(before, "cmdb/system/zone") || refusedList(before, "cmdb/system/sdwan") {
-		add("FGT-002", "FGT-003", "FGT-005")
+		add("FGT-002", "FGT-003", "FGT-005", "FGT-011")
 	}
 	// The review looks inside the address objects that a policy names, for each version of IP.
 	for _, ip := range []string{"", "6"} {
@@ -1327,7 +1327,7 @@ func leftOut(before map[string]*reading, allCounted bool) []string {
 			return slices.ContainsFunc(append(e.names("srcaddr"+ip), e.names("dstaddr"+ip)...), func(n any) bool { return n != "all" && n != "none" })
 		})
 		if named && (refusedList(before, "cmdb/firewall/address"+ip) || refusedList(before, "cmdb/firewall/addrgrp"+ip)) {
-			add("FGT-001", "FGT-002", "FGT-003")
+			add("FGT-001", "FGT-002", "FGT-003", "FGT-011")
 			if len(before["cmdb/firewall/policy"].entries) > 1 {
 				add("FGT-006") // the only one that compares policies with each other
 			}

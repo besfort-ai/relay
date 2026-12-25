@@ -129,6 +129,8 @@ func TestEveryCheck(t *testing.T) {
 		"FGT-008": {hits(5, day(91)), hits(5, day(89)), "low"},
 		"FGT-009": {policy(func(p *fortigate.Policy) { p.Enabled = false }), policy(func(*fortigate.Policy) {}), "info"},
 		"FGT-010": {access("ping", "ssh"), access("ping"), "medium"},
+		"FGT-011": {policy(func(p *fortigate.Policy) { p.From, p.To, p.Sources = []string{out}, []string{in}, all }),
+			policy(func(p *fortigate.Policy) { p.From, p.To = []string{out}, []string{in} }), "low"},
 	}
 	report := func(c change) *fortigate.Report {
 		r := fortigate.ReviewInput{Now: now, Policies: []fortigate.Policy{fine}, Interfaces: []fortigate.Interface{{Name: in}, {Name: out, Role: "wan"}}}
