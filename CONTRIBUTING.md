@@ -46,7 +46,7 @@ has none before it: look at every package in `go.mod` and every action.
 In the same release, the notes about the one before go out, because it has all of it now:
 
 ```sh
-git grep -nE 'Not in v|v0\.1\.0|newer versions' -- docs internal/checks # with the number of the last release
+git grep -nE 'Not in v|v0\.1\.0|newer versions' -- docs internal/checks internal/tried # with the number of the last release
 ```
 
 Run `go generate ./internal/support` too. It collects the words of the relay's messages, because the file from
