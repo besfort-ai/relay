@@ -87,8 +87,6 @@ itself, because a domain can lock it after some wrong tries.
 **An AI often asks more than one question** before it answers you. The relay lets 60 of them through in a minute, or more
 when it has many devices. Another number goes into [`calls_per_minute`](problems.md#the-answers-look-odd) in the config.
 
-**Not in v0.2.0:** where a device is plugged in, the review of a switch, and the port forwards of an OPNsense.
-
 These numbers come from simulated devices. A real one can need a few more requests, for example when it has several pages of
 addresses.
 

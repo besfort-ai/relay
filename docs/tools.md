@@ -1,13 +1,5 @@
 # Tools and checks
 
-**Not in v0.2.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
-
-- the tool `find_device_port`
-- `list_nat_rules` for an OPNsense
-- the review of a network switch, `review_switch`
-- the review of an OPNsense, `review_firewall`
-- the setting that keeps [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) in the company
-
 Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
 
 ## FortiGate firewalls
@@ -233,7 +225,7 @@ alias whose addresses come from the internet, the report starts with it, and the
   recognize.
 - **Audit or nothing.** Every call that reaches a tool is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld. A call that was canceled
-  has a line too, with the outcome `canceled`, also when its question to a FortiGate still goes on (not in v0.2.0). The decision `denied`
+  has a line too, with the outcome `canceled`, also when its question to a FortiGate still goes on. The decision `denied`
   says that the call never reached its tool. In one minute, 20 denied calls get their own line.
   The others are counted, and a line with `left_out` gives their number.
 - **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates).

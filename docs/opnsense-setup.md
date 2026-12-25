@@ -1,7 +1,5 @@
 # OPNsense setup: an API key for the relay
 
-**Not in v0.2.0:** the port forwards. To read them now, [build the relay yourself](start.md#newer-than-the-release).
-
 The relay reads OPNsense firewalls through their API, from version 26.7 on, and port forwards from 26.7.4 on. It was
 tried with OPNsense 26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from
 the [public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.
@@ -113,18 +111,17 @@ What the assistant reads goes to the company that runs its AI model, unless the 
   list of interfaces has these names as `id`.
 - **"Review my OPNsense firewall"** looks for rules that are too open, and for rules that never apply because
   another one comes first. [The checks](checks.md) say what each finding means, and what is not looked at.
-  Not in v0.2.0.
 - Rules in the new form whose interface doesn't exist any more are marked `not_applied`.
 - OPNsense counts packets for each rule, but doesn't say when a rule was last used. The numbers can be 5 minutes
   old.
 - OPNsense calls an IPsec connection "connected" while it only tries. The relay says `up` only when there is
   a tunnel for traffic. One tunnel is enough for that: others of the same connection can still be missing.
 - OPNsense lists IPsec and WireGuard only while the service runs. When there is none, the answer says so.
-  An instance of WireGuard is listed on its own when it is down, or when it has no peer. Not in v0.2.0.
+  An instance of WireGuard is listed on its own when it is down, or when it has no peer.
 - Without the right "System: Gateways", `besfort check` and `get_device_status` still give the name and the
-  version, and a note names the right. Not in v0.2.0.
+  version, and a note names the right.
 - For rules of a group of interfaces, OPNsense doesn't say which interfaces are in it. The answer says how many
-  such rules there are. Not in v0.2.0.
+  such rules there are.
 - An OpenVPN client without an address in the VPN is `unknown`: it may only be trying to sign in.
 - An alias can come from a web page. The relay shows only the name of that web server, because a password or a
   key can stand anywhere in the rest of the address. When an entry of the alias can be a part of such an

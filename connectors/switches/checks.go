@@ -28,7 +28,7 @@ var (
 )
 
 // Checks are all checks of the switch review.
-var Checks = checks.System{Name: "Network switch", Note: "**Not in v0.2.0.**", Checks: []*checks.Check{checkErrors, checkHalf, checkReadable}, NotLookedAt: []string{
+var Checks = checks.System{Name: "Network switch", Checks: []*checks.Check{checkErrors, checkHalf, checkReadable}, NotLookedAt: []string{
 	"Ports with fewer than 100 broken packets, or fewer than 1 in 1,000.",
 	"Counters that are missing on a port that is down. The report names only those of the other ports.",
 	"Whether a counter still grows. The review reads each one once.",

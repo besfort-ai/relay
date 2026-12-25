@@ -194,7 +194,7 @@ until it is up, then restart the relay. Too many requests also lead to `HTTP 429
 A question that gets no answer can also have been a try with a wrong key. When the FortiGate
 is too slow, or you stop a question, the relay waits a minute before it asks again, and 5
 minutes when that goes on. Until then the error says what happened last. A key that worked
-before gets one more try first. **Not in v0.2.0:** you are free at once when you stop a question, but the relay
+before gets one more try first. You are free at once when you stop a question, but the relay
 goes on waiting for its answer, up to the time limit and for one such question at a time. A good answer
 shows that the key is right, and then nobody has to wait.
 
@@ -272,8 +272,6 @@ To check your admins, look under System > Administrators on the FortiGate. The
 [review of a backup file](backup-review.md#3-look-at-the-admins) lists them.
 
 ## Keep users and public addresses in the company
-
-**Not in v0.2.0,** so [build the relay yourself](start.md#newer-than-the-release) for it.
 
 Your AI client sends what a tool answers to its provider. If the provider shouldn't get to know who works for
 you and which public addresses are yours, set this for the FortiGate in the config and restart the relay:

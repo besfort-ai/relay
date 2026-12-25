@@ -54,7 +54,7 @@ var (
 )
 
 // Checks are all checks of the OPNsense review.
-var Checks = checks.System{Name: "OPNsense", Note: "**Not in v0.2.0.**", Checks: []*checks.Check{checkEverything, checkOpens, checkNoLog, checkHidden, checkOff, checkGone, checkForward}, NotLookedAt: []string{
+var Checks = checks.System{Name: "OPNsense", Checks: []*checks.Check{checkEverything, checkOpens, checkNoLog, checkHidden, checkOff, checkGone, checkForward}, NotLookedAt: []string{
 	"Rules in the old form that are switched off. OPNsense doesn't send them.",
 	"One-to-one NAT, and ports that programs open over UPnP.",
 	"What an exception or another port forward above takes away from a port forward. OPN-007 can name one that gets no traffic because of that. An exception with a rule of its own is looked at, because that rule opens a port.",

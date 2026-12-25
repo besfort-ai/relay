@@ -151,8 +151,6 @@ No finding about these does not mean that they are fine.
 
 ## OPNsense
 
-**Not in v0.2.0.**
-
 ### OPN-001: A rule allows everything
 
 - Severity: medium, high when the rule is for the side of the internet
@@ -240,8 +238,6 @@ No finding about these does not mean that they are fine.
 - The version of OPNsense, its updates, users, plugins, intrusion detection and VPN settings.
 
 ## Network switch
-
-**Not in v0.2.0.**
 
 ### SW-001: Many broken packets on a port
 

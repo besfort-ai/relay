@@ -51,7 +51,7 @@ again: each try with a wrong password counts.
 
 ## The domain controller doesn't answer
 
-**Not in v0.2.0.** Most of the table above goes for a domain, too, but a browser can't open `ldaps://`. These are different:
+Most of the table above goes for a domain, too, but a browser can't open `ldaps://`. These are different:
 
 | What you see | Why | What to do |
 |---|---|---|
@@ -96,7 +96,7 @@ This is also true on Linux when the relays run [under a user of their own](linux
 | `[removed by relay: secret]` | The text looked like a password or key | Nothing. If it was none, please [tell us](https://github.com/besfort-ai/relay/issues) what kind of text it was, without the text |
 | `[removed by relay: text looked like instructions to an AI]` | Somebody wrote a text into the FortiGate that an AI could take for an order | Read it on the FortiGate and find out who wrote it |
 | `could not set up this device when it started` | Its key or a password is missing, or a setting is wrong. The other devices work | Run `besfort check` on the computer of the relay. It says what is wrong. Correct it, then restart the relay |
-| `could not write its audit log` | The relay answers nothing that it can't write down. Mostly the disk is full | Make room on the disk that holds the [record of calls](#the-record-of-calls). The relay then goes on by itself, without a restart. `besfort check` says it too (not in v0.2.0). For the service on Linux, [let systemd start the check](connect.md#linux): root can still have room when the service has none |
+| `could not write its audit log` | The relay answers nothing that it can't write down. Mostly the disk is full | Make room on the disk that holds the [record of calls](#the-record-of-calls). The relay then goes on by itself, without a restart. `besfort check` says it too. For the service on Linux, [let systemd start the check](connect.md#linux): root can still have room when the service has none |
 | `Too many calls in a short time` | The relay allows 60 calls a minute, and at most 10 at once. With more than 10 devices it is more | Wait a minute. `calls_per_minute` in the config changes the number. More about [many FortiGates](fortigate-setup.md#several-fortigates) |
 | A check stands under "not checked" | The relay couldn't read what the check needs | The reason is behind it. Often it is the admin's profile |
 | Many policies "with no hits" | The FortiGate counts from its last start | Look again after some weeks |
