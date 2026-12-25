@@ -64,7 +64,7 @@ var backupParts = map[string]backupPart{
 
 // policyNames are the fields of a policy that hold names.
 var policyNames = []string{"srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups",
-	"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-geo-tag", "src-vendor-mac", "sgt",
+	"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag", "ztna-destination", "src-vendor-mac", "sgt",
 	"internet-service-name", "internet-service-group", "internet-service-custom", "internet-service-custom-group", "internet-service-fortiguard", "network-service-dynamic",
 	"internet-service-src-name", "internet-service-src-group", "internet-service-src-custom", "internet-service-src-custom-group", "internet-service-src-fortiguard", "network-service-src-dynamic",
 	"internet-service6-name", "internet-service6-group", "internet-service6-custom", "internet-service6-custom-group", "internet-service6-fortiguard",
@@ -628,6 +628,8 @@ func (l level) unset(field, version string) {
 		l.entry[field] = sdwanZone
 	case (l.name == interfaceIPv6 || l.name == interfaceSecond) && l.reads(field):
 		l.entry[field] = ""
+	case p.allNames && !KnownPolicyField(field): // a file has this when a default was taken away, and that can be a limit
+		l.entry[field] = notShown
 	case p.allNames || l.reads(field) || l.name == adminPart:
 		delete(l.entry, field)
 	}

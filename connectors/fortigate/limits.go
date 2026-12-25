@@ -107,8 +107,12 @@ func limits(all map[string]any, version string, out *Policy) {
 		case field == "fabric-policy": // a part of its own, always sent and mostly with nothing in it
 			part, _ := all[field].(map[string]any)
 			for _, name := range slices.Sorted(maps.Keys(part)) {
-				if (name == "from" || name == "to") && len(values(part[name])) > 0 {
-					v = append(v, name+" "+strings.Join(values(part[name]), ", "))
+				names := values(part[name])
+				if s, _ := part[name].(string); s != "" { // also "0" or "disable" can be a name
+					names = []string{s}
+				}
+				if (name == "from" || name == "to") && len(names) > 0 {
+					v = append(v, name+" "+strings.Join(names, ", "))
 				} else if filled(part[name]) {
 					v, out.unsaid = append(v, name), true
 				}

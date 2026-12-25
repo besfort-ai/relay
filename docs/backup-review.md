@@ -76,8 +76,9 @@ addresses, interfaces, zones, SD-WAN, services and schedules, the accounts descr
 setting of a policy it doesn't know, it takes the name and not the value.
 
 Such a setting can limit the policy, so the review says that it can't judge how open the policy is. That holds for
-`disable` and `0` too: a backup file leaves out what has its default, so somebody changed it. **v0.1.0 doesn't do that
-for these two.** A connected FortiGate also sends what nobody changed, so there these two count as not set.
+`disable` and `0` too, and for a setting that the file takes back with `unset`: a backup file leaves out what has its
+default, so somebody changed it. **v0.1.0 doesn't do that for these three.** A connected FortiGate also sends what
+nobody changed, so there `disable` and `0` count as not set.
 
 When a line has more values than its setting can have, or two settings in one, the file is damaged. The same goes for a
 name without quotes or over several lines, and for an account that has a setting twice or a switch that is neither on

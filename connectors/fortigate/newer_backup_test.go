@@ -37,6 +37,8 @@ end
 			"a tag for IPv6":          {`"ztna-status":"enable","ztna-ems-tag6":[{"name":"T6"}]`, "set ztna-status enable\nset ztna-ems-tag6 \"T6\""},
 			"everything but a tag":    {`"ztna-status":"enable","ztna-ems-tag":[{"name":"T"}],"ztna-ems-tag-negate":"enable"`, "set ztna-status enable\nset ztna-ems-tag \"T\"\nset ztna-ems-tag-negate enable"},
 			"a destination":           {`"ztna-destination":[{"name":"D"}]`, `set ztna-destination "D"`},
+			"a destination named 0":   {`"ztna-destination":[{"name":"0"}]`, `set ztna-destination "0"`},
+			"a part with disable":     {`"fabric-policy":{"from":"","to":"disable"}`, "config fabric-policy\nset to \"disable\"\nend"},
 			"part of the fabric":      {`"fabric-policy":{"from":"A","to":"B"}`, "config fabric-policy\nset from \"A\"\nset to \"B\"\nend"},
 			"an empty part":           {`"fabric-policy":{"from":"","to":""}`, "config fabric-policy\nend"},
 			"a FortiGuard service":    {`"internet-service":"enable","internet-service-fortiguard":[{"name":"F"}],"dstaddr":[],"service":[]`, "set internet-service enable\nset internet-service-fortiguard \"F\"\nunset dstaddr\nunset service"},
