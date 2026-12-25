@@ -186,6 +186,39 @@ func TestWaysToWriteALine(t *testing.T) {
 			}
 		}
 	}
+	// A field in such quotes can be empty or hold an ordinary word, like one in plain quotes.
+	for _, quote := range []string{`"`, "&quot;", "&#39;", "&#x22;", "%22", "%2527"} {
+		for _, name := range []string{"password", "token", "pin"} {
+			for _, value := range []string{"", "none", "null", " ", "none "} {
+				for _, after := range []string{"", "}", ",", " ", "]", "<", ")", "%7D", "%2C", "%5d"} {
+					if quote == `"` && strings.ContainsAny(after, "%<") {
+						continue // nobody writes one sign this way and the next one that way
+					}
+					if text := "{" + quote + name + quote + ":" + quote + value + quote + after; secret.In(text) {
+						t.Errorf("%q holds no secret", text)
+					}
+				}
+			}
+			for _, text := range []string{"corpnet42" + quote, "\ncorpnet42" + quote, " \r\n  corpnet42" + quote, "' corpnet42" + quote, "yes\ncorpnet42" + quote, "enable corpnet42" + quote, "\ncorpnet42", "' corpnet42", "enable corpnet42", "yes\ncorpnet42", "." + quote + "corpnet42", quote + "corpnet42", "none" + quote + "corpnet42", quote + "corpnet42" + quote} {
+				if text = quote + name + quote + ":" + quote + text; quote != `"` && strings.Contains(secret.Hide(text, "GONE"), "corpnet42") {
+					t.Errorf("%q stays readable", text)
+				}
+			}
+		}
+	}
+	// A colon is no quote, however it is written.
+	for _, colon := range []string{":", "&#58;", "&#x3a;", "&colon;"} {
+		for _, text := range []string{"The token" + colon + " is gone", "The token" + colon + "gone"} {
+			if secret.In(text) {
+				t.Errorf("%q holds no secret", text)
+			}
+		}
+	}
+	for _, text := range []string{"pin:%201234", "pin%3A%201234", "pin: %2520%25201234"} {
+		if strings.Contains(secret.Hide(text, "GONE"), "1234") {
+			t.Errorf("%q stays readable", text)
+		}
+	}
 	// What people read and click on a web page.
 	for _, tag := range strings.Fields("a label legend button option select div span p h1 h6 li td th strong form fieldset") {
 		if text := "<" + tag + ` name="password">Password</` + tag + ">"; secret.In(text) {
@@ -231,15 +264,18 @@ func TestText(t *testing.T) {
 	if far := "password" + strings.Repeat(" ", 200) + "= canary1"; !secret.In(far) {
 		t.Errorf("a secret far behind its name stays: %q", far)
 	}
-	// Signs of an address, or brackets, over and over: each could be the start of a name.
-	for _, s := range []string{"%5D", "%255D", "%2525252525255D", "a%5D", "a]", "][0]", `a\`} {
+	// Signs of an address, or brackets, over and over: each could be the start of a name. And a long value.
+	for _, r := range []struct {
+		front, again string
+		times        int
+	}{{"", "%5D", 8}, {"", "%255D", 8}, {"", "%2525252525255D", 8}, {"", "a%5D", 8}, {"", "a]", 8}, {"", "][0]", 8}, {"", `a\`, 8}, {"enable secret ", `\`, 32}, {`"enable secret `, `\`, 32}, {`"enable secret `, `\"`, 32}} {
 		begin := time.Now()
-		secret.In(strings.Repeat(s, 8<<10/len(s)))
+		secret.In(r.front + strings.Repeat(r.again, 8<<10/len(r.again)))
 		short := time.Since(begin)
 		// Eight times as long may take about eight times as long, and not 64 times. A busy computer doesn't matter then.
 		begin = time.Now()
-		if secret.In(strings.Repeat(s, 64<<10/len(s))); time.Since(begin) > 24*short+time.Second {
-			t.Errorf("%q over and over: 8 KB take %s, 64 KB take %s", s, short, time.Since(begin))
+		if secret.In(r.front + strings.Repeat(r.again, r.times*8<<10/len(r.again))); time.Since(begin) > time.Duration(3*r.times)*short+time.Second {
+			t.Errorf("%q and %q over and over: 8 KB take %s, %d times as much takes %s", r.front, r.again, short, r.times, time.Since(begin))
 		}
 	}
 	for _, s := range secrettest.Forms {
