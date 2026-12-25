@@ -281,6 +281,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 
 	var uncounted, unclear []string         // policies whose use can't be judged, and those that allow everything to nobody knows where
 	var endless []string                    // policies that end, but not clearly when
+	var unscheduled []string                // policies whose schedule could not be read
 	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
 
 	left := map[*checks.Check]map[string][]string{} // what the FortiGate left out, such as "status of policy", and where
@@ -334,7 +335,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if p.Enabled {
 			var others elsewhere
 			in.Policies[i], others = p.lookInside(ctx, v4, v6)
-			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" {
+			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" && !in.unscheduled(p) {
 				decidedElsewhere.add(others.names...)
 				decidedElsewhere.more = decidedElsewhere.more || others.more
 			}
@@ -369,6 +370,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		over, when, unclearEnd := in.ending(p, now)
 		if over != "" {
 			add(switchedOff, switchedOff.Found(object, "Policy "+label+" has run out", over+" It matches no traffic any more."), p.ID, "")
+			continue
+		}
+		if in.unscheduled(p) { // it can be over, and then none of the rest is true
+			unscheduled = append(unscheduled, label)
 			continue
 		}
 		if unclearEnd {
@@ -819,7 +824,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The services could not be read, so of those open to the internet the review recognizes only some of FortiOS's own risky ones by name, such as RDP and SSH. The reason: "+in.ServicesUnread.Error()+".")
 	}
 	if in.SchedulesUnread != nil {
-		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
+		r.Notes = append(r.Notes, "The schedules could not be read completely. A policy with a schedule that the relay doesn't know can be over, so the review doesn't judge it. The reason: "+in.SchedulesUnread.Error()+".")
 	}
 	if len(endless) > 0 {
 		r.alsoGap("Not judged: whether "+these("policy", endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
@@ -846,6 +851,13 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		r.gap(why+".", neverUsed, longUnused)
 		r.Notes = append(r.Notes, why+", so these were not checked for use.")
+	}
+	if unscheduled != nil {
+		for _, c := range Checks.Checks {
+			if !slices.Contains(ofDevice, c) {
+				r.alsoGap("Not judged: "+these("policy", unscheduled)+". The relay could not read the schedule, so nobody can tell whether it is over.", c)
+			}
+		}
 	}
 	if len(oneWayUnused) > 0 {
 		for _, c := range []*checks.Check{neverUsed, longUnused} {
@@ -984,6 +996,12 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	return r, nil
 }
 
+// unscheduled reports whether a policy has a schedule that could not be read.
+func (in ReviewInput) unscheduled(p Policy) bool {
+	_, read := in.ScheduleEnds[p.Schedule]
+	return in.SchedulesUnread != nil && p.Schedule != "" && p.Schedule != "always" && !read
+}
+
 // ending says when a policy stops by itself: why it is over already, or when that will be, or that
 // this is not clear.
 func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, unclear bool) {
@@ -998,7 +1016,7 @@ func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, uncle
 			return "Its schedule " + checks.Name(p.Schedule) + " ended on " + end.Format(day) + ".", "", false
 		case ends && !end.IsZero():
 			later += ", which ends on " + end.Format(day)
-		case ends || nameless || in.SchedulesUnread != nil:
+		case ends || nameless:
 			unclear = true
 		}
 		later += "."

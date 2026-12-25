@@ -369,7 +369,8 @@ func TestPolicyThatHasRunOut(t *testing.T) {
 	utc := func(d time.Time) string {
 		return `"policy-expiry":"enable","policy-expiry-date-utc":"` + fmt.Sprint(d.Unix()) + `"`
 	}
-	const open, over, notJudged = "FGT-001 1, FGT-001 2", "FGT-001 2, FGT-009 1", "whether policy 1 ran out"
+	const open, second, over, notJudged = "FGT-001 1, FGT-001 2", "FGT-001 2", "FGT-001 2, FGT-009 1", "whether policy 1 ran out"
+	const unread = "Not judged: policy 1. The relay could not read the schedule, so nobody can tell whether it is over."
 	for name, x := range map[string]struct {
 		first    string // more fields of policy 1
 		hidden   string
@@ -378,26 +379,29 @@ func TestPolicyThatHasRunOut(t *testing.T) {
 		unclear  bool
 		leaveOut string // the path whose first entry comes without its name
 	}{
-		"over":                       {`"schedule":"past"`, "", over, "Its schedule past ended on " + day(past) + ".", false, ""},
-		"not yet":                    {`"schedule":"future"`, "", open, "only during its schedule, future, which ends on " + day(future) + ".", false, ""},
-		"no time sent":               {`"schedule":"no time"`, "", open, "only during its schedule, no time.", true, ""},
-		"no end":                     {`"schedule":"office-hours"`, "", open, "only during its schedule, office-hours.", false, ""},
-		"group is over":              {`"schedule":"all past"`, "", over, "Its schedule all past ended on " + day(past) + ".", false, ""},
-		"group ends with its last":   {`"schedule":"both"`, "", open, "only during its schedule, both, which ends on " + day(future) + ".", false, ""},
-		"group without a time":       {`"schedule":"unclear"`, "", open, "only during its schedule, unclear.", true, ""},
-		"group with a recurring one": {`"schedule":"endless"`, "", open, "only during its schedule, endless.", false, ""},
-		"empty group":                {`"schedule":"empty"`, "", open, "only during its schedule, empty.", true, ""},
-		"schedules not read":         {`"schedule":"past"`, fortigate.PathSchedules, open, "schedules could not be read completely", true, ""},
-		"groups not read":            {`"schedule":"all past"`, fortigate.PathScheduleGroups, open, "schedules could not be read completely", true, ""},
-		"over without the groups":    {`"schedule":"past"`, fortigate.PathScheduleGroups, over, "schedules could not be read completely", false, ""},
-		"end date is over":           {`"schedule":"always",` + utc(past), "", over, "Its end date was " + day(past) + ".", false, ""},
-		"end date is to come":        {`"schedule":"always",` + utc(future), "", open, "Its end date is " + day(future) + ".", false, ""},
-		"end date only local":        {`"schedule":"always","policy-expiry":"enable","policy-expiry-date":"2020-01-01 00:00:00"`, "", open, "", true, ""},
-		"end date missing":           {`"schedule":"always","policy-expiry":"enable"`, "", open, "", true, ""},
-		"end date switched off":      {strings.Replace(`"schedule":"always",`+utc(past), "enable", "disable", 1), "", open + ", FGT-006 2", "", false, ""},
-		"group, member without name": {`"schedule":"nameless member"`, "", open, "only during its schedule, nameless member.", true, ""},
-		"schedule without name":      {`"schedule":"past"`, "", open, "only during its schedule, past.", true, fortigate.PathSchedules},
-		"group without name":         {`"schedule":"all past"`, "", open, "only during its schedule, all past.", true, fortigate.PathScheduleGroups},
+		"over":                          {`"schedule":"past"`, "", over, "Its schedule past ended on " + day(past) + ".", false, ""},
+		"not yet":                       {`"schedule":"future"`, "", open, "only during its schedule, future, which ends on " + day(future) + ".", false, ""},
+		"no time sent":                  {`"schedule":"no time"`, "", open, "only during its schedule, no time.", true, ""},
+		"no end":                        {`"schedule":"office-hours"`, "", open, "only during its schedule, office-hours.", false, ""},
+		"group is over":                 {`"schedule":"all past"`, "", over, "Its schedule all past ended on " + day(past) + ".", false, ""},
+		"group ends with its last":      {`"schedule":"both"`, "", open, "only during its schedule, both, which ends on " + day(future) + ".", false, ""},
+		"group without a time":          {`"schedule":"unclear"`, "", open, "only during its schedule, unclear.", true, ""},
+		"group with a recurring one":    {`"schedule":"endless"`, "", open, "only during its schedule, endless.", false, ""},
+		"empty group":                   {`"schedule":"empty"`, "", open, "only during its schedule, empty.", true, ""},
+		"schedules not read":            {`"schedule":"past"`, fortigate.PathSchedules, second, unread, false, ""},
+		"groups not read":               {`"schedule":"all past"`, fortigate.PathScheduleGroups, second, unread, false, ""},
+		"recurring, without the groups": {`"schedule":"office-hours"`, fortigate.PathScheduleGroups, second, unread, false, ""}, // it could be a group
+		"not yet, without the groups":   {`"schedule":"future"`, fortigate.PathScheduleGroups, open, "schedules could not be read completely", false, ""},
+		"no schedules, not needed":      {`"schedule":"always"`, fortigate.PathSchedules, open + ", FGT-006 2", "", false, ""},
+		"over without the groups":       {`"schedule":"past"`, fortigate.PathScheduleGroups, over, "schedules could not be read completely", false, ""},
+		"end date is over":              {`"schedule":"always",` + utc(past), "", over, "Its end date was " + day(past) + ".", false, ""},
+		"end date is to come":           {`"schedule":"always",` + utc(future), "", open, "Its end date is " + day(future) + ".", false, ""},
+		"end date only local":           {`"schedule":"always","policy-expiry":"enable","policy-expiry-date":"2020-01-01 00:00:00"`, "", open, "", true, ""},
+		"end date missing":              {`"schedule":"always","policy-expiry":"enable"`, "", open, "", true, ""},
+		"end date switched off":         {strings.Replace(`"schedule":"always",`+utc(past), "enable", "disable", 1), "", open + ", FGT-006 2", "", false, ""},
+		"group, member without name":    {`"schedule":"nameless member"`, "", open, "only during its schedule, nameless member.", true, ""},
+		"schedule without name":         {`"schedule":"past"`, "", open, "only during its schedule, past.", true, fortigate.PathSchedules},
+		"group without name":            {`"schedule":"all past"`, "", open, "only during its schedule, all past.", true, fortigate.PathScheduleGroups},
 	} {
 		conn, m := lab(t, now)
 		var policies []json.RawMessage
@@ -440,6 +444,9 @@ func TestPolicyThatHasRunOut(t *testing.T) {
 		if strings.Join(found, ", ") != x.findings || !strings.Contains(text, x.says) || strings.Contains(text, notJudged) != x.unclear {
 			t.Errorf("%s: %v\n%s", name, found, text)
 		}
+		if not := map[bool]int{true: 10}[x.says == unread]; strings.Count(text, unread) != not {
+			t.Errorf("%s: %d checks say that policy 1 is not judged, want %d: %s", name, strings.Count(text, unread), not, text)
+		}
 		// One that has run out hides nothing, so there is nothing to ask about it either.
 		if x.findings == over && strings.Contains(text, "hides later ones") {
 			t.Errorf("%s: %s", name, text)
@@ -450,6 +457,45 @@ func TestPolicyThatHasRunOut(t *testing.T) {
 		}
 		if want := map[string]string{"end date is over": past.UTC().Format("2006-01-02 15:04:05 UTC"), "end date only local": "2020-01-01 00:00:00", "end date missing": "(date unknown)"}[name]; want != "" && list[0].Expires != want {
 			t.Errorf("%s: the list says %q, want %q", name, list[0].Expires, want)
+		}
+	}
+}
+
+// Without the schedules and the hit counters, the report gives both reasons, and only what is certain about a policy.
+func TestNoSchedulesAndNoHits(t *testing.T) {
+	conn, m := lab(t, time.Now())
+	var policies []json.RawMessage
+	for i, more := range []string{`"action":"accept","schedule":"work"`, `"action":"deny","schedule":"work"`,
+		`"action":"accept","schedule":"work","policy-expiry":"enable","policy-expiry-date-utc":"1577836800"`, `"action":"accept","schedule":"always"`} {
+		policies = append(policies, json.RawMessage(fmt.Sprintf(`{"policyid":%d,"status":"enable","srcintf":[{"name":"port2"}],"dstintf":[{"name":"port3"}],"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"logtraffic":"all",%s}`, i+1, more)))
+	}
+	if err := m.SetResults(fortigate.PathPolicies, policies); err != nil {
+		t.Fatal(err)
+	}
+	m.Hidden[fortigate.PathSchedules], m.Hidden[fortigate.PathPolicyHits] = true, true
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, f := range rep.Findings {
+		if f.PolicyID > 0 {
+			found = append(found, fmt.Sprintf("%s %d", f.ID, f.PolicyID))
+		}
+	}
+	slices.Sort(found)
+	if got := strings.Join(found, ", "); got != "FGT-001 4, FGT-009 3" || rep.PoliciesEnabled == nil || *rep.PoliciesEnabled != 4 {
+		t.Errorf("found %s, %+v", got, rep.PoliciesEnabled)
+	}
+	const unread = "Not judged: policies 1, 2. The relay could not read the schedule, so nobody can tell whether it is over."
+	reasons := map[string]string{}
+	for _, n := range rep.NotChecked {
+		reasons[n.ID] = n.Reason
+	}
+	for id, want := range map[string]string{"FGT-001": unread, "FGT-009": unread, "FGT-007": "The hit counters could not be read. " + unread, "FGT-008": "The hit counters could not be read. " + unread} {
+		if reasons[id] != want {
+			t.Errorf("%s: %q, want %q", id, reasons[id], want)
 		}
 	}
 }
