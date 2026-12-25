@@ -27,6 +27,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod verify
+      - run: go run ./scripts/show-processor
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race -count=1 -timeout 30m ./...
@@ -85,4 +86,5 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - run: go run ./scripts/show-processor
       - run: go test -count=1 ./...
