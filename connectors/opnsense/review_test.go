@@ -56,8 +56,8 @@ func TestReview(t *testing.T) {
 	for _, text := range []string{
 		"# Firewall review: edge\n\nOPNsense 26.7.11p3. Generated ", ". 10 rules, 9 of them on.\n",
 		"- OPN-002, A rule opens a risky service to the whole internet: Not judged: rule 9 (Floating in the old form). As far as the relay knows,",
-		"## [MEDIUM] Rule 9 (Floating in the old form) allows everything (OPN-001)\n\nSource any, destination any, every port, from LAN,DMZ to any.\n",
-		"## [LOW] The interface of rule 13 (Guest net that is gone) doesn't exist any more (OPN-006)\n\nIt is for opt9.\n",
+		"## [MEDIUM] Rule 9 (Floating in the old form) allows everything (OPN-001)\n\nSource any, destination any, every port, from LAN, DMZ to any.\n",
+		"## [LOW] The interface of rule 13 (Guest net that is gone) doesn't exist any more (OPN-006)\n\nThe rule still names it by its short name in OPNsense: opt9.\n",
 		"## [LOW] Rule 7 (Shop) does not log traffic (OPN-003)\n\nWhat it lets in leaves no entry in the firewall log,",
 		"- No packet has fitted rule 7 (Shop) since the rules were last loaded, or for longer when OPNsense is set to keep the counters.",
 		"- Without a log: rules 3 (Ping from everywhere), 5 (Names), 7 (Shop), 9 (Floating in the old form), 10 (Mail in the old form), 11 (Old, and never changed since). Only those",

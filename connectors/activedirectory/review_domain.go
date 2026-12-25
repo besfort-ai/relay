@@ -25,13 +25,13 @@ const (
 
 // computers runs the checks on every computer that is not disabled.
 func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
-	unknown, silent, unjudged, noSignIn, noCreated, others, signIns := 0, 0, 0, 0, 0, 0, false
+	unknown, silent, unjudged, noSignIn, ahead, noCreated, others, signIns := 0, 0, 0, 0, 0, 0, 0, false
 	var unused []checks.Finding
 	for _, p := range all {
 		if p.Kind == kindComputer { // the directory keeps managed service accounts among them
 			r.Computers++
 		}
-		signIns = signIns || p.LastSignIn != nil
+		signIns = signIns || p.LastSignIn != nil || p.signInAhead
 		if p.StateUnknown || p.Kind == kindHidden {
 			unknown++
 			continue
@@ -55,10 +55,10 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 			if strings.Contains(p.System, "Server") {
 				severity = checks.High
 			}
-			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" ended on "+p.SupportEnded+".")
+			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" ended on "+longDate(p.SupportEnded)+".")
 		}
 		if p.SupportEnds != "" {
-			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" end on "+p.SupportEnds+".")
+			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" end on "+longDate(p.SupportEnds)+".")
 		}
 		if p.System == "" && !standsForMore(p) && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
 			silent++
@@ -71,6 +71,9 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 		case passedOn.why != "": // said below
 		case p.SignInUnknown:
 			noSignIn++
+			if p.signInAhead {
+				ahead++
+			}
 		case !signedIn && !made:
 			noCreated++
 		case signedIn && last > inactiveDays+passedOn.days:
@@ -95,7 +98,7 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 	default:
 		r.Findings = append(r.Findings, unused...)
 		if noSignIn > 0 {
-			r.gap(fmt.Sprintf("Nobody knows here when %d computers last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They can be unused.", noSignIn), checkOldComputer)
+			r.gap(whyUnknown(noSignIn, ahead, fmt.Sprintf("%d computers", noSignIn))+" They can be unused.", checkOldComputer)
 		}
 		if noCreated > 0 {
 			r.gap(fmt.Sprintf("Computers that never signed in, and the relay's account can't see since when they are there: %d.", noCreated), checkOldComputer)
@@ -107,6 +110,15 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 	if unjudged > 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf("The relay can't tell for %d computers whether they still get free updates (%s). The list of computers names their systems.", unjudged, checkOldWindows.ID))
 	}
+}
+
+// longDate turns 2027-10-12 into 12 October 2027, as the other findings have it.
+func longDate(date string) string {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	return t.Format("2 January 2006")
 }
 
 // standsForMore is for the name of a cluster, for a cloud service, and for one account that several servers share.

@@ -424,7 +424,7 @@ func TestSignInInTheFuture(t *testing.T) {
 	}
 	for tool, search := range map[string]string{"list_directory_users": "user1@", "list_directory_computers": "PC03"} {
 		p := must(call[accounts](l, l.conn, tool, `{"search":"`+search+`"}`))
-		if len(p.Items) != 1 || !p.Items[0].SignInUnknown || p.Items[0].LastSignIn != nil || !strings.Contains(strings.Join(p.Notes, "\n"), "or the date is in the future") {
+		if len(p.Items) != 1 || !p.Items[0].SignInUnknown || p.Items[0].LastSignIn != nil || !strings.Contains(strings.Join(p.Notes, "\n"), "last signed in: the date is in the future. Look whether the clock of the relay's computer is right.") {
 			t.Errorf("%s: %+v, notes %q", tool, p.Items, p.Notes)
 		}
 	}
@@ -437,5 +437,33 @@ func TestSignInInTheFuture(t *testing.T) {
 		if g.ID != "AD-011" && !strings.Contains(g.Reason, "1 of 39") && !strings.Contains(g.Reason, "when 1 computers") {
 			t.Errorf("only one of each: %+v", g)
 		}
+	}
+}
+
+// When the relay's own clock is behind, every date is in the future. Then no right is missing, and the review says where to look.
+func TestReviewWithAClockThatIsBehind(t *testing.T) {
+	l := newReview(t, 40)
+	reasons := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, g := range review(t, l).NotChecked {
+			out[g.ID] += g.Reason + "\n"
+		}
+		return out
+	}
+	activedirectory.SetNowForTest(l.conn, directory.Now.AddDate(-3, 0, 0))
+	behind := reasons()
+	for _, id := range []string{"AD-006", "AD-015"} {
+		if got := behind[id]; !strings.Contains(got, "the date is in the future. Look whether the clock of the relay's computer is right.") || strings.Contains(got, "may not read") || strings.Contains(got, "can't see the last sign-in") {
+			t.Errorf("%s with a clock three years behind: %q", id, got)
+		}
+	}
+	activedirectory.SetNowForTest(l.conn, directory.Now)
+	l.dir.Set(directory.UserDN(1), "lastLogonTimestamp", daysAgo(-2))
+	for _, date := range []string{"lastLogonTimestamp", "lastLogon"} {
+		l.dir.Set(directory.UserDN(2), date) // nothing
+	}
+	if got := reasons()["AD-006"]; !strings.Contains(got, "For 1 the date is in the future.") || !strings.Contains(got, "For the others, the relay's account may not read it") {
+		t.Errorf("one in the future, one hidden: %q", got)
 	}
 }

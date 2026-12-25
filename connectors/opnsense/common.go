@@ -209,7 +209,7 @@ func (t *translator) interfaces(r *Rule) (list rules.List, internet rules.Answer
 			list.Names = append(list.Names, n.ID)
 			leads(n)
 		}
-		list.Shown = strings.Join(checks.Names(r.Interfaces), ",")
+		list.Shown = strings.Join(checks.Names(r.Interfaces), ", ")
 		return list, internet
 	}
 	for i := range t.networks {
@@ -229,7 +229,7 @@ func (t *translator) interfaces(r *Rule) (list rules.List, internet rules.Answer
 	if slices.ContainsFunc(r.Interfaces, func(name string) bool { return t.network(name) == nil }) {
 		list.Names, list.Unclear, internet = []string{allBut(r)}, true, min(internet, rules.CantTell)
 	}
-	list.Shown = "all interfaces but " + strings.Join(checks.Names(r.Interfaces), ",")
+	list.Shown = "all interfaces but " + strings.Join(checks.Names(r.Interfaces), ", ")
 	return list, internet
 }
 
@@ -249,7 +249,7 @@ func (t *translator) side(names []string, not bool, v int) rules.List {
 	if l, known := t.lists[key]; known {
 		return l
 	}
-	list := rules.List{Not: not, All: slices.Contains(names, "any"), Shown: strings.Join(checks.Names(names), ",")}
+	list := rules.List{Not: not, All: slices.Contains(names, "any"), Shown: strings.Join(checks.Names(names), ", ")}
 	var ranges []rules.Range
 	for _, name := range names {
 		s := t.sets[name]
@@ -434,7 +434,7 @@ func (t *translator) openPorts(r *Rule, out *rules.Rule) {
 		out.Risky = []rules.Service{{Name: "any", Shown: "every port"}}
 		return
 	}
-	out.Services = rules.List{Names: slices.Clone(own), Shown: strings.Join(checks.Names(own), ",")}
+	out.Services = rules.List{Names: slices.Clone(own), Shown: strings.Join(checks.Names(own), ", ")}
 	out.EveryPort = slices.Contains(own, "TCP") && slices.Contains(own, "UDP")
 	for _, name := range own {
 		p := t.ports[name]

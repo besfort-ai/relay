@@ -708,13 +708,13 @@ func TestReviewOfComputersThatCannotBeJudged(t *testing.T) {
 	}
 	l.dir.Set(computer(5), "operatingSystemVersion", "10.0 (26100)")
 	r = review(t, l)
-	if text := fmt.Sprintf("%+v", r.Findings); !slices.Contains(short(r.Findings), "AD-014 medium computer PC05") || !strings.Contains(text, "Microsoft's free updates for version 24H2 ended on 2026-10-13.") {
+	if text := fmt.Sprintf("%+v", r.Findings); !slices.Contains(short(r.Findings), "AD-014 medium computer PC05") || !strings.Contains(text, "Microsoft's free updates for version 24H2 ended on 13 October 2026.") {
 		t.Errorf("Windows 11 Pro without updates: %s", text)
 	}
 	l.dir.Set(computer(6), "operatingSystem", "Windows 11 Enterprise")
 	l.dir.Set(computer(6), "operatingSystemVersion", "10.0 (26100)")
 	activedirectory.SetNowForTest(l.conn, time.Date(2027, 9, 1, 12, 0, 0, 0, time.UTC))
-	if text := fmt.Sprintf("%+v", review(t, l).Findings); !strings.Contains(text, "Microsoft's free updates for version 24H2 end on 2027-10-12.") {
+	if text := fmt.Sprintf("%+v", review(t, l).Findings); !strings.Contains(text, "Microsoft's free updates for version 24H2 end on 12 October 2027.") {
 		t.Errorf("Windows 11 Enterprise in its last weeks with updates: %s", text)
 	}
 	activedirectory.SetNowForTest(l.conn, directory.Now)

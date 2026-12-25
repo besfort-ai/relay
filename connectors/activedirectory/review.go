@@ -199,7 +199,7 @@ func howMany[T any](all []T, is func(T) bool) (n int) {
 // users runs the checks that look at one account at a time: those in perUser, and the one for krbtgt.
 func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks.Check, passedOn *signInAge, now time.Time) {
 	r.Users = len(all)
-	unknown, noSignIn, noCreated, signIns, krbtgt := 0, 0, 0, false, false
+	unknown, noSignIn, ahead, noCreated, signIns, krbtgt := 0, 0, 0, 0, false, false
 	for _, u := range all {
 		if len(u.sid) == 28 && binary.LittleEndian.Uint32(u.sid[24:]) == 502 {
 			krbtgt = true
@@ -211,7 +211,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			}
 			continue
 		}
-		signIns = signIns || u.LastSignIn != nil
+		signIns = signIns || u.LastSignIn != nil || u.signInAhead
 		if u.StateUnknown || u.Kind == kindHidden {
 			unknown++
 			continue
@@ -263,6 +263,9 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		case passedOn.why != "": // said below
 		case u.SignInUnknown:
 			noSignIn++
+			if u.signInAhead {
+				ahead++
+			}
 		case !signedIn && !made:
 			noCreated++
 		case signedIn && last > inactiveDays+passedOn.days:
@@ -287,7 +290,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		r.gap(passedOn.why+" So nobody can tell here who is unused.", checkInactive, checkNeverUsed)
 	case signIns:
 		if noSignIn > 0 {
-			r.gap(fmt.Sprintf("Nobody knows here when %d of %d enabled users last signed in: the relay's account may not read it, this domain controller doesn't know, or the date is in the future. They can be unused.", noSignIn, r.Enabled), checkInactive, checkNeverUsed)
+			r.gap(whyUnknown(noSignIn, ahead, fmt.Sprintf("%d of %d enabled users", noSignIn, r.Enabled))+" They can be unused.", checkInactive, checkNeverUsed)
 		}
 		if noCreated > 0 {
 			r.gap(fmt.Sprintf("Users who never signed in, and the relay's account can't see since when they are there: %d.", noCreated), checkNeverUsed)

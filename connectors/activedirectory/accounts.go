@@ -49,6 +49,7 @@ type Account struct {
 	flags         int64  // userAccountControl
 	release       string // such as "version 24H2"
 	service       bool   // has a service principal name
+	signInAhead   bool   // the date of the last sign-in is in the future, so SignInUnknown is true
 	noComputer    bool   // stands for a cluster or a cloud service, not for one computer
 	serves        bool   // has a service name that a computer doesn't give itself
 	// The description looks very much like one with a password. More than these are left out.
@@ -177,15 +178,15 @@ func (s *session) account(e *ldap.Entry) (Account, error) {
 		a.LastSignIn = here
 	}
 	// The clock of a domain controller was wrong once. The date stays until that day comes.
-	ahead := a.LastSignIn != nil && a.LastSignIn.After(s.now.AddDate(0, 0, 1))
-	if ahead {
+	a.signInAhead = a.LastSignIn != nil && a.LastSignIn.After(s.now.AddDate(0, 0, 1))
+	if a.signInAhead {
 		a.LastSignIn = nil
 	}
 	// For somebody who never signed in, the domain controller sends "0". When it sends neither, the
 	// relay's account may not read them, or this domain controller doesn't know.
 	_, copied, _ := number(e, "lastLogonTimestamp")
 	_, own, _ := number(e, "lastLogon")
-	a.SignInUnknown = a.signsIn() && (ahead || !copied && !own || a.LastSignIn == nil && s.signInAge().why != "")
+	a.SignInUnknown = a.signsIn() && (a.signInAhead || !copied && !own || a.LastSignIn == nil && s.signInAge().why != "")
 	if v := text("whenCreated"); v != "" {
 		t, err := time.Parse("20060102150405.0Z", v)
 		if err != nil {
