@@ -1274,7 +1274,7 @@ func TestMissingRight(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tool := range conn.Tools() {
-			_, err := tool.Call(t.Context(), nil)
+			_, err := tool.Call(t.Context(), argsOf(tool.Name))
 			if err != nil && !strings.Contains(err.Error(), "may not read "+right+".") {
 				t.Errorf("%s with %s: %v", tool.Name, path, err)
 			}
@@ -1291,13 +1291,24 @@ func TestEveryToolRuns(t *testing.T) {
 		if tool.Access.String() != "read" {
 			t.Errorf("%s is not read-only", tool.Name)
 		}
-		if _, err := tool.Call(context.Background(), nil); err != nil {
+		if _, err := tool.Call(context.Background(), argsOf(tool.Name)); err != nil {
 			t.Errorf("%s: %v", tool.Name, err)
 		}
 	}
 	if _, err := toolByName(t, conn, "get_device_status").Call(context.Background(), json.RawMessage(`{"device":"nope"}`)); err == nil {
 		t.Error("unknown device accepted")
 	}
+}
+
+// argsOf gives a tool the arguments that it can't do without.
+func argsOf(tool string, more ...string) json.RawMessage {
+	if tool == "find_object_uses" {
+		more = append(more, `"name":"all"`)
+	}
+	if len(more) == 0 {
+		return nil
+	}
+	return json.RawMessage("{" + strings.Join(more, ",") + "}")
 }
 
 func toolByName(t *testing.T, conn *fortigate.Connector, name string) interface {

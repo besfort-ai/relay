@@ -259,6 +259,15 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
+		sdk.MustTool("find_object_uses", "Where is an object used?",
+			forFortiGates+"Finds the firewall rules, groups and virtual IPs that use an address object, a service, a virtual IP or a group, also through other groups. Use it before somebody changes or deletes an object. It needs the whole name, as list_address_objects, list_service_objects and list_nat_rules show it. This tool only reads and deletes nothing. It does not see every place: VPN, routes, interfaces and more can use an object too. So never say that an object is unused or can be deleted because this list is empty, and pass on what uses_note says. "+readNotes,
+			sdk.Read, func(ctx context.Context, a UsesArgs) (any, error) {
+				d, err := c.ask(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return d.Uses(ctx, a)
+			}),
 		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",
 			forFortiGates+"IPsec VPN tunnels with remote gateway, state (up, partly up, down, or unknown when the FortiGate leaves it out) and traffic. Answers \"which tunnels are down?\" "+readNotes,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {

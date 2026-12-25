@@ -2,7 +2,7 @@
 
 **Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
 
-- the tool `list_nat_rules`
+- the tools `list_nat_rules` and `find_object_uses`
 - in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
 - in `list_firewall_rules` and `list_address_objects`, the field `search`
 - in `list_interfaces`, the zones
@@ -24,6 +24,7 @@
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again. With `search`: which object is this computer or this IP address |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows, and whether it is only for certain destinations or applications |
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
+| `find_object_uses` | `cmdb/firewall/policy`, and the names in `address`, `addrgrp`, `vip`, `vipgrp`, the same for IPv6, `cmdb/firewall.service/custom` and `group` | Which rules, groups and virtual IPs use this address object, service, virtual IP or group, also through other groups? It only reads and deletes nothing |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group` | The firewall review (below) |
 
@@ -74,6 +75,16 @@ can be in doubt too. For an address the relay
 also reads `cmdb/firewall/address` and `addrgrp`, or `address6` and `addrgrp6`, and for an interface
 `cmdb/system/interface`, `zone` and `sdwan`. When it can't read them, more rules are in doubt. `filter_note`
 says so, what the rules were not compared with, and which traffic needs no rule.
+
+`find_object_uses` helps before you change or delete an object. For each rule it says where the object stands:
+as source, destination, service, ZTNA tag or address for RTP. `in_virtual_ips` has the virtual IPs that name
+it, and `through` names the groups on the way. `left_out` means that the rule or a group on the way is for
+everything but this object. Rules that are switched off are in the list too.
+
+**It doesn't see every place.** VPN, routes, interfaces and other kinds of rules can use an object too, so an
+empty list doesn't mean that the object is unused. In the FortiGate, click the number in the column Ref. of
+the list of objects: a window then lists the places that use it. `uses_note` says this in every answer, and
+what the relay could not read.
 
 Both `list_address_objects` and `list_firewall_rules` take `search`. It looks for a text in names, comments and
 everything else that an object or a rule names, in upper or lower case. It does not look at the kind of an object,

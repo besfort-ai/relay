@@ -120,13 +120,16 @@ func TestNoToolGuessesTheDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := func(name string) int { return mocks[name].Requests["GET"] }
+	with := func(tool, device string) json.RawMessage {
+		return argsOf(tool, slices.DeleteFunc([]string{device}, func(s string) bool { return s == "" })...)
+	}
 	tools := slices.DeleteFunc(conn.Tools(), func(tool *sdk.Tool) bool { return strings.HasSuffix(tool.Name, "list_devices") }) // it asks none
 	if len(tools) == 0 {
 		t.Fatal("no tools")
 	}
 	for _, tool := range tools {
-		for args, want := range map[string]string{``: "pass device, one of: branch, office", `{}`: "pass device, one of: branch, office", `{"device":"elsewhere"}`: `unknown device "elsewhere"; configured: branch, office`} {
-			if _, err := tool.Call(t.Context(), json.RawMessage(args)); err == nil || !strings.Contains(err.Error(), want) {
+		for args, want := range map[string]string{``: "pass device, one of: branch, office", `"device":""`: "pass device, one of: branch, office", `"device":"elsewhere"`: `unknown device "elsewhere"; configured: branch, office`} {
+			if _, err := tool.Call(t.Context(), with(tool.Name, args)); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s %s: %v, want %s", tool.Name, args, err, want)
 			}
 		}
@@ -138,7 +141,7 @@ func TestNoToolGuessesTheDevice(t *testing.T) {
 	for name, other := range map[string]string{"office": "branch", "branch": "office"} {
 		for _, tool := range tools {
 			before, others := asked(name), asked(other)
-			if _, err := tool.Call(t.Context(), json.RawMessage(`{"device":"`+name+`"}`)); err != nil || asked(name) == before || asked(other) != others {
+			if _, err := tool.Call(t.Context(), with(tool.Name, `"device":"`+name+`"`)); err != nil || asked(name) == before || asked(other) != others {
 				t.Errorf("%s for %s: %v, asked %s %d times, %s %d times", tool.Name, name, err, name, asked(name)-before, other, asked(other)-others)
 			}
 		}
