@@ -2,7 +2,8 @@
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
 switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
-Linux, the check for the relay's own keys, and a server that lets an AI client read only some of the devices.
+Linux, the check for the relay's own keys, a server that lets an AI client read only some of the devices, and
+the fingerprints for a server of what a finding is about.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
 a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
@@ -106,6 +107,7 @@ Nothing proves that a backup is complete or comes from your FortiGate. The revie
 | Broken, huge or endless messages | 4 KB before the relay is known, 465 KB to the relay, 2 MB to the server, 500 tools, 500 devices, 1 MB and 100 texts in a result. A message or a first request that does not end is cut off. A relay has one connection at a time: a new one ends the one before, and the relay's log says so | `TestBrokenMessages`, `TestBrokenAnswersEndTheCalls`, `TestSilence`, `TestManyEmptyEntriesTakeNoMemory`, `TestAnEndlessFirstRequest`, `TestARefusedConnectionEnds`, `TestARelayHasOneConnection`, `TestARelayHearsThatAnotherTookItsPlace`, `TestAConnectionThatHangsMakesRoom`, `FuzzParse` |
 | Too many or endless calls | 16 calls at a time and 2 minutes for a call. Each end keeps these limits by itself. On the relay, a call counts until it has stopped and its result is sent | `TestTheRelayKeepsTheLimits`, `TestACallKeepsItsPlace`, `TestTheServerKeepsTheLimits` |
 | An AI client asks for a device that the server doesn't let it read | The server names the allowed devices with the call. The relay checks them before any connector gets the call, fills in the device when only one is possible, never names another one, and withholds a result when a tool asks another device all the same. A tool that has no argument for the device is refused. The server sends such a call only to a relay that says it can do this, and drops an answer about another device. Who controls the server can still ask for every device | `TestOnlySomeDevices`, `TestAToolThatAsksAnotherDevice`, `TestACallForSomeDevices`, `TestAnOlderRelayGetsNoCallForSomeDevices` |
+| Someone guesses settings from what the relay says about a finding | For a review, a server can ask what each finding is about, such as `policy 3`, and gets a fingerprint of the settings that the check looked at. A secret is mixed in that only this relay has, so nobody can try out values against it. An AI client on this computer never gets these fields, and through a server only when that server passes them on | `TestFindingsWithTheirObjects`, `TestConnectASecondRelay`, `TestFingerprint` |
 | An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. The server keeps no calls for later | `TestALostConnectionEndsTheCalls` |
 
 A call from a server passes the same steps on the relay as a local one: rate limit, output guard and

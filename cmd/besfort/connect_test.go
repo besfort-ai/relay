@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -185,6 +187,34 @@ func ask(c *link.Conn, ctx context.Context, tool, args string) (link.Result, err
 	return c.Call(ctx, link.Call{Tool: tool, Args: json.RawMessage(args), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
 }
 
+// objects asks for the review as the page of a server does, and returns what the findings are about.
+func objects(t *testing.T, c *link.Conn) map[string]string {
+	t.Helper()
+	res, err := c.Call(t.Context(), link.Call{Tool: "review_firewall", Args: json.RawMessage(`{"limit":200}`), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}, Objects: true})
+	if err != nil || res.Failed {
+		t.Fatalf("a review: %v %+v", err, res)
+	}
+	var page struct {
+		Findings []struct {
+			ID      string            `json:"id"`
+			Objects map[string]string `json:"objects"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(res.Texts[0]), &page); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range page.Findings {
+		for name, mark := range f.Objects {
+			out[f.ID+" "+name] = mark
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("no finding says what it is about: %s", res.Texts[0])
+	}
+	return out
+}
+
 // lines waits for the audit file to have this many lines and returns the last one.
 func (s *besfortServer) lines(want int) (last audit.Event) {
 	s.t.Helper()
@@ -330,6 +360,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 			t.Errorf("a call for %s only: %v %+v", name, err, res)
 		}
 	}
+	before := objects(t, c)
 	s.cli(0, "", "audit", "verify")
 
 	s.down.Store(true)
@@ -352,10 +383,15 @@ func TestConnectRunDisconnect(t *testing.T) {
 	s.status(1, "not running")
 
 	last := s.start("--log")
-	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
+	c = s.next()
+	if res, err := ask(c, t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
-	s.lines(6)
+	// What somebody accepted stays accepted when the relay starts again.
+	if after := objects(t, c); !maps.Equal(before, after) {
+		t.Errorf("after a restart the findings are about %v, before %v", after, before)
+	}
+	s.lines(8)
 	key, err := os.ReadFile(filepath.Join(s.keys, "besfort-relay"))
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +585,7 @@ func TestConnectASecondRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.start()
-	s.next()
+	before := objects(t, s.next())
 	firstCfg, second := s.cfg, filepath.Join(t.TempDir(), "config.json")
 	config, _ := os.ReadFile(firstCfg)
 	audit, _ := json.Marshal(filepath.Join(filepath.Dir(firstCfg), "audit.jsonl"))
@@ -564,7 +600,12 @@ func TestConnectASecondRelay(t *testing.T) {
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "next-code")
 	s.status(1, "not running")
 	r := s.start()
-	s.next()
+	// The same firewall, but nobody can compare what the two relays say about it.
+	for name, mark := range objects(t, s.next()) {
+		if before[name] == "" || before[name] == mark {
+			t.Errorf("%s: %q from the first relay, %q from the second one", name, before[name], mark)
+		}
+	}
 	s.status(0, "Connected since")
 	s.cfg = firstCfg
 	s.status(0, "Connected since")
@@ -858,5 +899,21 @@ func TestLogFile(t *testing.T) {
 	}
 	if _, errOut, code := runCLI(t, "run", "now"); code != 1 || !strings.Contains(errOut, "usage") {
 		t.Errorf("a word too many: %d %s", code, errOut)
+	}
+}
+
+// The key that proves who the relay is stays out of the fingerprints. The one made from it never
+// changes for the same relay: another one would open every accepted finding again.
+func TestFindingKey(t *testing.T) {
+	own := bytes.Repeat([]byte{7}, 32)
+	key, err := findingKey(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(key); got != "64dbcd0b42744d2fc3799c7316eae39b9c43f4805377d8fcf81058e2af1e70a3" || bytes.Equal(key, own) {
+		t.Errorf("%s", got)
+	}
+	if other, err := findingKey(bytes.Repeat([]byte{8}, 32)); err != nil || bytes.Equal(other, key) {
+		t.Errorf("two relays have the same: %v", err)
 	}
 }
