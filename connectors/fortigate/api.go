@@ -838,6 +838,31 @@ func (c *Client) VPNTunnels(ctx context.Context) ([]Tunnel, error) {
 	return out, nil
 }
 
+// looksOutside says what makes an interface look like a line to the internet although it has another
+// role, or nothing. It is no proof: some companies use public addresses inside.
+func (i Interface) looksOutside() string {
+	if i.Role == "wan" || slices.Contains(i.NotSent, "role") || i.Status == "down" || slices.Contains([]string{"tunnel", "loopback", "vdom-link"}, i.Type) {
+		return ""
+	}
+	if i.Mode == "pppoe" {
+		return "PPPoE"
+	}
+	if public(i.Address) || slices.ContainsFunc(i.SecondAddresses, func(a SecondAddress) bool { return public(a.Address) }) {
+		return "a public address"
+	}
+	return ""
+}
+
+// notPublic are the IPv4 addresses that nobody has on the internet, besides those that netip knows.
+var notPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4")}
+
+// public reports whether "192.0.2.1/24" is an IPv4 address of the internet.
+func public(address string) bool {
+	p, err := netip.ParsePrefix(address)
+	ip := p.Addr()
+	return err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !slices.ContainsFunc(notPublic, func(n netip.Prefix) bool { return n.Contains(ip) })
+}
+
 // interfaceAddress is ipMaskToPrefix, and empty for an interface without an address.
 func interfaceAddress(s string) string {
 	if a := ipMaskToPrefix(s); a != "0.0.0.0/0" {
