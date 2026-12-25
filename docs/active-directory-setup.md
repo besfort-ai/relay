@@ -24,7 +24,11 @@ New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort
 
 LDAPS works as soon as the domain controller has a certificate for its name, for example
 from Active Directory Certificate Services. The relay never connects without encryption
-and never skips the check. There are two ways to say which certificate is the right one:
+and never skips the check. Does `besfort check` or `besfort fingerprint` say that the connection broke off before it
+was encrypted? Then look at the port first, LDAPS uses 636. If that is right, the domain controller probably has no
+certificate for LDAPS yet.
+
+There are two ways to say which certificate is the right one:
 
 - **`ca_file`**, better for most: a PEM file with your own certificate authority. Use the
   full name of the domain controller in `url`, because the relay checks the name too. It
@@ -83,6 +87,14 @@ besfort check
 **On Windows the terminal decides who can read the password.** When Claude Desktop or another program of yours starts
 the relay, use a normal one. When the relay runs as a [service](connect.md), use one opened with "Run as administrator".
 The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details, also for Linux with systemd.
+
+**Only to try it in a terminal on Linux,** without root, write `"credential": "env:AD_PASSWORD"` and type the password there:
+
+```sh
+read -rs AD_PASSWORD && export AD_PASSWORD
+besfort check
+```
+
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the
 password from there.
 

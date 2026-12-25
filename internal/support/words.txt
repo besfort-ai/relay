@@ -125,6 +125,9 @@ carry
 case
 certain
 certificate
+certificate-----
+certificates
+certutil
 chain
 challenge
 change
@@ -338,6 +341,7 @@ got
 group
 groups
 guests
+guide
 hands
 happened
 happens
@@ -461,6 +465,7 @@ mac
 macos
 made
 make
+makes
 manage
 management
 many
@@ -703,6 +708,7 @@ set
 setting
 settings
 several
+shorter
 show
 shown
 shows
@@ -745,6 +751,7 @@ status
 stay
 stays
 stdin/stdout
+step
 still
 stop
 stopped
@@ -790,6 +797,7 @@ they
 this
 those
 through
+thumbprint
 time
 times
 tls

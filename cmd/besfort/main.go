@@ -261,8 +261,12 @@ func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error 
 	if err != nil {
 		return shownError(err)
 	}
-	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. On a FortiGate: System > Certificates.\n",
-		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin)
+	where := "On a FortiGate: System > Certificates."
+	if strings.HasPrefix(strings.ToLower(args[0]), "ldaps:") {
+		where = "Step 2 of the guide for Active Directory has the commands for a domain controller. The thumbprint that Windows shows is another, shorter value."
+	}
+	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. %s\n",
+		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin, where)
 	return nil
 }
 

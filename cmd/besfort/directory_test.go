@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,11 +55,24 @@ func TestDomainOnly(t *testing.T) {
 	out, errOut, code := runCLI(t, "fingerprint", url)
 	_, pin, _ := strings.Cut(out, "SHA-256:  ")
 	pin, _, _ = strings.Cut(pin, "\n")
-	if code != 0 || pin == "" {
+	if code != 0 || pin == "" || !strings.Contains(out, "guide for Active Directory") || strings.Contains(out, "FortiGate") {
 		t.Fatalf("fingerprint: %d %s %s", code, out, errOut)
 	}
 	if _, errOut, _ := runCLI(t, "fingerprint", "ldaps://127.0.0.1"); !strings.Contains(errOut, ":636") {
 		t.Errorf("the usual port: %s", errOut)
+	}
+	// The port without encryption, 389 at a real one.
+	plain, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plain.Close() }()
+	go directory.Serve(plain, dir)
+	if _, errOut, code := runCLI(t, "fingerprint", "ldaps://"+plain.Addr().String()); code != 1 || !strings.Contains(errOut, "Check the port in url first") {
+		t.Errorf("a port without encryption: %d %s", code, errOut)
+	}
+	if out, errOut, code := runCLI(t, "fingerprint", web.URL); code != 0 || !strings.Contains(out, "On a FortiGate") || strings.Contains(out, "Active Directory") {
+		t.Errorf("fingerprint of a device: %d %s %s", code, out, errOut)
 	}
 	cfg := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(cfg, fmt.Appendf(nil, `{"active_directory":[{"name":"office","url":%q,"user":%q,"credential":"env:BESFORT_AD","pin_sha256":%q}]}`, url, directory.User, pin), 0o600); err != nil {
