@@ -5,8 +5,11 @@ package fortigate
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // TransportForTest exposes the client's transport.
@@ -39,3 +42,24 @@ func LookInsideForTest(ctx context.Context, policies []Policy, objects map[strin
 
 // SupportDates is the table of Fortinet's dates.
 var SupportDates = supportDates
+
+// ObjectsForTest is what a finding is about, with a fingerprint of what its check looked at.
+func ObjectsForTest(in ReviewInput, f Finding) map[string]string {
+	return ObjectsForTestIn(context.Background(), in, f)
+}
+
+// ObjectsForTestIn is the same in a call that can be over.
+func ObjectsForTestIn(ctx context.Context, in ReviewInput, f Finding) map[string]string {
+	return in.objects(ctx, sdk.Fingerprint(sdk.WithFingerprint(context.Background(), []byte("one"))))(f)
+}
+
+// LargeGroupForTest is a group with this many members.
+func LargeGroupForTest(name string, members int) map[string]AddressObject {
+	out, group := map[string]AddressObject{}, AddressObject{}
+	for i := range members {
+		n := fmt.Sprintf("%s %d", name, i)
+		out[n], group.members = AddressObject{exact: []string{n}}, append(group.members, n)
+	}
+	out[name] = group
+	return out
+}

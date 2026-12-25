@@ -35,6 +35,13 @@ type Finding struct {
 	Policies       []int  `json:"policies,omitempty"` // when it is about several policies: the number of each
 	Interface      string `json:"interface,omitempty"`
 	Recommendation string `json:"recommendation"`
+	// Objects names what the finding is about, each with a fingerprint of what the check looked at.
+	// Only a Besfort server gets it, and only when it asks.
+	Objects map[string]string `json:"objects,omitempty"`
+
+	partly   bool   // Policies lacks some, because the FortiGate left out their numbers
+	hiddenBy int    // the place of the earlier policy, from 1 on
+	when     string // for a policy: what the text says about its schedule, its end and its addresses
 }
 
 // Report is the result of review_firewall. The relay computes it; the model
@@ -56,6 +63,8 @@ type Report struct {
 	// Checks says once for every kind of finding why it matters and how to fix it.
 	Checks []*checks.Check `json:"checks"`
 	Notes  []string        `json:"notes"`
+
+	objects func(Finding) map[string]string // nil when nobody asked for them
 }
 
 // Gap says what a check could not look at, and why.
@@ -83,6 +92,9 @@ func (r *Report) alsoGap(reason string, c *checks.Check) {
 	r.gap(reason, c)
 }
 
+// forAdmins are the services for admins that should not be open to the internet.
+var forAdmins = []string{"http", "https", "snmp", "ssh", "telnet"}
+
 // ReviewPage is a part of a report. Findings holds only this page, everything
 // else, such as the counts, is about the whole report.
 type ReviewPage struct {
@@ -100,12 +112,19 @@ func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
 	}
 	part := *r
 	part.Findings = p.Items
+	if r.objects != nil {
+		part.Findings = slices.Clone(p.Items)
+		for i, f := range part.Findings {
+			part.Findings[i].Objects = r.objects(f)
+		}
+	}
 	return &ReviewPage{Report: &part, Total: p.Total, Offset: p.Offset, More: p.More}, nil
 }
 
 // ReviewInput is everything the review looks at.
 type ReviewInput struct {
-	FromBackup bool // the input is from a backup file, not from the device
+	VDOM       string // the one that is read, empty on a FortiGate without them
+	FromBackup bool   // the input is from a backup file, not from the device
 	Device     string
 	Status     *SystemStatus
 	Policies   []Policy
@@ -121,10 +140,15 @@ type ReviewInput struct {
 	// ZonesUnread, SDWANUnread, HitsUnread and ServicesUnread say why the zones, those of SD-WAN,
 	// the hit counters or the services could not be read.
 	ZonesUnread, SDWANUnread, HitsUnread, ServicesUnread error
+	// Forwards are the virtual IPs and their groups, for IPv4 and IPv6, and ForwardsUnread says why they could not be read.
+	// The review itself doesn't need them, only a server that wants to know what a finding is about.
+	Forwards       [2][]NATRule
+	ForwardsUnread error
 	// ScheduleEnds is what the client's ScheduleEnds returns, and SchedulesUnread why that is not
 	// complete.
 	ScheduleEnds    map[string]time.Time
 	SchedulesUnread error
+	scheduleTimes   map[string][]string // see schedules
 	// PasswordPolicy has the rules for passwords, and PasswordsUnread says why it could not be read.
 	PasswordPolicy  *PasswordPolicy
 	PasswordsUnread error
@@ -509,6 +533,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 					"It logs security events only, and those come from security profiles, but "+none+". So allowed traffic leaves no log entry."+when), p.ID, "")
 			}
 		}
+		if n := len(r.Findings); n > 0 && r.Findings[n-1].ID == noLogging.ID && r.Findings[n-1].PolicyID == p.ID {
+			r.Findings[n-1].when = when
+		}
 
 		if !p.missing(neededFields[notInspected]) && accept && to == yes && from == no {
 			switch {
@@ -568,6 +595,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
 			f.Severity = sev
 			add(neverApplies, f, p.ID, "")
+			r.Findings[len(r.Findings)-1].hiddenBy = k + 1
 			shadowed = true
 			break
 		}
@@ -672,10 +700,11 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}{{"", ifc.AdminAccess}, {overIPv6, ifc.AdminAccess6}, {"on a second address: ", second}} {
 			var open []string
 			for _, a := range list.access {
+				if !slices.Contains(forAdmins, a) {
+					continue
+				}
 				if a == "http" || a == "telnet" {
 					sev = High
-				} else if a != "https" && a != "ssh" && a != "snmp" {
-					continue
 				}
 				if !slices.Contains(open, a) {
 					open = append(open, a)
@@ -1074,7 +1103,7 @@ func (w *wayOut) finding() Finding {
 	c := allowsAllOutbound
 	return Finding{Finding: c.Found(object, title+to,
 		"Destination all, and every service or at least every TCP and UDP port, but only for certain sources. "+list+w.notes),
-		Rule: ruleNames[c.ID], Policies: w.ids, Recommendation: c.Fix}
+		Rule: ruleNames[c.ID], Policies: w.ids, Recommendation: c.Fix, partly: len(w.ids) < w.count}
 }
 
 // policyLabel is the number and the name of the policy at this place.
