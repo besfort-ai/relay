@@ -62,6 +62,33 @@ server, with `--ca-file`.
 
 A Windows computer in a domain can also ask its domain controller, for the name of an account or when it stores a key.
 
+## How much it asks your devices
+
+Without a question, and without a Besfort server, the relay asks nothing. For one question it asks a device this often, one
+request after the other:
+
+| Device | Requests for one question |
+|---|---|
+| FortiGate | Status, rules, hits of the rules, VPN: 1 each. Addresses, services: 2 each. Interfaces: 3. Address translation: 6. Where an object is used, and the whole review: 11 each |
+| OPNsense | Status, rules, interfaces, addresses, port forwards: 2 each. VPN: 4 |
+| Switch, SNMP | Power: 1. Status: 2. VLANs: 3. Hardware addresses, neighbors: 4 each. Interfaces: 8. Where a device is plugged in: 10. The whole review: 15. That is a switch with 25 ports. One with more needs more |
+| Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
+
+**With a large network** the answers grow more than the number of requests. The review of a FortiGate with 3,000 rules still
+takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 people takes 34 searches, and reads about 3 MB.
+
+**With a Besfort server,** the relay also looks about once a minute whether each device answers, day and
+night. That is 1 request to a FortiGate or an OPNsense, 2 to a switch, and 1 sign-in with 2 searches to a domain
+controller. All together it is less than 3 MB a day for each device.
+
+**An AI often asks more than one question** before it answers you. The relay lets 60 of them through in a minute, or more
+when it has many devices. Another number goes into [`calls_per_minute`](problems.md#the-answers-look-odd) in the config.
+
+**Not in v0.2.0:** where a device is plugged in, the review of a switch, and the port forwards of an OPNsense.
+
+These numbers come from simulated devices. A real one can need a few more requests, for example when it has several pages of
+addresses.
+
 ## What a Besfort server gets
 
 You host the server yourself, so this goes to a computer of yours.
