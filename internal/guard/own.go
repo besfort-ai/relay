@@ -1,0 +1,119 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package guard
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// The relay knows the keys it uses, so it can look for them itself, whatever the field is called and
+// however ordinary the text looks. Only letters and digits count, large and small ones as the same.
+// So quotes, spaces and signs in between change nothing.
+const (
+	shortestKey = 16      // letters and digits. A shorter one could be a part of normal text, so it isn't looked for.
+	longestKey  = 4 << 10 // of a longer one only the start counts, or it would take much memory
+	pieceOfKey  = 20      // so much of a longer one is enough, because a field can cut it
+)
+
+var own struct {
+	mu      sync.RWMutex
+	pieces  map[string]struct{}
+	lengths []int // of the pieces
+}
+
+// Own tells the guard about a key that the relay itself uses. From then on a text that holds it is
+// removed. A key with fewer than 16 letters and digits is not looked for.
+func Own(key string) {
+	key = key[:min(len(key), longestKey)]
+	if len(lettersAndDigits(key)) < shortestKey {
+		return
+	}
+	written := []string{key, hex.EncodeToString([]byte(key))}
+	// In base64, a key looks different after 0, 1 or 2 bytes in front of it. The signs at both ends
+	// depend on the neighbors too, so they are left out.
+	for before := range 3 {
+		b := append(make([]byte, before), key...)
+		text := base64.RawStdEncoding.EncodeToString(b)
+		written = append(written, text[(before*8+5)/6:len(b)*8/6])
+	}
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	if own.pieces == nil {
+		own.pieces = map[string]struct{}{}
+	}
+	for _, text := range written {
+		text = lettersAndDigits(text)
+		if len(text) < shortestKey {
+			continue
+		}
+		length := min(len(text), pieceOfKey)
+		for i := range len(text) - length + 1 {
+			own.pieces[text[i:i+length]] = struct{}{}
+		}
+		if !slices.Contains(own.lengths, length) {
+			own.lengths = append(own.lengths, length)
+		}
+	}
+}
+
+// coded is one sign as programs write it for each other: %41, \x41, \u0041, 0x41.
+var coded = regexp.MustCompile(`(?:%|0x|\\x|\\u00|\\U000000)([0-9a-fA-F]{2})`)
+
+// holdsOwn reports whether one of the relay's own keys is in s. When ctx is over before the end, it says
+// yes.
+func holdsOwn(ctx context.Context, s string) bool {
+	own.mu.RLock()
+	defer own.mu.RUnlock()
+	if len(own.pieces) == 0 {
+		return false
+	}
+	for range 3 { // coded twice is possible too
+		if ctx.Err() != nil || ownPieceIn(lettersAndDigits(s)) {
+			return true
+		}
+		plain := s
+		if strings.ContainsAny(s, `%\`) || strings.Contains(s, "0x") {
+			plain = coded.ReplaceAllStringFunc(s, func(sign string) string {
+				n, _ := strconv.ParseUint(sign[len(sign)-2:], 16, 8)
+				return string([]byte{byte(n)})
+			})
+		}
+		if plain == s {
+			return false
+		}
+		s = plain
+	}
+	return false
+}
+
+func ownPieceIn(s string) bool {
+	for _, length := range own.lengths {
+		for i := 0; i+length <= len(s); i++ {
+			if _, found := own.pieces[s[i:i+length]]; found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func lettersAndDigits(s string) string {
+	b := make([]byte, 0, len(s))
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			b = append(b, c)
+		case c >= 'A' && c <= 'Z':
+			b = append(b, c+'a'-'A')
+		}
+	}
+	return string(b)
+}

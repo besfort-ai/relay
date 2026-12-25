@@ -1,0 +1,153 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package guard
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// ownKey looks like ordinary words, so only the list of the relay's own keys can find it.
+const ownKey = "Green/House+Window=Garden Table"
+
+func forgetOwn(t *testing.T) {
+	t.Helper()
+	forget := func() {
+		own.mu.Lock()
+		defer own.mu.Unlock()
+		own.pieces, own.lengths = nil, nil
+	}
+	forget()
+	t.Cleanup(forget)
+}
+
+func TestOwnKeyNeverPasses(t *testing.T) {
+	forgetOwn(t)
+	each := func(sign string) string {
+		var b strings.Builder
+		for _, c := range []byte(ownKey) {
+			fmt.Fprintf(&b, sign, c)
+		}
+		return b.String()
+	}
+	forms := map[string]string{
+		"as it is":           ownKey,
+		"in a sentence":      "the device said " + ownKey + ", and more",
+		"in quotes":          fmt.Sprintf("%q", ownKey),
+		"other case":         strings.ToUpper(ownKey),
+		"the first part":     ownKey[:25],
+		"the last part":      ownKey[6:],
+		"over two lines":     ownKey[:12] + "\n" + ownKey[12:],
+		"with unseen signs":  strings.Join(strings.Split(ownKey, ""), "\u200b"),
+		"percent signs":      url.QueryEscape(ownKey),
+		"percent, twice":     url.QueryEscape(url.QueryEscape(ownKey)),
+		"all percent signs":  each("%%%02X"),
+		"escaped":            each(`\x%02x`),
+		"escaped as in JSON": each(`\u%04x`),
+		"hex":                hex.EncodeToString([]byte(ownKey)),
+		"hex with colons":    each("%02X:"),
+		"hex as a list":      each("0x%02x, "),
+		"base64 for the web": base64.URLEncoding.EncodeToString([]byte(ownKey)),
+	}
+	for before := range 4 {
+		forms[fmt.Sprintf("base64 behind %d signs", before)] = base64.StdEncoding.EncodeToString([]byte("abc:"[:before] + ownKey + " and more"))
+	}
+	missed := 0
+	for name, text := range forms {
+		if _, reason := Text(t.Context(), text); reason != "" {
+			t.Logf("%s: gone without the list too", name)
+		} else {
+			missed++
+		}
+	}
+	if missed == 0 {
+		t.Error("the list isn't needed for any of these, so this test shows nothing")
+	}
+	Own(ownKey)
+	for name, text := range forms {
+		t.Run(name, func(t *testing.T) {
+			if clean, _ := Text(t.Context(), text); clean != removedSecret {
+				t.Errorf("a text: %q", clean)
+			}
+			if clean := Cut(text, 200); clean != removedSecret {
+				t.Errorf("a short text: %q", clean)
+			}
+			if msg, removed := Error(errors.New(text)); removed != 1 || !strings.HasSuffix(msg, removedSecret) {
+				t.Errorf("an error: %q", msg)
+			}
+			res, err := Check(map[string]any{"list": []string{text}, "name " + text: 1}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Warnings) != 2 || !strings.Contains(string(res.JSON), `"list":["`+removedSecret+`"]`) || holdsOwn(t.Context(), string(res.JSON)) {
+				t.Errorf("an answer: %s %v", res.JSON, res.Warnings)
+			}
+			args, err := json.Marshal(map[string]any{"device": text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Arguments(args); string(got) != `{"device":"`+removedSecret+`"}` {
+				t.Errorf("arguments: %s", got)
+			}
+		})
+	}
+}
+
+func TestOwnKeyLeavesOtherTextAlone(t *testing.T) {
+	forgetOwn(t)
+	texts := []string{"Green House", "Window and Garden Table", "a green house with a window", "lab-token", "fw1", "%zz 100% \\x"}
+	Own("lab-token") // too short to look for
+	Own("")
+	Own(ownKey)
+	for _, text := range texts {
+		if clean, reason := Text(t.Context(), text); clean != text || reason != "" {
+			t.Errorf("%q became %q", text, clean)
+		}
+	}
+}
+
+func TestOwnKeyOfDigits(t *testing.T) {
+	forgetOwn(t)
+	const digits = "4711081547110815"
+	Own(digits)
+	res, err := Check(map[string]any{"count": json.Number(digits), "other": 4711}, 0)
+	if err != nil || string(res.JSON) != `{"count":"`+removedSecret+`","other":4711}` || len(res.Warnings) != 1 {
+		t.Errorf("%s %v", res.JSON, err)
+	}
+	if got := Arguments([]byte(`{"limit":` + digits + `}`)); string(got) != `{"limit":"`+removedSecret+`"}` {
+		t.Errorf("%s", got)
+	}
+}
+
+// Once the time of a call is over, nothing counts as checked.
+func TestOwnKeyWithoutTime(t *testing.T) {
+	forgetOwn(t)
+	Own(ownKey)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if holdsOwn(t.Context(), "Window") || !holdsOwn(ctx, "Window") {
+		t.Error("a text counts as checked although the time was over")
+	}
+}
+
+// A file by mistake in place of a key doesn't fill the memory.
+func TestVeryLongKey(t *testing.T) {
+	forgetOwn(t)
+	var b strings.Builder
+	for n := range 20_000 {
+		fmt.Fprintf(&b, "Garden%dWindow", n)
+	}
+	long := b.String()
+	Own(long)
+	if !holdsOwn(t.Context(), long[:100]) || len(own.pieces) > 8*longestKey {
+		t.Errorf("%d pieces", len(own.pieces))
+	}
+}

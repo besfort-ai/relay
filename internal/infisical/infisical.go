@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/besfort-ai/relay/internal/config"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/keyserver"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
@@ -122,6 +123,7 @@ func (s *store) signIn(ctx context.Context) (string, error) {
 	case status != http.StatusOK || got.Token == "":
 		return "", s.server.NotIt()
 	}
+	guard.Own(got.Token)
 	return got.Token, nil
 }
 

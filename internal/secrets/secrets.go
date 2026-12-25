@@ -25,6 +25,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/guard"
 )
 
 // Store resolves one kind of credential reference.
@@ -158,6 +160,7 @@ func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 	if v == "" {
 		return "", fmt.Errorf("credential in %s: the secret is empty", backend)
 	}
+	guard.Own(v) // so it never gets into an answer, an error or the audit file
 	return v, nil
 }
 

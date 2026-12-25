@@ -199,9 +199,13 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: strings.Join(reasons, " and ")})
 		}
 		return clean
-	default:
-		return v
+	case json.Number:
+		if holdsOwn(ctx, t.String()) {
+			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: "secret"})
+			return removedSecret
+		}
 	}
+	return v
 }
 
 // fieldName checks the name of a field, which can come from the device too. It
@@ -295,6 +299,9 @@ func start(s string, n int) string {
 // before the end, the text counts as a secret.
 func check(ctx context.Context, raw, clean string) (text, reason string) {
 	for form := range forms(raw, clean) {
+		if holdsOwn(ctx, form) {
+			return removedSecret, "secret"
+		}
 		if found, err := secret.InContext(ctx, form); found || err != nil {
 			return removedSecret, "secret"
 		}
@@ -436,7 +443,11 @@ func withoutSecrets(v any) (out any, found bool) {
 		}
 		return t, found
 	case string:
-		if anyForm(t, secret.In) {
+		if anyForm(t, func(form string) bool { return holdsOwn(context.Background(), form) }) || anyForm(t, secret.In) {
+			return removedSecret, true
+		}
+	case json.Number:
+		if holdsOwn(context.Background(), t.String()) {
 			return removedSecret, true
 		}
 	}
