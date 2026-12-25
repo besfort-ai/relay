@@ -255,7 +255,7 @@ func (s *session) circles(r *Report) error {
 			}
 		}
 		if len(circle) > 1 {
-			slices.Sort(names)
+			sortShown(s.ctx, names, itself, nil)
 			list := strings.Join(checks.Names(names[:min(len(names), 20)]), ", ")
 			if len(names) > 20 {
 				list += fmt.Sprintf(" and %d more", len(names)-20)

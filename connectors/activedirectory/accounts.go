@@ -4,7 +4,6 @@
 package activedirectory
 
 import (
-	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -44,6 +43,8 @@ type Account struct {
 	SupportEnds   string     `json:"support_ends,omitempty"`
 	SupportUnsure bool       `json:"support_unknown,omitempty"` // nobody knows here whether it still gets updates
 	DomainControl bool       `json:"domain_controller,omitempty"`
+	sent          string     // the name of the account as the domain controller sent it, or empty
+	cn            string
 	sid           []byte
 	flags         int64  // userAccountControl
 	release       string // such as "version 24H2"
@@ -61,6 +62,7 @@ type Group struct {
 	Description string `json:"description,omitempty"`
 	Scope       string `json:"scope"`
 	Security    bool   `json:"security"` // false: only a mailing list
+	cn          string
 }
 
 // Kinds of accounts.
@@ -91,12 +93,12 @@ func fileTime(e *ldap.Entry, attribute string) (*time.Time, error) {
 }
 
 var accountAttributes = []string{
-	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
+	"objectClass", "objectSid", "sAMAccountName", "cn", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
 	"dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 }
 
-// account reads one entry. A missing date means "never" only when the domain passes on sign-ins.
+// account reads one entry. The names and the system are there even when it returns an error. A missing date means "never" only when the domain passes on sign-ins.
 func (s *session) account(e *ldap.Entry) (Account, error) {
 	text := e.GetEqualFoldAttributeValue
 	a := Account{
@@ -105,6 +107,7 @@ func (s *session) account(e *ldap.Entry) (Account, error) {
 		SystemVersion: text("operatingSystemVersion"), sid: e.GetEqualFoldRawAttributeValue("objectSid"),
 		service: text("servicePrincipalName") != "",
 	}
+	a.sent, a.cn = text("sAMAccountName"), text("cn")
 	if a.Name == "" {
 		a.Name = firstName(e.DN)
 	}
@@ -243,28 +246,36 @@ func looksLikePassword(word string) bool {
 	return len(word) >= 6 && strings.ContainsFunc(word, unicode.IsDigit) && strings.ContainsFunc(word, unicode.IsLetter)
 }
 
-// accounts reads all accounts that match the filter, sorted by name.
-func (s *session) accounts(filter string) ([]Account, error) {
+// accounts reads all accounts that match the filter, sorted by name. finds says which of them belong to the
+// answer, by their names and their system only. Nothing of the others counts, not even what can't be read. nil
+// takes all.
+func (s *session) accounts(filter string, finds func(Account) bool) ([]Account, error) {
 	all := []Account{}
 	err := s.search(s.base, ldap.ScopeWholeSubtree, filter, accountAttributes, func(e *ldap.Entry) error {
 		a, err := s.account(e)
+		if finds != nil && !finds(a) {
+			return nil
+		}
 		all = append(all, a)
 		return err
 	})
-	slices.SortStableFunc(all, func(a, b Account) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.DN, b.DN))
-	})
+	sortShown(s.ctx, all, func(a Account) string { return a.Name }, func(a Account) string { return a.DN })
 	return all, err
 }
 
-func (s *session) groups(filter string) ([]Group, error) {
+// groups does the same with groups. finds gets only their names.
+func (s *session) groups(filter string, finds func(Group) bool) ([]Group, error) {
 	all := []Group{}
-	err := s.search(s.base, ldap.ScopeWholeSubtree, filter, []string{"sAMAccountName", "description", "groupType"}, func(e *ldap.Entry) error {
+	err := s.search(s.base, ldap.ScopeWholeSubtree, filter, []string{"sAMAccountName", "cn", "description", "groupType"}, func(e *ldap.Entry) error {
+		g := Group{Name: e.GetEqualFoldAttributeValue("sAMAccountName"), DN: e.DN, cn: e.GetEqualFoldAttributeValue("cn")}
+		if !finds(g) {
+			return nil
+		}
 		kind, ok, err := number(e, "groupType")
 		if err != nil || !ok {
 			return broken("groupType")
 		}
-		g := Group{Name: e.GetEqualFoldAttributeValue("sAMAccountName"), DN: e.DN, Description: description(e.GetEqualFoldAttributeValue("description")), Security: kind&0x80000000 != 0}
+		g.Description, g.Security = description(e.GetEqualFoldAttributeValue("description")), kind&0x80000000 != 0
 		switch {
 		case kind&2 != 0:
 			g.Scope = "global"
@@ -276,7 +287,7 @@ func (s *session) groups(filter string) ([]Group, error) {
 		all = append(all, g)
 		return nil
 	})
-	slices.SortStableFunc(all, func(a, b Group) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	sortShown(s.ctx, all, func(g Group) string { return g.Name }, func(g Group) string { return g.DN })
 	return all, err
 }
 
@@ -331,7 +342,7 @@ func (s *session) direct(group Account) ([]Account, error) {
 	if len(group.sid) == 28 { // a group of this domain, not a built-in one
 		filter = fmt.Sprintf("(|%s(primaryGroupID=%d))", filter, binary.LittleEndian.Uint32(group.sid[24:]))
 	}
-	members, err := s.accounts(filter)
+	members, err := s.accounts(filter, nil)
 	if err != nil {
 		return nil, err
 	}

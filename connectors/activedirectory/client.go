@@ -49,7 +49,7 @@ func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxMessageBytes, m
 var readable = []string{
 	"defaultNamingContext", "dnsHostName", "domainFunctionality",
 	"name", "minPwdLength", "pwdHistoryLength", "pwdProperties", "maxPwdAge", "minPwdAge", "lockoutThreshold", "lockoutDuration", "lockOutObservationWindow",
-	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
+	"objectClass", "objectSid", "sAMAccountName", "cn", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
 	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 	"configurationNamingContext", "ms-DS-MachineAccountQuota", "msDS-LogonTimeSyncInterval", "msDS-EnabledFeatureBL", "memberOf",
@@ -57,7 +57,7 @@ var readable = []string{
 
 // searchable are attributes that only stand in filters. A filter on a secret attribute would tell
 // something about its value, so filters may name these and the readable ones only.
-var searchable = []string{"cn", "distinguishedName", "memberOf", "objectCategory", "primaryGroupID", "sAMAccountType"}
+var searchable = []string{"distinguishedName", "memberOf", "objectCategory", "primaryGroupID", "sAMAccountType"}
 
 // DeviceConfig says how to reach one domain controller.
 type DeviceConfig struct {
