@@ -377,34 +377,53 @@ const inWord = `(?:[^\s"']|["'][^\s"',;)}\]])`
 
 var (
 	// A command goes on in the next line behind a "\", or behind a "`" or "^" after a blank.
-	curl = regexp.MustCompile("(?i:\\bcurl\\b)(?:[ \\t](?:\\\\+|[`^])[ \\t]*\\r?\\n|\\\\[ \\t]*\\r?\\n[ \\t]|\\n-(?:[uU]|(?i:-user|-proxy-user))|[^\\n])*")
+	curl = regexp.MustCompile("(?i:\\bcurl\\b)(?:[ \\t](?:\\\\+|[`^])[ \\t]*\\r?\\n|\\\\[ \\t]*\\r?\\n[ \\t]|" + nextOption + "|[^\\n])*")
+	// The command as a list of arguments, each in quotes, also with one in each line.
+	curlList = regexp.MustCompile(`(?i)\bcurl(?:\.exe)?\\*["'](?:[,\[(][ \t]*\r?\n[ \t]*\\*["']|[^\n])*`)
 	// Several options of one letter can stand together, as in "-sku". Those that take a value are not in the
-	// list, because what follows them belongs to them. An option in quotes has a branch of its own: its second
-	// quote does not begin the name.
-	curlSignIn = regexp.MustCompile(`\s(?:["'](?:-` + letters + `["']?|` + long + `(?:["'][ \t]|[= \t]))[ \t]*[^\s:"']*:(` + inWord + `+)|` +
-		`(?:-` + letters + `|` + long + `[= \t])[ \t]*(?:` +
-		`"[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"[^":\n]*:(` + escaped + `)|\\*'[^':\n]*:([^'\n]+)|(?:[^\s:"']*|"[^":\n]*"|'[^':\n]*'):((?:"(?:[^"\\\n,;)}\]]|\\[^\n])(?:[^"\\\n]|\\[^\n])*"|'[^'\n,;)}\]][^'\n]*'|\\+"` + escaped + `\\+")` + inWord + `*|` + inWord + `+)))`)
+	// list, because what follows them belongs to them.
+	curlSignIn = regexp.MustCompile(`(?:\s|\n>)` + one + `[ \t]*` + signIn)
+	// The option in quotes of its own.
+	curlQuoted = regexp.MustCompile(`[\s,\[(]\\*["'](?:-` + letters + `|` + long + `)\\*["'](?:[ \t]*,\s*|=?[ \t]*)` + signIn)
+	// The option and what it says, together in quotes.
+	curlTogether = regexp.MustCompile(`[\s,\[(](?:"` + one + `[ \t]*[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"` + one + `[ \t]*[^":\n]*:(` + escaped + `)|\\*'` + one + `[ \t]*[^':\n]*:([^'\n]+))`)
+	// The same, with more of the password behind the second quote.
+	curlBehind = regexp.MustCompile(`[\s,\[(]["']` + one + `[ \t]*[^\s:"']*:(` + inWord + `+)`)
 )
 
 const (
-	letters = `[#:0-46afgijklnpqsvBGIJLMNORSVZ]*[uU]`
-	long    = `(?i:--user|--proxy-user)`
+	// Another option at the start of a line, also in a mail that quotes it, or short ones alone in their line.
+	nextOption = `\n[ \t]*(?:>[ \t]*)*["']?-(?:[#:0-46afgijklnpqsvBGIJLMNORSVZ]*(?:[\pL]["']?[ \t]|X[A-Z]+["']?(?:[ \t]|\r?(?m:$)))|-[\pL]|` + letters + `|[\pL\pN#:]{1,6}["']?[ \t]*\r?(?m:$))`
+	letters    = `[#:0-46afgijklnpqsvBGIJLMNORSVZ]*[uU]`
+	long       = `(?i:--user|--proxy-user)`
+	one        = `(?:-` + letters + `|` + long + `[= \t])`
+	// A name and the password behind it.
+	signIn = `(?:` +
+		`"[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"[^":\n]*:(` + escaped + `)|\\*'[^':\n]*:([^'\n]+)|(?:[^\s:"']*|"[^":\n]*"|'[^':\n]*'):((?:"(?:[^"\\\n,;)}\]]|\\[^\n])(?:[^"\\\n]|\\[^\n])*"|'[^'\n,;)}\]][^'\n]*'|\\+"` + escaped + `\\+")` + inWord + `*|` + inWord + `+))`
 )
 
 // curlUser finds each password in "curl --user name:password". In quotes it goes up to the last one.
 func curlUser(text string) (found [][2]int) {
-	for _, c := range curl.FindAllStringIndex(text, -1) {
-		for _, m := range curlSignIn.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
-			for i := 2; i < len(m); i += 2 {
-				if m[i] < 0 {
-					continue
-				}
-				if _, ok := valueAt(text, c[0]+m[i], c[0]+m[i+1]); ok {
-					found = append(found, [2]int{c[0] + m[i], c[0] + m[i+1]})
+	look := func(command, option *regexp.Regexp) {
+		for _, c := range command.FindAllStringIndex(text, -1) {
+			for _, m := range option.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
+				for i := 2; i < len(m); i += 2 {
+					if m[i] < 0 {
+						continue
+					}
+					if _, ok := valueAt(text, c[0]+m[i], c[0]+m[i+1]); ok {
+						found = append(found, [2]int{c[0] + m[i], c[0] + m[i+1]})
+					}
 				}
 			}
 		}
 	}
+	look(curl, curlSignIn)
+	look(curl, curlQuoted)
+	look(curl, curlTogether)
+	look(curl, curlBehind)
+	look(curlList, curlQuoted)
+	look(curlList, curlTogether)
 	return found
 }
 

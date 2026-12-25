@@ -529,13 +529,25 @@ func valueFirst(text string) [][2]int {
 // inFront finds the values that stand in front of their name.
 func inFront(names *regexp.Regexp, text string) (found [][2]int) {
 	const near = 200
-	for _, m := range names.FindAllStringSubmatchIndex(text, -1) {
+	// The search goes on right behind each value, because the next entry can begin before the name that this
+	// one was compared with.
+	for next := 0; ; {
+		m := names.FindStringSubmatchIndex(text[next:])
+		if m == nil {
+			return found
+		}
+		for i := range m {
+			if m[i] >= 0 {
+				m[i] += next
+			}
+		}
 		var from, to int
 		for i := 2; i < len(m)-2; i += 2 {
 			if m[i] >= 0 {
 				from, to = m[i], m[i+1]
 			}
 		}
+		next = to
 		// In a tag, the name of a button is only what people click.
 		before, after := text[max(0, m[0]-near):m[0]+1], text[m[1]:min(len(text), m[1]+near)]
 		between := text[to:m[len(m)-2]]
@@ -563,7 +575,6 @@ func inFront(names *regexp.Regexp, text string) (found [][2]int) {
 			found = append(found, [2]int{from, to})
 		}
 	}
-	return found
 }
 
 // opened returns where the tag or the object begins that is still open at the end of s, or -1.
