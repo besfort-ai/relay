@@ -157,7 +157,6 @@ colon
 colons
 column
 come
-comes
 comma
 command
 commands
@@ -218,7 +217,6 @@ deletes
 denied
 depends
 desktop
-destination
 destination_ip
 destinations
 details
@@ -273,11 +271,11 @@ error
 even
 evenly
 event
+events
 ever
 every
 everybody
 everything
-everywhere
 example
 exists
 exit
@@ -383,6 +381,7 @@ interface
 interfaces
 internet
 into
+investigated
 invisible
 ip
 ips
@@ -454,6 +453,7 @@ locks
 log
 logging
 logon
+logs
 long
 longer
 look
@@ -472,8 +472,6 @@ many
 marked
 marks
 match
-matched
-matches
 matter
 max_result_kb
 may
@@ -562,7 +560,6 @@ openbao
 opened
 opens
 opnsense
-opposite
 option
 options
 or

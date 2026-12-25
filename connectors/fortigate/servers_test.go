@@ -90,6 +90,7 @@ func TestServerOpenToTheInternet(t *testing.T) {
 		"from a zone with a gap":         {more: `"srcintf":[{"name":"Half"}]`, gap: "Not judged: policy 7 (Web). No protection"},
 		"from nobody knows where":        {more: `"srcintf":[{"name":"nobody"}]`, gap: "Not judged: policy 7 (Web). No protection"},
 		"to nobody knows where":          {more: `"dstintf":[{"name":"nobody"}]`, gap: "Not judged: policy 7 (Web). No protection"},
+		"unclear, and wide open":         {more: `"srcintf":[{"name":"nobody"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}]`}, // FGT-001 names it
 		"unclear, but with IPS":          {more: on + `"ips-sensor":"default","srcintf":[{"name":"nobody"}]`},
 		"unclear, for users":             {more: `"srcintf":[{"name":"nobody"}],"groups":[{"name":"Staff"}]`, gap: "Not judged: policy 7 (Web). No protection|Not judged: policy 7 (Web). How open it is"},
 		"ping":                           {more: `"service":[{"name":"PING"}]`},
@@ -274,4 +275,32 @@ func TestServerWithSeveralRefused(t *testing.T) {
 			t.Errorf("refused %v: found %t, not checked %q", refused, found, reasons)
 		}
 	}
+}
+
+// A field of the lists or the limits that is left out is the only reason in the report. How open the policy is
+// follows from it.
+func TestServerWithAFieldLeftOut(t *testing.T) {
+	for _, field := range []string{"srcaddr", "dstaddr", "groups"} {
+		conn, m := serverLab(t, "")
+		m.LeaveOut = map[string][]string{fortigate.PathPolicies: {field}}
+		if found, gaps := servers(t, conn); found || !strings.Contains(gaps, field+" of policy 7") || strings.Contains(gaps, "Not judged: policy 7") {
+			t.Errorf("without %s: found %t, not checked %q", field, found, gaps)
+		}
+	}
+}
+
+// A finding says first what an address object holds, and then when the policy applies.
+func TestServerWithTwoRemarks(t *testing.T) {
+	conn, _ := serverLab(t, `"srcaddr":[{"name":"World"}],"schedule":"office"`)
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.Findings {
+		if f.ID == "FGT-011" && strings.Contains(f.Detail, " (World) hold every address. It applies only during its schedule, office") {
+			return
+		}
+	}
+	t.Errorf("no such finding in %+v", rep.Findings)
 }
