@@ -32,7 +32,7 @@ func agentV3() *mock.Agent {
 }
 
 func configV3() Config {
-	return Config{User: "besfort", Auth: "sha256", AuthPassword: first, Priv: "aes128", PrivPassword: second, Timeout: 300 * time.Millisecond}
+	return Config{User: "besfort", Auth: "sha256", AuthPassword: first, Priv: "aes128", PrivPassword: second, Timeout: 3 * time.Second}
 }
 
 func TestEveryWayToSignIn(t *testing.T) {
@@ -51,6 +51,7 @@ func TestEveryWayToSignIn(t *testing.T) {
 }
 
 func TestSaysWhatIsWrong(t *testing.T) {
+	t.Parallel()
 	for want, change := range wrong {
 		for _, quiet := range []bool{false, true} {
 			a, cfg := agentV3(), configV3()
@@ -101,6 +102,7 @@ func TestSaltIsNew(t *testing.T) {
 
 // Somebody on the network changes answers, sends an old one again or signs with another password.
 func TestForgedAnswers(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	for what, attack := range map[string]func(a *mock.Agent, old []byte){
 		"a changed byte":   func(a *mock.Agent, _ []byte) { a.SetChange(func(b []byte) []byte { b[len(b)-3] ^= 1; return b }) },
@@ -209,6 +211,7 @@ func TestSignedAnswersThatDontCount(t *testing.T) {
 // After a reset it can count from the start again and still have the same id. Its answers can also
 // arrive twice.
 func TestDeviceStartsAgain(t *testing.T) {
+	t.Parallel()
 	for _, twice := range []bool{false, true} {
 		a := agentV3()
 		a.Twice = twice
@@ -234,6 +237,7 @@ func TestDeviceStartsAgain(t *testing.T) {
 // Somebody in between can say again and again that the device has started again. The relay must not
 // go on asking for ever.
 func TestAsksOnlyOnceMore(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []uint32{reportTime, reportEngine} {
 		a := agentV3()
 		var asked atomic.Int32
@@ -263,6 +267,7 @@ func TestAsksOnlyOnceMore(t *testing.T) {
 
 // The first answer has no signature. One to another question doesn't count, nor an id that can't be one.
 func TestFirstAnswer(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	a := agentV3()
 	var old []byte
@@ -527,6 +532,7 @@ func TestWrongIDInOneOfTwoSessions(t *testing.T) {
 // What a device says about itself counts only once a signed answer has proven it. When the first request fails, the next
 // one asks again, without a new start of the relay.
 func TestFailedFirstRequest(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	cfg := configV3()
 	var asked atomic.Int32
