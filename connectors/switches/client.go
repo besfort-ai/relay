@@ -70,6 +70,9 @@ type reading struct {
 	ctx     context.Context
 	missing []string
 	size    int
+	// The names of the interfaces, once read. They stay the same for one question, also when somebody
+	// changes one meanwhile.
+	interfaceNames []*Interface
 }
 
 // maxAnswer is how many bytes of names and numbers one answer holds. A few KB from a hostile switch
