@@ -56,6 +56,9 @@ func (r *Report) computers(all []Account, now time.Time) {
 			}
 			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it ended on "+p.SupportEnded+".")
 		}
+		if p.SupportEnds != "" {
+			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for it end on "+p.SupportEnds+".")
+		}
 		if p.System == "" && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
 			silent++
 		}

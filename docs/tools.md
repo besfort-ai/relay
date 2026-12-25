@@ -145,7 +145,7 @@ about. Why it matters and what to do stand once for each check in the answer.
 | `list_directory_groups` | Which groups are there? |
 | `get_directory_group_members` | Who is in a group, also through other groups? |
 | `list_privileged_accounts` | Who is a domain admin or in another admin group, and through which group? |
-| `list_directory_computers` | Which computers run an old Windows, or haven't signed in for a while? |
+| `list_directory_computers` | Which computers run a Windows without updates, or soon without, or haven't signed in for a while? |
 
 Lists come in pages and say how many there are in all. If a part of the domain controller's
 answer is missing, there is an error and no list with gaps.
