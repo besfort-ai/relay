@@ -134,5 +134,7 @@ Your own lines are in `systemctl edit besfort` and not in this file. So when it 
 
 The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the relay, a simulated FortiGate and a small
 test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
-with `systemd-run` as the user of the service. Not tried: the service itself, step 4, and everything on Windows and macOS. If a step doesn't work, please
+with `systemd-run` as the user of the service. On Windows Server 2025, a test runs the commands of step 3 and goes back to the
+older version, with a simulated FortiGate and a test server.
+Not tried: the service on Linux, step 4, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).
