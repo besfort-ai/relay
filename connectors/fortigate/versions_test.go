@@ -263,12 +263,12 @@ func TestMissingField(t *testing.T) {
 			policies = append(policies, map[string]any{"policyid": i + 1, "status": "enable", "action": "accept", "srcintf": named(way[0]), "dstintf": named(way[1]),
 				"srcaddr": named("all"), "dstaddr": named("all"), "service": named("ALL"), "schedule": "always", "logtraffic": "all"})
 		}
-		members := list()
+		uplinks, members := named("virtual-wan-link"), list()
 		if x.member != nil {
-			members = list(x.member)
+			uplinks, members = named("virtual-wan-link", "Other"), list(x.member)
 		}
 		if err := errors.Join(m.SetResults(fortigate.PathPolicies, policies), m.SetResults(fortigate.PathZones, list(x.zone, outside)),
-			m.SetResults(fortigate.PathSDWAN, map[string]any{"zone": named("virtual-wan-link"), "members": members})); err != nil {
+			m.SetResults(fortigate.PathSDWAN, map[string]any{"zone": uplinks, "members": members})); err != nil {
 			t.Fatal(err)
 		}
 		d, _ := conn.Device("")

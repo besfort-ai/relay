@@ -217,6 +217,8 @@ This is not the record of the calls. That one is the audit file.
 - Keep the audit file of the service in `%ProgramData%\Besfort\relay`. In another folder the relay doesn't check who
   can change it.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
+- To take the relay off the computer: [Linux](#4-remove-it-from-linux), [Windows](#5-remove-it-from-windows),
+  [macOS](#6-remove-it-from-macos).
 - To move to another server, disconnect and connect again, then restart the service.
 - To move the relay to another computer, follow [this guide](move.md).
 - To take a newer version of the relay, follow [this guide](update.md).
@@ -229,7 +231,8 @@ More messages, and what to do: [the connection to a server](problems.md#the-conn
 
 ## 4. Remove it from Linux
 
-Do this as root. First stop the relay:
+Do this as root. Does an AI client on this computer use [the socket](linux-ai-client.md)? Then it stops working too: do
+[its removal](linux-ai-client.md#remove-it) first. Then stop the relay:
 
 ```sh
 besfort disconnect
@@ -265,6 +268,55 @@ rm /etc/credstore.encrypted/NAME
 
 Remove the relay on the server too, and delete the API admin on each FortiGate.
 
+## 5. Remove it from Windows
+
+Do this in PowerShell opened with "Run as administrator". First stop the relay for good:
+
+```powershell
+cd "C:\Program Files\Besfort"
+.\besfort.exe disconnect
+Stop-ScheduledTask -TaskName "Besfort relay"
+Unregister-ScheduledTask -TaskName "Besfort relay" -Confirm:$false
+Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+cd \
+```
+
+Now the record of all calls is complete. To keep it, copy `C:\ProgramData\Besfort\relay\audit.jsonl` to another
+folder that only you can open, because the next command deletes it, with the config, the log and the device tokens:
+
+```powershell
+Remove-Item -Recurse -Force "C:\Program Files\Besfort", "$env:ProgramData\Besfort"
+```
+
+It says that a file is in use? Then an AI client still runs the relay. Close it and run the line again.
+
+- Did you set `HTTPS_PROXY` for the relay, and nothing else uses it? Take it out of the system variables.
+- Did you use the relay with an AI client on this computer too? Then its own config and tokens are in
+  `%LOCALAPPDATA%\Besfort`. [Take that out](start.md#remove-it) as well.
+
+Remove the relay on the server too, and delete the API admin on each FortiGate.
+
+## 6. Remove it from macOS
+
+End `besfort run` with Ctrl and C. An AI client on this Mac uses the same config and the same keys, so take the relay out
+of it too. Then:
+
+```sh
+besfort disconnect
+```
+
+To keep the record of all calls, copy `audit.jsonl` out of `~/Library/Application Support/besfort/relay` now. Then delete
+the stored device tokens. The name is the part of `credential` behind `keychain:`, so repeat the first line for each device,
+and for the sign-in to OpenBao or Infisical if it is in the keychain:
+
+```sh
+security delete-generic-password -s besfort -a fortigate-fw1
+rm -r "$HOME/Library/Application Support/besfort"
+sudo rm /usr/local/bin/besfort
+```
+
+Remove the relay on the server too, and delete the API admin on each FortiGate.
+
 ## From the relay alone to a server
 
 You used the relay [alone](claude-desktop.md) and now want a server for your team. The read-only profile on the
@@ -283,12 +335,11 @@ device stays.
 3. [Connect](#1-connect) the relay and [keep it running](#2-keep-it-running).
 4. In your AI client, take out the relay and add the server's address. Not every client that starts a relay can
    [connect to a server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md#for-the-person-who-runs-the-server).
-   In Claude Code, in the folder where you added the relay (the new line counts for this folder only, or
-   everywhere with `--scope user`):
+   In Claude Code, in the folder where you added the relay:
 
    ```sh
    claude mcp remove besfort
-   claude mcp add --transport http besfort https://besfort.example.com/mcp
+   claude mcp add --scope user --transport http besfort https://besfort.example.com/mcp
    claude mcp login besfort
    ```
 
@@ -301,5 +352,8 @@ service, `connect`, `check`, `run` and `status`. Then all steps for Linux up to 
 user name for the service, a simulated FortiGate and a small test server.
 Behind a company proxy: `connect`, `run` and `status` with simulated proxies on one computer. They opened the traffic,
 wanted a sign-in, blocked the address, passed no WebSocket or cut the connection. Not with a real proxy or the service.
-Not tried: everything on Windows and macOS. If a step doesn't work, please
+On Windows Server 2025, a test runs the commands for PowerShell from this guide: `connect`, the service, a relay that ends and
+starts again, what another user of the computer can open, and the removal. The FortiGate and the server are simulated. It
+doesn't try a sleeping computer, a restart of Windows or a proxy there.
+Not tried: everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

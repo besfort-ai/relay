@@ -58,9 +58,11 @@ Commands:
   review --backup FILE [--json]
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
-  mcp                  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client)
-  extension            the same for the extension of Claude Desktop, which hands over
-                       the address and the key
+  mcp [--socket PATH]  run as a local MCP server on stdin/stdout (Claude Desktop, Claude Code, any MCP client).
+                       With --socket it needs neither config nor key, and hands everything to a relay
+                       that runs under a user of its own
+  extension            the same as mcp for the extension of Claude Desktop, which
+                       hands over the address and the key
   connect [--name NAME] [--ca-file FILE] [--key-in-file] https://SERVER CODE
                        connect this relay to a Besfort server, with a one-time code from
                        there; --key-in-file is for a container
@@ -101,9 +103,10 @@ func (q quietLog) Write(p []byte) (int, error) {
 var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "extension", "connect", "run", "status", "disconnect", "audit", "version", "help"}
 
 // alone are the commands that take nothing. The others look at what stands behind them by themselves.
-var alone = []string{"init", "check", "mcp", "extension", "status", "disconnect", "version"}
+var alone = []string{"init", "check", "extension", "status", "disconnect", "version"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	messages := stdout // for programs, not for a terminal
 	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
 	log.SetOutput(quietLog{stderr})
 	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
@@ -150,7 +153,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "review":
 		err = cmdReview(ctx, *cfgPath, rest[1:], stdout, stderr)
 	case "mcp":
-		err = cmdMCP(ctx, *cfgPath, stderr)
+		var socket string
+		if socket, err = mcpArgs(rest[1:], stderr); errors.Is(err, errUsage) {
+			return 2
+		} else if socket != "" {
+			err = cmdSocket(ctx, socket, stdin, messages)
+		} else {
+			err = cmdMCP(ctx, *cfgPath, stderr)
+		}
 	case "extension":
 		err = cmdExtension(ctx, *cfgPath, stderr)
 	case "connect":
@@ -215,6 +225,7 @@ func cmdInit(path string, stdout io.Writer) error {
 // and use it. Each has to work for the person who runs init.
 func keyFor(system string, root bool) (cred, steps string) {
 	const connect = "https://github.com/besfort-ai/relay/blob/main/docs/connect.md"
+	const client = "https://github.com/besfort-ai/relay/blob/main/docs/linux-ai-client.md"
 	const store = "  3. besfort secret set %s\n"
 	switch {
 	case system == "darwin":
@@ -223,9 +234,9 @@ func keyFor(system string, root bool) (cred, steps string) {
 		cred = "dpapi:fortigate-fw1" //nolint:gosec // a reference to where the key lives, not a key
 	case system == "linux" && root:
 		cred = "systemd:fortigate-fw1"
-		return cred, fmt.Sprintf(store, cred) + "  4. set up the service: " + connect + "\nOnly the service can read a key that is stored this way. \"besfort check\" in a terminal cannot.\n"
+		return cred, fmt.Sprintf(store, cred) + "  4. let systemd start it. For an AI client on this computer: " + client + "\n     For a Besfort server: " + connect + "\nOnly the service can read a key that is stored this way. \"besfort check\" in a terminal cannot.\n"
 	default:
-		return "env:FGT_KEY", "  3. read -rs FGT_KEY && export FGT_KEY\n     and paste the API key. It is not shown, and it is gone when you close this terminal.\n     Every program that you start from this terminal has it, and while one runs, your other programs can read it too\n" +
+		return "env:FGT_KEY", "  3. read -rs FGT_KEY && export FGT_KEY\n     and paste the API key. It is not shown, and it is gone when you close this terminal.\n     Every program that you start from this terminal has it, and while one runs, your other programs can read it too.\n     For an AI client, keep the key away from it: " + client + "\n" +
 			"  4. besfort check\nTo keep the relay running with a stored key, run \"besfort init\" as root: " + connect + "\n"
 	}
 	return cred, fmt.Sprintf(store, cred) + "  4. besfort check\n"

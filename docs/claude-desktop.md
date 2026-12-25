@@ -68,11 +68,13 @@ No tools? [What to look at](problems.md#the-ai-client-shows-no-tools)
 ## Claude Code
 
 ```sh
-claude mcp add besfort -- /usr/local/bin/besfort mcp
+claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp
 ```
 
-`claude mcp list` should say "Connected". On Linux, with the token in `FGT_KEY`, start `claude` in the
-terminal where you entered it. In another one the relay has no token and does not start. Claude Code and every command it
+`claude mcp list` should say "Connected". `--scope user` makes the relay known in all your folders, not only in this one.
+
+**On Linux, use [a relay with a user of its own](linux-ai-client.md) instead.** With the command above, the relay only starts
+when the token is in `FGT_KEY` and you start `claude` in the terminal where you entered it. Claude Code and every command it
 runs then have the token too.
 
 ## Other clients
@@ -150,7 +152,10 @@ extensions:
 allow 150 seconds. In Cline, add `"timeout": 150` to the part of the relay, in LM Studio `"timeout": 150000`. For Cursor we
 found no setting.
 
-**If the key is in `FGT_KEY`,** as in the Linux example: several clients hand only a few variables of your terminal on to
+**On Linux,** [a relay with a user of its own](linux-ai-client.md) keeps the key away from the client, and you need nothing
+of the following.
+
+**If the key is in `FGT_KEY`:** several clients hand only a few variables of your terminal on to
 the relay, and without the key it doesn't start. Pass it on by its name, so that the key itself isn't in the file:
 
 | Client | Add to the part of the relay |

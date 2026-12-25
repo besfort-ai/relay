@@ -617,13 +617,21 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			}
 		}
 	}
-	var accessUnread []string // interfaces whose admin access the relay could not split into names
+	var seemOutside, membersOutside []string // interfaces that look like a line to the internet, but have another role
+	var accessUnread []string                // interfaces whose admin access the relay could not split into names
 	for i, ifc := range in.Interfaces {
 		label, unsent := checks.Name(ifc.Name), ""
 		if slices.Contains(ifc.NotSent, "name") {
 			label, unsent = fmt.Sprintf("at place %d of the list", i+1), "name of interface"
 		} else if checks.TooLong(ifc.Name) { // so that two of them are not the same
 			label += fmt.Sprintf(" at place %d of the list", i+1)
+		}
+		if sign := ifc.looksOutside(); sign != "" {
+			if slices.Contains(in.Zones["virtual-wan-link"], ifc.Name) {
+				membersOutside = append(membersOutside, label+" with "+sign)
+			} else {
+				seemOutside = append(seemOutside, label+" with "+sign)
+			}
 		}
 		noRole := slices.Contains(ifc.NotSent, "role")
 		if noRole {
@@ -839,6 +847,15 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			r.alsoGap("The FortiGate left out: "+strings.Join(all, "; ")+". Without it this can't be checked there.", c)
 		}
 	}
+	const ask = ". A public address or PPPoE often means a line to the internet, but the role WAN is missing. If it is one, give the interface this role on the FortiGate and run the review again."
+	if seemOutside != nil {
+		for _, c := range []*checks.Check{allowsAllOutbound, opensService, notInspected, unprotected} {
+			r.alsoGap("Not judged: "+these("interface", seemOutside)+ask, c)
+		}
+	}
+	if all := append(seemOutside, membersOutside...); all != nil { // for this check the SD-WAN zone doesn't count
+		r.alsoGap("Not judged: "+these("interface", all)+ask, adminFromInternet)
+	}
 	if len(accessUnread) > 0 {
 		r.alsoGap("Not judged: "+these("interface", accessUnread)+". The list of admin access there is too long to read, or doesn't look like one. Look at it on the FortiGate.", adminFromInternet)
 	}
@@ -992,8 +1009,12 @@ func these(what string, labels []string) string {
 	}
 	var numbers []string
 	for _, l := range labels {
-		n, _, _ := strings.Cut(checks.NoNames(l), " with")         // a label can say what the policy has: "1 (Out) with office"
-		numbers = append(numbers, cmp.Or(strings.TrimSpace(n), l)) // an interface has nothing but its name
+		rest := checks.NoNames(l)
+		n, _, _ := strings.Cut(rest, " with") // a label can say what the policy has: "1 (Out) with office"
+		if strings.HasPrefix(rest, "with ") { // an interface has nothing but its name
+			n = strings.TrimSuffix(l, " "+rest)
+		}
+		numbers = append(numbers, cmp.Or(strings.TrimSpace(n), l))
 	}
 	return what + " " + strings.Join(numbers, ", ")
 }

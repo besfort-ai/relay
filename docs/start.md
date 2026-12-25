@@ -164,8 +164,9 @@ Claude Desktop, runs them as you. What you can read, they can read:
 
 - **macOS and Windows:** the store gives the key to every program that runs as you and asks for it. That is so since step 5,
   whether or not you add the relay to the assistant.
-- **Linux:** every program that you start from the terminal with the key has it. While one of them runs, your other programs
-  can read it too.
+- **Linux:** a relay with [a user of its own](linux-ai-client.md) keeps the key away from your programs. Without that, every
+  program that you start from the terminal with the key has it, and while one of them runs, your other programs can read it
+  too.
 
 The key can only read, and only from the address in its trusted host. But whoever has it reads the FortiGate past the relay:
 nothing is hidden then, and nothing is written down.
@@ -173,13 +174,18 @@ nothing is hidden then, and nothing is written down.
 If you don't want an assistant to be able to read the key, don't run it under the account that has the key. To stop here, close
 the terminal and everything you started from it on Linux. On macOS and Windows, [delete the stored key](#remove-it).
 
-**Then add the relay.** For Claude Code on macOS and Linux:
+**Then add the relay.**
 
-```sh
-claude mcp add besfort -- /usr/local/bin/besfort mcp
-```
+- **Linux:** follow [the page for Linux](linux-ai-client.md). It takes some minutes more, and then the assistant can ask, but
+  not read the key.
+- **macOS,** for Claude Code:
 
-On Linux, open a new terminal, enter the key there as in step 5, and start `claude` in it.
+  ```sh
+  claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp
+  ```
+
+Only a short try on Linux, with a key that the assistant may read? Then use the command for macOS, open a new terminal, enter
+the key there as in step 5, and start `claude` in it.
 
 For Claude Desktop, Windows and other clients, see [Connect an AI client](claude-desktop.md). Then ask:
 "What should we fix first on our firewall?"

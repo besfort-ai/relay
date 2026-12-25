@@ -33,6 +33,6 @@ func TestConnector(t *testing.T) {
 		},
 		ReadPaths: fortigate.AllPaths,
 		Query:     []string{"vdom"},
-		Args:      map[string][]string{"list_firewall_rules": {`{}`, `{"rule_id":7}`, `{"from_interface":"port2","to_interface":"port1","source_ip":"192.168.10.41","destination_ip":"192.0.2.10"}`, `{"destination_ip":"2001:db8::1"}`}},
+		Args:      map[string][]string{"list_firewall_rules": {`{}`, `{"rule_id":7}`, `{"from_interface":"port2","to_interface":"port1","source_ip":"192.168.10.41","destination_ip":"192.0.2.10","search":"web"}`, `{"destination_ip":"2001:db8::1"}`}, "list_address_objects": {`{}`, `{"search":"192.168.10.41"}`}},
 	})
 }

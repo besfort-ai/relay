@@ -4,12 +4,13 @@
 
 - the tool `list_nat_rules`
 - in `list_firewall_rules`, the filters `from_interface`, `to_interface`, `source_ip` and `destination_ip`
+- in `list_firewall_rules` and `list_address_objects`, the field `search`
 - in `list_interfaces`, the zones
 - in `get_device_status`, until when Fortinet supports the version
 - in `list_service_objects`, whether a service is only for certain destinations or applications
 - in `review_firewall`, findings about several policies with the field `policies`, what the review says about very large
-  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 passes over these policies
-  without a word
+  address groups, and what the page of [all checks](checks.md) names at its top. Version v0.1.0 says nothing about policies
+  for certain sources that allow every port to the internet, or about services that open every port only together
 
 | Tool | Reads | Answers |
 |---|---|---|
@@ -18,7 +19,7 @@
 | `list_interfaces` | `cmdb/system/interface`, `zone`, `sdwan` | Topology, roles, the zones an interface is in, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies. With filters: which rules are for traffic from or to this address or interface |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
-| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again |
+| `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again. With `search`: which object is this computer or this IP address |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows, and whether it is only for certain destinations or applications |
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
@@ -49,6 +50,17 @@ can be in doubt too. For an address the relay
 also reads `cmdb/firewall/address` and `addrgrp`, or `address6` and `addrgrp6`, and for an interface
 `cmdb/system/interface`, `zone` and `sdwan`. When it can't read them, more rules are in doubt. `filter_note`
 says so, what the rules were not compared with, and which traffic needs no rule.
+
+Both `list_address_objects` and `list_firewall_rules` take `search`. It looks for a text in names, comments and
+everything else that an object or a rule names, in upper or lower case. It does not look at the kind of an object,
+or at the action, the status, the logging, the inspection mode and the end date of a rule. A text that the relay
+hides can't be found.
+In `list_address_objects` it can also be one IPv4 address: then the answer has the objects and groups that hold it,
+the one with only this address first. Of some kinds of objects, such as those for a MAC address, the relay shows no
+value, so `search` can't find them by it. `search_note` says so. In rules, `search` does not look into groups: to
+find the rules for an address, use `source_ip` and `destination_ip`. For an object without a fixed address, first
+search for the groups that it is in, and then for their names in the rules. That finds the rules that name it or its
+groups. Rules for `all`, or for a network that it is in, count for it too: for those, use its current address.
 
 The review runs in the relay, not in the model, so a small local model gives the
 same findings as a large one.

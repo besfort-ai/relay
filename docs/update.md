@@ -41,6 +41,9 @@ systemctl restart besfort
 besfort --version
 ```
 
+An [AI client on this computer](linux-ai-client.md) that asks through the socket gets the new version when you start the client
+again.
+
 Wait some seconds, then ask:
 
 ```sh
@@ -92,8 +95,7 @@ Your AI client starts the relay itself. So close the client, copy the new progra
 
 A relay on macOS that is connected to a server works the same way: end `besfort run`, swap, and start it again.
 
-The [extension for Claude Desktop](claude-desktop-extension.md), which isn't in v0.1.0, is one file: install the new one
-over it.
+**Not in v0.1.0:** the [extension for Claude Desktop](claude-desktop-extension.md) is one file. Install the new one over it.
 
 ## 5. Go back
 
@@ -137,5 +139,7 @@ Your own lines are in `systemctl edit besfort` and not in this file. So when it 
 
 The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the relay, a simulated FortiGate and a small
 test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
-with `systemd-run` as the user of the service. Not tried: the service itself, step 4, and everything on Windows and macOS. If a step doesn't work, please
+with `systemd-run` as the user of the service. On Windows Server 2025, a test runs the commands of step 3 and goes back to the
+older version, with a simulated FortiGate and a test server.
+Not tried: the service on Linux, step 4, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

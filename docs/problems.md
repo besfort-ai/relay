@@ -56,7 +56,7 @@ besfort check
 4. Look into the client's log. The relay writes there why it stopped. [Where it is](claude-desktop.md#where-things-are)
 
 On Linux, a key that you typed into a terminal is only there, so the relay finds it only when the client is started in the
-same terminal. [The client can read the key then too](start.md#7-ask-your-assistant).
+same terminal. The client can read the key then too. [A better way](linux-ai-client.md)
 
 ## The answers look odd
 

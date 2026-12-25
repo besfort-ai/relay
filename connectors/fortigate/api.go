@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"slices"
@@ -334,9 +335,12 @@ func (c *Client) zonesIn(ctx context.Context) (zones map[string][]string, vdom s
 // SDWANZones reads the same for the zones of SD-WAN, which have a place of their own.
 func (c *Client) SDWANZones(ctx context.Context) (map[string][]string, error) {
 	zones, _, err := c.sdwanZonesIn(ctx)
+	// The review takes a zone in this list for one whose members it knows.
+	maps.DeleteFunc(zones, func(_ string, members []string) bool { return len(members) == 0 })
 	return zones, err
 }
 
+// sdwanZonesIn has the zones without a member too, because a member can come without its zone.
 func (c *Client) sdwanZonesIn(ctx context.Context) (zones map[string][]string, vdom string, err error) {
 	var sdwan struct {
 		// A key without the right for the network gets empty lists here, without a mark. The
@@ -358,6 +362,11 @@ func (c *Client) sdwanZonesIn(ctx context.Context) (zones map[string][]string, v
 		return nil, "", fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no SD-WAN zone at all, not even its own, so they could not be read; check that the API admin's profile may read Network", c.name, PathSDWAN)
 	}
 	zones = map[string][]string{}
+	for _, z := range *sdwan.Zones {
+		fields, _ := z.(map[string]any)
+		name, _ := fields["name"].(string) // empty when the FortiGate left it out
+		zones[name] = []string{}
+	}
 	for _, m := range *sdwan.Members {
 		zones[m.Zone] = append(zones[m.Zone], m.Interface)
 	}
@@ -418,6 +427,7 @@ type Policy struct {
 	negatedLists []string // the fields behind negated
 
 	againstAttacks bool // IPS or a web application firewall is chosen
+	textLeftOut    bool // the FortiGate left out the name or the comment, which only a search needs
 
 	// What the review found in the address objects, see lookInside.
 	inside       string
@@ -493,8 +503,8 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 	for _, e := range raw {
 		r := e.raw
 		p := Policy{
-			NotSent: append(e.without(policyLists...), e.notSent(needed...)...),
-			ID:      r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
+			NotSent: append(e.without(policyLists...), e.notSent(needed...)...), textLeftOut: e.notSent("name", "comments") != nil,
+			ID: r.PolicyID, Name: r.Name, Enabled: r.Status != "disable", Action: r.Action,
 			From: names(r.SrcIntf), To: names(r.DstIntf),
 			Sources: names(r.SrcAddr), Destinations: names(r.DstAddr),
 			Sources6: names(r.SrcAddr6), Destinations6: names(r.DstAddr6),
@@ -608,6 +618,9 @@ type Address struct {
 	Interface string   `json:"interface,omitempty"`
 	Comment   string   `json:"comment,omitempty"`
 	NotSent   []string `json:"not_sent,omitempty"` // fields the FortiGate left out
+	Unsure    bool     `json:"unsure,omitempty"`   // nobody can tell whether the search fits it
+
+	textLeftOut bool // the FortiGate left out the comment or the interface, which only a search needs
 }
 
 // Addresses lists IPv4 address objects and address groups.
@@ -667,11 +680,11 @@ func (c *Client) Addresses(ctx context.Context) ([]Address, error) {
 			fields = append(fields, "wildcard")
 			a.Value = r.Wildcard
 		}
-		a.NotSent = e.notSent(fields...)
+		a.NotSent, a.textLeftOut = e.notSent(fields...), e.notSent("associated-interface", "comment") != nil
 		out = append(out, a)
 	}
 	for _, g := range groups {
-		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...)}
+		a := Address{Name: g.raw.Name, Kind: "group", Members: names(g.raw.Member), Comment: g.raw.Comment, NotSent: append(g.notSent("name"), g.without("member")...), textLeftOut: g.notSent("comment") != nil}
 		switch g.raw.Exclude {
 		case "disable":
 		case "enable":
@@ -836,6 +849,31 @@ func (c *Client) VPNTunnels(ctx context.Context) ([]Tunnel, error) {
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// looksOutside says what makes an interface look like a line to the internet although it has another
+// role, or nothing. It is no proof: some companies use public addresses inside.
+func (i Interface) looksOutside() string {
+	if i.Role == "wan" || slices.Contains(i.NotSent, "role") || i.Status == "down" || slices.Contains([]string{"tunnel", "loopback", "vdom-link"}, i.Type) {
+		return ""
+	}
+	if i.Mode == "pppoe" {
+		return "PPPoE"
+	}
+	if public(i.Address) || slices.ContainsFunc(i.SecondAddresses, func(a SecondAddress) bool { return public(a.Address) }) {
+		return "a public address"
+	}
+	return ""
+}
+
+// notPublic are the IPv4 addresses that nobody has on the internet, besides those that netip knows.
+var notPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4")}
+
+// public reports whether "192.0.2.1/24" is an IPv4 address of the internet.
+func public(address string) bool {
+	p, err := netip.ParsePrefix(address)
+	ip := p.Addr()
+	return err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !slices.ContainsFunc(notPublic, func(n netip.Prefix) bool { return n.Contains(ip) })
 }
 
 // interfaceAddress is ipMaskToPrefix, and empty for an interface without an address.
