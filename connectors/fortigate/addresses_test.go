@@ -250,9 +250,9 @@ func TestEverythingUnderAnotherName(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		file := backupHead + "config system interface\nedit port2\nset role lan\nnext\nedit port3\nset role dmz\nnext\nend\n" +
-			"config firewall address\nedit net0\nnext\nedit FABRIC_DEVICE\nnext\nedit low\nset subnet 0.0.0.0 128.0.0.0\nnext\nend\n" +
-			"config firewall address6\nedit net6\nnext\nend\nconfig firewall addrgrp6\nedit group6\nset member net6\nnext\nend\nconfig firewall policy\n" + backupPolicy(t, first) + backupPolicy(t, second) + "end\n"
+		file := backupHead + "config system interface\nedit \"port2\"\nset role lan\nnext\nedit \"port3\"\nset role dmz\nnext\nend\n" +
+			"config firewall address\nedit \"net0\"\nnext\nedit \"FABRIC_DEVICE\"\nnext\nedit \"low\"\nset subnet 0.0.0.0 128.0.0.0\nnext\nend\n" +
+			"config firewall address6\nedit \"net6\"\nnext\nend\nconfig firewall addrgrp6\nedit \"group6\"\nset member \"net6\"\nnext\nend\nconfig firewall policy\n" + backupPolicy(t, first) + backupPolicy(t, second) + "end\n"
 		saved, err := reviewBackup(t, file)
 		if err != nil {
 			t.Fatal(err)
@@ -463,15 +463,15 @@ func addressesUnread(t *testing.T, rep *fortigate.Report, which, reason string) 
 
 // A file without address objects, or with more than the relay reads, still gets a review.
 func TestBackupWithoutAddresses(t *testing.T) {
-	const policy = "config system interface\nedit wan\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr net0\nset dstaddr server\nnext\nedit 2\nnext\nend\n"
-	const net0 = "config firewall address\nedit net0\nnext\nend\n"
-	names := strings.Repeat(" a", 5_001)
+	const policy = "config system interface\nedit \"wan\"\nset role wan\nnext\nend\nconfig firewall policy\nedit 1\nset srcaddr \"net0\"\nset dstaddr \"server\"\nnext\nedit 2\nnext\nend\n"
+	const net0 = "config firewall address\nedit \"net0\"\nnext\nend\n"
+	names := strings.Repeat(` "a"`, 5_001)
 	for name, x := range map[string]struct{ parts, reason string }{
 		"no part":               {"", `the backup file has nothing in a part "config firewall address"`},
 		"an empty part":         {"config firewall address\nend\n", `the backup file has nothing in a part "config firewall address"`},
-		"too many":              {"config firewall address\n" + numbered("edit a%d\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 50_001) + "end\n", `the part "config firewall address" is larger than the relay reads`},
-		"a group with too many": {net0 + "config firewall addrgrp\nedit g\nset member" + names + "\nset exclude enable\nnext\nedit h\nset member" + names + "\nnext\nend\n", `the part "config firewall addrgrp" is larger than the relay reads`},
-		"too many in all":       {net0 + "config firewall addrgrp\n" + numbered("edit g%d\nset member"+names[2:]+"\nnext\n", 101) + "end\n", `the part "config firewall addrgrp" is larger than the relay reads`},
+		"too many":              {"config firewall address\n" + numbered("edit \"a%d\"\nset subnet 10.0.0.1 255.255.255.255\nnext\n", 50_001) + "end\n", `the part "config firewall address" is larger than the relay reads`},
+		"a group with too many": {net0 + "config firewall addrgrp\nedit \"g\"\nset member" + names + "\nset exclude enable\nnext\nedit \"h\"\nset member" + names + "\nnext\nend\n", `the part "config firewall addrgrp" is larger than the relay reads`},
+		"too many in all":       {net0 + "config firewall addrgrp\n" + numbered("edit \"g%d\"\nset member"+names[4:]+"\nnext\n", 101) + "end\n", `the part "config firewall addrgrp" is larger than the relay reads`},
 	} {
 		rep, err := reviewBackup(t, backupHead+x.parts+policy)
 		if err != nil {
@@ -482,7 +482,7 @@ func TestBackupWithoutAddresses(t *testing.T) {
 	}
 
 	// The same names are the same addresses, whatever they hold, so this one is hidden for sure.
-	same := strings.Replace(policy, "edit 2\n", "edit 2\nset srcaddr net0\nset dstaddr server\n", 1)
+	same := strings.Replace(policy, "edit 2\n", "edit 2\nset srcaddr \"net0\"\nset dstaddr \"server\"\n", 1)
 	for p, hidden := range map[string]bool{policy: false, same: true, strings.Replace(policy, "edit 2\nnext\n", "", 1): false} {
 		rep, err := reviewBackup(t, backupHead+p)
 		if err != nil {
@@ -809,6 +809,9 @@ func backupPolicy(t *testing.T, text string) string {
 	for _, f := range slices.Sorted(maps.Keys(p)) {
 		switch v := p[f].(type) {
 		case string:
+			if f == "schedule" || f == "name" { // names have quotes
+				v = strconv.Quote(v)
+			}
 			out += "set " + f + " " + v + "\n"
 		case []any:
 			out += "set " + f

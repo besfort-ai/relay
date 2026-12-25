@@ -79,9 +79,9 @@ Such a setting can limit the policy, so the review says that it can't judge how 
 `disable` and `0` too: a backup file leaves out what has its default, so somebody changed it. **v0.1.0 doesn't do that
 for these two.** A connected FortiGate also sends what nobody changed, so there these two count as not set.
 
-When a line has more values than its setting can have, or two settings in one, the file is damaged. The same goes for an
-account whose name has no quotes, or that has a setting twice or a switch that is neither on nor off. Then there is no
-report, and the text names the line. **v0.1.0 doesn't look for that.**
+When a line has more values than its setting can have, or two settings in one, the file is damaged. The same goes for a
+name without quotes or over several lines, and for an account that has a setting twice or a switch that is neither on
+nor off. Then there is no report, and the text names the line. **v0.1.0 doesn't look for that.**
 
 The relay reads up to 32 MB, 20,000 policies, interfaces or other entries of one kind,
 5,000 names in one line and 500,000 names in all lists together. No name or value may be longer than 4,096 bytes. With more
