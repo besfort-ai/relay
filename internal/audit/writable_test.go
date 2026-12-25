@@ -51,9 +51,10 @@ func TestWritable(t *testing.T) {
 	left("audit.jsonl")
 
 	// The folder is a file.
-	err = Writable(filepath.Join(path, "audit.jsonl"))
-	if err == nil || errors.Is(err, ErrNoFolder) {
-		t.Errorf("a file as the folder: %v", err)
+	for _, below := range []string{"audit.jsonl", filepath.Join("a", "b", "audit.jsonl")} {
+		if err := Writable(filepath.Join(path, below)); err == nil || errors.Is(err, ErrNoFolder) {
+			t.Errorf("a file as the folder of %s: %v", below, err)
+		}
 	}
 
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {

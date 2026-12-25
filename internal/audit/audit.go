@@ -112,6 +112,10 @@ func Writable(path string) error {
 	}
 	folder, missing := filepath.Dir(path), false
 	for {
+		// Windows says of a file in the place of a folder only that the folder is not there.
+		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
+			return fmt.Errorf("audit: %s is a file and not a folder", folder)
+		}
 		probe, err := os.CreateTemp(folder, ".besfort-*")
 		switch {
 		case err == nil:
