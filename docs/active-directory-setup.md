@@ -23,7 +23,7 @@ New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort
 LDAPS works as soon as the domain controller has a certificate for its name, for example
 from Active Directory Certificate Services. The relay never connects without encryption
 and never skips the check. Does `besfort check` or `besfort fingerprint` say that the connection broke off before it
-was encrypted (v0.2.0 says it in other words)? Then look at the port first, LDAPS uses 636. If that is right, the domain
+was encrypted? Then look at the port first, LDAPS uses 636. If that is right, the domain
 controller probably has no certificate for LDAPS yet.
 
 There are two ways to say which certificate is the right one:

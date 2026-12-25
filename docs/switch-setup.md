@@ -193,10 +193,10 @@ Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md). 
 [the way that keeps the passwords from the client](linux-ai-client.md). Then start with these:
 
 - "Which ports of sw1 are down, and since when?"
-- "Review sw1. What should I look at first?" (not in v0.2.0)
+- "Review sw1. What should I look at first?"
 - "Which ports of sw1 have errors?"
 - "What is connected to sw1, and on which port?"
-- "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once (not in v0.2.0).
+- "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once.
 
 An answer can have the list `not_offered`. It names what the switch gave no data for: it doesn't
 have it, or the user may not read it. Then look at the read view of the user on the switch.
