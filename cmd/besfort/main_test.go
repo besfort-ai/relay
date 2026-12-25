@@ -244,6 +244,15 @@ func TestReviewBackup(t *testing.T) {
 	if out, _, code := runCLI(t, "review", "--backup", file, "--json"); code != 0 || !strings.Contains(out, `"hostname":"fw`) || strings.Contains(out, `\u001b`) {
 		t.Errorf("a terminal code in a name: %d %s", code, out)
 	}
+	admins := strings.Replace(good, "config system interface", "config system admin\nedit \"anna\"\nset accprofile super_admin\nset password ENC hunter2\nnext\nend\nconfig system interface", 1)
+	if err := os.WriteFile(file, []byte(admins), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, more := range [][]string{nil, {"--json"}} {
+		if out, _, code := runCLI(t, append([]string{"review", "--backup", file}, more...)...); code != 0 || !strings.Contains(out, "anna") || !strings.Contains(out, "super_admin") || strings.Contains(out, "hunter2") {
+			t.Errorf("the admins, %q: %d %s", more, code, out)
+		}
+	}
 	for _, in := range []string{"fortigate.review", "checks.Sentence", "guard.CheckContext"} {
 		var out bytes.Buffer
 		if err := reviewBackup(&stoppedIn{Context: t.Context(), function: in}, file, false, &out); !errors.Is(err, errStopped) || out.Len() > 0 {
