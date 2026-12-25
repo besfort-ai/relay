@@ -442,6 +442,87 @@ func TestEverythingBut(t *testing.T) {
 	}
 }
 
+// When nobody could read the address objects, what a policy keeps out can be all there is. So it is no
+// finding, and the report names the policy.
+func TestEverythingButWhatNobodyCouldRead(t *testing.T) {
+	// A source that isn't left out needs no word for each policy: the report says it once for all.
+	conn, m := lab(t, time.Now())
+	m.Hidden[fortigate.PathAddresses] = true
+	if err := m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","srcaddr":[{"name":"gw"}],"dstaddr":[{"name":"all"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := conn.Device("")
+	rep, err := conn.Review(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprint(rep.NotChecked), "policy 1.") {
+		t.Errorf("named for itself: %v", rep.NotChecked)
+	}
+	for field, path := range map[string]string{"dstaddr": fortigate.PathAddresses, "dstaddr6": fortigate.PathAddresses6} {
+		for _, negate := range []string{"disable", "enable"} {
+			for _, unread := range []bool{false, true} {
+				conn, m := lab(t, time.Now())
+				policy := `{"policyid":1,"status":"enable","action":"accept","srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}],"schedule":"always","logtraffic":"all","` +
+					strings.Replace(field, "dst", "src", 1) + `":[{"name":"all"}],"` + field + `":[{"name":"gw"}],"` + field + `-negate":"` + negate + `"}`
+				if err := errors.Join(m.SetResults(fortigate.PathPolicies, raw(policy)), m.SetResults(fortigate.PathAddrGroups, raw()), m.SetResults(fortigate.PathAddrGroups6, raw()),
+					m.SetResults(fortigate.PathAddresses, raw(`{"name":"gw","type":"ipmask","subnet":"10.0.0.1 255.255.255.255"}`)), m.SetResults(fortigate.PathAddresses6, raw(`{"name":"gw","type":"ipprefix","ip6":"2001:db8::1/128"}`))); err != nil {
+					t.Fatal(err)
+				}
+				m.Hidden[path] = unread
+				d, _ := conn.Device("")
+				rep, err := conn.Review(t.Context(), d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := negate == "enable" && unread
+				found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == "FGT-003" })
+				named := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == "FGT-003" && strings.Contains(g.Reason, "policy 1.") })
+				if found == want || named != want {
+					t.Errorf("%s, negate %s, unread %t: found %t, named %t: %v", field, negate, unread, found, named, rep.NotChecked)
+				}
+			}
+		}
+	}
+}
+
+// The same for sources. FortiOS's own "none" holds one address that nobody has, and the relay needs
+// no reading for it: everything but that is open.
+func TestEverythingButOnePart(t *testing.T) {
+	in, out := `"srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"service":[{"name":"RDP"}]`, `"srcintf":[{"name":"port2"}],"dstintf":[{"name":"port1"}],"service":[{"name":"ALL"}]`
+	for name, x := range map[string]struct {
+		policy, id string
+		unread     bool // the finding is there without the objects too
+	}{
+		"from everywhere but one":      {out + `,"srcaddr":[{"name":"gw"}],"dstaddr":[{"name":"all"}],"srcaddr-negate":"enable"`, "FGT-002", false},
+		"the same, IPv6":               {out + `,"srcaddr6":[{"name":"gw"}],"dstaddr6":[{"name":"all"}],"srcaddr6-negate":"enable"`, "FGT-002", false},
+		"from everywhere but none":     {out + `,"srcaddr":[{"name":"none"}],"dstaddr":[{"name":"all"}],"srcaddr-negate":"enable"`, "FGT-002", true},
+		"to everything but none":       {in + `,"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"none"}],"dstaddr-negate":"enable"`, "FGT-003", true},
+		"the same with none, IPv6":     {in + `,"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"none"}],"dstaddr6-negate":"enable"`, "FGT-003", true},
+		"to everything but none or gw": {in + `,"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"none"},{"name":"gw"}],"dstaddr-negate":"enable"`, "FGT-003", false},
+	} {
+		for _, unread := range []bool{false, true} {
+			conn, m := lab(t, time.Now())
+			if err := errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"status":"enable","action":"accept","schedule":"always","logtraffic":"all",`+x.policy+`}`)), m.SetResults(fortigate.PathAddrGroups, raw()), m.SetResults(fortigate.PathAddrGroups6, raw()),
+				m.SetResults(fortigate.PathAddresses, raw(`{"name":"gw","type":"ipmask","subnet":"10.0.0.1 255.255.255.255"}`)), m.SetResults(fortigate.PathAddresses6, raw(`{"name":"gw","type":"ipprefix","ip6":"2001:db8::1/128"}`))); err != nil {
+				t.Fatal(err)
+			}
+			m.Hidden[fortigate.PathAddresses], m.Hidden[fortigate.PathAddresses6] = unread, unread
+			d, _ := conn.Device("")
+			rep, err := conn.Review(t.Context(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := !unread || x.unread
+			found := slices.ContainsFunc(rep.Findings, func(f fortigate.Finding) bool { return f.ID == x.id })
+			named := slices.ContainsFunc(rep.NotChecked, func(g fortigate.Gap) bool { return g.ID == x.id && strings.Contains(g.Reason, "policy 1.") })
+			if found != want || named == want {
+				t.Errorf("%s, unread %t: found %t, named %t: %v", name, unread, found, named, rep.NotChecked)
+			}
+		}
+	}
+}
+
 // Groups in groups, and many policies with the same large group, take no long time. Whoever ends the
 // call ends the work too.
 func TestLongChainsOfGroups(t *testing.T) {

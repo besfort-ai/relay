@@ -184,7 +184,8 @@ func TestSupportWithDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	go directory.Serve(l, directory.New(password, time.Now(), 30))
+	dir := directory.New(password, time.Now(), 30)
+	go directory.Serve(l, dir)
 	t.Setenv("AD_RIGHT", password)
 	t.Setenv("AD_WRONG", "zebra-wrong")
 	sum := sha256.Sum256(web.Certificate().Raw)
@@ -193,6 +194,7 @@ func TestSupportWithDomains(t *testing.T) {
 	}
 	url := "ldaps://" + l.Addr().String()
 	cfg := labConfig(t)
+	addSwitches(t, cfg)
 	edit(t, cfg, "}]}", `}],"active_directory":[`+strings.Join([]string{
 		entry("office", url, directory.User, "env:AD_RIGHT"),
 		entry("company", url, "zebra@company.example", "env:AD_WRONG"),
@@ -208,14 +210,17 @@ func TestSupportWithDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := supportFile(t, cfg)
-	holdsNone(t, got, "zebra", "office", "company", "north", "birkholm", "dc1", "127.0.0.1", "ad_right", "ad_wrong", "example")
+	holdsNone(t, got, "zebra", "office", "company", "north", "birkholm", "dc1", "127.0.0.1", "ad_right", "ad_wrong", "example", "lab", "sw1", "sw2")
+	if in := strings.Count(strings.Join(dir.Requests(), "\n"), "bind"); in != 2 { // the domain may lock an account after a few
+		t.Errorf("%d sign-ins, want one for each of the two accounts", in)
+	}
 	for _, want := range []string{
-		"Devices, asked now: 5",
-		"device 2: Active Directory, password in env, fingerprint set, time limit 20 s\n    ok after ",
-		"active directory device 3: sign in: the domain controller refuses the account",
-		"active directory device 4: ",
+		"Devices, asked now: 7",
+		"device 4: Active Directory, password in env, fingerprint set, time limit 20 s\n    ok after ",
+		"active directory device 5: sign in: the domain controller refuses the account",
+		"active directory device 6: ",
 		"credential in env: there is no secret under this name",
-		"failed, list_directory_users, device 2, 0 ms\n    active directory device 2: search: the domain controller did not answer in time",
+		"failed, list_directory_users, device 4, 0 ms\n    active directory device 4: search: the domain controller did not answer in time",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing:\n%s", want, got)
