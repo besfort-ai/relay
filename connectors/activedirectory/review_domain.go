@@ -5,6 +5,7 @@ package activedirectory
 
 import (
 	"cmp"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -187,17 +188,10 @@ func (s *session) recycleBin(r *Report) error {
 
 // circles finds groups that contain each other, also over several steps.
 func (s *session) circles(r *Report) error {
-	type group struct {
-		name          string
-		admin         bool
-		in            []string
-		number, reach int // for the search below, 0: not seen yet
-		waiting       bool
-	}
-	all, nested := map[string]*group{}, false
+	all, nested := map[string]*nestedGroup{}, false
 	var order []string
 	err := s.search(s.base, ldap.ScopeWholeSubtree, "(objectCategory=group)", []string{"sAMAccountName", "objectSid", "memberOf"}, func(e *ldap.Entry) error {
-		g := &group{name: e.GetEqualFoldAttributeValue("sAMAccountName")}
+		g := &nestedGroup{name: e.GetEqualFoldAttributeValue("sAMAccountName")}
 		if g.name == "" {
 			g.name = firstName(e.DN)
 		}
@@ -232,11 +226,47 @@ func (s *session) circles(r *Report) error {
 	if !nested { // in every domain, Domain Admins is in Administrators
 		return errors.New("the relay's account can't see which groups are in others (memberOf)")
 	}
-	// Tarjan's search for everything that reaches itself, each circle once.
+	found, err := inCircles(s.ctx, all, order)
+	if err != nil {
+		return err
+	}
+	for _, circle := range found {
+		var names []string
+		severity := checkCircle.Severity
+		for _, m := range circle {
+			names = append(names, m.name)
+			if m.admin {
+				severity = checks.Medium
+			}
+		}
+		sortShown(s.ctx, names, itself, nil)
+		list := strings.Join(checks.Names(names[:min(len(names), 20)]), ", ")
+		if len(names) > 20 {
+			list += fmt.Sprintf(" and %d more", len(names)-20)
+		}
+		r.found(checkCircle, severity, "group "+checks.Name(names[0]), fmt.Sprintf("%d groups contain each other", len(names)), "Directly or through each other: "+list+".")
+	}
+	return nil
+}
+
+// nestedGroup is a group with the groups it is in.
+type nestedGroup struct {
+	name          string
+	admin         bool
+	in            []string
+	number, reach int // for inCircles, 0: not seen yet
+	waiting       bool
+}
+
+// inCircles is Tarjan's search for everything that reaches itself, each circle once. order holds the names of all.
+func inCircles(ctx context.Context, all map[string]*nestedGroup, order []string) (circles [][]*nestedGroup, err error) {
 	count := 0
-	var stack []*group
-	var visit func(*group)
-	visit = func(g *group) {
+	var stack []*nestedGroup
+	var visit func(*nestedGroup)
+	visit = func(g *nestedGroup) {
+		if ctx.Err() != nil {
+			return
+		}
 		count++
 		g.number, g.reach, g.waiting = count, count, true
 		stack = append(stack, g)
@@ -251,28 +281,20 @@ func (s *session) circles(r *Report) error {
 				g.reach = min(g.reach, next.number)
 			}
 		}
-		if g.reach != g.number {
+		if ctx.Err() != nil || g.reach != g.number {
 			return
 		}
-		at := slices.Index(stack, g)
+		at := len(stack) - 1 // from the end, because a long row of groups can stand before it
+		for stack[at] != g {
+			at--
+		}
 		circle := slices.Clone(stack[at:])
 		stack = stack[:at]
-		var names []string
-		severity := checkCircle.Severity
 		for _, m := range circle {
 			m.waiting = false
-			names = append(names, m.name)
-			if m.admin {
-				severity = checks.Medium
-			}
 		}
 		if len(circle) > 1 {
-			sortShown(s.ctx, names, itself, nil)
-			list := strings.Join(checks.Names(names[:min(len(names), 20)]), ", ")
-			if len(names) > 20 {
-				list += fmt.Sprintf(" and %d more", len(names)-20)
-			}
-			r.found(checkCircle, severity, "group "+checks.Name(names[0]), fmt.Sprintf("%d groups contain each other", len(names)), "Directly or through each other: "+list+".")
+			circles = append(circles, circle)
 		}
 	}
 	for _, dn := range order {
@@ -280,5 +302,5 @@ func (s *session) circles(r *Report) error {
 			visit(all[dn])
 		}
 	}
-	return nil
+	return circles, ctx.Err()
 }

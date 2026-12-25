@@ -83,13 +83,20 @@ var builtinNames = map[string]string{
 	"S-1-5-11": "Authenticated Users", "S-1-5-14": "Remote Interactive Logon", "S-1-5-15": "This Organization", "S-1-5-17": "IUSR", "S-1-5-18": "System",
 }
 
-// fileTime reads a time in steps of 100 nanoseconds since 1601. It is nil for never.
+// lastDay is the last time that fits into an answer: JSON has four digits for the year.
+var lastDay = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+
+// fileTime reads a time in steps of 100 nanoseconds since 1601. It is nil for never. A later one than lastDay
+// becomes lastDay, which is in the future too.
 func fileTime(e *ldap.Entry, attribute string) (*time.Time, error) {
 	n, _, err := number(e, attribute)
 	if err != nil || n <= 0 || n == math.MaxInt64 {
 		return nil, err
 	}
 	t := time.Unix(n/10_000_000-11644473600, 0).UTC()
+	if t.After(lastDay) {
+		t = lastDay
+	}
 	return &t, nil
 }
 

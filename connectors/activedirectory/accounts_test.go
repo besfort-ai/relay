@@ -467,3 +467,17 @@ func TestReviewWithAClockThatIsBehind(t *testing.T) {
 		t.Errorf("one in the future, one hidden: %q", got)
 	}
 }
+
+// A date after the year 9999 has no form in JSON. It must not end the answer, and it is no sign-in of today.
+func TestDateAfterTheLastYear(t *testing.T) {
+	l := newReview(t, 40)
+	l.dir.Set(directory.UserDN(1), "lastLogonTimestamp", "9000000000000000000")
+	l.dir.Set(directory.UserDN(1), "pwdLastSet", "9000000000000000000")
+	p, err := call[accounts](l, l.conn, "list_directory_users", `{"search":"user1@"}`)
+	if err != nil || len(p.Items) != 1 || !p.Items[0].SignInUnknown || p.Items[0].LastSignIn != nil || p.Items[0].PwdLastSet.Year() != 9999 {
+		t.Errorf("%+v, %v", p, err)
+	}
+	if len(review(t, l).Findings) == 0 {
+		t.Error("no review")
+	}
+}
