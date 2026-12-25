@@ -211,6 +211,7 @@ func TestEverythingBehindTheNamesOfAPolicy(t *testing.T) {
 		"SD-WAN unread":                     {func(in *ReviewInput) { in.SDWANUnread = errors.New("x") }, true},
 		"services unread":                   {func(in *ReviewInput) { in.ServicesUnread = errors.New("x") }, true},
 		"addresses unread":                  {func(in *ReviewInput) { in.AddressesUnread = errors.New("x") }, true},
+		"addresses for IPv6 unread":         {func(in *ReviewInput) { in.Addresses6Unread = errors.New("x") }, true},
 		"schedules unread":                  {func(in *ReviewInput) { in.SchedulesUnread = errors.New("x") }, true},
 		"a schedule that comes again":       {func(in *ReviewInput) { delete(in.scheduleTimes, "summer") }, true},
 		"others outside may use it":         {func(in *ReviewInput) { in.Forwards[0][1].OnlyFrom = nil }, false},

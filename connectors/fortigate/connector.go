@@ -332,11 +332,15 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	// Each object can hold the whole internet, whatever its name is.
 	var addresses [2]map[string]AddressObject
-	var aerr error
-	for i, six := range []bool{false, true} {
-		if aerr == nil && ownNames(policies, six) {
-			addresses[i], aerr = d.AddressObjects(ctx, six)
+	var aerr [2]error
+	read := func(i int) {
+		if six := i == 1; ownNames(policies, six) {
+			addresses[i], aerr[i] = d.AddressObjects(ctx, six)
 		}
+	}
+	read(0)
+	if aerr[0] == nil {
+		read(1)
 	}
 	var ends map[string]time.Time
 	var times map[string][]string
@@ -345,9 +349,14 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 		ends, times, eerr = d.schedules(ctx)
 	}
 	passwords, perr := d.PasswordPolicy(ctx)
+	// Not right after a list for IPv4 that didn't come: after two questions in a row without an answer, the relay asks
+	// nothing for a minute. Then the schedules would be missing, and a policy that has run out would look open.
+	if aerr[0] != nil {
+		read(1)
+	}
 	in := ReviewInput{
 		VDOM: d.vdom, FromBackup: d.backup != nil, Admins: d.admins,
-		Addresses: addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
+		Addresses: addresses[0], Addresses6: addresses[1], AddressesUnread: aerr[0], Addresses6Unread: aerr[1],
 		Device: d.Name(), Status: status, Policies: policies, Services: services, ServicesUnread: verr, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, scheduleTimes: times, SchedulesUnread: eerr, PasswordPolicy: passwords, PasswordsUnread: perr, Now: c.now(),
 	}
