@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -244,7 +245,7 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 	if err != nil {
 		return nil, err
 	}
-	const nameOfInterface = 5 // the kind of an id
+	const typedText, nameOfInterface = 1, 5 // kinds of an id
 	kinds, ids, descriptions := map[uint32]uint64{}, map[uint32]string{}, map[uint32]string{}
 	all := map[uint32]localPort{}
 	if err := r.columns(
@@ -262,6 +263,37 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 	for _, f := range interfaces {
 		byName[strings.ToLower(f.Name)] = append(byName[strings.ToLower(f.Name)], f)
 	}
+	named := func(name string) *Interface {
+		if f := byName[strings.ToLower(name)]; len(f) == 1 {
+			return f[0]
+		}
+		return nil
+	}
+	texts := slices.Collect(maps.Values(descriptions))
+	for number, id := range ids {
+		if kinds[number] == typedText {
+			texts = append(texts, id)
+		}
+	}
+	typed, err := r.typed(texts, named)
+	if err != nil {
+		return nil, err
+	}
+	for number, id := range ids {
+		if kinds[number] == typedText && len(typed[strings.ToLower(id)]) > 0 {
+			ids[number] = "" // the same text once more decides nothing
+		}
+	}
+	// LLDP can describe a port with its real name. Then it doesn't send what somebody typed for this port.
+	real := map[uint32]bool{}
+	for _, d := range descriptions {
+		if f := named(d); f != nil && len(typed[strings.ToLower(d)]) == 0 {
+			real[f.Index] = true
+		}
+	}
+	for name, on := range typed {
+		typed[name] = slices.DeleteFunc(on, func(index uint32) bool { return real[index] })
+	}
 	for number, p := range all {
 		// Any other kind of id can look like the name of another interface, such as "3".
 		names := []string{descriptions[number], ids[number]}
@@ -270,14 +302,41 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 		}
 		p.name = cmp.Or(names[0], names[1])
 		for _, name := range names {
-			if f := byName[strings.ToLower(name)]; len(f) == 1 {
-				p.name, p.index = f[0].Name, f[0].Index
-				break
+			f := named(name)
+			if f == nil {
+				continue
 			}
+			// Somebody can have typed the name of one port as the description of another one.
+			if on := typed[strings.ToLower(name)]; name == descriptions[number] && len(on) > 0 {
+				byID := named(ids[number])
+				if byID != f && !slices.Contains(on, cmp.Or(byID, f).Index) {
+					p.name = "" // it can be either of them
+					break
+				}
+				f = byID
+			}
+			p.name, p.index = f.Name, f.Index
+			break
 		}
 		all[number] = p
 	}
 	return all, nil
+}
+
+// typed says which interfaces have a description that is the name of another interface, by that name. It asks the
+// switch only when one of the texts from LLDP is a name of an interface.
+func (r *reading) typed(texts []string, named func(string) *Interface) (map[string][]uint32, error) {
+	if !slices.ContainsFunc(texts, func(s string) bool { return named(s) != nil }) {
+		return nil, nil
+	}
+	on := map[string][]uint32{}
+	err := r.columns(column{oid: ifAlias, octets: func(i snmp.OID, b []byte) {
+		if f := named(text(b)); f != nil && f.Index != one(i) {
+			name := strings.ToLower(f.Name)
+			on[name] = append(on[name], one(i))
+		}
+	}})
+	return on, err
 }
 
 // onPorts gives each neighbor the name of its port.

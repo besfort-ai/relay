@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -297,11 +298,31 @@ func TestFind(t *testing.T) {
 		}},
 	} {
 		f, err := find(t, "001B.2100.0001", q.all())
-		if err != nil || where(f) != q.want || f.MAC != wanted || f.NotRead != nil || f.Gaps != nil {
-			t.Errorf("%s: %v\n got %s %+v\nwant %s", name, err, where(f), f.Gaps, q.want)
+		var gaps map[string][]string
+		if strings.HasPrefix(name, "two ports with one name") { // so nobody knows at which of them the neighbor is
+			gaps = map[string][]string{"core": {"the ports of some neighbors"}}
+		}
+		if err != nil || where(f) != q.want || f.MAC != wanted || f.NotRead != nil || !reflect.DeepEqual(f.Gaps, gaps) {
+			t.Errorf("%s: %v\n got %s %+v\nwant %s %+v", name, err, where(f), f.Gaps, q.want, gaps)
 		}
 	}
-	f, err := find(t, "00:1b:21:00:00:30", map[string]http.Handler{"floor": mock.Switch().Handler()})
+	// Somebody typed the name of the uplink as the description of port 1/1/3 of core. It can be one of the two,
+	// until LLDP calls port 1/1/3 by its name, too.
+	typed := coreSwitch(floor)
+	typed.Set("1.3.6.1.2.1.31.1.1.1.18.103", "text", "1/1/25")
+	typed.Set("1.0.8802.1.1.2.1.3.7.1.2.9", "int", 3) // the id of the uplink is an address
+	typed.Set("1.0.8802.1.1.2.1.3.7.1.3.9", "hex", "001b21000098")
+	typed.Set("1.0.8802.1.1.2.1.3.7.1.4.9", "text", "1/1/25")
+	f, err := find(t, wanted, map[string]http.Handler{"floor": mock.Switch().Handler(), "core": typed.Handler()})
+	if err != nil || where(f) != "several ports [core 1/1/25 [10] +1] [floor 1/1/1 [10] +0]" || !slices.Equal(f.Gaps["core"], []string{"the ports of some neighbors"}) {
+		t.Errorf("a typed name of the uplink: %v %s %v", err, where(f), f.Gaps)
+	}
+	typed.Set("1.0.8802.1.1.2.1.3.7.1.4.8", "text", "1/1/3")
+	f, err = find(t, wanted, map[string]http.Handler{"floor": mock.Switch().Handler(), "core": typed.Handler()})
+	if err != nil || where(f) != "one port [floor 1/1/1 [10] +0] (core 1/1/25 to floor)" || f.Gaps != nil {
+		t.Errorf("a typed name of the uplink, and LLDP sends names: %v %s %v", err, where(f), f.Gaps)
+	}
+	f, err = find(t, "00:1b:21:00:00:30", map[string]http.Handler{"floor": mock.Switch().Handler()})
 	if err != nil || where(f) != "one port [floor 1/1/25 [30] +0]" || !slices.Equal(f.Ports[0].Neighbors, []string{"sw-core"}) || f.Ports[0].LeadsTo != "" {
 		t.Errorf("behind a switch that the relay doesn't know: %v %+v", err, f.Ports[0])
 	}
