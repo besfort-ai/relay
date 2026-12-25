@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/besfort-ai/relay/internal/rules"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -125,7 +126,7 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 	books := map[bool]*addressBook{}
 	for _, x := range []struct {
 		name, asked, addresses, services string
-		side                             func(Policy, bool) side
+		side                             func(Policy, bool) rules.List
 	}{
 		{"source_ip", a.SourceIP, "srcaddr", "-src", Policy.src},
 		{"destination_ip", a.DestinationIP, "dstaddr", "", Policy.dst},
@@ -154,11 +155,11 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 		known := map[string]answer{} // many rules can name the same group
 		ask = append(ask, question{x.name, func(p *Policy) answer {
 			s := x.side(*p, six)
-			if s.internet || p.missing(needed) {
+			if s.Makers || p.missing(needed) {
 				return cantTell
 			}
 			result := no
-			for _, name := range s.names {
+			for _, name := range s.Names {
 				one, ok := known[name]
 				if !ok {
 					one = book.has(ctx, name, ip)
@@ -168,8 +169,8 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 					break
 				}
 			}
-			if s.negated && len(s.names) > 0 {
-				result = yes - result // yes and no change places
+			if s.Not && len(s.Names) > 0 {
+				result = -result // yes and no change places
 			}
 			return result
 		}})
@@ -298,7 +299,7 @@ func (n network) inZone(name string) bool {
 // leads says whether a list of interfaces and zones has the one that somebody asks about: the first of
 // asked, or one that it is a part of. alone says that no rule and no zone names any of them.
 func (n network) leads(names, asked []string, alone bool) answer {
-	has := func(list []string) bool { return shared(list, asked) }
+	has := func(list []string) bool { return rules.Shared(list, asked) }
 	of := n.zones[asked[0]]
 	stray := n.zones[""] // in a zone whose name was left out. "" in it can be any interface
 	result := no
