@@ -39,8 +39,11 @@ type Right struct {
 	Group   string   `json:"group"`
 	Through []string `json:"through,omitempty"`
 
-	domainAdmins bool // Group is Domain Admins, whatever its name is here
+	rid uint32 // the number of Group, which stays when somebody changes its name
 }
+
+// domainAdminsNumber is the number of Domain Admins, whatever its name is.
+const domainAdminsNumber = 512
 
 // everybodyIn says who is in a group that Windows fills by itself, such as Domain Users, whatever its name is.
 // It is empty for every other group.
@@ -121,7 +124,7 @@ func (s *session) privileged() (all, wide []Privileged, missing, empty []string,
 				place[m.DN] = i
 				*list = append(*list, Privileged{Account: m.Account})
 			}
-			(*list)[i].Groups = append((*list)[i].Groups, Right{found[0].Name, m.Through, g.rid == 512})
+			(*list)[i].Groups = append((*list)[i].Groups, Right{found[0].Name, m.Through, g.rid})
 		}
 	}
 	return all, wide, missing, empty, nil

@@ -35,9 +35,6 @@ type Finding struct {
 	Policies       []int  `json:"policies,omitempty"` // when it is about several policies: the number of each
 	Interface      string `json:"interface,omitempty"`
 	Recommendation string `json:"recommendation"`
-	// Objects names what the finding is about, each with a fingerprint of what the check looked at.
-	// Only a Besfort server gets it, and only when it asks.
-	Objects map[string]string `json:"objects,omitempty"`
 
 	partly   bool // Policies lacks some, because the FortiGate left out their numbers
 	hiddenBy int  // the place of the earlier policy, from 1 on

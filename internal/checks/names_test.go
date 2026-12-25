@@ -42,6 +42,6 @@ func TestSentencesAfterTheEnd(t *testing.T) {
 		}
 	}
 	if findings[0].Object != checks.Name("a") || gaps[0].Reason != checks.Name("a") || notes[0] != checks.Name("a") {
-		t.Errorf("it went on: %q %q %q", findings, gaps, notes)
+		t.Errorf("it went on: %q %q %q", findings[0].Object, gaps, notes)
 	}
 }

@@ -167,12 +167,17 @@ func (l *lab) connect(pin, password string) *activedirectory.Connector {
 // call calls a tool and decodes what the AI would get, after the guard.
 func call[T any](l *lab, conn *activedirectory.Connector, tool, args string) (T, error) {
 	l.t.Helper()
+	return callIn[T](context.Background(), l, conn, tool, args)
+}
+
+func callIn[T any](ctx context.Context, l *lab, conn *activedirectory.Connector, tool, args string) (T, error) {
+	l.t.Helper()
 	var out T
 	for _, t := range conn.Tools() {
 		if t.Name != tool {
 			continue
 		}
-		v, err := t.Call(context.Background(), json.RawMessage(args))
+		v, err := t.Call(ctx, json.RawMessage(args))
 		if err != nil {
 			return out, err
 		}

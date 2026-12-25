@@ -137,7 +137,12 @@ func TestReviewChecks(t *testing.T) {
 	} {
 		l := newReview(t, 40)
 		l.dir.Set(c.dn, c.attribute, c.values...)
-		r := review(t, l)
+		r := reviewForServer(t, l)
+		for _, f := range r.Findings {
+			if len(f.Objects) == 0 {
+				t.Errorf("%s: nobody can accept %s %s", c.what, f.ID, f.Object)
+			}
+		}
 		want := []string{disabledAdmin, projects}
 		if c.want != "" {
 			want = append(want, c.want)

@@ -12,15 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/besfort-ai/relay/internal/guard"
-)
-
-// A finding with more objects, or with a longer name, goes out without them.
-const (
-	maxObjects    = 1000
-	maxObjectName = 200
+	"github.com/besfort-ai/relay/internal/checks"
 )
 
 // looker finds what the checks looked at by its name or number.
@@ -64,23 +57,12 @@ func (in ReviewInput) objects(ctx context.Context, fingerprint func(any) (string
 	}
 	return func(f Finding) map[string]string {
 		looked, ok := l.finding(f)
-		if !ok || len(looked) == 0 || len(looked) > maxObjects {
+		if !ok {
 			return nil
 		}
-		out := map[string]string{}
-		for object, values := range looked {
-			text, err := fingerprint([]any{f.ID, in.Device, object, values})
-			if err != nil || utf8.RuneCountInString(object) > maxObjectName {
-				return nil
-			}
-			out[object] = text
-		}
-		// Every answer goes through this check once more. It takes some names of interfaces for the
-		// name of a secret, and would always put the same words in place of the fingerprint.
-		if checked, err := guard.CheckContext(ctx, out, 1<<30); err != nil || len(checked.Warnings) > 0 {
-			return nil
-		}
-		return out
+		return checks.Fingerprints(ctx, looked, func(object string, values any) (string, error) {
+			return fingerprint([]any{f.ID, in.Device, object, values})
+		})
 	}
 }
 

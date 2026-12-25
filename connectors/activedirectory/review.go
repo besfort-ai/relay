@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/besfort-ai/relay/internal/checks"
 	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 // Limits of the checks. Microsoft names 90 and 180 days in its own assessments.
@@ -43,6 +45,12 @@ type Report struct {
 	Findings   []checks.Finding `json:"findings"`
 	Checks     []*checks.Check  `json:"checks"`
 	Notes      []string         `json:"notes"`
+
+	base string                    // the directory's own name of the domain
+	mark func(any) (string, error) // makes fingerprints, nil when nobody asked for them
+
+	admins map[string][]uint32 // the numbers of the admin groups that somebody is in, by the place in the directory
+	unsure bool                // somebody can be in an admin group without the relay seeing it
 }
 
 // Gap says what a check could not look at, and why.
@@ -56,14 +64,25 @@ type ReviewPage struct {
 	More   bool `json:"more"`
 }
 
+// WithoutObjects is the same page without them, for when it gets too large.
+func (p *ReviewPage) WithoutObjects() any {
+	part, report := *p, *p.Report
+	report.Findings = checks.WithoutObjects(report.Findings)
+	part.Report = &report
+	return &part
+}
+
 // Page returns some of the findings.
-func (r *Report) Page(a PageArgs) (*ReviewPage, error) {
+func (r *Report) Page(ctx context.Context, a PageArgs) (*ReviewPage, error) {
 	p, err := page(r.Device, r.Findings, a)
 	if err != nil {
 		return nil, err
 	}
 	part := *r
 	part.Findings = p.Items
+	if r.mark != nil {
+		part.Findings = checks.WithObjects(ctx, r.Device, p.Items, r.mark)
+	}
 	return &ReviewPage{Report: &part, Total: p.Total, Offset: p.Offset, More: p.More}, nil
 }
 
@@ -72,10 +91,26 @@ func (c *Connector) Review(ctx context.Context, device string) (*Report, error) 
 	return with(ctx, c, device, func(s *session) (*Report, error) { return s.review(ctx, c.now()) })
 }
 
-func (r *Report) found(c *checks.Check, severity checks.Severity, object, title, detail string) {
+// found adds a finding. The caller says at once what it is about: the next one can move the list.
+func (r *Report) found(c *checks.Check, severity checks.Severity, object, title, detail string) *checks.Finding {
 	f := c.Found(object, title, detail)
 	f.Severity = severity
 	r.Findings = append(r.Findings, f)
+	return &r.Findings[len(r.Findings)-1]
+}
+
+// id is the number of an account or a group. It stays when somebody changes the name, and a new account with the old name
+// has another one. It is empty when the directory didn't send it.
+func (a Account) id() string { return hex.EncodeToString(a.sid) }
+
+// rights are the numbers of the admin groups somebody is in.
+func (p Privileged) rights() []uint32 {
+	var list []uint32
+	for _, g := range p.Groups {
+		list = append(list, g.rid)
+	}
+	slices.Sort(list)
+	return slices.Compact(list)
 }
 
 func (r *Report) gap(reason string, all ...*checks.Check) {
@@ -87,6 +122,7 @@ func (r *Report) gap(reason string, all ...*checks.Check) {
 // review reads step by step. A step that fails leaves its checks open, and the report says so.
 func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	r := &Report{
+		base: strings.ToLower(s.base), mark: sdk.Fingerprint(ctx),
 		Device: s.c.cfg.Name, GeneratedAt: now, Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []Gap{}, Findings: []checks.Finding{},
 		Notes: []string{
 			"Disabled accounts count only when they are still in an admin group (" + checkDisabledAdmin.ID + ").",
@@ -100,8 +136,9 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 		r.Domain = domain.Domain
 		r.passwordRules(domain)
 		if domain.Reversible {
-			r.found(checkReversible, checkReversible.Severity, "domain "+checks.Name(domain.Domain), "The whole domain stores passwords so that they can be turned back",
-				"The password rules of the domain have \"Store passwords using reversible encryption\" turned on.")
+			object := "domain " + checks.Name(domain.Domain)
+			r.found(checkReversible, checkReversible.Severity, object, "The whole domain stores passwords so that they can be turned back",
+				"The password rules of the domain have \"Store passwords using reversible encryption\" turned on.").About(object, r.base)
 		}
 	} else {
 		r.gap("The password rules of the domain: "+why(errDomain), checkReversible, checkPasswordRules)
@@ -118,17 +155,20 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 		return nil, errUsers // nothing could be read
 	}
 
-	isAdmin := map[string]bool{}
+	// Somebody who gets into a group that the relay can't see would keep an accepted finding, so then nobody can accept it.
+	r.unsure = errAdmins != nil || len(empty) > 0 || hiddenGroups(missing) != ""
 	if errAdmins != nil {
 		r.gap(why(errAdmins), append([]*checks.Check{checkManyAdmins}, perAdmin...)...)
 		r.Notes = append(r.Notes, "Who is an administrator could not be read. So accounts of administrators have the severity of ordinary ones.")
 	} else {
+		r.admins = map[string][]uint32{}
 		for _, a := range admins {
-			isAdmin[a.DN] = true
+			r.admins[a.DN] = a.rights()
 		}
 		r.administrators(ctx, admins, now)
 		for _, g := range wide {
-			r.found(checkEverybody, checkEverybody.Severity, "group "+checks.Name(g.Name), "Everybody in "+checks.Name(g.Name)+" has the rights of an administrator", g.in()+" "+everybodyIn(g.Account))
+			object := "group " + checks.Name(g.Name)
+			r.found(checkEverybody, checkEverybody.Severity, object, "Everybody in "+checks.Name(g.Name)+" has the rights of an administrator", g.in()+" "+everybodyIn(g.Account)).About(object, g.id(), g.rights()).Unclear(r.unsure)
 		}
 		// They count here too, even when the list of users has them as well.
 		if n := howMany(admins, func(a Privileged) bool {
@@ -147,7 +187,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	if errUsers != nil {
 		r.gap(why(errUsers), append(perUser, checkKrbtgt)...)
 	} else {
-		r.users(users, isAdmin, perUser, age, now)
+		r.users(users, perUser, age, now)
 	}
 	if computers, err := s.accounts("(sAMAccountType=805306369)", nil); err != nil {
 		r.gap(why(err), checkOldWindows, checkOldComputer, checkDelegation)
@@ -197,7 +237,7 @@ func howMany[T any](all []T, is func(T) bool) (n int) {
 }
 
 // users runs the checks that look at one account at a time: those in perUser, and the one for krbtgt.
-func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks.Check, passedOn *signInAge, now time.Time) {
+func (r *Report) users(all []Account, perUser []*checks.Check, passedOn *signInAge, now time.Time) {
 	r.Users = len(all)
 	unknown, noSignIn, ahead, noCreated, signIns, krbtgt := 0, 0, 0, 0, false, false
 	for _, u := range all {
@@ -207,7 +247,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			case !known:
 				r.gap("The age of the password could not be read.", checkKrbtgt)
 			case age > krbtgtDays:
-				r.found(checkKrbtgt, checkKrbtgt.Severity, "user "+checks.Name(u.Name), fmt.Sprintf("The password of krbtgt is %d days old", age), "It was last changed on "+u.PwdLastSet.Format("2 January 2006")+".")
+				r.found(checkKrbtgt, checkKrbtgt.Severity, "user "+checks.Name(u.Name), fmt.Sprintf("The password of krbtgt is %d days old", age), "It was last changed on "+u.PwdLastSet.Format("2 January 2006")+".").About("user "+checks.Name(u.Name), u.id())
 			}
 			continue
 		}
@@ -221,15 +261,19 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		}
 		r.Enabled++
 		name := checks.Name(u.Name)
-		object, who, admin := "user "+name, "The account "+name, isAdmin[u.DN]
+		object, who := "user "+name, "The account "+name
+		rights, admin := r.admins[u.DN]
 		if admin {
 			who = "The administrator " + name
 		}
-		rate := func(ordinary, administrator checks.Severity) checks.Severity {
+		// Somebody who accepted an ordinary account, or one with a few rights, did not accept an administrator of the whole
+		// domain. So the groups count for every check.
+		found := func(c *checks.Check, ordinary, administrator checks.Severity, title, detail string, values ...any) {
+			severity := ordinary
 			if admin {
-				return administrator
+				severity = administrator
 			}
-			return ordinary
+			r.found(c, severity, object, title, detail).About(object, u.id(), append(values, rights)...).Unclear(r.unsure)
 		}
 		if u.NeverExpires {
 			detail := "The date of the last change could not be read."
@@ -239,7 +283,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			case u.MustChange:
 				detail = "It has to be changed at the next sign-in, or nobody ever set it."
 			}
-			r.found(checkNeverExpires, rate(checks.Low, checks.Medium), object, "The password of "+name+" never expires", detail)
+			found(checkNeverExpires, checks.Low, checks.Medium, "The password of "+name+" never expires", detail)
 		}
 		for _, f := range []struct {
 			flag   int64
@@ -254,7 +298,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			{trustedForDelegation, checkDelegation, who + " is trusted for delegation to every service", "The account has the option \"Trust this user for delegation to any service\"."},
 		} {
 			if u.flags&f.flag != 0 {
-				r.found(f.check, rate(f.check.Severity, checks.High), object, f.title, f.detail)
+				found(f.check, f.check.Severity, checks.High, f.title, f.detail)
 			}
 		}
 		last, signedIn := days(u.LastSignIn, now)
@@ -269,12 +313,12 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		case !signedIn && !made:
 			noCreated++
 		case signedIn && last > inactiveDays+passedOn.days:
-			r.found(checkInactive, rate(checks.Low, checks.Medium), object, fmt.Sprintf("%s was not used for more than %d days", who, inactiveDays), "The last sign-in in the directory is from "+u.LastSignIn.Format("2 January 2006")+".")
+			found(checkInactive, checks.Low, checks.Medium, fmt.Sprintf("%s was not used for more than %d days", who, inactiveDays), "The last sign-in in the directory is from "+u.LastSignIn.Format("2 January 2006")+".")
 		case !signedIn && age > unusedDays:
-			r.found(checkNeverUsed, rate(checks.Low, checks.Medium), object, who+" was never used", "It was made on "+u.Created.Format("2 January 2006")+".")
+			found(checkNeverUsed, checks.Low, checks.Medium, who+" was never used", "It was made on "+u.Created.Format("2 January 2006")+".")
 		}
 		if u.passwordInText {
-			r.found(checkDescription, rate(checks.Medium, checks.High), object, "The description of "+name+" may hold a password", "The relay does not show the description.")
+			found(checkDescription, checks.Medium, checks.High, "The description of "+name+" may hold a password", "The relay does not show the description.", u.textMark)
 		}
 	}
 	// The relay itself signs in with an account of the domain, so there is always one that is enabled and signs in.
@@ -307,12 +351,13 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 // administrators runs the checks on everybody in an admin group.
 func (r *Report) administrators(ctx context.Context, all []Privileged, now time.Time) {
 	var domainAdmins []string
+	var members []Account
 	domainAdminsName := ""
 	unknown, unknownDomain, noDate := 0, 0, 0
 	for _, a := range all {
 		inDomainAdmins := false
 		for _, g := range a.Groups {
-			if g.domainAdmins {
+			if g.rid == domainAdminsNumber {
 				inDomainAdmins, domainAdminsName = true, g.Group
 			}
 		}
@@ -326,29 +371,29 @@ func (r *Report) administrators(ctx context.Context, all []Privileged, now time.
 		name := checks.Name(a.Name)
 		object, in := a.Kind+" "+name, a.in()
 		if a.Kind == kindBuiltin {
-			r.identity(a.Name, object, in)
+			r.identity(a, object, in)
 			continue
 		}
 		if !a.signsIn() {
 			continue
 		}
 		if a.disabled() {
-			r.found(checkDisabledAdmin, checkDisabledAdmin.Severity, object, "The disabled account "+name+" is still in an admin group", in)
+			r.found(checkDisabledAdmin, checkDisabledAdmin.Severity, object, "The disabled account "+name+" is still in an admin group", in).About(object, a.id(), a.rights()).Unclear(r.unsure)
 			continue
 		}
 		if inDomainAdmins {
-			domainAdmins = append(domainAdmins, a.Name)
+			domainAdmins, members = append(domainAdmins, a.Name), append(members, a.Account)
 		}
 		if a.Kind != kindUser {
 			continue // Windows looks after the password of a computer or a managed service account
 		}
 		if age, known := days(a.PwdLastSet, now); known && age > adminPwdDays {
-			r.found(checkOldAdmin, checkOldAdmin.Severity, object, fmt.Sprintf("The password of the administrator %s is %d days old", name, age), in)
+			r.found(checkOldAdmin, checkOldAdmin.Severity, object, fmt.Sprintf("The password of the administrator %s is %d days old", name, age), in).About(object, a.id(), a.rights()).Unclear(r.unsure)
 		} else if !known && !a.MustChange {
 			noDate++
 		}
 		if a.service {
-			r.found(checkAdminService, checkAdminService.Severity, object, "The administrator "+name+" has a service name", in)
+			r.found(checkAdminService, checkAdminService.Severity, object, "The administrator "+name+" has a service name", in).About(object, a.id(), a.rights()).Unclear(r.unsure)
 		}
 	}
 	if n := len(domainAdmins); n > manyAdmins {
@@ -357,7 +402,11 @@ func (r *Report) administrators(ctx context.Context, all []Privileged, now time.
 		if n > 20 {
 			names += fmt.Sprintf(" and %d more", n-20)
 		}
-		r.found(checkManyAdmins, checkManyAdmins.Severity, "group "+checks.Name(domainAdminsName), fmt.Sprintf("%s has %d enabled members", checks.Name(domainAdminsName), n), "Also through other groups: "+names+".")
+		f := r.found(checkManyAdmins, checkManyAdmins.Severity, "group "+checks.Name(domainAdminsName), fmt.Sprintf("%s has %d enabled members", checks.Name(domainAdminsName), n), "Also through other groups: "+names+".")
+		for _, m := range members { // each for itself, so that one more makes it a new finding, and one less does not
+			f.About(m.Kind+" "+checks.Name(m.Name), m.id())
+		}
+		f.Unclear(unknownDomain > 0)
 	}
 	if unknownDomain > 0 {
 		r.gap(fmt.Sprintf("Members of Domain Admins whose state the relay can't see: %d.", unknownDomain), checkManyAdmins)
@@ -371,11 +420,11 @@ func (r *Report) administrators(ctx context.Context, all []Privileged, now time.
 }
 
 // identity is for one that stands for many people, or for a part of Windows, in an admin group.
-func (r *Report) identity(name, object, in string) {
-	switch name {
+func (r *Report) identity(a Privileged, object, in string) {
+	switch name := a.Name; name {
 	case "System", "Enterprise Domain Controllers": // they have these rights anyway
 	case "Everyone", "Network", "Interactive", "Anonymous Logon", "Authenticated Users", "Remote Interactive Logon", "This Organization", "IUSR":
-		r.found(checkEverybody, checkEverybody.Severity, object, name+" has the rights of an administrator", in+" It is not a single account, but stands for many people.")
+		r.found(checkEverybody, checkEverybody.Severity, object, name+" has the rights of an administrator", in+" It is not a single account, but stands for many people.").About(object, a.id(), a.rights()).Unclear(r.unsure)
 	default:
 		r.gap("The relay doesn't know who "+checks.Name(name)+" stands for. "+in, checkEverybody)
 	}
