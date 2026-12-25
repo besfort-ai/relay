@@ -96,6 +96,7 @@ type PolicyArgs struct {
 	To            string `json:"to_interface,omitempty" jsonschema:"Only rules for traffic that goes out on this interface or zone."`
 	SourceIP      string `json:"source_ip,omitempty" jsonschema:"Only rules for traffic from this IP address. Both addresses must be IPv4, or both IPv6."`
 	DestinationIP string `json:"destination_ip,omitempty" jsonschema:"Only rules for traffic to this IP address."`
+	Search        string `json:"search,omitempty" jsonschema:"Only rules that have this text in a name, a comment, a service, an object or a profile, in upper or lower case. It does not look into groups: for an address use source_ip and destination_ip."`
 	Offset        int    `json:"offset,omitempty" jsonschema:"Skip this many rules. Default 0."`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Return at most this many rules. Default 100, at most 500."`
 }
@@ -212,8 +213,11 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_address_objects", "List address objects",
-			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. A group with excluded_members holds the addresses of its members without those of the excluded ones. "+readNotes,
-			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+			forFortiGates+"Address objects and address groups, to resolve the names used in firewall rules. A group with excluded_members holds the addresses of its members without those of the excluded ones. To find a computer or a network by its name, comment or IP address, use search. "+readNotes,
+			sdk.Read, func(ctx context.Context, a AddressArgs) (any, error) {
+				if err := a.check(); err != nil {
+					return nil, err
+				}
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
@@ -221,6 +225,9 @@ func (c *Connector) Tools() []*sdk.Tool {
 				all, err := d.Addresses(ctx)
 				if err != nil {
 					return nil, err
+				}
+				if a.Search != "" {
+					return d.objectsFor(ctx, all, a)
 				}
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),

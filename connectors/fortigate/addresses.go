@@ -61,7 +61,7 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 	m := versionText.FindStringSubmatch(answer.Version)
 	never := six && m != nil && older(m[1], "7.4")
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no address object at all, not even its own, so they could not be read; check that the API admin's profile may read Firewall", c.name, path)
+		return nil, c.noAddresses(path)
 	}
 	out := make(map[string]AddressObject, len(raw))
 	for _, e := range raw {
@@ -430,4 +430,9 @@ func (p Policy) lookInside(ctx context.Context, v4, v6 *addressBook) (_ Policy, 
 		}
 	}
 	return p, others
+}
+
+// noAddresses is the error for an empty list. A key without the right for the firewall gets one, without a mark.
+func (c *Client) noAddresses(path string) error {
+	return fmt.Errorf("fortigate %s: GET %s: the FortiGate sent no address object at all, not even its own, so they could not be read; check that the API admin's profile may read Firewall", c.name, path)
 }

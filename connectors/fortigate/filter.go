@@ -24,7 +24,7 @@ type filteredRules struct {
 
 // filters reports whether somebody asks for certain traffic. The word any limits nothing.
 func (a PolicyArgs) filters() bool {
-	return certain(a.From) || certain(a.To) || a.SourceIP != "" || a.DestinationIP != ""
+	return certain(a.From) || certain(a.To) || a.SourceIP != "" || a.DestinationIP != "" || a.Search != ""
 }
 
 func certain(ifc string) bool { return ifc != "" && ifc != "any" }
@@ -39,7 +39,14 @@ func (a PolicyArgs) check() error {
 	if from.IsValid() && to.IsValid() && from.Is4() != to.Is4() {
 		return &sdk.ArgError{Err: errors.New("source_ip and destination_ip must both be IPv4 or both be IPv6")}
 	}
-	return errors.Join(err1, err2)
+	if a.Search == "" {
+		return errors.Join(err1, err2)
+	}
+	s, err := newSearch(a.Search)
+	if err == nil && s.ip.IsValid() {
+		err = &sdk.ArgError{Err: errors.New("to find the rules for an IP address, use source_ip or destination_ip in place of search")}
+	}
+	return errors.Join(err1, err2, err)
 }
 
 // oneAddress reads the address that somebody asks about.
@@ -165,6 +172,22 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 				result = yes - result // yes and no change places
 			}
 			return result
+		}})
+	}
+
+	if a.Search != "" {
+		s, err := newSearch(a.Search)
+		if err != nil {
+			return nil, nil, err
+		}
+		ask = append(ask, question{"search", func(p *Policy) answer {
+			switch {
+			case s.in(ctx, p.texts()...):
+				return yes
+			case p.textLeftOut, slices.ContainsFunc(p.NotSent, func(f string) bool { return !slices.Contains(withoutText, f) && !strings.HasSuffix(f, "-negate") }):
+				return cantTell
+			}
+			return no
 		}})
 	}
 
@@ -331,11 +354,23 @@ func (c *Client) rulesFor(ctx context.Context, all []Policy, a PolicyArgs) (any,
 			out.Unsure++
 		}
 	}
-	say := []string{fmt.Sprintf("%d of %d rules were left out, because they are not for what you asked.", len(all)-len(fit), len(all))}
+	why := "they are not for what you asked"
+	if others := a; a.Search != "" {
+		if others.Search = ""; others.filters() {
+			why += ", or do not have this text where the search looks"
+		} else {
+			why = "they do not have this text where the search looks"
+		}
+	}
+	say := []string{fmt.Sprintf("%d of %d rules were left out, because %s.", len(all)-len(fit), len(all), why)}
 	if out.Unsure > 0 {
-		say = append(say, "In a rule with unsure, nobody can tell from here whether it fits what unsure names, for example because of a DNS name, a country, a virtual IP or an internet service: look at the rule yourself.")
+		say = append(say, "In a rule with unsure, nobody can tell from here whether it fits what unsure names, for example because of a DNS name, a country, a virtual IP or an internet service, or because the FortiGate left something out: look at the rule yourself.")
 	}
 	say = append(say, notes...)
+	if a.Search != "" {
+		out.Note = strings.Join(say, " ") + " " + hiddenNote + " The search looks at the names and the comment in a rule, not at its action, status, logging, inspection_mode or expires, not into groups and not at the addresses in its objects. For the name of an object, list_address_objects finds the groups that it is in. So this list doesn't say which traffic is allowed: for that, leave out search and use source_ip and destination_ip."
+		return out, nil
+	}
 	if a.Offset > 0 {
 		say = append(say, "The rules before this page count first.")
 	}
