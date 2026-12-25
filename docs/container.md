@@ -1,8 +1,10 @@
 # Run the relay in a container
 
+**Not in v0.1.0.** The newest release can't do what this page needs.
+
 For a computer that runs its programs in Docker. The relay in it is connected to a Besfort server. There is no ready image
 to download yet: you build it from a release, which takes a minute. The image has only the relay and the certificate authorities
-of the internet in it, no shell, and it never runs as root. Releases after v0.1.0 have what this page needs.
+of the internet in it, no shell, and it never runs as root.
 
 **Read this first: where the keys lie.** On Linux without a container, systemd encrypts the relay's keys. A container has no
 such place. So the keys lie as plain files in a folder of the computer, and only the rights of that folder protect them. Whoever

@@ -3,6 +3,8 @@
 What the reviews look for. A check runs only when somebody asks for a review.
 An ID never gets another meaning. "Why it matters" and "What to do" are the same words as in a report.
 
+**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions.
+
 <!-- Made from the code by: make docs -->
 
 ## FortiGate

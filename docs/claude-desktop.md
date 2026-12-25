@@ -188,4 +188,4 @@ On Windows this is the config of the person who starts Claude Desktop. The servi
 Besfort server has its own in `%ProgramData%\Besfort\relay`, which only Administrators can open. Older
 versions used that one for everybody. If yours is still there, `besfort check` says how to copy it.
 
-See the last calls at any time: `besfort audit`. [More about it](problems.md#the-record-of-calls)
+Check the record of calls at any time: `besfort audit verify`. [More about it](problems.md#the-record-of-calls)

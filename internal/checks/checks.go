@@ -73,11 +73,17 @@ type System struct {
 	NotLookedAt []string
 }
 
+// newer names what the newest release doesn't look at yet. It goes out together with the next one.
+const newer = "**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services " +
+	"that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain " +
+	"destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions.\n\n"
+
 // Page writes the documentation of all checks, for docs/checks.md.
 func Page(systems []System) string {
 	var b strings.Builder
 	b.WriteString("# Checks\n\nWhat the reviews look for. A check runs only when somebody asks for a review.\n" +
-		"An ID never gets another meaning. \"Why it matters\" and \"What to do\" are the same words as in a report.\n\n<!-- Made from the code by: make docs -->\n")
+		"An ID never gets another meaning. \"Why it matters\" and \"What to do\" are the same words as in a report.\n\n" +
+		newer + "<!-- Made from the code by: make docs -->\n")
 	for _, s := range systems {
 		fmt.Fprintf(&b, "\n## %s\n", s.Name)
 		for _, c := range s.Checks {
