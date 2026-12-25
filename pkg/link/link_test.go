@@ -767,14 +767,16 @@ func TestARelayThatGoesAwayDuringACallIsInTheLog(t *testing.T) {
 			s.dir.set(id, key.Public().(ed25519.PublicKey))
 			s.firstSteps(t, newWire(ws, fast), id, key) // and then it reads nothing
 			c := s.next(t)
-			for range 4 { // so that fewer calls fill the line
-				_ = c.wire.sendRaw(t.Context(), make([]byte, 512<<10))
-			}
+			// Calls fill the line. How many it takes depends on the system, so nothing here may wait for
+			// one of them to be read.
 			args := `{"a":"` + strings.Repeat("a", MaxArgs-10) + `"}`
 			for since := time.Now(); time.Since(since) < 200*time.Millisecond; {
 				short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-				_, _ = call(c, short, readTools[0].Name, args)
+				_, err := call(c, short, readTools[0].Name, args)
 				cancel()
+				if errors.Is(err, ErrDisconnected) {
+					t.Fatal("the connection ended before the line was full")
+				}
 				if len(c.wire.turn) == 0 {
 					since = time.Now()
 				}
