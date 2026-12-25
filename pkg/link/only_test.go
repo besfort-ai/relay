@@ -108,3 +108,24 @@ func TestAListOfDevicesIsNeverNull(t *testing.T) {
 		}
 	}
 }
+
+// The relay hears that a person wants to see what a finding is about. Without it the message is the
+// same as before.
+func TestACallThatAsksForTheObjects(t *testing.T) {
+	s, got := newSite(t), make(chan Call, 1)
+	s.relay(t, func(r *Relay) {
+		r.Run = func(_ context.Context, c Call) Result { got <- c; return Result{Texts: []string{"ok"}} }
+	})
+	c := s.next(t)
+	for _, objects := range []bool{true, false} {
+		if _, err := c.Call(t.Context(), Call{Tool: "echo", Person: alice, Connection: claude, Objects: objects}); err != nil {
+			t.Fatal(err)
+		}
+		if c := soon(t, got); c.Objects != objects {
+			t.Errorf("asked with %v, and the relay hears %v", objects, c.Objects)
+		}
+		if data, err := encode(message{Kind: kindCall, ID: 1, Objects: objects}); err != nil || strings.Contains(string(data), "objects") != objects {
+			t.Errorf("%v: %s, %v", objects, data, err)
+		}
+	}
+}

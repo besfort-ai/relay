@@ -134,6 +134,11 @@ type Call struct {
 	// Only holds the names of the devices this call may be about, as the relay told them to the
 	// server. Nil means every device, also one that is added later. An empty list means none.
 	Only []string
+	// Objects asks a tool that reports findings to say with each one what it is about, and to add a
+	// fingerprint of what the check looked at. Texts go to an AI client as they are, so a server asks
+	// for this only when a person looks at the findings on its own page. A relay that doesn't know it
+	// sends none.
+	Objects bool
 }
 
 // Result is the answer of a tool: texts for the AI client. Failed says that the
@@ -188,6 +193,7 @@ type message struct {
 	Connection *Party          `json:"connection,omitempty"`
 	Only       nameList        `json:"only,omitzero"`    // left out for every device, and there but empty for none
 	Limits     bool            `json:"limits,omitempty"` // in hello: this relay keeps to Only
+	Objects    bool            `json:"objects,omitempty"`
 	Result     *Result         `json:"result,omitempty"`
 	Reason     string          `json:"reason,omitempty"`
 }

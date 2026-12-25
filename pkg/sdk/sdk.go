@@ -12,6 +12,9 @@ package sdk
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,6 +164,30 @@ func Asks(ctx context.Context, device string) {
 // OnAsks returns a context with which note gets what the connector says with [Asks].
 func OnAsks(ctx context.Context, note func(device string)) context.Context {
 	return context.WithValue(ctx, askedKey{}, note)
+}
+
+type fingerprintKey struct{}
+
+// Fingerprint returns what makes a short text out of the values that a check looked at, or nil when
+// nobody asked for it. The same values give the same text, in this relay only: a secret of the relay
+// is mixed in, so that nobody can guess the values. A connector must not add anything to a finding
+// when this is nil, because the finding then goes to an AI client.
+func Fingerprint(ctx context.Context) func(values any) (string, error) {
+	f, _ := ctx.Value(fingerprintKey{}).(func(any) (string, error))
+	return f
+}
+
+// WithFingerprint returns a context with which [Fingerprint] uses this secret.
+func WithFingerprint(ctx context.Context, secret []byte) context.Context {
+	return context.WithValue(ctx, fingerprintKey{}, func(values any) (string, error) {
+		b, err := json.Marshal(values) // sorts the keys of a map
+		if err != nil {
+			return "", fmt.Errorf("sdk: fingerprint: %w", err)
+		}
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(b)
+		return hex.EncodeToString(mac.Sum(nil)[:16]), nil
+	})
 }
 
 // Device is one of a connector's devices. A Besfort server gets to see its texts, so they

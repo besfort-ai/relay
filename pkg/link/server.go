@@ -378,7 +378,7 @@ func (c *Conn) Call(ctx context.Context, call Call) (Result, error) {
 	c.last++
 	id := c.last
 	c.mu.Unlock()
-	m := message{Kind: kindCall, ID: id, Tool: call.Tool, Args: args, LimitMS: limit.Milliseconds(), Person: &call.Person, Connection: &call.Connection, Only: call.Only}
+	m := message{Kind: kindCall, ID: id, Tool: call.Tool, Args: args, LimitMS: limit.Milliseconds(), Person: &call.Person, Connection: &call.Connection, Only: call.Only, Objects: call.Objects}
 	data, err := encode(m)
 	if err == nil {
 		_, err = parse(data) // what the relay could not read would end the connection for everybody

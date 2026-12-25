@@ -51,3 +51,32 @@ func TestToolChecks(t *testing.T) {
 		t.Error("non-object arguments accepted")
 	}
 }
+
+func TestFingerprint(t *testing.T) {
+	if sdk.Fingerprint(t.Context()) != nil {
+		t.Error("nobody asked for a fingerprint")
+	}
+	one, another := sdk.Fingerprint(sdk.WithFingerprint(t.Context(), []byte("one"))), sdk.Fingerprint(sdk.WithFingerprint(t.Context(), []byte("another")))
+	mark := func(f func(any) (string, error), values any) string {
+		t.Helper()
+		text, err := f(values)
+		if err != nil || len(text) != 32 {
+			t.Fatalf("%q, %v", text, err)
+		}
+		return text
+	}
+	values := map[string]any{"a": []string{"x"}, "b": 1}
+	first := mark(one, values)
+	if mark(one, map[string]any{"b": 1, "a": []string{"x"}}) != first {
+		t.Error("the same values have two fingerprints")
+	}
+	if mark(another, values) == first {
+		t.Error("another secret gives the same fingerprint")
+	}
+	if mark(one, map[string]any{"a": []string{"y"}, "b": 1}) == first {
+		t.Error("other values have the same fingerprint")
+	}
+	if text, err := one(func() {}); err == nil || text != "" {
+		t.Errorf("a value that can't be written: %q, %v", text, err)
+	}
+}
