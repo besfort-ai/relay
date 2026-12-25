@@ -220,7 +220,7 @@ func keyFor(system string, root bool) (cred, steps string) {
 		cred = "systemd:fortigate-fw1"
 		return cred, fmt.Sprintf(store, cred) + "  4. set up the service: " + connect + "\nOnly the service can read a key that is stored this way. \"besfort check\" in a terminal cannot.\n"
 	default:
-		return "env:FGT_KEY", "  3. read -rs FGT_KEY && export FGT_KEY\n     and paste the API key. It is not shown, and it is gone when you close this terminal\n" +
+		return "env:FGT_KEY", "  3. read -rs FGT_KEY && export FGT_KEY\n     and paste the API key. It is not shown, and it is gone when you close this terminal.\n     Every program that you start from this terminal has it, and while one runs, your other programs can read it too\n" +
 			"  4. besfort check\nTo keep the relay running with a stored key, run \"besfort init\" as root: " + connect + "\n"
 	}
 	return cred, fmt.Sprintf(store, cred) + "  4. besfort check\n"
@@ -266,7 +266,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	if !ok {
 		switch backend {
 		case "env":
-			return errors.New("env: set the environment variable in the MCP client's config instead")
+			return errors.New(notInEnv(runtime.GOOS))
 		case "systemd":
 			return errors.New("systemd: run  systemd-creds encrypt --name=NAME - /etc/credstore.encrypted/NAME  and add  LoadCredentialEncrypted=NAME  to the unit, with your name for NAME")
 		}
@@ -287,6 +287,18 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		fmt.Fprintf(stderr, "Stored for %s.\n", s.ReadableBy())
 	}
 	return nil
+}
+
+// notInEnv says where a key belongs instead of a variable that somebody writes down.
+func notInEnv(system string) string {
+	const never = ". Never write the key itself into the settings of an AI client"
+	switch system {
+	case "darwin":
+		return "env: the relay only reads variables. Store the key with  besfort secret set keychain:fortigate-fw1  and put keychain:fortigate-fw1 into the config" + never
+	case "windows":
+		return "env: the relay only reads variables. Store the key with  besfort secret set dpapi:fortigate-fw1  and put dpapi:fortigate-fw1 into the config" + never
+	}
+	return "env: the relay only reads variables. In the terminal that starts the relay, run  read -rs NAME && export NAME  with your name for NAME, and paste the key" + never
 }
 
 func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {

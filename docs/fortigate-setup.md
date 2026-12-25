@@ -80,11 +80,14 @@ writes `env:FGT_KEY` into the config for that:
 read -rs FGT_KEY && export FGT_KEY
 ```
 
+Every program that you start from this terminal has the token then. While one of them runs, your other programs can read it
+too. Use a terminal of its own for it and close it afterwards.
+
 On Windows there are two places, and the terminal decides which one you use:
 
 | The relay is started by | Store the token in |
 |---|---|
-| Claude Desktop, Claude Code or another program of yours | a normal terminal. Only you can read it |
+| Claude Desktop, Claude Code or another program of yours | a normal terminal. Only you and the programs that run as you can read it |
 | the [service](connect.md) | a terminal opened with "Run as administrator". Only Administrators and the service can read it |
 
 If you use both, store it in both. The reference in the config stays the same.

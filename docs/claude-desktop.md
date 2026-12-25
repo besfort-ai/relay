@@ -11,6 +11,9 @@ The computer has to reach your firewall, in the office or over your VPN. The fir
 address you entered under [Trusted Hosts](fortigate-setup.md#2-rest-api-admin). When your computer comes
 with another address, for example over the VPN, enter that one too.
 
+**Before you add the relay to any client, read [who can read the key](start.md#7-ask-your-assistant).** An assistant that runs
+commands on your computer runs them as you, and can get at the key.
+
 ## Claude Desktop
 
 Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
@@ -66,7 +69,8 @@ claude mcp add besfort -- /usr/local/bin/besfort mcp
 ```
 
 `claude mcp list` should say "Connected". On Linux, with the token in `FGT_KEY`, start `claude` in the
-terminal where you entered it. In another one the relay has no token and does not start.
+terminal where you entered it. In another one the relay has no token and does not start. Claude Code and every command it
+runs then have the token too.
 
 ## Other clients
 
@@ -151,6 +155,8 @@ the relay, and without the key it doesn't start. Pass it on by its name, so that
 | VS Code | `"env": {"FGT_KEY": "${FGT_KEY}"}` |
 | Cline in the editor, Cursor | `"env": {"FGT_KEY": "${env:FGT_KEY}"}` |
 | Codex | `env_vars = ["FGT_KEY"]` |
+
+The client itself, and every command it runs, can read the key as well. Never write the key itself into the settings.
 
 Cline in the terminal passes everything on. We don't know it for LM Studio. Start the client from the terminal where you
 entered the key. Otherwise the relay doesn't start, or gets a wrong key and the FortiGate refuses it.
