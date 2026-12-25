@@ -3,44 +3,118 @@
 
 package fortigate
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/besfort-ai/relay/internal/rules"
+)
 
 func TestCovers(t *testing.T) {
 	base := Policy{Enabled: true, Action: "accept", From: []string{"port2"}, To: []string{"port1"},
 		Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always"}
 	narrow := Policy{Enabled: true, Action: "accept", From: []string{"port2"}, To: []string{"port1"},
 		Sources: []string{"LAN"}, Destinations: []string{"all"}, Services: []string{"HTTPS"}, Schedule: "always"}
-	if !covers(base, narrow) {
+	if rules.Hides(form(base), form(narrow)) != yes {
 		t.Error("all/ALL should cover a narrower policy")
 	}
-	if covers(narrow, base) {
+	if rules.Hides(form(narrow), form(base)) == yes {
 		t.Error("narrow policy cannot cover a broad one")
 	}
 	other := narrow
 	other.From = []string{"port3"}
-	if covers(base, other) {
+	if rules.Hides(form(base), form(other)) == yes {
 		t.Error("different interface must not be covered")
 	}
 	withUser := base
 	withUser.Users = []string{"staff"}
-	if covers(withUser, narrow) {
+	if rules.Hides(form(withUser), form(narrow)) == yes {
 		t.Error("a policy limited to users covers nothing for sure")
 	}
 	disabled := base
 	disabled.Enabled = false
-	if covers(disabled, narrow) {
+	if rules.Hides(form(disabled), form(narrow)) == yes {
 		t.Error("disabled policy covers nothing")
 	}
 	anyIntf := base
 	anyIntf.From, anyIntf.To = []string{"any"}, []string{"any"}
-	if !covers(anyIntf, other) {
+	if rules.Hides(form(anyIntf), form(other)) != yes {
 		t.Error("any/any interfaces should cover")
+	}
+	atNight := narrow
+	atNight.Schedule = "night"
+	if rules.Hides(form(base), form(atNight)) != yes || rules.Hides(form(atNight), form(narrow)) != no {
+		t.Error("a policy that always applies covers one with a schedule, and not the other way round")
 	}
 	v6 := narrow
 	v6.Sources, v6.Destinations = nil, nil
 	v6.Sources6, v6.Destinations6 = []string{"all"}, []string{"all"}
-	if covers(base, v6) {
+	if rules.Hides(form(base), form(v6)) == yes {
 		t.Error("IPv4-only policy must not cover an IPv6 policy")
+	}
+}
+
+// What the FortiGate left out never turns into a yes or a no.
+func TestWhatIsLeftOutStaysOpen(t *testing.T) {
+	t.Parallel()
+	all := func(clear func(*Policy), left ...string) *rules.Rule {
+		p := Policy{Enabled: true, Action: "accept", From: []string{"any"}, To: []string{"any"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always", NotSent: left}
+		if clear != nil {
+			clear(&p)
+		}
+		return form(p)
+	}
+	narrow := form(Policy{Enabled: true, Action: "accept", From: []string{"port2"}, To: []string{"port1"}, Sources: []string{"LAN"}, Destinations: []string{"DMZ"}, Services: []string{"HTTPS"}, Schedule: "always"})
+	service := []rules.Service{{Name: "ALL"}}
+	everybody, somebody := all(nil).Open()
+	if open, _, _ := all(nil).LetsIn(service); all(nil).On != yes || everybody != yes || somebody != yes || open != yes || rules.Hides(all(nil), narrow) != yes {
+		t.Fatal("with every field sent, all answers have to be yes")
+	}
+	clear := map[string]func(*Policy){ // what the reader makes of a list or a text that is not there
+		"srcintf": func(p *Policy) { p.From = nil }, "dstintf": func(p *Policy) { p.To = nil },
+		"srcaddr": func(p *Policy) { p.Sources = nil }, "dstaddr": func(p *Policy) { p.Destinations = nil },
+		"service": func(p *Policy) { p.Services = nil }, "action": func(p *Policy) { p.Action = "" },
+		"schedule": func(p *Policy) { p.Schedule = "" },
+	}
+	for _, field := range []string{"status", "action", "srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups",
+		"srcaddr-negate", "dstaddr-negate", "service-negate", "srcaddr6-negate", "internet-service", "internet-service-src", "internet-service6-negate", "policy-expiry", "schedule"} {
+		r, on, who := all(clear[field], field), yes, cantTell
+		switch field {
+		case "status":
+			on = cantTell
+		case "schedule": // it says when, and not who or where
+			who = yes
+		}
+		if r.On != on {
+			t.Errorf("without %s: on is %d, want %d", field, r.On, on)
+		}
+		if got, some := r.Open(); got != who || some != who {
+			t.Errorf("without %s: open is %d, for some %d, want %d", field, got, some, who)
+		}
+		if got, where, unclear := r.LetsIn(service); got != who || unclear != (who == cantTell) || (len(where) > 0) != (who == yes) {
+			t.Errorf("without %s: lets in is %d to %v, unclear is %t, want %d", field, got, where, unclear, who)
+		}
+		if earlier, later := rules.Hides(r, narrow), rules.Hides(all(nil), all(clear[field], field)); earlier != cantTell || later != cantTell {
+			t.Errorf("without %s: hides another is %d, is hidden is %d, want can't tell", field, earlier, later)
+		}
+	}
+}
+
+func TestReadable(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		p    Policy
+		want bool
+	}{
+		"only DNS":                              {Policy{Services: []string{"DNS"}}, true},
+		"to an internet service":                {Policy{Services: []string{"DNS"}, InternetServices: []string{"Mail"}}, false},
+		"to an internet service over IPv6":      {Policy{Services: []string{"DNS"}, to6: []string{"Mail"}}, false},
+		"everything but DNS":                    {Policy{Services: []string{"DNS"}, Negated: true, negatedLists: []string{"service"}}, false},
+		"everything but some addresses":         {Policy{Services: []string{"DNS"}, Negated: true, negatedLists: []string{"srcaddr"}}, true},
+		"one of its lists is negated, no names": {Policy{Services: []string{"DNS"}, Negated: true}, false},
+	} {
+		if got := x.p.readable(); got != x.want {
+			t.Errorf("%s: %t, want %t", name, got, x.want)
+		}
 	}
 }
 
