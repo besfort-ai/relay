@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,7 +90,8 @@ type besfortServer struct {
 	slow     atomic.Bool   // the FortiGate lists its VPN tunnels after a minute
 	down     atomic.Bool   // the server answers with an error
 	asked    chan struct{} // it got a request and is slow
-	gone     chan struct{} // and that request ended early
+	gone     chan int64    // and the request with this number ended early
+	slowOnes atomic.Int64  // how many there were
 
 	mu   sync.Mutex
 	code string
@@ -120,7 +122,7 @@ func (s *besfortServer) Key(context.Context, string) (ed25519.PublicKey, error) 
 
 func newBesfortServer(t *testing.T) *besfortServer {
 	t.Helper()
-	s := &besfortServer{t: t, keys: t.TempDir(), conns: make(chan *link.Conn, 10), code: "good-code", asked: make(chan struct{}, 9), gone: make(chan struct{}, 9)}
+	s := &besfortServer{t: t, keys: t.TempDir(), conns: make(chan *link.Conn, 10), code: "good-code", asked: make(chan struct{}, 9), gone: make(chan int64, 9)}
 	m, err := fortios.New("lab-token")
 	if err != nil {
 		t.Fatal(err)
@@ -130,10 +132,11 @@ func newBesfortServer(t *testing.T) *besfortServer {
 			m.ServeHTTP(w, r)
 			return
 		}
+		n := s.slowOnes.Add(1)
 		s.asked <- struct{}{}
 		select {
 		case <-r.Context().Done():
-			s.gone <- struct{}{}
+			s.gone <- n
 		case <-time.After(time.Minute):
 		}
 	}))
@@ -462,19 +465,22 @@ func TestRunRefusesCalls(t *testing.T) {
 	}
 }
 
-// Whoever ends a call ends the request to the device too, and the call has its audit line.
+// Whoever ends a call is free at once, and the audit line says that they stopped it. One request at most goes on
+// to the device, up to its time limit. All others end with their call, and a relay that stops ends every one.
 func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 	s := newBesfortServer(t)
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
 	r := s.start()
 	c := s.next()
 	for i, end := range []struct {
-		how string
-		do  func(cancel func())
+		how  string
+		do   func(cancel func())
+		gone []int64 // the requests that end with it, by their number
 	}{
-		{"a cancel", func(cancel func()) { cancel() }},
-		{"a cut line", func(func()) { c.Close() }},
-		{"a normal stop", func(func()) { _ = r.Process.Signal(syscall.SIGTERM) }},
+		{"the first cancel", func(cancel func()) { cancel() }, nil},
+		{"a second cancel", func(cancel func()) { cancel() }, []int64{2}},
+		{"a cut line", func(func()) { c.Close() }, []int64{3}},
+		{"a normal stop", func(func()) { _ = r.Process.Signal(syscall.SIGTERM) }, []int64{1, 4}},
 	} {
 		if end.how == "a normal stop" {
 			if runtime.GOOS == "windows" {
@@ -498,16 +504,23 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 		}
 		began := time.Now()
 		end.do(cancel)
-		select {
-		case <-s.gone:
-			if took := time.Since(began); took > time.Second {
-				t.Errorf("after %s the device saw the end only after %s", end.how, took)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("after %s the request to the device goes on", end.how)
-		}
 		if e := s.lines(2*i + 2); e.Outcome != audit.Canceled {
 			t.Errorf("after %s: %+v", end.how, e)
+		}
+		var gone []int64
+		for range end.gone {
+			select {
+			case n := <-s.gone:
+				gone = append(gone, n)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("after %s a request to the device goes on, only these ended: %v", end.how, gone)
+			}
+		}
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("after %s it took %s until the call and its request ended", end.how, took)
+		}
+		if slices.Sort(gone); !slices.Equal(gone, end.gone) {
+			t.Errorf("after %s the requests %v ended, want %v", end.how, gone, end.gone)
 		}
 		cancel()
 	}

@@ -194,7 +194,9 @@ until it is up, then restart the relay. Too many requests also lead to `HTTP 429
 A question that gets no answer can also have been a try with a wrong key. When the FortiGate
 is too slow, or you stop a question, the relay waits a minute before it asks again, and 5
 minutes when that goes on. Until then the error says what happened last. A key that worked
-before gets one more try first.
+before gets one more try first. **Not in v0.2.0:** you are free at once when you stop a question, but the relay
+goes on waiting for its answer, up to the time limit and for one such question at a time. A good answer
+shows that the key is right, and then nobody has to wait.
 
 Without the right for Network the FortiGate answers, but with wrong values, for example no
 admin access on any interface. The relay passes none of them on and names the missing right.

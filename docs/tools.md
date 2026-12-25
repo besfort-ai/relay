@@ -220,7 +220,7 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
   recognize.
 - **Audit or nothing.** Every call that reaches a tool is a line in a hash-chained audit file. If
   the line cannot be written, the result is withheld. A call that was canceled
-  has a line too, with the outcome `canceled`. The decision `denied` says that the
-  call never reached its tool. In one minute, 20 denied calls get their own line.
+  has a line too, with the outcome `canceled`, also when its question to a FortiGate still goes on (not in v0.2.0). The decision `denied`
+  says that the call never reached its tool. In one minute, 20 denied calls get their own line.
   The others are counted, and a line with `left_out` gives their number.
 - **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates).
