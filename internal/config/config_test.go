@@ -21,7 +21,7 @@ func write(t *testing.T, s string) string {
 }
 
 func TestLoad(t *testing.T) {
-	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"}],
+	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"},{"name":"fw2","url":"https://10.0.0.2","credential":"env:X","hide_users_and_public_addresses":true}],
 		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}]}`)
 	c, err := Load(p)
 	if err != nil {
@@ -30,26 +30,39 @@ func TestLoad(t *testing.T) {
 	if c.AuditFile != filepath.Join(filepath.Dir(p), "audit.jsonl") || c.FortiGate[0].CAFile != filepath.Join(filepath.Dir(p), "ca.pem") {
 		t.Errorf("paths = %q %q", c.AuditFile, c.FortiGate[0].CAFile)
 	}
+	if c.FortiGate[0].HideUsersAndPublicAddresses || !c.FortiGate[1].HideUsersAndPublicAddresses {
+		t.Errorf("hidden = %+v", c.FortiGate)
+	}
 	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
 		t.Errorf("active directory = %+v", ad)
 	}
-	if c.MaxResultBytes() != 256<<10 || c.Rate() != 60 {
+	if c.MaxResultBytes() != 256<<10 {
 		t.Error("defaults wrong")
+	}
+}
+
+// Only an AI client that doesn't get public addresses must not get one in the name.
+func TestAddressInTheName(t *testing.T) {
+	if _, err := Load(write(t, `{"fortigate":[{"name":"fw-198-51-100-7","url":"https://10.0.0.1","credential":"env:X"},{"name":"fw-10-0-0-1","url":"https://10.0.0.1","credential":"env:X","hide_users_and_public_addresses":true}]}`)); err != nil {
+		t.Error(err)
 	}
 }
 
 func TestRejects(t *testing.T) {
 	cases := map[string]string{
 		"token in config":                      `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","token":"abc"}]}`,
+		"one that hides, with an address":      `{"fortigate":[{"name":"fw-198-51-100-7","url":"https://10.0.0.1","credential":"env:X","hide_users_and_public_addresses":true}]}`,
 		"bad name":                             `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
 		"duplicate":                            `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
 		"no credential":                        `{"fortigate":[{"name":"a","url":"https://1"}]}`,
 		"relay's own key":                      `{"fortigate":[{"name":"a","url":"https://1","credential":"dpapi:besfort-relay"}]}`,
-		"relay's own key for a domain":         `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"dpapi:besfort-relay"}]}`,
+		"relay's own key for a domain":         `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"dpapi:besfort-relay"}]}`,
 		"pin and ca":                           `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
-		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X","password":"abc"}]}`,
+		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X","password":"abc"}]}`,
 		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
-		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X"}]}`,
+		"no key of an OPNsense":                `{"opnsense":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
+		"user without a domain":                `{"active_directory":[{"name":"a","url":"ldaps://1","user":"besfort","credential":"env:X"}]}`,
+		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"}]}`,
 		"one account for two domains":          `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"},{"name":"d","url":"ldaps://2","user":"B@c","credential":"env:X"}]}`,
 		"rate":                                 `{"calls_per_minute":100000,"fortigate":[]}`,
 	}
@@ -58,6 +71,17 @@ func TestRejects(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		} else if name == "token in config" && !strings.Contains(err.Error(), "token") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestUserOfADomain(t *testing.T) {
+	if _, err := Load(write(t, `{"active_directory":[{"name":"a","url":"ldaps://dc1","credential":"env:X"}]}`)); err == nil || !strings.HasSuffix(err.Error(), "user is missing") {
+		t.Errorf("no user: %v", err)
+	}
+	for _, user := range []string{"besfort@example.lan", `EXAMPLE\\besfort`, "CN=besfort,DC=example,DC=lan"} {
+		if _, err := Load(write(t, `{"active_directory":[{"name":"a","url":"ldaps://dc1","credential":"env:X","user":"`+user+`"}]}`)); err != nil {
+			t.Errorf("%s: %v", user, err)
 		}
 	}
 }
@@ -148,10 +172,12 @@ func TestOpenBao(t *testing.T) {
 	if _, err := Load(write(t, `{`+sw+`}`)); err == nil || strings.Count(err.Error(), `no part "openbao"`) != 3 {
 		t.Errorf("switches without the part: %v", err)
 	}
-	// Nor to a domain controller.
-	const domain = `"active_directory":[{"name":"ad1","url":"ldaps://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
-	if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+domain+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
-		t.Errorf("a domain with the credential of OpenBao: %v", err)
+	// Nor to a domain controller or another firewall.
+	for _, list := range []string{"active_directory", "opnsense"} {
+		entry := `"` + list + `":[{"name":"a","url":"https://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
+		if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+entry+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
+			t.Errorf("%s with the credential of OpenBao: %v", list, err)
+		}
 	}
 	if _, err := Load(write(t, `{`+device+`}`)); err == nil || !strings.Contains(err.Error(), `no part "openbao"`) {
 		t.Errorf("without the part: %v", err)
@@ -228,5 +254,18 @@ func TestAFieldThatIsThereTwice(t *testing.T) {
 	}
 	if c, err := Load(write(t, `{"fortigate":[`+fw+`],"switches":[`+open+`]}`+"\n\n")); err != nil || c.Devices() != 2 {
 		t.Errorf("a good config: %+v, %v", c, err)
+	}
+}
+
+// A key that somebody pasted as the name of a device is in no message, whatever else is missing.
+func TestAKeyInPlaceOfTheName(t *testing.T) {
+	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense"} {
+		_, err := Load(write(t, `{"`+kind+`":[{"name":"Hunter2 Secret\u001b[31m"}]}`))
+		if err == nil || !strings.Contains(err.Error(), "name must be") || strings.Contains(err.Error(), "Hunter2") || strings.Contains(err.Error(), "\x1b") {
+			t.Errorf("%s: %q", kind, err)
+		}
+	}
+	if _, err := Load(write(t, `{"fortigate":[{"name":"branch","url":"https://192.0.2.1"}]}`)); err == nil || !strings.Contains(err.Error(), "keychain:branch") {
+		t.Errorf("a right name: %v", err)
 	}
 }

@@ -23,21 +23,13 @@ import (
 func main() {
 	list, err := words()
 	if err == nil {
-		err = os.WriteFile("words.txt", []byte(lines(list)), 0o644) //nolint:gosec // it is a part of the code
+		// Each word has its own line, so that two changes with new messages rarely touch the same one.
+		err = os.WriteFile("words.txt", []byte(strings.Join(list, "\n")+"\n"), 0o644) //nolint:gosec // it is a part of the code
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-}
-
-// lines puts some words on each line.
-func lines(list []string) string {
-	var out strings.Builder
-	for some := range slices.Chunk(list, 20) {
-		out.WriteString(strings.Join(some, " ") + "\n")
-	}
-	return out.String()
 }
 
 // never are words in the relay's texts that are also the names of people.

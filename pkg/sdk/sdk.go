@@ -177,6 +177,9 @@ func Fingerprint(ctx context.Context) func(values any) (string, error) {
 	return f
 }
 
+// Marked is a result that can hold fingerprints. When it is too large, the relay sends it without them.
+type Marked interface{ WithoutObjects() any }
+
 // WithFingerprint returns a context with which [Fingerprint] uses this secret.
 func WithFingerprint(ctx context.Context, secret []byte) context.Context {
 	return context.WithValue(ctx, fingerprintKey{}, func(values any) (string, error) {
@@ -188,6 +191,24 @@ func WithFingerprint(ctx context.Context, secret []byte) context.Context {
 		mac.Write(b)
 		return hex.EncodeToString(mac.Sum(nil)[:16]), nil
 	})
+}
+
+type roomKey struct{}
+
+// Room waits until the relay has room for the work on a large answer of a device. That takes many times
+// the memory of the answer, so only a few calls do it at the same time. A connector asks when the answer
+// is there and before it reads it, so that a silent device takes no room from others. A call keeps its room
+// until it ends, and asking again costs nothing. The error means that the call is over.
+func Room(ctx context.Context) error {
+	if wait, ok := ctx.Value(roomKey{}).(func() error); ok {
+		return wait()
+	}
+	return nil
+}
+
+// OnRoom returns a context with which [Room] calls wait.
+func OnRoom(ctx context.Context, wait func() error) context.Context {
+	return context.WithValue(ctx, roomKey{}, wait)
 }
 
 // Device is one of a connector's devices. A Besfort server gets to see its texts, so they
@@ -206,6 +227,16 @@ type Device struct {
 	Check func(ctx context.Context) (version string, err error)
 	// Note says what a person should know about that version, or nothing. It may be nil.
 	Note func(version string) string
+	// Hide says that users, e-mail addresses and public IP addresses of this device must not leave the
+	// relay. Nil means that they may.
+	Hide *Hide
+}
+
+// Hide names the fields in the answers of a device that need more than a look at their text. The
+// relay puts a stand-in in place of each user, e-mail address and public IP address.
+type Hide struct {
+	Users    []string // fields with users or groups of users, as text or a list of texts
+	Comments []string // fields that are left out of every answer
 }
 
 // DeviceLister is a [Connector] that can say which devices it has. The tool list_devices and a

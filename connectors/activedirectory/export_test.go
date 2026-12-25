@@ -57,3 +57,16 @@ func (c *Client) Try(ctx context.Context, do func(*ldap.Conn) error) error {
 	}
 	return nil
 }
+
+// SortByPlace sorts things that all have the same name.
+func SortByPlace(ctx context.Context, all []string, place func(string) string) {
+	sortShown(ctx, all, func(string) string { return "Twin" }, place)
+}
+
+// Found reports whether somebody may see an object with these texts, when the domain controller found it.
+func Found(ctx context.Context, same bool, text string, texts ...string) bool {
+	if same {
+		return found(ctx, being(text), false, texts...)
+	}
+	return found(ctx, having(text), false, texts...)
+}

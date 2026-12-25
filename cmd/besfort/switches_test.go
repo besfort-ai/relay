@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,20 +75,33 @@ type dated map[string]time.Time
 func (dated) Get(_ context.Context, key string) (string, error)         { return os.Getenv(key), nil }
 func (d dated) Stored(_ context.Context, key string) (time.Time, error) { return d[key], nil }
 
-// A switch can have two passwords. The check names the day of the older one, and none it doesn't know.
+// A switch can have two passwords. The check names the older one and its day, and none it doesn't know. It does so too
+// when the switch refuses them.
 func TestCheckSaysHowOldAPasswordIs(t *testing.T) {
 	before := openStores
 	t.Cleanup(func() { openStores = before })
 	cfg := labConfig(t)
 	addSwitches(t, cfg)
 	day := func(d int) time.Time { return time.Date(2020, 1, d, 12, 0, 0, 0, time.Local) }
-	for _, days := range []dated{{"SW_AUTH": day(2), "SW_PRIV": day(3)}, {"SW_AUTH": day(3), "SW_PRIV": day(2)}, {"SW_AUTH": day(2)}, {"SW_PRIV": day(2)}} {
+	const auth, priv = "Password for the sign-in", "Password for the encryption"
+	for _, c := range []struct {
+		days  dated
+		older string
+	}{{dated{"SW_AUTH": day(2), "SW_PRIV": day(3)}, auth}, {dated{"SW_AUTH": day(3), "SW_PRIV": day(2)}, priv}, {dated{"SW_AUTH": day(2)}, auth}, {dated{"SW_PRIV": day(2)}, priv}} {
+		days := c.days
 		days["SW_COMMUNITY"] = day(4)
 		openStores = func() *secrets.Resolver { return secrets.NewResolver().With("env", days) }
 		out, errOut, code := runCLI(t, "--config", cfg, "check")
-		if code != 0 || !strings.Contains(out, "sw1: ok, switch sw-floor-1\n    Password stored on 2 Jan 2020, ") || !strings.Contains(out, "    Password stored on 4 Jan 2020, ") || strings.Count(out, "stored on") != 2 {
+		if code != 0 || !strings.Contains(out, "sw1: ok, switch sw-floor-1\n    "+c.older+" stored on 2 Jan 2020, ") || !strings.Contains(out, "    Community stored on 4 Jan 2020, ") || strings.Count(out, "stored on") != 2 {
 			t.Errorf("%v: %d %s %s", days, code, out, errOut)
 		}
+	}
+	t.Setenv("SW_PRIV", "another-password")
+	out, _, code := runCLI(t, "--config", cfg, "check")
+	_, failed, _ := strings.Cut(out, "sw1: FAILED")
+	failed, _, _ = strings.Cut(failed, "sw2:")
+	if code != 1 || !strings.Contains(failed, "\n    Password for the encryption stored on 2 Jan 2020, ") {
+		t.Errorf("a switch that refuses its password: %d %s", code, out)
 	}
 }
 
@@ -108,16 +122,21 @@ func TestADeviceThatIsNotSetUp(t *testing.T) {
 	cfg := labConfig(t)
 	addSwitches(t, cfg)
 	edit(t, cfg, "env:SW_AUTH", "env:SW_NONE")
-	const missing = "sw1: FAILED: credential in env: there is no secret under this name (setting auth_credential)\n"
+	const missing = "sw1: FAILED: credential in env: there is no secret under this name. The variable is only there in the terminal where you set it: set it here, or start the relay from there (setting auth_credential)\n"
 	out, errOut, code := runCLI(t, "--config", cfg, "check")
 	if code == 0 || !strings.Contains(out, "lab: ok") || !strings.Contains(out, missing) || !strings.Contains(out, "sw2: ok") || !strings.Contains(errOut, "1 of 3 devices failed") {
 		t.Errorf("check: %d %s %s", code, out, errOut)
 	}
 	edit(t, cfg, "env:SW_PRIV", "env:SW_NONE")
-	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "(setting auth_credential); credential in env: there is no secret under this name (setting priv_credential)") {
+	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "there is no secret under this name. The variable is only there in the terminal where you set it: set it here, or start the relay from there (setting auth_credential), and the same for the setting priv_credential\n") {
 		t.Errorf("both passwords are missing: %s", out)
 	}
-	if out, errOut, code := runCLI(t, "--config", cfg, "review"); code != 0 || !strings.Contains(out, "Firewall review") {
+	edit(t, cfg, `"priv_credential":"env:SW_NONE"`, `"priv_credential":"nowhere:SW_NONE"`)
+	if out, _, _ := runCLI(t, "--config", cfg, "check"); !strings.Contains(out, "(setting auth_credential); ") || !strings.Contains(out, "(setting priv_credential)\n") {
+		t.Errorf("both are missing, each for a reason of its own: %s", out)
+	}
+	edit(t, cfg, `"priv_credential":"nowhere:SW_NONE"`, `"priv_credential":"env:SW_NONE"`)
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "lab"); code != 0 || !strings.Contains(out, "Firewall review") {
 		t.Errorf("review of the FortiGate: %d %s", code, errOut)
 	}
 	cs := overStdio(t, cfg)
@@ -138,7 +157,7 @@ func TestADeviceThatIsNotSetUp(t *testing.T) {
 	if !strings.Contains(out, "lab: FAILED: credential in env: ") || !strings.Contains(out, "sw2: ok") {
 		t.Errorf("check without the token: %s", out)
 	}
-	if _, errOut, code := runCLI(t, "--config", cfg, "review"); code == 0 || !strings.Contains(errOut, "credential in env") {
+	if _, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "lab"); code == 0 || !strings.Contains(errOut, "credential in env") {
 		t.Errorf("review without the token: %d %s", code, errOut)
 	}
 	cs = overStdio(t, cfg)
@@ -218,7 +237,9 @@ func TestSettingsOfASwitch(t *testing.T) {
 	agent.Set("1.3.6.1.2.1.1.5.0", "text", "sw\x1b[31m-red\nsw9: ok")
 	v3 := &mock.Agent{User: "besfort", Auth: "sha512", AuthPassword: "auth-password", Priv: "aes256", PrivPassword: "priv-password", Engine: "\x80\x00\x1f\x88\x04made-up"}
 	v3.SetClock(3, 200_000)
-	go v3.Serve(conn, agent.Handler())
+	var says atomic.Value
+	says.Store(agent.Handler())
+	go v3.Serve(conn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { says.Load().(http.Handler).ServeHTTP(w, r) }))
 	silent, err := net.ListenPacket("udp", "127.0.0.1:0") // never answers
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +264,33 @@ func TestSettingsOfASwitch(t *testing.T) {
 	}
 	if strings.Contains(out, "\x1b") || strings.Contains(out, "\nsw9") {
 		t.Errorf("the name of the switch reached the terminal as it is: %q", out)
+	}
+	out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1")
+	if code != 0 || !strings.HasPrefix(out, "# Switch review: sw1\n") || !strings.Contains(out, "5 ports, 3 of them up.") || !strings.Contains(out, "still are: 1/1/3.") {
+		t.Errorf("review: %d %s %s", code, out, errOut)
+	}
+	delete(agent, "1.3.6.1.2.1.10.7.2.1.19.101")
+	says.Store(agent.Handler())
+	whole := agent.Handler()
+	says.Store(http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // it stops in the middle of a table
+		if strings.Contains(r.URL.RawQuery, "1.3.6.1.2.1.2.2.1.8") {
+			_ = json.NewEncoder(w).Encode(mock.Answer{Rows: []mock.Row{}})
+			return
+		}
+		whole.ServeHTTP(w, r)
+	})))
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code != 3 || out != "" || !strings.Contains(errOut, "There is no report, because it would have gaps") {
+		t.Errorf("review with a table that stops: %d %s %s", code, out, errOut)
+	}
+	says.Store(whole)
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code != 3 || !strings.Contains(out, "## Could not be checked, or only in part\n\n- SW-002, ") || !strings.Contains(errOut, "some checks have no answer") {
+		t.Errorf("review with a gap: %d %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw2"); code != 1 || out != "" || !strings.Contains(errOut, "sw2") {
+		t.Errorf("review of a switch that is silent: %d %s %s", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "--config", cfg, "review"); code != 1 || !strings.Contains(errOut, "pass --device with a name that can be reviewed: sw1, sw2") {
+		t.Errorf("review without a name: %d %s", code, errOut)
 	}
 }
 
@@ -379,14 +427,17 @@ func TestSwitchesWithInfisical(t *testing.T) {
 	}
 }
 
-// There is no review of a switch. The command says what it can review.
+// A firewall and switches can be reviewed, each by its name.
 func TestReviewNextToSwitches(t *testing.T) {
 	cfg := labConfig(t)
 	addSwitches(t, cfg)
-	if out, errOut, code := runCLI(t, "--config", cfg, "review"); code != 0 || !strings.Contains(out, "# Firewall review: lab") {
+	if _, errOut, code := runCLI(t, "--config", cfg, "review"); code != 1 || !strings.Contains(errOut, "pass --device with a name that can be reviewed: lab, sw1, sw2") {
+		t.Errorf("review without a name: %d %s", code, errOut)
+	}
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "lab"); code != 0 || !strings.Contains(out, "# Firewall review: lab") {
 		t.Errorf("review: %d %.300s %s", code, out, errOut)
 	}
-	if _, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code == 0 || !strings.Contains(errOut, "can be reviewed: lab") {
-		t.Errorf("review of a switch: %d %s", code, errOut)
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw2"); code != 0 || !strings.Contains(out, "# Switch review: sw2") || !strings.Contains(out, "(SW-003)") {
+		t.Errorf("review of a switch: %d %.300s %s", code, out, errOut)
 	}
 }

@@ -20,9 +20,11 @@ the config nor the tokens. On macOS, work as yourself.
 The old relay runs on during all of this.
 
 1. Install the relay on the new computer ([start guide](start.md)), the same version or a newer one.
-2. On each device, make a second API admin for the new computer, with the read-only profile that is there already. Under
-   Trusted Hosts, put in only the address of the new computer ([FortiGate](fortigate-setup.md#2-rest-api-admin)). The
-   old API admin stays until the end.
+2. On each device, make a second account or key for the new computer, with the same rights. On a FortiGate that is a
+   second API admin with the read-only profile that is there already, and under Trusted Hosts only the address of the new
+   computer ([the steps](fortigate-setup.md#2-rest-api-admin)). On an OPNsense, the group has the
+   address of the old computer under Source Networks: add the new one there. If a switch only allows certain addresses,
+   do the same there. The old account or key stays until the end.
 3. Run `besfort init` on the new computer. It says where the config lies. Put the content of the old `config.json`
    there.
 4. Look at three settings in it:
@@ -59,7 +61,8 @@ would switch off the relay that works.
 
 Do this when the new relay has worked for a day or two.
 
-1. On each device, delete the **old** API admin. Now a copy of the old token, for example in a backup of the old
+1. On each device, delete the **old** account or key, and take the address of the old computer out where you added the
+   new one. Now a copy of the old token, for example in a backup of the old
    computer, opens nothing any more.
 2. Keep the record. `besfort audit verify` checks the old audit file and shows the number of its events and the last
    hash. Copy the file to a place where you keep records, and note both beside it.
@@ -68,15 +71,16 @@ Do this when the new relay has worked for a day or two.
    off.
 4. Remove the relay from the old computer, on [Linux](connect.md#4-remove-it-from-linux),
    [Windows](connect.md#5-remove-it-from-windows) or [macOS](connect.md#6-remove-it-from-macos). Leave out `disconnect`, which
-   you have done, and the last sentence about the server and the API admins: it would hit the new relay.
+   you have done, and the last sentence about the server and the devices: it would hit the new relay.
 
 ## If the old computer is broken or stolen
 
 1. In Besfort, open the page "Relay" and click "Disconnect". The old relay gets no more questions.
-2. On each device, delete the API admin of the old computer at once, not only at the end.
+2. On each device, delete the account or key of the old computer at once, not only at the end.
 3. Now the button on the page is called "Connect a relay". Go through [step 1](#1-make-the-new-computer-ready) and
-   [step 2](#2-change-over). Without the old `config.json`, write a new one as in the
-   [FortiGate guide](fortigate-setup.md).
+   [step 2](#2-change-over). Without the old `config.json`, write a new one as in the guide for
+   your device: [FortiGate](fortigate-setup.md), [OPNsense](opnsense-setup.md), [switch](switch-setup.md) or
+   [domain](active-directory-setup.md).
 
 ## What was tried
 

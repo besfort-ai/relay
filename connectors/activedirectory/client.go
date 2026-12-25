@@ -49,7 +49,7 @@ func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxMessageBytes, m
 var readable = []string{
 	"defaultNamingContext", "dnsHostName", "domainFunctionality",
 	"name", "minPwdLength", "pwdHistoryLength", "pwdProperties", "maxPwdAge", "minPwdAge", "lockoutThreshold", "lockoutDuration", "lockOutObservationWindow",
-	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
+	"objectClass", "objectSid", "sAMAccountName", "cn", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
 	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
 	"configurationNamingContext", "ms-DS-MachineAccountQuota", "msDS-LogonTimeSyncInterval", "msDS-EnabledFeatureBL", "memberOf",
@@ -57,7 +57,7 @@ var readable = []string{
 
 // searchable are attributes that only stand in filters. A filter on a secret attribute would tell
 // something about its value, so filters may name these and the readable ones only.
-var searchable = []string{"cn", "distinguishedName", "memberOf", "objectCategory", "primaryGroupID", "sAMAccountType"}
+var searchable = []string{"distinguishedName", "memberOf", "objectCategory", "primaryGroupID", "sAMAccountType"}
 
 // DeviceConfig says how to reach one domain controller.
 type DeviceConfig struct {
@@ -230,7 +230,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	defer cancel()
 	conn, err := dialer.DialContext(dialing, "tcp", c.host)
 	if err != nil {
-		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.Error(err))
+		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.ErrorLDAPS(err))
 	}
 	g := &gate{Conn: conn, limit: c.limit}
 	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true), members: map[string][]Account{}}
@@ -323,7 +323,7 @@ func (s *session) answer(err error) error {
 		c.held, c.refused = nil, false
 		return nil
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
+		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay if it is running; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
 		c.refused, c.stopped = true, c.refused
 		return c.held
 	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork: // an answer, but not about the account

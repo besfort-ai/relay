@@ -1,0 +1,334 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package opnsense
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/besfort-ai/relay/internal/guard"
+)
+
+// Rule is one rule, in the order in which the firewall looks at them.
+type Rule struct {
+	Place       int    `json:"place"`
+	ID          string `json:"id,omitempty"`
+	Description string `json:"description,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	// NotApplied means that its interface doesn't exist any more. OPNsense says so only for the new form.
+	NotApplied bool   `json:"not_applied,omitempty"`
+	Automatic  bool   `json:"automatic,omitempty"`
+	OldForm    bool   `json:"old_form,omitempty"`
+	Action     string `json:"action"`
+	// Quick rules decide at once. Without it, a later rule that fits decides.
+	Quick           bool     `json:"quick"`
+	Interfaces      []string `json:"interfaces,omitempty"` // none means all of them
+	AllBut          bool     `json:"all_interfaces_but_these,omitempty"`
+	Direction       string   `json:"direction"`
+	IPVersion       string   `json:"ip_version"`
+	Protocol        string   `json:"protocol"`
+	Sources         []string `json:"sources"`
+	NotSources      bool     `json:"all_sources_but_these,omitempty"`
+	SourcePort      string   `json:"source_port,omitempty"`
+	Destinations    []string `json:"destinations"`
+	NotDestinations bool     `json:"all_destinations_but_these,omitempty"`
+	DestinationPort string   `json:"destination_port,omitempty"`
+	Gateway         string   `json:"gateway,omitempty"`
+	DivertTo        string   `json:"divert_to,omitempty"` // a program on the firewall gets the packets
+	Schedule        string   `json:"schedule,omitempty"`
+	Log             bool     `json:"log"`
+	OtherLimits     []string `json:"other_limits,omitempty"`
+	Packets         *int64   `json:"packets,omitempty"` // missing means not known
+	Bytes           *int64   `json:"bytes,omitempty"`
+}
+
+// row is a rule as OPNsense sends it. Rules in the old form and its own ones lack some fields.
+type row struct {
+	UUID            text  `json:"uuid"`
+	Enabled         *flag `json:"enabled"`
+	Legacy          flag  `json:"legacy"`
+	Automatic       flag  `json:"is_automatic"`
+	Order           text  `json:"sort_order"`
+	Action          text  `json:"action"`
+	Quick           *set  `json:"quick"`
+	Floating        *text `json:"floating"` // only in the old form
+	Interface       text  `json:"interface"`
+	InterfaceNames  text  `json:"%interface"`
+	InterfaceNot    set   `json:"interfacenot"`
+	Direction       text  `json:"direction"`
+	IPProtocol      text  `json:"ipprotocol"`
+	Protocol        text  `json:"protocol"`
+	SourceNet       text  `json:"source_net"`
+	SourceNot       set   `json:"source_not"`
+	SourcePort      text  `json:"source_port"`
+	DestinationNet  text  `json:"destination_net"`
+	DestinationNot  set   `json:"destination_not"`
+	DestinationPort text  `json:"destination_port"`
+	Gateway         text  `json:"gateway"`
+	DivertTo        text  `json:"divert-to"`
+	Schedule        text  `json:"sched"`
+	Log             set   `json:"log"`
+	Description     text  `json:"description"`
+
+	ReceivedOn     text `json:"received-on"`
+	ReceivedOnName text `json:"%received-on"`
+	ReceivedOnNot  set  `json:"received-on-not"`
+	ICMPType       text `json:"icmptype"`
+	ICMP6Type      text `json:"icmp6type"`
+	ICMP6TypeOwn   text `json:"icmp6-type"` // the spelling of OPNsense's own rules
+	System         text `json:"os"`         // only in the old form
+	Tagged         text `json:"tagged"`
+	TOS            text `json:"tos"`
+	FlagsSet       text `json:"tcpflags1"`
+	FlagsOf        text `json:"tcpflags2"`
+	FlagsAny       set  `json:"tcpflags_any"`
+	VLANPriority   text `json:"prio"`
+	States         text `json:"statetype"`
+	MaxStates      text `json:"max"`
+	MaxPerSource   text `json:"max-src-states"`
+	MaxNodes       text `json:"max-src-nodes"`
+	MaxConn        text `json:"max-src-conn"`
+	MaxRate        text `json:"max-src-conn-rate"`
+	MaxRateSeconds text `json:"max-src-conn-rates"`
+	MaxPackets     text `json:"max-pkt-rate-number"`
+	MaxPacketsTime text `json:"max-pkt-rate-seconds"`
+
+	Packets *int64 `json:"packets"`
+	Bytes   *int64 `json:"bytes"`
+}
+
+// gone is the group in which OPNsense puts rules whose interface doesn't exist any more.
+const gone = "600000"
+
+// rules reads all rules, also OPNsense's own ones.
+func (c *Client) rules(ctx context.Context) ([]Rule, error) {
+	rows, err := list[row](ctx, c, rulesPath)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]Rule, len(rows))
+	own := false
+	for i, r := range rows {
+		if r.Action == "" && bool(r.Legacy) {
+			r.Action = "pass" // the rule for a port forward says nothing, and the firewall takes that for pass
+		}
+		own = own || r.own()
+		missing := ""
+		switch {
+		case r.Enabled == nil:
+			missing = "whether it is on"
+		case r.Action == "":
+			missing = "what it does"
+		case r.Quick == nil && !bool(r.Legacy):
+			missing = "whether it decides at once"
+		case r.Direction == "":
+			missing = "its direction"
+		case r.Order == "":
+			missing = "its place in the order"
+		case r.SourceNet == "" && !bool(r.Automatic) || r.DestinationNet == "" && !bool(r.Automatic):
+			missing = "where it is for"
+		}
+		if missing != "" {
+			return nil, c.failed(rulesPath, fmt.Errorf("%w: rule %d does not say %s", ErrIncomplete, i+1, missing))
+		}
+		all[i] = r.rule(i + 1)
+	}
+	if !own { // there is always one, and the rules in the old form come from the same place
+		return nil, c.failed(rulesPath, fmt.Errorf("%w: the rules that OPNsense makes itself are missing, and so are those in the old form. That also happens when the firewall is switched off in its settings", ErrIncomplete))
+	}
+	return all, nil
+}
+
+// but reports whether these are left out. OPNsense pays no attention to "not" in front of any.
+func but[F ~bool](not F, these []string) bool { return bool(not) && !slices.Contains(these, "any") }
+
+func (r *row) rule(place int) Rule {
+	out := Rule{
+		Place: place, ID: string(r.UUID), Description: string(r.Description), Enabled: bool(*r.Enabled),
+		NotApplied: strings.HasPrefix(string(r.Order), gone+"."),
+		Automatic:  r.own(), OldForm: bool(r.Legacy) && !r.own(),
+		Action: word(r.Action, "pass", "block", "reject"), Quick: r.quick(),
+		Interfaces: split(r.InterfaceNames), AllBut: bool(r.InterfaceNot),
+		Direction: word(r.Direction, "in", "out", "any"), IPVersion: "4 and 6", Protocol: orAny(r.Protocol),
+		Sources: orAnywhere(r.SourceNet), SourcePort: string(r.SourcePort),
+		Destinations: orAnywhere(r.DestinationNet), DestinationPort: string(r.DestinationPort),
+		Gateway: string(r.Gateway), DivertTo: string(r.DivertTo), Schedule: string(r.Schedule), Log: bool(r.Log), Packets: r.Packets, Bytes: r.Bytes,
+	}
+	out.NotSources, out.NotDestinations = but(r.SourceNot, out.Sources), but(r.DestinationNot, out.Destinations)
+	if out.Interfaces == nil {
+		out.Interfaces = split(r.Interface) // the old form has the names there
+	}
+	switch strings.ToLower(string(r.IPProtocol)) { // the old form has the word for people
+	case "inet", "ipv4":
+		out.IPVersion = "4"
+	case "inet6", "ipv6":
+		out.IPVersion = "6"
+	}
+	out.OtherLimits = r.limits()
+	return out
+}
+
+// limits is what else has to fit. What the firewall itself pays no attention to is left out.
+func (r *row) limits() (all []string) {
+	add := func(what string, value text) {
+		if value != "" {
+			all = append(all, what+" "+string(value))
+		}
+	}
+	both := func(form string, a, b text) {
+		if a != "" && b != "" {
+			all = append(all, fmt.Sprintf(form, a, b))
+		}
+	}
+	from := "received on"
+	if r.ReceivedOnNot {
+		from = "not received on"
+	}
+	if r.ReceivedOnName != "" {
+		r.ReceivedOn = r.ReceivedOnName
+	}
+	add(from, r.ReceivedOn)
+	add("ICMP type", r.ICMPType)
+	add("ICMPv6 type", r.ICMP6Type)
+	add("ICMPv6 type", r.ICMP6TypeOwn)
+	add("sent by", r.System)
+	add("tagged", r.Tagged)
+	add("TOS", r.TOS)
+	if r.FlagsOf != "" && !bool(r.FlagsAny) && strings.EqualFold(string(r.Protocol), "tcp") {
+		all = append(all, fmt.Sprintf("TCP flags %s out of %s", cmp.Or(r.FlagsSet, "none"), r.FlagsOf))
+	}
+	if !bool(r.Legacy) { // there it is the place in the order
+		add("priority", r.VLANPriority)
+	}
+	both("at most %s packets in %s seconds", r.MaxPackets, r.MaxPacketsTime)
+	if r.States == "" || r.States == "none" || !strings.EqualFold(string(r.Action), "pass") {
+		return all // the rest is about states
+	}
+	add("at most this many states", r.MaxStates)
+	add("at most this many states for each source", r.MaxPerSource)
+	add("at most this many sources", r.MaxNodes)
+	add("at most this many connections for each source", r.MaxConn)
+	both("at most %s new connections in %s seconds for each source", r.MaxRate, r.MaxRateSeconds)
+	return all
+}
+
+// own says whether OPNsense made the rule itself. OPNsense calls every rule in the old form automatic
+// that has no time of its last change, also one that an administrator made. But its own ones stand
+// before the floating rules or after those of the interfaces.
+func (r *row) own() bool {
+	place, _, _ := strings.Cut(string(r.Order), ".")
+	group, err := strconv.Atoi(place)
+	return bool(r.Automatic) && (err != nil || group < 200000 || group >= 500000)
+}
+
+// quick says whether the rule decides at once. When a rule in the old form doesn't say it, OPNsense
+// takes yes, except for floating rules.
+func (r *row) quick() bool {
+	if r.Quick != nil {
+		return bool(*r.Quick)
+	}
+	return r.Floating == nil
+}
+
+// word is one of the words that OPNsense has for something. The old form begins some with a capital.
+// Everything else stays as it is, so that the check for secrets sees it unchanged.
+func word(t text, known ...string) string {
+	if w := strings.ToLower(string(t)); slices.Contains(known, w) {
+		return w
+	}
+	return string(t)
+}
+
+func orAny(t text) string {
+	if t == "" {
+		return "any"
+	}
+	return string(t)
+}
+
+func orAnywhere(t text) []string {
+	if all := split(t); all != nil {
+		return all
+	}
+	return []string{"any"}
+}
+
+// split takes a list of names apart.
+func split(t text) []string { return entries(t, ",") }
+
+// entries takes a list apart. A key on several lines stays in one piece, so that the check for
+// secrets knows it.
+func entries(t text, signs string) []string {
+	if strings.Contains(string(t), "-----BEGIN") {
+		return []string{string(t)}
+	}
+	var out []string
+	for part := range strings.FieldsFuncSeq(string(t), func(r rune) bool { return strings.ContainsRune(signs, r) }) {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// set is a setting that counts as on when there is anything in it but a zero, as in OPNsense itself.
+// Rules that nobody has saved for years can have "yes" in it.
+type set bool
+
+func (s *set) UnmarshalJSON(b []byte) error {
+	*s = set(!slices.Contains([]string{"", "0", "false", "null", "[]"}, strings.Trim(string(b), `"`)))
+	return nil
+}
+
+// onlyOn leaves out the rules that can't be for traffic on this interface. OPNsense doesn't say here
+// which interfaces are in a group, so rules for a group stay, and the note says so. It counts
+// OPNsense's own rules only when they are asked for.
+func (c *Client) onlyOn(ctx context.Context, all []Rule, name string, automatic bool) (kept []Rule, note string, err error) {
+	if name == "" {
+		return all, "", nil
+	}
+	networks, err := c.networks(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	single, names := map[string]bool{}, []string{}
+	for _, n := range networks {
+		if n.NotAssigned {
+			continue
+		}
+		single[strings.ToLower(n.Name)] = true
+		// One with a hidden name can't be asked for: the answer would tell whether a guess is right.
+		if _, hidden := guard.Text(ctx, n.Name); hidden == "" {
+			names = append(names, n.Name)
+		}
+	}
+	name = strings.ToLower(name)
+	if !slices.ContainsFunc(names, func(n string) bool { return strings.ToLower(n) == name }) {
+		return nil, "", fmt.Errorf("no interface has this name; there are: %s", strings.Join(names, ", "))
+	}
+	groups := 0
+	for _, r := range all {
+		named, group := false, false
+		for _, i := range r.Interfaces {
+			i = strings.ToLower(i)
+			named, group = named || i == name, group || !single[i] && !r.NotApplied
+		}
+		if group && !named {
+			if automatic || !r.Automatic {
+				groups++
+			}
+		} else if len(r.Interfaces) > 0 && named == r.AllBut {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if groups > 0 {
+		note = fmt.Sprintf("%d of these rules are for a group of interfaces, or for one that OPNsense does not list now. OPNsense does not say here which interfaces are in a group, so they may not be for this one.", groups)
+	}
+	return kept, note, nil
+}

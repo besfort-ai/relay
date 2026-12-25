@@ -4,10 +4,13 @@
 package fortigate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -37,10 +40,13 @@ type search struct {
 	text  string // in lower case
 	ip    netip.Addr
 	known map[string]bool // many entries can name the same thing
+	hide  *guard.Hide     // of the device
+	whole bool            // text ends with the number of a stand-in
 }
 
-func newSearch(text string) (*search, error) {
-	s := &search{text: strings.ToLower(strings.TrimSpace(guard.Visible(text))), known: map[string]bool{}}
+func newSearch(text string, h *guard.Hide) (*search, error) {
+	text = h.Address(strings.TrimSpace(guard.Visible(text)))
+	s := &search{text: strings.ToLower(text), known: map[string]bool{}, hide: h}
 	if n := utf8.RuneCountInString(s.text); n < 2 || n > 200 {
 		return nil, &sdk.ArgError{Err: errors.New("search needs a text of 2 to 200 characters")}
 	}
@@ -50,7 +56,22 @@ func newSearch(text string) (*search, error) {
 	} else if ip, err := netip.ParseAddr(s.text); err == nil {
 		s.ip = ip.Unmap()
 	}
+	s.text = strings.ToLower(h.Text(text))
+	s.whole = h != nil && endsInStandIn.MatchString(s.text)
 	return s, nil
+}
+
+var endsInStandIn = regexp.MustCompile(`(?:user|mail|public|hidden)-[a-z2-7]{3}-[0-9]+$`)
+
+// hit says whether shown has the text. public-abc-1 is not in public-abc-12.
+func (s *search) hit(shown string) bool {
+	for shown = strings.ToLower(shown); ; {
+		_, rest, ok := strings.Cut(shown, s.text)
+		if !ok || !s.whole || rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return ok
+		}
+		shown = rest
+	}
 }
 
 // in says whether one of the texts has the one that somebody looks for. It looks at them as they are
@@ -60,19 +81,38 @@ func (s *search) in(ctx context.Context, texts ...string) bool {
 		hit, ok := s.known[t]
 		if !ok {
 			clean, hidden := guard.Text(ctx, t)
-			hit = hidden == "" && strings.Contains(strings.ToLower(clean), s.text)
+			hit = hidden == "" && s.hit(s.hide.Text(clean))
 			s.known[t] = hit
 		}
 		return hit
 	})
 }
 
+// inUsers is in for the users of a rule.
+func (s *search) inUsers(ctx context.Context, users []string) bool {
+	if s.hide == nil {
+		return s.in(ctx, users...)
+	}
+	return slices.ContainsFunc(users, func(u string) bool {
+		clean, hidden := guard.Text(ctx, u)
+		return hidden == "" && s.hit(s.hide.User(clean))
+	})
+}
+
+// comment returns what an answer shows of a comment.
+func (s *search) comment(text string) string {
+	if s.hide != nil {
+		return ""
+	}
+	return text
+}
+
 // check refuses what can't be asked, before the FortiGate is asked anything.
-func (a AddressArgs) check() error {
+func (a AddressArgs) check(h *guard.Hide) error {
 	if a.Search == "" {
 		return nil
 	}
-	s, err := newSearch(a.Search)
+	s, err := newSearch(a.Search, h)
 	if err == nil && s.ip.Is6() {
 		return &sdk.ArgError{Err: errors.New("list_address_objects shows only IPv4 objects; to find the rules for an IPv6 address, use source_ip and destination_ip of list_firewall_rules")}
 	}
@@ -81,13 +121,14 @@ func (a AddressArgs) check() error {
 
 // objectsFor answers list_address_objects with a search.
 func (c *Client) objectsFor(ctx context.Context, all []Address, a AddressArgs) (any, error) {
-	s, err := newSearch(a.Search)
+	h := c.shown(ctx)
+	s, err := newSearch(a.Search, h)
 	if err != nil {
 		return nil, err
 	}
 	fits := func(o *Address) answer {
 		switch {
-		case s.in(ctx, append(slices.Concat(o.Members, o.Excluded), o.Name, o.Value, o.Interface, o.Comment)...):
+		case s.in(ctx, append(slices.Concat(o.Members, o.Excluded), o.Name, o.Value, o.Interface, s.comment(o.Comment))...):
 			return yes
 		case o.textLeftOut, slices.ContainsFunc(o.NotSent, func(f string) bool { return f != "exclude" }):
 			return cantTell
@@ -143,10 +184,13 @@ func (c *Client) objectsFor(ctx context.Context, all []Address, a AddressArgs) (
 	} else {
 		if len(fit) == 0 {
 			say = append(say, "No object or group has this text where the search looks. Try a shorter part or another spelling.")
+			if h.Unknown(a.Search) {
+				say = append(say, unknownNote)
+			}
 		} else if len(unsure) > 0 {
 			say = append(say, "With unsure, the FortiGate left something out, so the text could be there.")
 		}
-		say = append(say, "The search looks at names, values, interfaces, members and comments, not at the kind.", hiddenNote)
+		say = append(say, "The search looks at names, values, interfaces, members"+ifShown(h, " and comments")+", not at the kind.", noteFor(h))
 		if valueless > 0 {
 			say = append(say, fmt.Sprintf("Of %d objects the relay shows no value, for example of those for a MAC address, so the search could not look at it.", valueless))
 		}
@@ -162,11 +206,57 @@ func (c *Client) objectsFor(ctx context.Context, all []Address, a AddressArgs) (
 // hiddenNote stands in every answer to a text, so that it says nothing about one of the entries.
 const hiddenNote = "A text that the relay hides can't be found."
 
+// noteFor is hiddenNote for a device that shows no users and no public addresses.
+func noteFor(h *guard.Hide) string {
+	if h == nil {
+		return hiddenNote
+	}
+	return hiddenNote + " This device hides users, e-mail addresses, public IP addresses and comments. The search finds the first three only by the whole text that stands for them, such as public-abc-1, or by a whole real address. It never looks into a comment."
+}
+
+// ifShown returns text, or nothing for a device that shows no comments.
+func ifShown(h *guard.Hide, text string) string {
+	if h != nil {
+		return ""
+	}
+	return text
+}
+
+const unknownNote = "The question has a text like public-abc-1 that this relay didn't give since it started. After a restart all of them are different, so ask for the lists again."
+
+// shown says how answers show the texts of this FortiGate, or nil when they show them as they are.
+func (c *Client) shown(ctx context.Context) *guard.Hide { return guard.HideIn(ctx, c.hide) }
+
+// asShown returns the name that somebody asks for. When that is only what an answer shows of a name, it returns
+// the real one. names are those that the FortiGate has. Two of them can look the same in an answer, such as
+// a-198.51.100.7 and a-198-51-100-7. Then it returns an error, because the answer for one of them would look like the
+// answer for both. A name without a text from an answer is a real one, and none that only looks like it takes its place.
+func asShown(h *guard.Hide, asked string, names iter.Seq[string]) (string, error) {
+	if h == nil || !h.StandIns.In([]byte(asked)) {
+		return asked, nil
+	}
+	want, found, seen := h.Text(strings.TrimSpace(asked)), "", map[string]bool{}
+	several := false
+	for name := range names {
+		if name == asked {
+			return asked, nil
+		}
+		if !seen[name] && h.Text(name) == want {
+			found, several = name, found != ""
+		}
+		seen[name] = true
+	}
+	if several {
+		return "", errors.New("several names on this device look the same in the answers, because the relay hides the public address in them. Ask with the real name")
+	}
+	return cmp.Or(found, asked), nil
+}
+
 // withoutText are the fields of a rule that hold no text to look for.
 var withoutText = []string{"policyid", "status", "action", "nat", "logtraffic", "inspection-mode", "policy-expiry"}
 
-// texts are the names and the comment that a rule has itself.
+// texts are the names that a rule has itself, without its users and its comment.
 func (p *Policy) texts() []string {
 	return append(slices.Concat(p.From, p.To, p.Sources, p.Destinations, p.Sources6, p.Destinations6, p.InternetServices, p.SourceServices,
-		p.Services, p.Users, p.SecurityProfiles, p.OtherLimits), p.Name, p.Schedule, p.ProfileGroup, p.SSLInspection, p.Comment)
+		p.Services, p.SecurityProfiles, p.OtherLimits), p.Name, p.Schedule, p.ProfileGroup, p.SSLInspection)
 }

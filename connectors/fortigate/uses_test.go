@@ -378,7 +378,7 @@ func TestUsesThroughManyGroups(t *testing.T) {
 		}
 	}
 	// Many rules with a long way each: it must not go back all the way for each of them. So 500 rules take
-	// about as long as two, also on a busy computer.
+	// about as long as two. The computer can be busy with something else, so a slow try gets another one.
 	rules := make([]string, 500)
 	for i := range rules {
 		rules[i] = fmt.Sprintf(`{"policyid":%d,"srcaddr":[{"name":"G20000"}],"dstaddr":[{"name":"G19999"}],"service":[]}`, i+1)
@@ -386,12 +386,19 @@ func TestUsesThroughManyGroups(t *testing.T) {
 	if err := m.SetResults(fortigate.PathPolicies, raw(rules...)); err != nil {
 		t.Fatal(err)
 	}
-	start = time.Now()
-	if o, err = d.Uses(t.Context(), fortigate.UsesArgs{Name: "G0", Limit: 500}); err != nil || len(o.Items) != 500 || o.Items[499].Uses[1].Skipped != long-21 {
-		t.Fatalf("%v, %+v", err, o)
-	}
-	if took := time.Since(start); took > 2*two+time.Second {
-		t.Errorf("500 rules take %s, two take %s", took, two)
+	for try := 1; ; try++ {
+		start = time.Now()
+		if o, err = d.Uses(t.Context(), fortigate.UsesArgs{Name: "G0", Limit: 500}); err != nil || len(o.Items) != 500 || o.Items[499].Uses[1].Skipped != long-21 {
+			t.Fatalf("%v, %+v", err, o)
+		}
+		took := time.Since(start)
+		if took <= 2*two+time.Second {
+			break
+		}
+		if try == 5 {
+			t.Errorf("500 rules take %s, two take %s", took, two)
+			break
+		}
 	}
 	// Whoever asks can stop it.
 	ctx, stop := context.WithCancel(t.Context())

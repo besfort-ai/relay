@@ -1,0 +1,126 @@
+# OPNsense setup: an API key for the relay
+
+**Not in v0.2.0:** the port forwards. To read them now, [build the relay yourself](start.md#newer-than-the-release).
+
+The relay reads OPNsense firewalls through their API, from version 26.7 on, and port forwards from 26.7.4 on. It was
+tried with OPNsense 26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from
+the [public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.
+
+**OPNsense has no key that can only read.** One with rights to read could also be used to do more. So:
+
+- The relay itself only reads. It sends nothing but GET, and only to nine addresses.
+- The right "System: Deny config write" in step 1 makes OPNsense refuse changes to its settings with this key.
+- Somebody who steals the key could still make the firewall load its saved settings again: the rules, the
+  routes, and any interface, also the one to the internet. They could also read every setting of the
+  interfaces, and that can be a secret for the internet line, for example for DHCPv6. With the right for
+  aliases, they could read the sign-in that is saved for a web page which fills an alias. The relay leaves
+  both out. With the rights for VPN they could also end VPN connections. Keep the key as safe as a password.
+
+## 1. The user and the key
+
+1. **System > Access > Groups:** make a group, for example `besfort-relay`, with these rights and no others:
+
+   | Right | For |
+   |---|---|
+   | System: Deny config write | refuses changes to the settings with this key |
+   | Lobby: Dashboard | name and version |
+   | System: Gateways | gateways |
+   | Status: Interfaces | interfaces |
+   | Firewall: Rules. Before 26.7.11: **Firewall: Rules [new]** | rules and their counters |
+   | Firewall: NAT: Destination NAT | port forwards |
+   | Firewall: Aliases | lists of addresses and ports |
+   | Status: IPsec, Status: OpenVPN, VPN: WireGuard: Status | VPN. Leave out what you don't use |
+
+   Put the address of the relay's computer into **Source Networks** of the group, with `/32` at the end. The
+   rights then count only from there.
+
+2. **System > Access > Users:** make a user for the relay, with a long random password that nobody needs.
+   Put it into this group and into no other.
+3. Make an API key for this user, on the same page. OPNsense gives you a file with `key=` and `secret=`,
+   [only once](https://docs.opnsense.org/development/how-tos/api.html).
+
+## 2. The certificate
+
+OPNsense makes its own certificate. Pin it:
+
+```sh
+besfort fingerprint https://192.0.2.1
+```
+
+Compare the SHA-256 with the one your browser shows for the admin page, from a computer you trust. If the
+firewall has a certificate from your own authority, use `ca_file` instead of `pin_sha256`.
+
+## 3. The relay
+
+`besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
+have none, take the whole `fortigate` part out.
+
+```json
+{
+  "opnsense": [
+    {
+      "name": "edge",
+      "url": "https://192.0.2.1",
+      "user": "the key from the file, without key=",
+      "credential": "dpapi:opnsense-edge",
+      "pin_sha256": "..."
+    }
+  ]
+}
+```
+
+Store the secret from the file, without `secret=`, on the relay machine. Then check, and delete the file:
+
+```sh
+besfort secret set dpapi:opnsense-edge      # Windows
+besfort secret set keychain:opnsense-edge   # macOS
+besfort check
+```
+
+On Linux with systemd it works as described for the [FortiGate](fortigate-setup.md#2-rest-api-admin). If your company
+keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read this one from there.
+`besfort check` also says on which day the relay stored it, and from 180 days on it advises a new one. For some stores it
+[doesn't know the day](fortigate-setup.md#2-rest-api-admin).
+
+The relay's computer has to reach the admin page of the firewall. A rule for this one computer is enough.
+
+## 4. Ask
+
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
+Start with these:
+
+- "Which rules and port forwards on edge let somebody in from the internet, and to where?"
+- "What do the aliases in these rules hold?"
+- "Which VPN connections on edge are down?"
+
+Compare the first answers with the firewall. The relay can't change anything there: it only reads, and the group
+from step 1 refuses changes to the settings.
+
+What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
+
+## Good to know
+
+- **A port forward that is set to "Pass" lets traffic in without a rule,** so the list of rules doesn't show it.
+  Ask for the port forwards too. The relay doesn't read one-to-one NAT, the translation of traffic that goes out,
+  and ports that programs open over UPnP.
+- **Some rules in the old form are missing.** OPNsense doesn't send those that are switched off, and it can
+  leave out one whose schedule was not active when the rules were last loaded. Every answer with rules says so.
+- **Rules in the new form are the saved ones,** also with a change that nobody has applied yet. From 26.7.9 on,
+  rules in the old form and those of OPNsense itself are as they were when the rules were last loaded.
+- When the packet filter is switched off in the settings of OPNsense, the relay doesn't see that.
+- A name such as `lan` or `opt1` as a source is the network of that interface, and `lanip` is its address. The
+  list of interfaces has these names as `id`.
+- Rules in the new form whose interface doesn't exist any more are marked `not_applied`.
+- OPNsense counts packets for each rule, but doesn't say when a rule was last used. The numbers can be 5 minutes
+  old.
+- OPNsense calls an IPsec connection "connected" while it only tries. The relay says `up` only when there is
+  a tunnel for traffic. One tunnel is enough for that: others of the same connection can still be missing.
+- OPNsense lists IPsec and WireGuard only while the service runs. When there is none, the answer says so.
+- An OpenVPN client without an address in the VPN is `unknown`: it may only be trying to sign in.
+- An alias can come from a web page. The relay shows only the name of that web server, because a password or a
+  key can stand anywhere in the rest of the address. When an entry of the alias can be a part of such an
+  address, the relay shows none of its web addresses.
+- `HTTP 403` names the right that is missing. `HTTP 401` means that the key, the secret or the user is wrong.
+
+OPNsense is a trademark of Deciso B.V. This project is not affiliated with or endorsed by Deciso.

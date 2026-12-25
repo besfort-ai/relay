@@ -1,7 +1,8 @@
 # Start with the relay
 
 From the download to the first answer. You need a FortiGate, an admin who may create an API key on it,
-and a computer that reaches its admin page.
+and a computer that reaches its admin page. For a [switch](switch-setup.md), an [OPNsense](opnsense-setup.md) or a
+[domain](active-directory-setup.md), do steps 1 and 2 here and go on with its own guide.
 
 ## 1. Download
 
@@ -12,11 +13,11 @@ Take the file for your system from the [latest release](https://github.com/besfo
 | Windows | `windows-amd64.zip` (`windows-arm64.zip` for ARM) |
 | Mac with an Apple chip | `macos-arm64.tar.gz` |
 | Mac with an Intel chip | `macos-amd64.tar.gz` |
-| Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM) |
+| Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM). There are [packages](linux-packages.md) too, `.deb` and `.rpm` |
 
-In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.1.0-windows-amd64.zip`.
+In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.2.0-windows-amd64.zip`.
 
-Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.49 or
+Check that it is the file we built. With the [GitHub CLI](https://cli.github.com) in version 2.67 or
 newer that you are signed in to, in the folder of the download:
 
 ```sh
@@ -33,6 +34,8 @@ Without it, compare the SHA-256 of the file with the line in `SHA256SUMS` on the
 
 Windows shows capital letters, `SHA256SUMS` has small ones. That makes no difference. If Safari left a file that ends
 with `.tar`, switch off "Open safe files after downloading" in its settings and download it again.
+
+On a computer with Linux you can also [build the same file yourself](same-files.md) and compare.
 
 ## 2. Unpack
 
@@ -206,7 +209,7 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 ## Newer than the release
 
 The guides here are always the newest ones, so that corrections reach you. So some parts are about something that the newest
-release, v0.1.0, doesn't have. Each of them begins with **Not in v0.1.0**. If you need one of them now, build the relay
+release, v0.2.0, doesn't have. Each of them begins with **Not in v0.2.0**. If you need one of them now, build the relay
 yourself, with [Go](https://go.dev/dl/) 1.27.5 or newer:
 
 ```sh

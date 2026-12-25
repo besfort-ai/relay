@@ -6,7 +6,9 @@ package fortigate
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 // NATRule is one entry that changes an address: a virtual IP, a group of them, or an IP pool.
@@ -35,6 +37,10 @@ type NATRule struct {
 	Members  []string    `json:"members,omitempty"`
 	Comment  string      `json:"comment,omitempty"`
 	NotSent  []string    `json:"not_sent,omitempty"` // fields the FortiGate left out
+
+	objects []string // the address objects in it. A name can look like an address
+	clients []string // for each of the servers, who may use it, as the FortiGate sent it. "" is unknown
+	odd     bool     // it, or one of its servers, is of a kind that the relay doesn't know, so nobody knows where it leads
 }
 
 // NATServer is one of the servers that a load balancer spreads its traffic over.
@@ -106,11 +112,12 @@ type vip struct {
 		Name string `json:"interface-name"`
 	} `json:"srcintf-filter"`
 	RealServers []struct {
-		IP      string   `json:"ip"`
-		Address string   `json:"address"`
-		Type    string   `json:"type"`
-		Port    maybeInt `json:"port"`
-		Status  string   `json:"status"`
+		IP      string          `json:"ip"`
+		Address string          `json:"address"`
+		Type    string          `json:"type"`
+		Port    maybeInt        `json:"port"`
+		Status  string          `json:"status"`
+		Clients json.RawMessage `json:"client-ip"`
 	} `json:"realservers"`
 	Comment string `json:"comment"`
 }
@@ -191,6 +198,7 @@ func (c *Client) forwards(ctx context.Context, six bool) (out []NATRule, _ error
 func forward(e entry[vip], six bool) NATRule {
 	v := e.raw
 	r := NATRule{Kind: "forward", Name: v.Name, Type: v.Type, Interfaces: some(v.ExtIntf), Services: names(v.Service), OnlyFrom: v.SrcFilter, Comment: v.Comment}
+	r.odd = !slices.Contains([]string{"static-nat", "load-balance", "server-load-balance", "dns-translation", "fqdn", "access-proxy"}, v.Type)
 	unsent := func(fields []string) { r.NotSent = append(r.NotSent, fields...) }
 	unsent(e.notSent("name", "type"))
 	unsent(e.lacks("range", "src-filter")) // a limit that nobody knows is not the same as none
@@ -208,6 +216,7 @@ func forward(e entry[vip], six bool) NATRule {
 	}
 	if len(v.ExtAddr) > 0 {
 		r.Outside = names(v.ExtAddr)
+		r.objects = r.Outside
 		unsent(e.without("extaddr"))
 	} else {
 		r.Outside = some(v.ExtIP)
@@ -230,6 +239,13 @@ func forward(e entry[vip], six bool) NATRule {
 		}
 		if v.Type == "server-load-balance" { // the servers behind the other one are set in another place
 			var all bool
+			for _, s := range v.RealServers {
+				r.clients = append(r.clients, strings.TrimSuffix(string(s.Clients), "null"))
+				r.odd = r.odd || !six && s.Type != "ip" && s.Type != "address" // one for IPv6 has no type
+				if s.Type == "address" {
+					r.objects = append(slices.Clone(r.objects), s.Address)
+				}
+			}
 			if r.Servers, all = servers(v, six); !all || e.all["realservers"] == nil {
 				unsent([]string{"realservers"})
 			}
@@ -242,6 +258,7 @@ func forward(e entry[vip], six bool) NATRule {
 	switch {
 	case v.Type == "fqdn":
 		r.Inside = some(v.MappedAddr)
+		r.objects = append(slices.Clone(r.objects), r.Inside...)
 		unsent(e.notSent("mapped-addr"))
 	case six:
 		same, other = v.NAT66 != "disable", v.NAT64 == "enable"

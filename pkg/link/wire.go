@@ -24,13 +24,14 @@ type times struct {
 	place    time.Duration // for a place among the running calls
 	pause    time.Duration // before the relay connects again, the first time
 	maxPause time.Duration // the longest
+	noAnswer time.Duration // the longest as long as nobody answers at the address, often a computer without a network
 	devices  time.Duration // between two lists of devices
 	stable   time.Duration // a connection that held this long starts with a short pause again
 }
 
 var normal = times{
 	first: 10 * time.Second, write: 20 * time.Second, ping: 30 * time.Second, silence: 75 * time.Second, place: 2 * time.Second,
-	pause: time.Second, maxPause: 5 * time.Minute, stable: time.Minute, devices: time.Minute,
+	pause: time.Second, maxPause: 5 * time.Minute, noAnswer: time.Minute, stable: time.Minute, devices: time.Minute,
 }
 
 // wire sends and receives messages. Any number of goroutines may send, one receives.

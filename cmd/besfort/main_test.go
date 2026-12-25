@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,7 +36,13 @@ import (
 	"github.com/besfort-ai/relay/mock/fortios"
 )
 
+// watch runs the relay and writes its connections into a file, where the system allows that.
+var watch func(path string) int
+
 func TestMain(m *testing.M) {
+	if path := os.Getenv("BESFORT_TEST_WATCH"); path != "" && watch != nil {
+		os.Exit(watch(path))
+	}
 	// Lets the stdio test start this test binary as the relay itself.
 	if os.Getenv("BESFORT_RELAY_RUN_MAIN") == "1" {
 		if keys := os.Getenv("BESFORT_TEST_KEYS"); keys != "" {
@@ -81,6 +89,7 @@ func runCLI(t *testing.T, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errb bytes.Buffer
 	code := run(args, strings.NewReader(""), &out, &errb)
+	log.SetOutput(io.Discard) // the simulated devices write to the same log, also after the command has ended
 	return out.String(), errb.String(), code
 }
 
@@ -185,7 +194,7 @@ func TestKeyAge(t *testing.T) {
 		{now.Add(-oldKey * 24 * time.Hour), "    Key stored on 27 Jun 2026, 180 days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n"},
 		{now.AddDate(1, 0, 0), "    Key stored on 24 Dec 2027\n"}, // the clock of the computer was wrong once
 	} {
-		if got := keyAge("Key", c.stored, now); got != c.want {
+		if got := keyAge("Key", "on the device", c.stored, now); got != c.want {
 			t.Errorf("stored %v: %q, want %q", c.stored, got, c.want)
 		}
 	}
@@ -241,6 +250,15 @@ func TestReviewBackup(t *testing.T) {
 	}
 	if out, _, code := runCLI(t, "review", "--backup", file, "--json"); code != 0 || !strings.Contains(out, `"hostname":"fw`) || strings.Contains(out, `\u001b`) {
 		t.Errorf("a terminal code in a name: %d %s", code, out)
+	}
+	admins := strings.Replace(good, "config system interface", "config system admin\nedit \"anna\"\nset accprofile \"super_admin\"\nset password ENC hunter2\nnext\nend\nconfig system interface", 1)
+	if err := os.WriteFile(file, []byte(admins), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, more := range [][]string{nil, {"--json"}} {
+		if out, _, code := runCLI(t, append([]string{"review", "--backup", file}, more...)...); code != 0 || !strings.Contains(out, "anna") || !strings.Contains(out, "super_admin") || strings.Contains(out, "hunter2") {
+			t.Errorf("the admins, %q: %d %s", more, code, out)
+		}
 	}
 	for _, in := range []string{"fortigate.review", "checks.Sentence", "guard.CheckContext"} {
 		var out bytes.Buffer
@@ -351,7 +369,7 @@ func TestStoppedReview(t *testing.T) {
 
 // A person gets every finding, however many there are.
 func TestReviewOfManyRules(t *testing.T) {
-	const rules = 3000
+	const rules = 1000 // about 400 KB, more than an AI client gets
 	m, err := fortios.New("lab-token")
 	if err != nil {
 		t.Fatal(err)
@@ -488,17 +506,80 @@ func TestInit(t *testing.T) {
 func TestHelpDoesNothingElse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.json")
 	for _, command := range []string{"", "init", "fingerprint", "secret set", "check", "review", "review --backup", "mcp", "connect", "run", "status",
-		"disconnect", "audit verify", "version"} {
+		"disconnect", "audit verify", "extension", "support", "version", "help"} {
+		want := "Set up:\n"
+		if name, _, _ := strings.Cut(command, " "); name != "" {
+			want = helps[name]
+		}
 		for _, help := range []string{"-h", "-help", "--help"} {
 			args := append(append([]string{"--config", path}, strings.Fields(command)...), help)
 			out, errOut, code := runCLI(t, args...)
-			if code != 0 || out != "" || strings.Count(errOut, "Commands:") != 1 || strings.Contains(errOut, "error:") {
+			if code != 0 || out != "" || want == "" || strings.Count(errOut, want) != 1 || strings.Contains(errOut, "error:") {
 				t.Errorf("%v: exit code %d\n%s%s", args, code, out, errOut)
 			}
 		}
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a config was written: %v", err)
+	}
+}
+
+// Every command has a page with an example, and the page has exactly the options that the command takes.
+func TestHelpForEachCommand(t *testing.T) {
+	inCode := map[string][]string{}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	option := regexp.MustCompile(`\.(?:String|Bool|Int)(?:Var)?\((?:&[\w.]+, )?"([a-z-]+)"`)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), `flag.NewFlagSet("`)
+		for _, part := range parts[1:] {
+			command, _, _ := strings.Cut(part, `"`)
+			body, _, _ := strings.Cut(part, "\n}\n")
+			for _, m := range option.FindAllStringSubmatch(body, -1) {
+				inCode[command] = append(inCode[command], "--"+m[1])
+			}
+		}
+	}
+	if len(inCode["audit"]) != 4 || len(helps) != len(commands) {
+		t.Fatalf("found %v in the code, %d pages for %d commands", inCode, len(helps), len(commands))
+	}
+	explained := regexp.MustCompile(`(?m)^  (--[a-z-]+) `)
+	for _, command := range commands {
+		page := helps[command]
+		about, examples, ok := strings.Cut(page, "\nExample")
+		if !strings.HasPrefix(page, "besfort "+command) || !ok || !strings.Contains(examples, "besfort "+command) && !strings.Contains(examples, "besfort --config ./config.json "+command) {
+			t.Errorf("%s: its page has no title or no example:\n%s", command, page)
+		}
+		var options []string
+		for _, m := range explained.FindAllStringSubmatch(about, -1) {
+			options = append(options, m[1])
+		}
+		slices.Sort(options)
+		slices.Sort(inCode[command])
+		if !slices.Equal(options, inCode[command]) {
+			t.Errorf("%s: the page explains %q, the command takes %q", command, options, inCode[command])
+		}
+		title, _, _ := strings.Cut(page, "\n\n")
+		for _, o := range options {
+			if !strings.Contains(title, "["+o) && !strings.Contains(title, o+" FILE") {
+				t.Errorf("%s: %s isn't in the first lines", command, o)
+			}
+		}
+		if !strings.Contains(usage, "\n  "+command+" ") && command != "help" {
+			t.Errorf("%s: not in the list of commands", command)
+		}
+	}
+	if _, errOut, code := runCLI(t, "help", "nope"); code != 2 || !strings.Contains(errOut, `unknown command "nope"`) {
+		t.Errorf("help for no command: %d %s", code, errOut)
 	}
 }
 

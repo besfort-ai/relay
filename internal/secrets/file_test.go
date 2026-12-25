@@ -111,3 +111,26 @@ func TestFiles(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// When there is nothing under a name, the message says what to do, and never quotes the name: some people
+// put the key itself there.
+func TestNothingUnderAName(t *testing.T) {
+	t.Setenv("BESFORT_SECRETS", t.TempDir())
+	t.Setenv("EMPTY", "\n")
+	r := NewResolver()
+	for ref, want := range map[string]string{
+		"env:Hn3kd93mzp05tbx4Lw8rcj26vfgyQQ":  "there is no secret under this name. The variable is only there in the terminal where you set it",
+		"file:Hn3kd93mzp05tbx4Lw8rcj26vfgyQQ": "there is no secret under this name: put the key into a file",
+		"env:EMPTY":                           "the secret is empty: store the key once more",
+	} {
+		_, err := r.Resolve(t.Context(), ref)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Hn3kd") {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	for _, backend := range []string{"env", "file", "keychain", "systemd"} {
+		if hint(backend, ErrNotFound) == "" || hint(backend, ErrUnsupported) != "" {
+			t.Errorf("%s: %q, %q", backend, hint(backend, ErrNotFound), hint(backend, ErrUnsupported))
+		}
+	}
+}

@@ -260,18 +260,29 @@ func accessIn(ctx context.Context, part any, field string) (names []string, read
 // no end and are not in the result. A name that the FortiGate left out is "", and then every name
 // that is not in the result can be that one. With an error it holds what could be read.
 func (c *Client) ScheduleEnds(ctx context.Context) (map[string]time.Time, error) {
+	ends, _, err := c.schedules(ctx)
+	return ends, err
+}
+
+// schedules is ScheduleEnds, with the times in which each of them applies. A schedule of which the
+// FortiGate didn't say clearly when it starts and ends has no times, and neither has a group with it.
+func (c *Client) schedules(ctx context.Context) (out map[string]time.Time, times map[string][]string, _ error) {
 	var schedules []struct {
-		Name string  `json:"name"`
-		End  flexInt `json:"end-utc"`
+		Name  string  `json:"name"`
+		Start flexInt `json:"start-utc"`
+		End   flexInt `json:"end-utc"`
 	}
 	if _, err := c.get(ctx, PathSchedules, &schedules); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[string]time.Time{}
+	out, times = map[string]time.Time{}, map[string][]string{}
 	for _, s := range schedules {
 		out[s.Name] = time.Time{}
 		if s.Name != "" && s.End > 0 && s.End <= lastTime {
 			out[s.Name] = time.Unix(int64(s.End), 0).UTC()
+			if s.Start > 0 && s.Start <= lastTime {
+				times[s.Name] = []string{fmt.Sprintf("%d-%d", s.Start, s.End)}
+			}
 		}
 	}
 	var groups []struct {
@@ -279,15 +290,18 @@ func (c *Client) ScheduleEnds(ctx context.Context) (map[string]time.Time, error)
 		Members []nameRef `json:"member"`
 	}
 	if _, err := c.get(ctx, PathScheduleGroups, &groups); err != nil {
-		return out, err
+		return out, times, err
 	}
 	_, nameless := out[""]
 	for _, g := range groups {
 		var last time.Time
 		ends, clear := true, g.Name != ""
+		var all []string
+		known := ends && clear
 		for _, m := range g.Members {
 			end, once := out[m.Name]
 			ends, clear = ends && (once || nameless || m.Name == ""), clear && !end.IsZero()
+			all, known = append(all, times[m.Name]...), known && times[m.Name] != nil
 			if end.After(last) {
 				last = end
 			}
@@ -298,8 +312,11 @@ func (c *Client) ScheduleEnds(ctx context.Context) (map[string]time.Time, error)
 		if ends || g.Name == "" {
 			out[g.Name] = last
 		}
+		if known && all != nil {
+			times[g.Name] = sorted(all)
+		}
 	}
-	return out, nil
+	return out, times, nil
 }
 
 // Zones reads which interfaces are in which zone. A policy can name a zone in place of an
@@ -432,6 +449,10 @@ type Policy struct {
 	alsoNegated    []string            // those of these fields that mean everything but the objects
 	alsoUnclear    []string            // those of them that have an entry without a name, and their switches that the FortiGate left out
 	textLeftOut    bool                // the FortiGate left out the name or the comment, which only a search needs
+	profiles       []string            // each of SecurityProfiles with its field, because most are called "default"
+	ownServices    bool                // it names internet services that somebody set up, and the relay doesn't read what is in them
+	unsaid         bool                // one of OtherLimits is there without its value
+	who            []string            // each of Users with its field, because a user and a group can have the same name
 
 	// What the review found in the address objects, see lookInside.
 	inside       string
@@ -530,6 +551,11 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			p.Logging = "utm"
 		}
 		p.Users = append(append(names(r.Users), names(r.Groups)...), names(r.FSSOGroups)...)
+		for field, list := range map[string][]nameRef{"users": r.Users, "groups": r.Groups, "fsso-groups": r.FSSOGroups} {
+			for _, name := range names(list) {
+				p.who = append(p.who, field+": "+name)
+			}
+		}
 		limits(e.all, env.Version, &p)
 		if r.UTMStatus == "enable" {
 			if group {
@@ -538,6 +564,7 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 				for _, f := range profileFields {
 					if name, _ := e.all[f].(string); name != "" {
 						p.SecurityProfiles = append(p.SecurityProfiles, name)
+						p.profiles = append(p.profiles, f+": "+name)
 						p.againstAttacks = p.againstAttacks || f == "ips-sensor" || f == "waf-profile"
 					}
 				}

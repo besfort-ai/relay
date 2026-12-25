@@ -18,6 +18,9 @@ import (
 // fortigate/client.go:120". The text of a crash can quote a device or the arguments of a call, so
 // it stays out. Call it in the deferred function that recovers.
 func Where(v any) string {
+	if e, ok := v.(*Error); ok { // the caller of a connector passes it on
+		return e.Place
+	}
 	where := ""
 	pcs := make([]uintptr, 64)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])

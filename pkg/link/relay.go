@@ -15,8 +15,10 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -138,7 +140,8 @@ func (r *Relay) Connect(ctx context.Context) error {
 	pause := c.times.pause
 	for {
 		start := time.Now()
-		err := c.once(ctx, address)
+		var reached atomic.Bool
+		err := c.once(ctx, address, &reached)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -153,6 +156,13 @@ func (r *Relay) Connect(ctx context.Context) error {
 		if c.Changed != nil {
 			c.Changed(err)
 		}
+		// The long pause spares a server that has too much to do. When no connection comes about, it is
+		// mostly the network of this computer, and people would only wait longer when it is back.
+		longest := c.times.maxPause
+		if !reached.Load() {
+			longest = c.times.noAnswer
+		}
+		pause = min(pause, longest)
 		// A random part, so that many relays do not all come back in the same second.
 		wait := pause/2 + mathrand.N(pause/2) //nolint:gosec // no secret
 		c.Log.Warn("not connected to the server", "err", err, "next_try_in", wait.Round(time.Millisecond))
@@ -161,7 +171,7 @@ func (r *Relay) Connect(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(wait):
 		}
-		pause = min(2*pause, c.times.maxPause)
+		pause *= 2
 	}
 }
 
@@ -169,10 +179,16 @@ func (r *Relay) hello() message {
 	return message{Kind: kindHello, Version: r.Version, Tools: r.Tools, Limits: r.Limits}
 }
 
-// once connects and answers calls until the connection ends.
-func (r *Relay) once(ctx context.Context, address string) error {
+// once connects and answers calls until the connection ends. It sets reached when the server, or the
+// proxy before it, took a connection.
+func (r *Relay) once(ctx context.Context, address string, reached *atomic.Bool) error {
 	first, cancel := context.WithTimeout(ctx, r.times.first)
 	defer cancel()
+	first = httptrace.WithClientTrace(first, &httptrace.ClientTrace{ConnectDone: func(_, _ string, err error) {
+		if err == nil {
+			reached.Store(true)
+		}
+	}})
 	client := r.Network.client()
 	ws, res, err := websocket.Dial(first, address+LinkPath, &websocket.DialOptions{HTTPClient: client})
 	if res != nil && res.Body != nil {

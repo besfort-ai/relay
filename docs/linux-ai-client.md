@@ -111,25 +111,19 @@ sudo systemctl enable --now besfort-mcp.socket
 For Claude Code, as your normal user:
 
 ```sh
-sudo apt install socat
 sudo -k
-claude mcp add --scope user besfort -- socat STDIO UNIX-CONNECT:/run/besfort-mcp.sock
+claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp --socket /run/besfort-mcp.sock
 ```
 
 `sudo -k` makes `sudo` ask for your password again, or a command of the client in this terminal could go on using it.
-`--scope user` makes the relay known in all your folders. `socat` hands the messages on. On Fedora and Red Hat, install it
-with `dnf`. **Not in v0.1.0:** a newer relay does this by itself, without `socat`:
-
-```sh
-claude mcp add --scope user besfort -- /usr/local/bin/besfort mcp --socket /run/besfort-mcp.sock
-```
+`--scope user` makes the relay known in all your folders. From a [package](linux-packages.md), the program is
+`/usr/bin/besfort`.
 
 Did you add a relay with this name before? Run `claude mcp remove besfort` first, in the folder where you did that. An entry
 for one folder counts there before the one for all folders. `claude mcp list` should say "Connected".
 
-[Other clients](claude-desktop.md#other-clients) get `"command": "/usr/bin/socat"` and
-`"args": ["STDIO", "UNIX-CONNECT:/run/besfort-mcp.sock"]`, or `/usr/local/bin/besfort` with
-`["mcp", "--socket", "/run/besfort-mcp.sock"]`.
+[Other clients](claude-desktop.md#other-clients) get `"command": "/usr/local/bin/besfort"` and
+`"args": ["mcp", "--socket", "/run/besfort-mcp.sock"]`.
 
 **Did you type the key into a terminal before?** While a program from that terminal ran, a client could read the key, also one
 in another terminal. Make a new key on the FortiGate, store it as in step 1, and delete the old one there.
@@ -146,7 +140,7 @@ Check the record with `sudo /usr/local/bin/besfort audit verify`. It is the file
 ## When it doesn't work
 
 `claude mcp list` says that the connection failed? Then ask by hand, as the same user, with
-`besfort mcp --socket /run/besfort-mcp.sock`. **Not in v0.1.0:** these messages. With `socat`, begin with the last column.
+`besfort mcp --socket /run/besfort-mcp.sock`.
 
 | Message | What it means | What to do |
 |---|---|---|
@@ -192,7 +186,6 @@ Delete the API admin on the FortiGate too.
 On Ubuntu 26.04 with systemd 259 and a simulated FortiGate: the steps with an unpacked program, also with another name for
 the user, and the removal.
 While a relay ran, a program of the same person could open neither its memory and variables nor the config, the stored key
-and the record. A second person got no answer. That was with a newer relay. The program of v0.1.0 was tried with `socat` too,
-but started without the service. Not tried: the
+and the record. A second person got no answer. That was with a build from December 2026. Not tried: the
 lines for a package, the loop with `curl` and `sudo -k` as they stand here now, Claude Code itself on that computer, and
 other systems.

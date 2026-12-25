@@ -32,7 +32,7 @@ import (
 
 var fast = times{
 	first: time.Second, write: time.Second, ping: 50 * time.Millisecond, silence: 400 * time.Millisecond, place: 100 * time.Millisecond,
-	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, stable: time.Hour, devices: 30 * time.Millisecond,
+	pause: 20 * time.Millisecond, maxPause: 200 * time.Millisecond, noAnswer: 200 * time.Millisecond, stable: time.Hour, devices: 30 * time.Millisecond,
 }
 
 // directory keeps relays and codes in memory.
@@ -448,6 +448,23 @@ func TestTheRelayWaitsLongerEachTime(t *testing.T) {
 	// longest pause is longer than a connection has to last: a pause must not count as a good connection.
 	r.times.stable, r.times.silence = time.Second, time.Minute
 	r.times.pause, r.times.maxPause = 150*time.Millisecond, 1500*time.Millisecond
+	r.times.noAnswer = 300 * time.Millisecond // this server answers
+	// Twice as long every time, up to the limit, and short again after a good connection.
+	waitsAre(t, r, 150, 300, 600, 1200, 1500, 1500, 1500, 1500, 150, 300)
+}
+
+// Without a network, the relay soon tries again: nobody is there whom a long pause would spare.
+func TestTheRelayComesBackSoonWithTheNetwork(t *testing.T) {
+	r := fake(t, func(int, wire) {})
+	r.times.pause, r.times.maxPause, r.times.noAnswer = 100*time.Millisecond, time.Minute, 200*time.Millisecond
+	r.Server = "http://127.0.0.1:1" // nobody listens there
+	waitsAre(t, r, 100, 200, 200, 200)
+}
+
+// waitsAre looks at the pauses before the next tries. Each has a random part, so it lasts at least half as
+// long as in want, in milliseconds.
+func waitsAre(t *testing.T, r *Relay, want ...time.Duration) {
+	t.Helper()
 	waits := make(chan time.Duration, 100)
 	r.Log = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 		if a.Key == "next_try_in" {
@@ -458,8 +475,7 @@ func TestTheRelayWaitsLongerEachTime(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { _ = r.Connect(ctx) }()
-	// Twice as long every time, up to the limit, and short again after a good connection.
-	for n, most := range []time.Duration{150, 300, 600, 1200, 1500, 1500, 1500, 1500, 150, 300} {
+	for n, most := range want {
 		most *= time.Millisecond
 		if wait := soon(t, waits); wait < most/2 || wait > most {
 			t.Errorf("pause %d was %v, want %v to %v", n+1, wait, most/2, most)

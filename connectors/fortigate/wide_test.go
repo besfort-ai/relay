@@ -360,7 +360,7 @@ func TestWidePolicyWithSeveralRefused(t *testing.T) {
 	for _, g := range fortigate.Review(in).NotChecked {
 		reasons[g.ID] = g.Reason
 	}
-	for id, second := range map[string]string{"FGT-002": "address objects could not be read", "FGT-003": "address objects could not be read", "FGT-005": "are in the profile group"} {
+	for id, second := range map[string]string{"FGT-002": "address objects for IPv4 could not be read", "FGT-003": "address objects for IPv4 could not be read", "FGT-005": "are in the profile group"} {
 		if !strings.Contains(reasons[id], "may not read the interfaces") || !strings.Contains(reasons[id], second) {
 			t.Errorf("%s has to say both, %q too: %s", id, second, reasons[id])
 		}

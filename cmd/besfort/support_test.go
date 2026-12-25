@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"github.com/besfort-ai/relay/internal/support"
 	"github.com/besfort-ai/relay/mock/directory"
 	"github.com/besfort-ai/relay/mock/fortios"
+	"github.com/besfort-ai/relay/mock/opnsense"
 )
 
 // supportFile runs the command in a new folder and returns what it wrote.
@@ -161,7 +163,7 @@ func TestSupportWithSwitches(t *testing.T) {
 		"device 1: FortiGate, ", "device 2: switch, SNMPv3 with sha256 and aes128, passwords in env and env, time limit 10 s\n    ok after ",
 		"device 3: switch, SNMPv2c without encryption, community in env, time limit 10 s\n    ok after ",
 		"device 4: switch, SNMPv3 with [...] and aes128", "the sign-in must be sha224, sha256, sha384 or sha512",
-		"there is no secret under this name (setting auth_credential)",
+		"start the relay from there (setting auth_credential)",
 		"failed, list_power_ports, device 3, 0 ms\n    device device 3: the device did not answer in time",
 	} {
 		if !strings.Contains(got, want) {
@@ -199,7 +201,7 @@ func TestSupportWithDomains(t *testing.T) {
 		entry("office", url, directory.User, "env:AD_RIGHT"),
 		entry("company", url, "zebra@company.example", "env:AD_WRONG"),
 		entry("north", "ldaps://dc1.zebra.invalid", "ZEBRA\\account", "env:AD_RIGHT"),
-		entry("server", url, "zebra-2", "env:ZEBRA_NONE"),
+		entry("server", url, "zebra-2@company.example", "env:ZEBRA_NONE"),
 	}, ",")+"]}")
 	log, err := audit.Open(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
 	if err != nil {
@@ -224,6 +226,55 @@ func TestSupportWithDomains(t *testing.T) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing:\n%s", want, got)
+		}
+	}
+}
+
+// Nor does anything of an OPNsense, also not the name of its key.
+func TestSupportWithOPNsense(t *testing.T) {
+	const secret = "zebra-right-7Hs2kW9c"
+	sim := opnsense.New(secret, 0)
+	srv := httptest.NewTLSServer(sim)
+	defer srv.Close()
+	odd := opnsense.New(secret, 0)
+	odd.Answers["diagnostics/system/system_information"] = map[string]any{"name": "zebra", "versions": []any{"OPNsense 26.7.11-zebra"}}
+	second := httptest.NewTLSServer(odd)
+	defer second.Close()
+	t.Setenv("OPN_RIGHT", secret)
+	t.Setenv("OPN_WRONG", "zebra-wrong")
+	entry := func(name string, srv *httptest.Server, key string) string {
+		sum := sha256.Sum256(srv.Certificate().Raw)
+		return fmt.Sprintf(`{"name":%q,"url":%q,"user":%q,"credential":%q,"pin_sha256":%q}`, name, srv.URL, opnsense.Key, key, devicetls.FormatPin(sum[:]))
+	}
+	cfg := labConfig(t)
+	edit(t, cfg, "}]}", `}],"opnsense":[`+strings.Join([]string{
+		entry("office", srv, "env:OPN_RIGHT"), entry("company", srv, "env:OPN_WRONG"), entry("north", srv, "env:ZEBRA_NONE"), entry("south", second, "env:OPN_RIGHT"),
+	}, ",")+"]}")
+	log, err := audit.Open(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = log.Append(audit.Event{Time: time.Now(), Tool: "list_interfaces", Device: "office", Decision: audit.Allowed, Outcome: audit.Failed, Error: "opnsense office: the device did not answer in time"})
+	if err = errors.Join(err, log.Close()); err != nil {
+		t.Fatal(err)
+	}
+	got := supportFile(t, cfg)
+	holdsNone(t, got, "zebra", "office", "company", "north", "south", "fw.example", "127.0.0.1", "opn_right", "opn_wrong", opnsense.Key)
+	for _, want := range []string{
+		"Devices, asked now: 5",
+		"device 2: OPNsense, key in env, fingerprint set, time limit ",
+		"device 3: OPNsense, ",
+		"opnsense device 3: ",
+		"credential in env: there is no secret under this name",
+		"failed, list_interfaces, device 2, 0 ms\n    opnsense device 2: the device did not answer in time",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing:\n%s", want, got)
+		}
+	}
+	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, OPNsense 26\\.7\\.11p3\n", "device 3": "    FAILED after ", "device 4": "    FAILED after ", "device 5": "    ok after "} {
+		if !regexp.MustCompile(device + ": OPNsense, [^\n]*\n" + want).MatchString(got) {
+			t.Errorf("%s without %q:\n%s", device, want, got)
 		}
 	}
 }

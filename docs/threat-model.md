@@ -1,13 +1,18 @@
 # Threat model
 
-This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
-Linux, the check for the relay's own keys, and a server that lets an AI client read only some of the devices.
+This page is about the relay as it is in the repository today. **Not in v0.2.0:**
 
-Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
-a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
-[Its files](#the-relays-own-files) and the [connection to a server](#connection-to-a-besfort-server) have
-sections of their own.
+- a backup file with a name that has no quotes counts as damaged
+- a stopped question to a FortiGate that goes on
+- port forwards of an OPNsense
+- the setting that hides users and public addresses
+
+<!-- Is something here newer than the newest release? Add a line to this list, in the order of the alphabet. -->
+
+Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
+OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
+[backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
+[connection to a server](#connection-to-a-besfort-server) have sections of their own.
 
 ## What we protect
 
@@ -16,6 +21,7 @@ sections of their own.
 | FortiGate API token | Read access to the whole firewall config |
 | Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Password of the Active Directory account | Sign-in to the domain as an ordinary user |
+| OPNsense API key | Read access to rules, port forwards, gateways, VPNs, aliases with the sign-in of a web page that fills one, and every setting of the interfaces, which can be a secret for the internet line. It can also make the firewall load its saved rules, routes and interfaces again and end VPN connections, because OPNsense has no key that can only read |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -28,6 +34,7 @@ flowchart LR
   R -->|GET only| F[FortiGate<br/>output treated as untrusted]
   R -->|SNMP, reads only| W[Switch<br/>output treated as untrusted]
   R -->|sign-in and search only| D[Domain controller<br/>output treated as untrusted]
+  R -->|GET only| P[OPNsense<br/>output treated as untrusted]
   R --- S[(OS credential store)]
   R -->|only at the start, reads| O[(OpenBao or Infisical, if used)]
   R --> A[(Audit file)]
@@ -42,21 +49,23 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | The same for Active Directory | A gate on the connection lets only sign-in, search and sign-out through; an ordinary account without admin rights | `TestGate`, `TestConnector` |
+| The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only nine addresses with a fixed query. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
 | Passwords, hashes or recovery keys are read from Active Directory | Only attributes from a fixed list are asked for, the gate refuses others; descriptions that may hold a password are removed, but the relay can miss some | `TestGate`, `TestConnector`, `TestDescriptions` |
 | A name typed by a person or the model changes the search in Active Directory | Text goes into a search only in escaped form | `TestSearchTricks` |
 | Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
 | Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, API key, token, SNMP community), however the name is written, from results, also when the name stands in a field `name` or `key` beside a field `value`. From any text in results and errors it removes `ENC` values, PEM private keys, bearer tokens, signed tokens (JWT), keys of AWS, GitHub, GitLab, Slack and `sk-` keys, addresses with a password in them, what stands behind a name, such as `password=...`, also from the names of fields, and the secrets in lines of a configuration, such as `username admin secret 5 ...`. It removes invisible characters first, checks exactly what goes out, and nothing changes it afterwards | `TestStripsSecrets`, `TestSharedSecrets`, `TestNameBesideValue`, `TestText`, `TestLines`, `TestOutputStaysTheSame`, `TestChecksFieldNames`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
 | A device, an error or a person puts one of the relay's own keys into a text | The relay knows the keys it uses. It removes a text that holds one, however ordinary it looks, from answers, the errors of a call and the audit file, also in base64, in hex, or with `%41` or `\x41` for a letter. This works for keys with at least 16 letters and digits | `TestOwnKeyNeverPasses`, `TestKeyThatComesBack` |
+| The AI provider gets to know users and public addresses of a FortiGate | Only with `hide_users_and_public_addresses`: each one gets a stand-in, and comments are left out, in answers, errors and the list of devices. **Names that somebody typed still go out**, and an unusual way to write an address can be missed. See [the guide](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) | `TestNobodyLeavesTheRelay`, `TestHideInAText`, `TestHideInAnError`, `TestHideInAQuestion`, `TestAskWithAStandIn`, `TestHideInAResult`, `TestOneDeviceHides` |
 | Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did. When only a name in a sentence of the relay is the reason, it removes the name and says so in the same way | `TestRemovesInstructions`, `TestChecksFieldNames`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall`, `TestReviewSaysWhatItLeftOut` |
 | Man in the middle between relay and FortiGate or domain controller | Certificate pinned by SHA-256 or own CA, with neither of them checked with the authorities the computer trusts; no skip-verify option; no proxy; no redirects; Active Directory only over LDAPS | `TestPinMismatch`, `TestNoPinNoCA`, `TestConnection` |
 | The keys of the devices are in OpenBao or Infisical, and somebody in between or a wrong setting gets at them | Only `https://`, with the same rules for the certificate as for a FortiGate; no proxy; no redirects; a name can't lead out of its folder; the relay keeps the keys in memory only; no error quotes an answer; the secret that opens it can't be set for a device too. What the relay may read there is up to the policy or role there | `TestWhatGoesWrongWithOpenBao`, `TestNoProxy`, `TestNameStaysInItsFolder`, `TestOpenBao`, `TestWhatGoesWrongWithInfisical`, `TestInfisical` |
 | Model or injected text makes the relay change a switch | The relay's own SNMP code builds only Get, GetNext and GetBulk; a read-only user on the switch | `TestOnlyRequestsThatRead` |
 | Somebody between relay and switch reads or changes the answers | SNMPv3 with sign-in (SHA-2) and encryption (AES). Wrongly signed, old and foreign answers are not used. SNMPv2c only with a setting for each switch, and `check` and the status say that it is readable. A config with a field twice is refused, because one switch could get the settings of another | `TestForgedAnswers`, `TestSwitches`, `TestCheckOfSwitches`, `TestAFieldThatIsThereTwice` |
 | A switch sends endless, huge or broken answers | At most 500,000 rows and 64 MB for one call, a time limit, no table read in circles. What is not complete is an error, never a shorter list | `TestBrokenDevices`, `TestTheSameRowsForEveryTime`, `FuzzReadPDU`, `FuzzReadV3` |
-| Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
+| Model floods the device with calls | Rate limit (60 a minute, up to 600 with many devices), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, work on four large answers of FortiGates at the same time, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames`, `TestRoomForLargeAnswers` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
-| A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey` |
+| A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey`, `TestAStoppedQuestionGoesOn`, `TestStoppedQuestionsThatEnd` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 | Text from a device or its certificate steers the terminal of the person who runs `besfort` | `check`, `fingerprint` and `review` pass device text through the guard. No command that prints for people prints control characters; `mcp` speaks JSON to the AI client | `TestCheckOutputIsChecked`, `TestFingerprintOutputIsChecked`, `TestReviewOutputHasNoControls` |
@@ -83,9 +92,9 @@ change a folder or a file that was there before.
 
 | Threat | Control in code | Test |
 |---|---|---|
-| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
+| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. Of an admin, the relay reads only named settings, never an e-mail address or a phone number. Of a password or an SSH key it keeps only that there is one. A line with more values than its setting can have ends the reading, because it can hold a piece of the next line. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestAdminsOfABackup`, `TestEveryFieldOfAnAdmin`, `TestDamagedAdmins`, `TestBackupWithTwoLinesInOne`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
 | A made-up file keeps the relay busy or fills the memory | 32 MB, 20,000 entries of a kind (50,000 for addresses), 5,000 names in a line, 500,000 names in all lists, 4,096 bytes for a name or value. Beyond that, the relay refuses the file. With too many address objects or members of their groups, it leaves out only these, and says so if a policy needs them. Ctrl-C stops a review | `TestBackupAtTheLimits`, `TestBackupWithoutAddresses`, `TestBackupReviewStops` |
-| A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show | `TestBackupRefused`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
+| A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show. FortiOS puts every name in quotes, so a name without them counts as damage | `TestBackupRefused`, `TestDamagedValues`, `TestNamesWithoutQuotes`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
 
 Nothing proves that a backup is complete or comes from your FortiGate. The review says what is in the file.
 
@@ -106,7 +115,8 @@ Nothing proves that a backup is complete or comes from your FortiGate. The revie
 | Broken, huge or endless messages | 4 KB before the relay is known, 465 KB to the relay, 2 MB to the server, 500 tools, 500 devices, 1 MB and 100 texts in a result. A message or a first request that does not end is cut off. A relay has one connection at a time: a new one ends the one before, and the relay's log says so | `TestBrokenMessages`, `TestBrokenAnswersEndTheCalls`, `TestSilence`, `TestManyEmptyEntriesTakeNoMemory`, `TestAnEndlessFirstRequest`, `TestARefusedConnectionEnds`, `TestARelayHasOneConnection`, `TestARelayHearsThatAnotherTookItsPlace`, `TestAConnectionThatHangsMakesRoom`, `FuzzParse` |
 | Too many or endless calls | 16 calls at a time and 2 minutes for a call. Each end keeps these limits by itself. On the relay, a call counts until it has stopped and its result is sent | `TestTheRelayKeepsTheLimits`, `TestACallKeepsItsPlace`, `TestTheServerKeepsTheLimits` |
 | An AI client asks for a device that the server doesn't let it read | The server names the allowed devices with the call. The relay checks them before any connector gets the call, fills in the device when only one is possible, never names another one, and withholds a result when a tool asks another device all the same. A tool that has no argument for the device is refused. The server sends such a call only to a relay that says it can do this, and drops an answer about another device. Who controls the server can still ask for every device | `TestOnlySomeDevices`, `TestAToolThatAsksAnotherDevice`, `TestACallForSomeDevices`, `TestAnOlderRelayGetsNoCallForSomeDevices` |
-| An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. The server keeps no calls for later | `TestALostConnectionEndsTheCalls` |
+| Someone guesses settings from what the relay says about a finding | For a review, a server can ask what each finding is about, such as `policy 3`, and gets a fingerprint of the settings that the check looked at. A secret is mixed in that only this relay has, so nobody can try out values against it. An AI client on this computer never gets these fields, and through a server only when that server passes them on | `TestFindingsWithTheirObjects`, `TestConnectASecondRelay`, `TestFingerprint` |
+| An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. For each FortiGate, at most one question whose call was stopped goes on, only reading and only up to its time limit. Nobody gets its answer; it only shows the relay whether the key is right. The server keeps no calls for later | `TestALostConnectionEndsTheCalls`, `TestTheEndOfACallReachesTheDevice`, `TestAStoppedQuestionGoesOn` |
 
 A call from a server passes the same steps on the relay as a local one: rate limit, output guard and
 audit line (`TestCallsFromAServerPassTheSameSteps`). A call that is canceled, or ends with the
@@ -152,7 +162,7 @@ can read and change what goes through, if the relay trusts that authority.
   If you need that proof, copy the file to another machine, or keep the number of
   events and the last hash there. Later, the event with that `seq` must still have that hash.
 - The audit file has no limit. An AI client that keeps asking with the longest arguments adds about 500 MB
-  a day. It can be several times as much with a higher `calls_per_minute`, or when many secrets in the
+  a day. It can be several times as much with more than 10 devices or a higher `calls_per_minute`, or when many secrets in the
   arguments are replaced by a longer note. When the disk is full, the relay gives no more answers from devices.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.

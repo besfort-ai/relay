@@ -1,0 +1,170 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package opnsense
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Status is the firewall and its ways out.
+type Status struct {
+	Device   string    `json:"device"`
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Note     string    `json:"note,omitempty"`
+	Gateways []Gateway `json:"gateways"`
+}
+
+// Gateway is one way out.
+type Gateway struct {
+	Name    string `json:"name"`
+	Address string `json:"address,omitempty"`
+	Status  string `json:"status"`
+	Loss    string `json:"loss,omitempty"`
+	Delay   string `json:"delay,omitempty"`
+}
+
+// versionRE also takes the number of a patch, as in 26.7.11p3.
+var versionRE = regexp.MustCompile(`^OPNsense (([0-9]{2})\.([0-9]{1,2})(\.[0-9]+)?([p_][0-9]+)?)-`)
+
+// ErrTooOld means that the relay doesn't know what this version answers.
+var ErrTooOld = errors.New("the relay reads OPNsense from version 26.7 on")
+
+// version reads the name and the version. The error is ErrTooOld for one that the relay can't read.
+func (c *Client) version(ctx context.Context) (*Status, error) {
+	var answer struct {
+		Name     string   `json:"name"`
+		Versions []string `json:"versions"`
+	}
+	if err := c.get(ctx, systemPath, &answer); err != nil {
+		return nil, err
+	}
+	var m []string
+	if len(answer.Versions) > 0 {
+		m = versionRE.FindStringSubmatch(answer.Versions[0])
+	}
+	if m == nil {
+		return nil, c.failed(systemPath, fmt.Errorf("%w: it has no version", ErrIncomplete))
+	}
+	st := &Status{Device: c.name, Name: answer.Name, Version: m[1]}
+	year, _ := strconv.Atoi(m[2])
+	part, _ := strconv.Atoi(m[3])
+	switch {
+	case year < 26 || year == 26 && part < 7:
+		return nil, fmt.Errorf("opnsense %s: this is version %s: %w", c.name, st.Version, ErrTooOld)
+	case year != 26 || part != 7:
+		st.Note = "Made for OPNsense 26.7. Version " + st.Version + " is untested."
+	}
+	return st, nil
+}
+
+func (c *Client) status(ctx context.Context) (*Status, error) {
+	st, err := c.version(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Items *[]struct {
+			Name, Address, Status, Loss, Delay string
+		} `json:"items"`
+	}
+	if err := c.get(ctx, gatewaysPath, &answer); err != nil {
+		return nil, err
+	}
+	if answer.Items == nil {
+		return nil, c.failed(gatewaysPath, fmt.Errorf("%w: it has no list", ErrIncomplete))
+	}
+	if st.Gateways = []Gateway{}; len(*answer.Items) == 0 {
+		st.Note = strings.TrimSpace(st.Note + " OPNsense sent no gateway. It does so when there is none, and also when it can't read them.")
+	}
+	for _, g := range *answer.Items {
+		out := Gateway{Name: g.Name, Address: known(g.Address), Status: g.Status, Loss: known(g.Loss), Delay: known(g.Delay)}
+		switch {
+		case g.Status == "none" && out.Loss == "": // OPNsense calls it online as well
+			out.Status = "not watched"
+		case g.Status == "none":
+			out.Status = "online"
+		}
+		st.Gateways = append(st.Gateways, out)
+	}
+	return st, nil
+}
+
+// known leaves out what OPNsense writes for "not known".
+func known(s string) string {
+	if s == "~" {
+		return ""
+	}
+	return s
+}
+
+// Network is one interface.
+type Network struct {
+	Name        string   `json:"name"`
+	ID          string   `json:"id,omitempty"`
+	Device      string   `json:"device"`
+	Enabled     *flag    `json:"enabled,omitempty"` // missing for one that is not assigned
+	Status      string   `json:"status"`
+	Address     string   `json:"address,omitempty"`
+	Address6    string   `json:"address6,omitempty"`
+	Others      []string `json:"more_addresses,omitempty"` // such as virtual ones that two firewalls share
+	VLAN        text     `json:"vlan,omitempty"`
+	Gateways    []string `json:"gateways,omitempty"`
+	DefaultWay  bool     `json:"default_route"`
+	NotAssigned bool     `json:"not_assigned,omitempty"`
+}
+
+// networks reads the interfaces. The answer also holds every setting of an interface, which can be a
+// secret for the internet line. Only the fields named here are taken out of it.
+func (c *Client) networks(ctx context.Context) ([]Network, error) {
+	type addresses []struct {
+		Address text `json:"ipaddr"`
+		Bits    text `json:"subnetbits"` // only for one that is not assigned. Otherwise the address has them
+	}
+	rows, err := list[struct {
+		Identifier  string    `json:"identifier"`
+		Description string    `json:"description"`
+		Device      string    `json:"device"`
+		Enabled     *flag     `json:"enabled"`
+		Status      string    `json:"status"`
+		Address     text      `json:"addr4"`
+		Address6    text      `json:"addr6"`
+		All4        addresses `json:"ipv4"`
+		All6        addresses `json:"ipv6"`
+		VLAN        text      `json:"vlan_tag"`
+		Gateways    []string  `json:"gateways"`
+		Routes      []string  `json:"routes"`
+	}](ctx, c, networksPath)
+	if err != nil {
+		return nil, err
+	}
+	all := []Network{}
+	for _, r := range rows {
+		if r.Device == "" {
+			return nil, c.failed(networksPath, fmt.Errorf("%w: an entry has no device", ErrIncomplete))
+		}
+		n := Network{
+			Name: r.Description, ID: r.Identifier, Device: r.Device, Enabled: r.Enabled, Status: r.Status,
+			Address: string(r.Address), Address6: string(r.Address6), VLAN: r.VLAN, Gateways: r.Gateways,
+			DefaultWay: slices.Contains(r.Routes, "default"), NotAssigned: r.Identifier == "",
+		}
+		for _, a := range slices.Concat(r.All4, r.All6) {
+			one := string(a.Address)
+			if a.Bits != "" {
+				one += "/" + string(a.Bits)
+			}
+			if one != "" && one != n.Address && one != n.Address6 {
+				n.Others = append(n.Others, one)
+			}
+		}
+		all = append(all, n)
+	}
+	return all, nil
+}

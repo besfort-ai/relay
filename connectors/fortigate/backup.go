@@ -64,7 +64,7 @@ var backupParts = map[string]backupPart{
 
 // policyNames are the fields of a policy that hold names.
 var policyNames = []string{"srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "users", "groups", "fsso-groups",
-	"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-geo-tag", "src-vendor-mac", "sgt",
+	"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag", "ztna-destination", "src-vendor-mac", "sgt",
 	"internet-service-name", "internet-service-group", "internet-service-custom", "internet-service-custom-group", "internet-service-fortiguard", "network-service-dynamic",
 	"internet-service-src-name", "internet-service-src-group", "internet-service-src-custom", "internet-service-src-custom-group", "internet-service-src-fortiguard", "network-service-src-dynamic",
 	"internet-service6-name", "internet-service6-group", "internet-service6-custom", "internet-service6-custom-group", "internet-service6-fortiguard",
@@ -94,7 +94,7 @@ func otherLetters(name string, known func(string) bool) bool {
 // partName reports whether the relay looks into the part of a backup with this name.
 func partName(name string) bool {
 	_, ok := backupParts[name]
-	return ok || name == "system global" || name == "system sdwan" || name == passwordPart
+	return ok || name == "system global" || name == "system sdwan" || name == passwordPart || name == profilePart || name == samlPart || slices.Contains(adminParts, name)
 }
 
 var backupHead = regexp.MustCompile(`^#config-version=[A-Za-z0-9_-]{1,40}-(\d{1,3}\.\d{1,3}\.\d{1,3})-[A-Za-z0-9]{1,20}-build(\d{1,6})-\d{1,8}:opmode=\d:vdom=(\d):user=`)
@@ -138,7 +138,7 @@ func ReadBackup(name string, file io.Reader) (*Client, error) {
 	}
 	version, build := "v"+string(head[1]), string(head[2])
 
-	b := backup{version: version, answers: map[string][]map[string]any{}}
+	b := backup{version: version, answers: map[string][]map[string]any{}, accounts: map[string][]map[string]any{}, profiles: map[string]bool{}, switches: map[string]string{}}
 	if err := b.read(text); err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func ReadBackup(name string, file io.Reader) (*Client, error) {
 			return nil, badBackup("its content can't be put into the relay's own form")
 		}
 	}
-	return &Client{name: name, now: time.Now, backup: answers, unread: unread}, nil
+	return &Client{name: name, now: time.Now, backup: answers, unread: unread, admins: adminsFrom(b.accounts, b.profiles, b.sso())}, nil
 }
 
 // comments are the lines before the first setting.
@@ -199,10 +199,14 @@ func comments(text []byte) []byte {
 // backup is what the relay keeps of a file. Everything else is dropped while reading.
 type backup struct {
 	version                  string
-	names                    int             // in all lists
-	members                  int             // in those of address groups
-	tooLarge                 map[string]bool // parts that the review goes on without
-	second                   int             // how many second addresses all interfaces have
+	names                    int                         // in all lists
+	members                  int                         // in those of address groups
+	tooLarge                 map[string]bool             // parts that the review goes on without
+	second                   int                         // how many second addresses all interfaces have
+	trusted                  int                         // how many trusted addresses all keys have
+	accounts                 map[string][]map[string]any // by the part, see adminParts
+	profiles                 map[string]bool             // the names in profilePart
+	switches                 map[string]string           // what stands in samlPart, and cloudSSO
 	answers                  map[string][]map[string]any
 	seen                     map[string]bool
 	hostname                 string
@@ -216,7 +220,22 @@ type level struct {
 	entry map[string]any // of the "edit", when it is needed
 	edit  bool
 	names map[string]bool // the entries that were there already
-	owner map[string]any  // the interface around interfaceSecond
+	owner map[string]any  // what is around interfaceSecond or apiTrusted
+	once  map[string]bool // in an account, the settings that were there already
+	in    *inPolicy       // set in a part of a policy, and in what is in that part
+}
+
+// inPolicy is a part of a policy that the relay doesn't read. It counts as a field with a value as soon as
+// something in it is set or taken back, because an empty one limits nothing.
+type inPolicy struct {
+	policy map[string]any
+	name   string
+}
+
+func (p *inPolicy) filled() {
+	if p != nil {
+		p.policy[p.name] = notShown
+	}
 }
 
 func (b *backup) read(text []byte) error {
@@ -239,6 +258,8 @@ func (b *backup) read(text []byte) error {
 		}
 		inside := len(open) > 0
 		switch verb := words[0]; {
+		case verb == "config" && r.twice: // a setting in the same line
+			return wrong
 		case verb == "config" && len(words) > 1 && fieldName.MatchString(words[1]):
 			name := strings.Join(words[1:], " ")
 			if len(open) == maxDepth {
@@ -252,6 +273,9 @@ func (b *backup) read(text []byte) error {
 			if !inside {
 				if name == "vdom" {
 					return badBackup("it holds several virtual domains (VDOMs), and the relay reads one. Save the backup of a single VDOM")
+				}
+				if joined(words[1:]) {
+					return wrong
 				}
 				wanted := partName(name)
 				if wanted && b.seen[name] {
@@ -269,21 +293,33 @@ func (b *backup) read(text []byte) error {
 				}
 				open = append(open, next)
 				continue
+			} else if top.name == apiPart && top.edit && name == "trusthost" {
+				open = append(open, level{name: apiTrusted, names: map[string]bool{}, owner: top.entry})
+				continue
 			} else {
+				part := top.in
 				if top.entry != nil && backupParts[top.name].allNames {
 					if top.reads(words[1]) || top.apiOnly(words[1]) { // a value, not a part
 						return wrong
 					}
-					top.entry[name] = notShown
+					part = &inPolicy{top.entry, name}
 				}
-				name = ""
+				if len(words) > 2 { // the end of the line is missing, and what stands there can be a limit
+					part.filled()
+				}
+				open = append(open, level{names: map[string]bool{}, in: part})
+				continue
 			}
 			open = append(open, level{name: name, names: map[string]bool{}})
 		case verb == "end" && len(words) == 1 && inside && !top.edit:
 			open = open[:len(open)-1]
 		case verb == "edit" && len(words) == 2 && inside && !top.edit:
 			next := level{name: top.name, edit: true}
+			top.in.filled()
 			if top.name != "" {
+				if !r.isName(words, 1) || r.plain[1] && slices.Contains(adminParts, top.name) {
+					return wrong
+				}
 				if top.names[words[1]] {
 					return badBackup("it holds an entry twice, at line %d", line)
 				}
@@ -300,6 +336,17 @@ func (b *backup) read(text []byte) error {
 				if next.entry, err = b.add(top.name, words[1]); err != nil {
 					return wrong
 				}
+				if slices.Contains(adminParts, top.name) {
+					next.once = map[string]bool{}
+				}
+				if top.name == apiTrusted {
+					if b.trusted++; b.trusted > maxEntries { // in all keys together
+						return tooMuch(line, "the API users have", maxEntries, "trusted hosts")
+					}
+					next.entry = map[string]any{}
+					list, _ := top.owner["trusthost"].([]any)
+					top.owner["trusthost"] = append(list, next.entry)
+				}
 				if top.name == interfaceSecond {
 					if b.second++; b.second > maxEntries { // in all interfaces together
 						return tooMuch(line, "the interfaces have", maxEntries, "second addresses")
@@ -312,6 +359,8 @@ func (b *backup) read(text []byte) error {
 			open = append(open, next)
 		case verb == "next" && len(words) == 1 && inside && top.edit:
 			open = open[:len(open)-1]
+		case verb == "set" && r.twice && top.name != "": // two lines in one
+			return wrong
 		case verb == "set" && len(words) > 2 && inside && fieldName.MatchString(words[1]) && !top.otherLetters(words[1]):
 			if top.name == "system global" && words[1] == "hostname" && !top.edit {
 				if b.hostname = words[2]; len(b.hostname) > maxValue {
@@ -324,6 +373,15 @@ func (b *backup) read(text []byte) error {
 					return tooMuch(line, longText, maxValue, "bytes")
 				}
 				b.passwords[words[1]] = value
+			}
+			if top.isSwitch(words[1]) {
+				b.switches[words[1]] = words[2]
+			}
+			if (top.reads(words[1]) || top.name == "system global" && words[1] == "hostname") && (slices.Contains(backupParts[top.name].lists, words[1]) || nameFields.MatchString(words[1])) && !r.isName(words, 2) {
+				return wrong
+			}
+			if strings.Join(words[2:], "") != "" { // a file leaves defaults out, so even "disable" can be a limit
+				top.in.filled()
 			}
 			if top.reads(words[1]) {
 				size := 0
@@ -350,13 +408,20 @@ func (b *backup) read(text []byte) error {
 					return tooMuch(line, "its lists have", maxNames, "names")
 				}
 			}
-			if !top.set(words[1], words[2:]) {
+			if !top.set(words[1], words[2:]) || top.once[words[1]] { // twice in one account: the end of one and the name of the next are missing
 				return wrong
+			}
+			if top.once != nil {
+				top.once[words[1]] = true
 			}
 		case verb == "unset" && len(words) == 2 && inside && fieldName.MatchString(words[1]) && !top.otherLetters(words[1]):
 			if top.name == passwordPart && !top.edit {
 				delete(b.passwords, words[1])
 			}
+			if top.isSwitch(words[1]) {
+				delete(b.switches, words[1])
+			}
+			top.in.filled() // a file has this when a default was taken away, and that can be a limit
 			top.unset(words[1], b.version)
 		default:
 			return wrong
@@ -366,6 +431,31 @@ func (b *backup) read(text []byte) error {
 		return badBackup("it is cut off: the last part has no end")
 	}
 	return nil
+}
+
+// joined reports whether a setting sticks to the name of a part that the relay reads, as in "system samlset status
+// enable". Then the end of the line is missing, and the relay would leave the part out without a word.
+func joined(words []string) bool {
+	for i := 1; i < min(len(words), 5); i++ { // no part that it reads has a name of more than three words
+		name := strings.Join(words[:i], " ")
+		for _, verb := range []string{"unset", "set"} {
+			if part, ok := strings.CutSuffix(name, verb); ok && partName(part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isSwitch reports whether a field says something about single sign-on for admins.
+func (l level) isSwitch(field string) bool {
+	return !l.edit && (l.name == "system global" && field == cloudSSO || l.name == samlPart && (field == "status" || field == "role"))
+}
+
+// sso reports whether people can get an account with their first sign-in. As an identity provider, the
+// FortiGate signs people in for others.
+func (b *backup) sso() bool {
+	return b.switches[cloudSSO] == "enable" || b.switches["status"] == "enable" && b.switches["role"] != "identity-provider"
 }
 
 // leaveOut drops the open part. The review then says that it could not read it.
@@ -397,6 +487,15 @@ func (b *backup) add(part, name string) (map[string]any, error) {
 	case "sdwan members":
 		e := map[string]any{"zone": sdwanZone}
 		b.sdwanMembers = append(b.sdwanMembers, e)
+		return e, nil
+	}
+	if part == profilePart {
+		b.profiles[name] = true
+		return nil, nil //nolint:nilnil // only its name is needed
+	}
+	if slices.Contains(adminParts, part) {
+		e := map[string]any{"name": name}
+		b.accounts[part] = append(b.accounts[part], e)
 		return e, nil
 	}
 	p, ok := backupParts[part]
@@ -446,14 +545,14 @@ func (l level) reads(field string) bool {
 	}
 	p := backupParts[l.name]
 	_, known := p.fields[field]
-	return known || slices.Contains(p.lists, field) || slices.Contains(backupValues[l.name], field)
+	return known || slices.Contains(p.lists, field) || slices.Contains(backupValues[l.name], field) || slices.Contains(accountFields[l.name], field)
 }
 
 // knows reports whether the name of a field, or of a part, means something to the relay here.
 func (l level) knows(name string) bool {
-	return l.reads(name) || l.apiOnly(name) || backupParts[l.name].allNames && KnownPolicyField(name) ||
+	return l.reads(name) || l.isSwitch(name) || slices.Contains(accountHas, name) && l.name == adminPart && l.edit || l.apiOnly(name) || backupParts[l.name].allNames && KnownPolicyField(name) ||
 		l.name == "system global" && name == "hostname" || l.name == passwordPart && slices.Contains(passwordFields, name) || l.name == "system sdwan" && (name == "zone" || name == "members") ||
-		l.name == "system interface" && (name == "ipv6" || name == "secondaryip")
+		l.name == "system interface" && (name == "ipv6" || name == "secondaryip") || l.name == apiPart && name == "trusthost"
 }
 
 // otherLetters is the function of the same name, for a field or a part in here.
@@ -468,11 +567,43 @@ func (l level) apiOnly(field string) bool {
 	return p.allNames && (field == p.key || strings.HasPrefix(field, "q_"))
 }
 
+// Fields with two words: an address with its mask, or a day with its time.
+var twoWords = regexp.MustCompile(`^(ip|subnet|wildcard|trusthost\d+|ipv4-trusthost|policy-expiry-date(-utc)?)$`)
+
+// Fields with any number of words, besides the lists of names.
+var manyWords = regexp.MustCompile(`^((ip6-)?allowaccess|(tcp|udp|udplite|sctp)-portrange|apply-to)$`)
+
+// Fields with a name in them, besides the lists of names.
+var nameFields = regexp.MustCompile(`^(name|hostname|alias|vdom|schedule|category|interface|zone|accprofile|application-list|ips-sensor|profile-group|(av|webfilter|ssl-ssh)-profile)$`)
+
+// fits reports whether a field that the relay reads has no more words than its value can have. A line
+// that has lost its end goes on with the next one, and that can hold a value that nobody may see.
+func (l level) fits(field string, value []string) bool {
+	words := len(value)
+	switch {
+	case l.isSwitch(field) && field == "role":
+		return words == 1 && (value[0] == "service-provider" || value[0] == "identity-provider")
+	case l.isSwitch(field), l.name == adminPart && l.edit && slices.Contains(onOrOff, field):
+		return words == 1 && (value[0] == "enable" || value[0] == "disable")
+	case l.name == adminPart && l.edit && slices.Contains(accountHas, field):
+		return words == 1 || field == "password" && words == 2 && value[0] == "ENC"
+	case l.name == apiPart && l.edit && field == "api-key":
+		return words == 1 || words == 2 && value[0] == "ENC"
+	case words == 1 || slices.Contains(backupParts[l.name].lists, field) || manyWords.MatchString(field):
+		return true
+	case l.reads(field), l.name == passwordPart && slices.Contains(passwordFields, field), l.name == "system global" && !l.edit && field == "hostname":
+		return words == 2 && twoWords.MatchString(field)
+	}
+	return true
+}
+
 // set keeps a value when the relay reads the field, and drops it otherwise. It reports false for a
 // field that no backup has.
 func (l level) set(field string, words []string) bool {
 	p, value := backupParts[l.name], strings.Join(words, " ")
 	switch {
+	case !l.fits(field, words):
+		return false
 	case l.entry == nil:
 	case l.apiOnly(field):
 		return false
@@ -488,9 +619,12 @@ func (l level) set(field string, words []string) bool {
 			}
 		}
 		l.entry[field] = list
+	case l.name == adminPart && slices.Contains(accountHas, field):
+		l.entry[field] = value != ""
 	case l.reads(field):
 		l.entry[field] = value
-	case p.allNames && value != "enable" && len(values(value)) == 0: // not set, so there is nothing to hide
+	// Not set, so there is nothing to hide. In a new field, "disable" can be a limit: a file leaves defaults out.
+	case p.allNames && value != "enable" && len(values(value)) == 0 && (value == "" || KnownPolicyField(field)):
 		l.entry[field] = value
 	case p.allNames:
 		l.entry[field] = notShown
@@ -511,7 +645,9 @@ func (l level) unset(field, version string) {
 		l.entry[field] = sdwanZone
 	case (l.name == interfaceIPv6 || l.name == interfaceSecond) && l.reads(field):
 		l.entry[field] = ""
-	case p.allNames || l.reads(field):
+	case p.allNames && !KnownPolicyField(field): // a file has this when a default was taken away, and that can be a limit
+		l.entry[field] = notShown
+	case p.allNames || l.reads(field) || l.name == adminPart:
 		delete(l.entry, field)
 	}
 }
@@ -545,11 +681,16 @@ type backupLines struct {
 	text []byte
 	at   int
 	line int
+	// twice is true when the last line has a second "set" that is not in quotes. FortiOS puts every
+	// text in quotes, so there an end of a line is missing.
+	twice bool
+	// plain says for each word of the last line whether it has no quotes.
+	plain []bool
 }
 
 // next returns the words of the next line that has some, and nil at the end of the file.
 func (r *backupLines) next() (words []string, line int, err error) {
-	line = r.line
+	line, r.twice, r.plain = r.line, false, r.plain[:0]
 	for r.at < len(r.text) {
 		switch c := r.text[r.at]; {
 		case c == '\n':
@@ -575,7 +716,7 @@ func (r *backupLines) next() (words []string, line int, err error) {
 			if r.at < len(r.text) && !strings.ContainsRune(" \t\n", rune(r.text[r.at])) {
 				return nil, line, badBackup("line %d is not in the form of a backup. %s", line, howToSave)
 			}
-			words = append(words, word)
+			words, r.plain = append(words, word), append(r.plain, false)
 		default:
 			n := bytes.IndexAny(r.text[r.at:], " \t\n\"")
 			if n < 0 {
@@ -588,11 +729,24 @@ func (r *backupLines) next() (words []string, line int, err error) {
 			if word == "''" { // how FortiOS writes an empty value
 				word = ""
 			}
-			words = append(words, word)
+			r.twice = r.twice || len(words) > 1 && (word == "set" || word == "unset")
+			words, r.plain = append(words, word), append(r.plain, true)
 			r.at += n
 		}
 	}
 	return words, line, nil
+}
+
+// isName reports whether all words of the last line, beginning with this one, are written like names. FortiOS puts
+// each name in quotes, and none goes on over two lines. Numbers and empty values have no quotes. Anything else
+// means that the file is damaged, and then nobody knows what the word is.
+func (r *backupLines) isName(words []string, first int) bool {
+	for i := first; i < len(words); i++ {
+		if r.plain[i] && strings.Trim(words[i], "0123456789") != "" || strings.ContainsAny(words[i], "\r\n") {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *backupLines) quoted() (string, bool) {

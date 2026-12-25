@@ -1,7 +1,5 @@
 # Keep the keys in OpenBao
 
-**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
-
 If your company runs [OpenBao](https://openbao.org), the relay can read the keys of its devices from there. It asks
 once at each start, keeps the keys in memory and writes none of them to the disk. It only reads.
 
@@ -86,6 +84,7 @@ only be read by a service, so there [let systemd start the check](connect.md#lin
 ## Good to know
 
 - **A new key for a device** counts from the next start of the relay.
+  [In which order for a FortiGate](fortigate-setup.md#a-new-key)
 - **When OpenBao is away or sealed**, a relay that runs goes on. One that starts says what is wrong. When it
   can reach none of its devices without OpenBao, it ends. Otherwise it goes on with the others. Start the relay again
   when OpenBao is back, then it gets the keys of the rest. It has no copy of them.
