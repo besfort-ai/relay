@@ -57,7 +57,7 @@ func Config(pin, caFile string) (*tls.Config, error) {
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pemFile) {
-			return nil, errors.New("ca_file holds no PEM certificate")
+			return nil, errors.New("ca_file holds no certificate that the relay can read: it must be in Base-64 (PEM) and begin with -----BEGIN CERTIFICATE-----. On Windows, \"certutil -encode OLD.cer NEW.pem\" makes such a file")
 		}
 		c.RootCAs = pool
 	}
@@ -71,12 +71,17 @@ func (e *pinError) Error() string {
 	return fmt.Sprintf("certificate does not match the pinned SHA-256 (got %s), so the relay did not sign in; somebody else can be at this address: compare it with the certificate on the device itself before you change pin_sha256", e.got)
 }
 
+const sha1Size = 20 // bytes of the shorter fingerprint that Windows and others show
+
 // ParsePin normalises a SHA-256 pin written as hex, with or without colons.
 func ParsePin(s string) (string, error) {
 	p := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(s))
 	b, err := hex.DecodeString(p)
+	if err == nil && len(b) == sha1Size {
+		return "", errors.New("pin_sha256 has 40 digits and letters, as the thumbprint that Windows shows. The relay needs the longer fingerprint: \"besfort fingerprint\" with the address shows it")
+	}
 	if err != nil || len(b) != sha256.Size {
-		return "", errors.New("pin_sha256 must be 64 hex characters (SHA-256 of the certificate)")
+		return "", errors.New("pin_sha256 must be the fingerprint of the certificate, 64 digits and letters from A to F: \"besfort fingerprint\" with the address shows it")
 	}
 	return p, nil
 }
@@ -108,6 +113,9 @@ func FetchPin(ctx context.Context, rawURL string) (string, *x509.Certificate, er
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := d.DialContext(ctx, "tcp", host)
+	if err != nil && u.Scheme == "ldaps" {
+		return "", nil, ErrorLDAPS(err)
+	}
 	if err != nil {
 		return "", nil, Error(err)
 	}
@@ -192,6 +200,22 @@ func Error(err error, known ...error) error {
 		return errBrokenCertificate
 	}
 	return errBrokenAnswer
+}
+
+// ErrorLDAPS is [Error] for a domain controller to which the connection didn't come about.
+func ErrorLDAPS(err error) error {
+	var lookup *net.DNSError
+	var network *net.OpError
+	switch {
+	// The IP address would not help with a name, because the certificate is made for the name.
+	case errors.As(err, &lookup) && lookup.IsNotFound:
+		return helped{fmt.Sprintf("the name %s is not known in the relay's network; check it, and that this computer asks a name server that knows the domain", lookup.Name), lookup}
+	case lookup != nil:
+		return helped{fmt.Sprintf("the name server of the relay's computer could not say where %s is; check that name server", lookup.Name), lookup}
+	case errors.Is(err, io.EOF), errors.As(err, &network) && (network.Op == "read" || network.Op == "write") && !network.Timeout():
+		return helped{"the connection broke off before it was encrypted. Check the port in url first: LDAPS uses 636. If it is right, the domain controller probably has no certificate for LDAPS yet: the guide for Active Directory says more, in step 2", err}
+	}
+	return Error(err)
 }
 
 var (

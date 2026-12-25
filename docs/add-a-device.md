@@ -69,6 +69,9 @@ They can't check everything. These points need tests of your own, and the exampl
 - **What an answer means:** a missing or cut list is an error and never an empty list. "No rules" and
   "the rules didn't arrive" are not the same. A missing value is unknown, not "off" or 0.
 
+Can an answer of your device be large, such as thousands of rules? Then call `sdk.Room` when it is there and before you decode
+it. The relay lets only four calls at a time do that work, so that many devices at once need less memory. A waiting call still keeps the text of its answer.
+
 The example has one device. One connector holds all devices of its kind, so when there can be
 several, a tool takes the argument `device`. The
 [connector for switches](../connectors/switches/connector.go) shows it in a few lines: a `Client` for each

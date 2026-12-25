@@ -10,6 +10,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,10 +44,13 @@ type Options struct {
 	Version        string
 	Audit          Auditor
 	MaxResultBytes int
-	CallsPerMinute int
+	CallsPerMinute int           // 0 means 60, or more with many devices
 	CallTime       time.Duration // for a whole call on this computer, [link.MaxLimit] if not set
 	CheckTime      time.Duration // to look for secrets in one result, a minute if not set
 	Logger         *slog.Logger
+	// FindingKey is the secret behind the fingerprints of findings, see [sdk.Fingerprint]. Without
+	// it a Besfort server gets none.
+	FindingKey []byte
 }
 
 // ErrWriteBlocked is returned when a connector offers a write tool. Writes
@@ -78,10 +83,60 @@ func (ts *Tools) instructions() string {
 type Tools struct {
 	opts    Options
 	limiter *rate.Limiter
+	rooms   chan struct{}
 	list    []*tool
 	denied  denied
 	devices devices
+	// standIns are what an AI client gets in place of users and addresses.
+	standIns *guard.StandIns
 }
+
+// maxRooms is how many calls work on a large answer at the same time. With 5,000 firewall rules, one of
+// them takes about 100 MB.
+const maxRooms = 4
+
+// room is the place of one call in rooms.
+type room struct {
+	turn chan struct{} // for one at a time; who waits for it also stops with the call
+	has  bool
+	over bool
+}
+
+// enter waits for a place. Questions of the same call share it.
+func (ts *Tools) enter(ctx context.Context, r *room) error {
+	select {
+	case r.turn <- struct{}{}:
+		defer func() { <-r.turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if r.over {
+		return context.Canceled // the call has its answer already, and nobody would give the place back
+	}
+	if r.has {
+		return nil
+	}
+	select {
+	case ts.rooms <- struct{}{}:
+		r.has = true
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// leave gives the place back. The context of the call is over by then, so nobody waits in enter.
+func (ts *Tools) leave(r *room) {
+	r.turn <- struct{}{}
+	defer func() { <-r.turn }()
+	if r.over = true; r.has {
+		r.has = false
+		<-ts.rooms
+	}
+}
+
+// atOnce is the part of the calls of a minute that can come at the same time: a sixth.
+const atOnce = 6
 
 // NewTools checks and collects the tools of the connectors.
 func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
@@ -91,27 +146,32 @@ func NewTools(opts Options, connectors ...sdk.Connector) (*Tools, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if opts.CallsPerMinute <= 0 {
-		opts.CallsPerMinute = 60
-	}
 	if opts.CallTime <= 0 {
 		opts.CallTime = link.MaxLimit
 	}
 	if opts.CheckTime <= 0 {
 		opts.CheckTime = time.Minute
 	}
-	ts := &Tools{opts: opts, limiter: rate.NewLimiter(rate.Limit(float64(opts.CallsPerMinute)/60), max(1, opts.CallsPerMinute/6))}
+	ts := &Tools{opts: opts, rooms: make(chan struct{}, maxRooms), standIns: guard.NewStandIns(strings.ToLower(rand.Text()[:3]))}
+	count := 0
 	own, useful := []*sdk.Tool(nil), []sdk.Connector(nil)
 	for _, c := range connectors {
 		if d, ok := c.(sdk.DeviceLister); ok {
 			ts.devices.listers = append(ts.devices.listers, d)
-			if len(d.Devices()) == 0 {
+			n := len(d.Devices())
+			if n == 0 {
 				continue // nothing could answer its tools
 			}
+			count += n
 			own = []*sdk.Tool{ts.listDevices()}
 		}
 		useful = append(useful, c)
 	}
+	perMinute := opts.CallsPerMinute
+	if perMinute <= 0 {
+		perMinute = min(max(60, count*atOnce), 600) // so that one question to every device fits
+	}
+	ts.limiter = rate.NewLimiter(rate.Limit(float64(perMinute)/60), max(1, perMinute/atOnce))
 	var err error
 	if ts.list, err = collect(own, useful); err != nil {
 		return nil, err
@@ -217,6 +277,9 @@ func (a *asked) device() string {
 var errTime = errors.New("the time limit of the call is over, so the relay stopped it. If the tool has a filter, use it. " +
 	"A smaller limit does not make a review faster: \"besfort review\" in a terminal has no time limit")
 
+// hiddenNotice stands behind each answer in which something was hidden.
+const hiddenNotice = `{"hidden_notice":"This device is set to keep people and public addresses in the company. A text such as user-abc-1 stands for a user or a group of users, mail-abc-1 for an e-mail address and public-abc-1 for a public IP address. hidden-abc-1 stands for a piece of text in which nobody can say where an address begins. The same text always means the same one until the relay restarts. A question can have such a text where a tool takes an address, a name or a text to search for. Comments are left out. If it matters who or what it is, tell the user where it stands, for example in which rule, so that they can look it up on the device."}`
+
 // maxArgs is how long the arguments of a call can be in the audit file. Longer ones are refused, so
 // that no call runs whose line doesn't say what was asked.
 const maxArgs = 4096
@@ -236,15 +299,19 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 
 	var about asked
 	var outside atomic.Bool
+	place := room{turn: make(chan struct{}, 1)}
+	defer ts.leave(&place)
 	ctx, stop := context.WithCancel(context.WithValue(ctx, onlyKey{}, only))
-	defer stop()
-	ctx = sdk.OnAsks(ctx, func(device string) {
+	defer stop() // before leave, so that nobody waits for a place any more then
+	ctx = sdk.OnAsks(guard.WithStandIns(ctx, ts.standIns), func(device string) {
 		about.note(device)
 		if !only.has(device) { // before the connector asks it
 			outside.Store(true)
 			stop()
 		}
 	})
+
+	ctx = sdk.OnRoom(ctx, func() error { return ts.enter(ctx, &place) })
 
 	finish := func(isError bool, texts ...string) link.Result {
 		ev.Device = about.device()
@@ -290,12 +357,12 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 	// failed notes an error in the audit line. Every error passes here, because
 	// it can quote the device. It returns the message that may be passed on.
 	failed := func(err error) string {
-		msg, removed := guard.Error(err)
+		msg, removed := ts.hideFor(&about).Error(err)
 		ev.Outcome, ev.Error, ev.Removed = audit.Failed, guard.Cut(msg, 500), removed
 		return msg
 	}
 
-	checked, withheld, err := ts.run(ctx, t, args, maxBytes)
+	checked, withheld, err := ts.run(ctx, t, args, maxBytes, &about)
 	if outside.Load() {
 		ts.opts.Logger.Error("a tool asked a device that the call was not allowed to read, so the relay withheld the result", "tool", t.Name)
 		ev.Outcome, ev.Reason = audit.Failed, "a device that this AI client may not read"
@@ -344,17 +411,20 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		})
 		texts = append(texts, string(notice))
 	}
+	if checked.Hidden || t.Name == "list_devices" && ts.standIns.In(checked.JSON) { // this tool hides by itself, because it is about all of them
+		texts = append(texts, hiddenNotice)
+	}
 	return finish(false, texts...)
 }
 
 // run calls the tool and checks what it returns. withheld says that there is a result, but
 // it cannot be checked. A crash is an error like any other, so that the call still gets its
 // audit line.
-func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxBytes int) (res *guard.Result, withheld bool, err error) {
+func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxBytes int, about *asked) (res *guard.Result, withheld bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			ts.opts.Logger.Error("a tool crashed", "tool", t.Name, "panic", crash.Where(v))
-			res, withheld, err = nil, false, errors.New("the tool crashed")
+			res, withheld, err = nil, false, errors.New("the tool crashed. This is a mistake in the relay: please report it at https://github.com/besfort-ai/relay/issues, with the line from the relay's log")
 		}
 	}()
 	out, err := t.Call(ctx, args)
@@ -363,7 +433,11 @@ func (ts *Tools) run(ctx context.Context, t *tool, args json.RawMessage, maxByte
 	}
 	ctx, stop := context.WithTimeout(ctx, ts.opts.CheckTime)
 	defer stop()
-	res, err = guard.CheckContext(ctx, out, maxBytes)
+	hide := ts.hideFor(about)
+	res, err = hide.CheckContext(ctx, out, maxBytes)
+	if p, ok := out.(sdk.Marked); ok && err == nil && res.Truncated && sdk.Fingerprint(ctx) != nil {
+		res, err = hide.CheckContext(ctx, p.WithoutObjects(), maxBytes) // the result counts more than its fingerprints
+	}
 	return res, err != nil, err
 }
 

@@ -85,7 +85,7 @@ func manyDevices(t *testing.T) string {
 		devices = append(devices, fmt.Sprintf(`{"name":"fw%d","url":%q,"vdom":"root","credential":"env:BESFORT_LAB_TOKEN","pin_sha256":%q,"timeout_seconds":%d}`, i, address, pin, seconds))
 	}
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"calls_per_minute":600,"fortigate":[`+strings.Join(devices, ",")+`]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"fortigate":[`+strings.Join(devices, ",")+`]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -96,9 +96,9 @@ func TestCheckOfManyDevices(t *testing.T) {
 	cfg := manyDevices(t)
 	addSwitches(t, cfg)
 	edit(t, cfg, "env:SW_COMMUNITY", "env:NOT_THERE")
-	edit(t, cfg, "}]}", `}],"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:NOT_THERE"}]}`)
+	edit(t, cfg, "}]}", `}],"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:NOT_THERE"}],"opnsense":[{"name":"edge","url":"https://fw.example.lan","user":"abc","credential":"env:NOT_THERE"}]}`)
 	out, errOut, code := runCLI(t, "--config", cfg, "check")
-	if code != 1 || !strings.Contains(errOut, "6 of 53 devices failed: fw20, fw21, fw30, fw40, sw2, office\n") {
+	if code != 1 || !strings.Contains(errOut, "7 of 54 devices failed: fw20, fw21, fw30, fw40, sw2, office, edge\n") {
 		t.Errorf("code %d, %s", code, errOut)
 	}
 	place := 0
@@ -114,8 +114,8 @@ func TestCheckOfManyDevices(t *testing.T) {
 		place += found
 	}
 	if last := out[place:]; !strings.Contains(last, "\n  sw1: ok, switch ") || strings.Index(last, "\n  sw2: FAILED") < strings.Index(last, "\n  sw1: ok") ||
-		strings.Index(last, "\n  office: FAILED") < strings.Index(last, "\n  sw2: FAILED") {
-		t.Errorf("the switches and the domain aren't at the end:\n%s", last)
+		strings.Index(last, "\n  office: FAILED") < strings.Index(last, "\n  sw2: FAILED") || strings.Index(last, "\n  edge: FAILED") < strings.Index(last, "\n  office: FAILED") {
+		t.Errorf("the switches, the domain and the OPNsense aren't at the end:\n%s", last)
 	}
 }
 
@@ -164,4 +164,53 @@ func TestCallsToManyDevices(t *testing.T) {
 		t.Error("fw14 failed")
 	}
 	hanging.Wait()
+}
+
+// The number in the config counts, and without one the limit grows with the devices. Both for an AI client on
+// this computer and through a server.
+func TestLimitOfCallsInTheConfig(t *testing.T) {
+	for _, c := range []struct {
+		setting        string
+		calls, allowed int
+	}{{`"calls_per_minute":12,`, 3, 2}, {"", 12, 12}} { // 12 a minute are 2 at once and then one in five seconds
+		s := newBesfortServer(t)
+		b, err := os.ReadFile(s.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		one := strings.TrimSuffix(strings.TrimPrefix(string(b), `{"fortigate":[`), "]}")
+		all := make([]string, 12)
+		for i := range all {
+			all[i] = strings.Replace(one, `"name":"lab"`, fmt.Sprintf(`"name":"lab%d"`, i), 1)
+		}
+		if err := os.WriteFile(s.cfg, []byte("{"+c.setting+`"fortigate":[`+strings.Join(all, ",")+"]}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
+		s.start()
+		server := s.next()
+
+		cmd := exec.Command(os.Args[0], "--config", s.cfg, "mcp")
+		cmd.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1")
+		local, err := mcp.NewClient(&mcp.Implementation{Name: "limit-test", Version: "1"}, nil).Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= c.calls; i++ {
+			far, err := ask(server, t.Context(), "list_devices", `{}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			near, err := local.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_devices"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if refused := i > c.allowed; far.Failed != refused || near.IsError != refused {
+				t.Errorf("with %q, call %d: refused through the server %v, on this computer %v", c.setting, i, far.Failed, near.IsError)
+			}
+		}
+		if err := local.Close(); err != nil {
+			t.Error(err)
+		}
+	}
 }

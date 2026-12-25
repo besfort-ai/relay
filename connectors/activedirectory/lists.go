@@ -26,7 +26,7 @@ type PageArgs struct {
 // UserArgs filter the users. All filters apply together.
 type UserArgs struct {
 	PageArgs
-	Search       string `json:"search,omitempty" jsonschema:"Only users with this text in the account name, display name or sign-in name."`
+	Search       string `json:"search,omitempty" jsonschema:"Only users with this text in the account name, display name or sign-in name. A text that the relay hides can't be found."`
 	Disabled     *bool  `json:"disabled,omitempty" jsonschema:"true: only disabled users. false: only enabled ones."`
 	Locked       bool   `json:"locked,omitempty" jsonschema:"Only users that are locked out right now."`
 	NeverSigned  bool   `json:"never_signed_in,omitempty" jsonschema:"Only users that never signed in, as far as the relay may see."`
@@ -37,7 +37,7 @@ type UserArgs struct {
 // GroupArgs filter the groups.
 type GroupArgs struct {
 	PageArgs
-	Search string `json:"search,omitempty" jsonschema:"Only groups with this text in the name."`
+	Search string `json:"search,omitempty" jsonschema:"Only groups with this text in the name. A text that the relay hides can't be found."`
 }
 
 // MemberArgs name one group.
@@ -202,7 +202,9 @@ func (c *Connector) lists() []*sdk.Tool {
 					if err := age.filter(a.InactiveDays); err != nil {
 						return nil, err
 					}
-					all, err := s.accounts("(&(sAMAccountType=805306368)" + containing(a.Search, "sAMAccountName", "displayName", "userPrincipalName") + ")")
+					all, err := s.accounts("(&(sAMAccountType=805306368)"+containing(a.Search, "sAMAccountName", "displayName", "userPrincipalName")+")", func(u Account) bool {
+						return a.Search == "" || found(ctx, having(a.Search), false, u.sent, u.DisplayName, u.SignInName)
+					})
 					if err != nil {
 						return nil, err
 					}
@@ -218,7 +220,10 @@ func (c *Connector) lists() []*sdk.Tool {
 			forDirectories+"Lists groups with scope and description, sorted by name, in pages. Use get_directory_group_members to see who is in one.",
 			sdk.Read, func(ctx context.Context, a GroupArgs) (any, error) {
 				return with(ctx, c, a.Device, func(s *session) (any, error) {
-					all, err := s.groups("(&(objectCategory=group)" + containing(a.Search, "sAMAccountName", "cn") + ")")
+					all, err := s.groups("(&(objectCategory=group)"+containing(a.Search, "sAMAccountName", "cn")+")", func(g Group) bool {
+						cn, hidden := commonName(ctx, g.cn, g.DN)
+						return a.Search == "" || found(ctx, having(a.Search), hidden, g.Name, cn)
+					})
 					if err != nil {
 						return nil, err
 					}
@@ -233,14 +238,17 @@ func (c *Connector) lists() []*sdk.Tool {
 				}
 				return with(ctx, c, a.Device, func(s *session) (any, error) {
 					name := ldap.EscapeFilter(a.Group)
-					found, err := s.accounts(fmt.Sprintf("(&(objectCategory=group)(|(sAMAccountName=%s)(cn=%s)(distinguishedName=%s)))", name, name, name))
+					groups, err := s.accounts(fmt.Sprintf("(&(objectCategory=group)(|(sAMAccountName=%s)(cn=%s)(distinguishedName=%s)))", name, name, name), func(g Account) bool {
+						cn, hidden := commonName(ctx, g.cn, g.DN)
+						return found(ctx, being(a.Group), hidden, g.sent, cn, g.DN)
+					})
 					if err != nil {
 						return nil, err
 					}
-					if len(found) != 1 {
-						return nil, fmt.Errorf("%d groups have this name; look it up with list_directory_groups and pass its dn", len(found))
+					if len(groups) != 1 {
+						return nil, fmt.Errorf("%d groups have this name; look it up with list_directory_groups and pass its dn", len(groups))
 					}
-					members, err := s.walk(found[0])
+					members, err := s.walk(groups[0])
 					if err != nil {
 						return nil, err
 					}

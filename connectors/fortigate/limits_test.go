@@ -44,6 +44,7 @@ func TestLimitedPolicy(t *testing.T) {
 		{"addresses to that don't count", `"internet-service":"enable"`, ``, "FGT-001 2", "", ""},
 		{"a device of the fabric", `"fabric-policy":{"from":"branch","to":""}`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["fabric-policy: from branch"]`},
 		{"two devices of the fabric", `"fabric-policy":{"from":"branch","to":"office","new":"Sesame"}`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["fabric-policy: from branch, new, to office"]`},
+		{"a device of the fabric with the name 0", `"fabric-policy":{"from":"0","to":""}`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["fabric-policy: from 0"]`},
 		{"no device of the fabric", `"fabric-policy":{"from":"","to":""}`, ``, "FGT-001 1, FGT-001 2, FGT-006 2", "", ""},
 		{"from IPv4 to IPv6, as in Fortinet's guide", `"nat46":"enable","dstaddr":[{"name":"vip46"}],"srcaddr6":[{"name":"all"}],"dstaddr6":[{"name":"all"}]`, ``, "FGT-001 2", "FGT-001", `"other_limits":["nat46"]`},
 		{"from IPv6 to IPv4", `"nat64":"enable"`, ``, "FGT-001 2", "FGT-001, FGT-006", `"other_limits":["nat64"]`},

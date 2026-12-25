@@ -10,25 +10,15 @@ import (
 	"strings"
 
 	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
 )
 
-// Names of FortiOS's own services that should never be open to the whole internet.
+// Names of FortiOS's own services that should never be open to the whole internet. rules.RiskyPorts has
+// their ports, whatever a service on the FortiGate is called.
 var riskyInbound = map[string]bool{
 	"ALL": true, "RDP": true, "SMB": true, "SAMBA": true, "TELNET": true, "FTP": true,
 	"SNMP": true, "MS-SQL": true, "MYSQL": true, "VNC": true, "SSH": true, "LDAP": true,
 	"NetBIOS": true, "NETBIOS": true, "WINS": true, "TFTP": true, "ALL_TCP": true, "ALL_UDP": true,
-}
-
-// riskyPorts are the ports of the same services, whatever a service on the FortiGate is called.
-var riskyPorts = []struct {
-	protocol string
-	port     int
-	name     string
-}{
-	{"TCP", 21, "FTP"}, {"TCP", 22, "SSH"}, {"TCP", 23, "TELNET"}, {"UDP", 69, "TFTP"}, {"UDP", 137, "NetBIOS"}, {"UDP", 138, "NetBIOS"}, {"TCP", 139, "NetBIOS"},
-	{"TCP", 161, "SNMP"}, {"UDP", 161, "SNMP"}, {"TCP", 162, "SNMP"}, {"UDP", 162, "SNMP"}, {"TCP", 389, "LDAP"},
-	{"UDP", 389, "LDAP"}, {"TCP", 445, "SMB"}, {"TCP", 1433, "MS-SQL"}, {"TCP", 1434, "MS-SQL"}, {"TCP", 1512, "WINS"}, {"UDP", 1512, "WINS"},
-	{"TCP", 3306, "MYSQL"}, {"TCP", 3389, "RDP"}, {"UDP", 3389, "RDP"}, {"TCP", 5900, "VNC"},
 }
 
 // opened is what a service lets in that should not be open to the internet: the risky services in
@@ -115,7 +105,7 @@ func also(list, more []somewhere) []somewhere {
 	return list
 }
 
-// openPorts are the entries of riskyPorts that are open, one bit for each. One more bit stands for
+// openPorts are the entries of rules.RiskyPorts that are open, one bit for each. One more bit stands for
 // all other protocols, which only the service ALL opens.
 type openPorts uint64
 
@@ -129,8 +119,8 @@ func portsOf(name string) (out openPorts) {
 	case "NETBIOS":
 		name = "NetBIOS"
 	}
-	for i, p := range riskyPorts {
-		if p.name == name || "ALL_"+p.protocol == name || name == "SAMBA" && p.protocol == "TCP" && p.port == 139 {
+	for i, p := range rules.RiskyPorts {
+		if p.Name == name || "ALL_"+p.Protocol == name || name == "SAMBA" && p.Protocol == "TCP" && p.Port == 139 {
 			out |= 1 << i
 		}
 	}
@@ -345,9 +335,9 @@ func (o openedBy) workOut(name string) (out opened) {
 						out.udp = append(out.udp, portRange{from, to})
 					}
 				}
-				for i, r := range riskyPorts {
-					if r.protocol == x[0] && from <= r.port && r.port <= to {
-						out.risky = with(out.risky, []string{r.name})
+				for i, r := range rules.RiskyPorts {
+					if r.Protocol == x[0] && from <= r.Port && r.Port <= to {
+						out.risky = with(out.risky, []string{r.Name})
 						out.ports |= 1 << i
 					}
 				}

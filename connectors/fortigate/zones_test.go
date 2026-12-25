@@ -190,15 +190,20 @@ func TestStopWhileZonesAreRead(t *testing.T) {
 	for _, path := range []string{fortigate.PathZones, fortigate.PathSDWAN} {
 		m, _, pin := newLab(t) // every test server has the same certificate
 		ctx, stop := context.WithCancel(t.Context())
+		over := make(chan struct{})
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == path {
 				stop()
-				<-r.Context().Done()
+				select {
+				case <-r.Context().Done():
+				case <-over: // the question goes on after the stop
+				}
 				return
 			}
 			m.ServeHTTP(w, r)
 		}))
 		t.Cleanup(ts.Close)
+		t.Cleanup(func() { close(over) })
 		conn, err := fortigate.New(newClient(t, ts.URL, pin, token))
 		if err != nil {
 			t.Fatal(err)

@@ -3,8 +3,6 @@
 What the reviews look for. A check runs only when somebody asks for a review.
 An ID never gets another meaning. "Why it matters" and "What to do" are the same words as in a report.
 
-**Not in v0.1.0:** FGT-002 also counts policies for certain sources. FGT-001 and FGT-002 also count services that open every port only together, such as `ALL_TCP` with `ALL_UDP`. FGT-003 also says when a service is only for certain destinations. FGT-007 and FGT-008 also look at the traffic and at open sessions. FGT-011 and FGT-012 are new. The report also asks about an interface that looks like a line to the internet but doesn't have the role WAN.
-
 <!-- Made from the code by: make docs -->
 
 ## FortiGate
@@ -103,7 +101,7 @@ An ID never gets another meaning. "Why it matters" and "What to do" are the same
 - Why it matters: Unless trusted hosts limit it, anybody on the internet can try passwords and known bugs on the firewall's own management.
 - What to do: Remove these from Administrative access on the WAN interface; manage it from the LAN or over VPN, and set trusted hosts for every admin.
 - Where: Network > Interfaces, edit the interface: Administrative Access, IPv4 and IPv6, and each address under Secondary IP Address. First make sure that you reach the FortiGate from the LAN or over VPN, so that you don't lock yourself out. Trusted hosts: System > Administrators, edit each one, Restrict login to trusted hosts. They count from everywhere, so before you save, put in the addresses you work from yourself, also in the LAN, and those of your monitoring.
-- Fine to leave: For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review can't see them, so the finding stays. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way.
+- Fine to leave: For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way.
 - [Documentation of the maker](https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening)
 
 ### FGT-011: A server open to the internet has no protection against attacks
@@ -140,7 +138,7 @@ No finding about these does not mean that they are fine.
 - To which computer and port a virtual IP leads.
 - IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.
 - The local-in policies, which can limit or open the access to the FortiGate itself.
-- The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.
+- The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. The review of a backup file lists them, without a word about their passwords. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.
 - What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.
 - Address objects that overlap or lie inside each other. For hidden policies the review compares the names, and sees only whether objects hold every address.
 - Policies of other kinds, such as those for the web proxy, for multicast and against floods of traffic (DoS).
@@ -151,9 +149,54 @@ No finding about these does not mean that they are fine.
 - Logs, attacks that are going on, and how busy the FortiGate is.
 - Everything that doesn't pass the FortiGate, such as a second router, or two computers in the same network.
 
+## Network switch
+
+**Not in v0.2.0.**
+
+### SW-001: Many broken packets on a port
+
+- Severity: medium, low below 1 in 100
+- Example: Of 200,000 packets that arrived on port 1/1/12 since the switch started, 5,000 were broken. A cable was crushed by a desk.
+- Why it matters: What is broken is thrown away and has to be sent again. The device behind the port is slow, or its connection stops now and then. Often it is a bad cable, a dirty fiber, a failing port or something that disturbs the cable.
+- What to do: Look whether the counter still grows: ask for this port twice, with some minutes in between. If it does, look whether both ends have the same speed and duplex. Then change the cable, then try another port of the switch, then the network card of the device.
+- Where: At the cable and the two ports. After the repair, reset the counters of the port on the switch, so that new errors can be seen.
+- Fine to leave: When the counter no longer grows: it counts since the switch started or somebody reset it, so an old fault that is repaired still stands there.
+
+### SW-002: A port runs with half duplex
+
+- Severity: medium
+- Example: A printer is set to 100 Mbit/s and full duplex, and its port on the switch is set to automatic. The port finds out the speed but not the duplex, and takes half.
+- Why it matters: Then only one side can send at a time. With today's devices this mostly means that the two ends don't agree: one has a fixed speed, and the other looks for the best one. The connection works, but it is slow and loses packets under load.
+- What to do: Set both ends to find speed and duplex by themselves. If one end can't do that, set the same speed and full duplex on both.
+- Where: The settings of the port on the switch, and those of the network card of the device.
+- Fine to leave: For an old device that can only do half duplex, such as an old machine control or door system.
+
+### SW-003: The relay reads this switch without encryption
+
+- Severity: medium
+- Example: The entry of the switch in the config of the relay has `allow_unencrypted_snmp_v2c`.
+- Why it matters: SNMPv2c sends the community, which works like a password, and every answer readable over the network. Whoever reads along can ask the switch the same questions, and change its settings if this community may write.
+- What to do: Make an SNMPv3 user with sign-in and encryption for the relay, change the config of the relay, and remove the community from the switch if no other program needs it.
+- Where: The [switch guide](switch-setup.md) shows the user and the entry in the config.
+- Fine to leave: When the switch can't do SNMPv3. Then let the community only read, and only from the address of the relay, over a network for management.
+
+### What the Network switch review does not look at
+
+No finding about these does not mean that they are fine.
+
+- Ports with fewer than 100 broken packets, or fewer than 1 in 1,000.
+- Counters that are missing on a port that is down. The report names only those of the other ports.
+- Whether a counter still grows. The review reads each one once.
+- The settings of the switch: users, passwords, communities, time server, and what is protected against loops or strange devices. The standard tables don't have them.
+- Whether the software of the switch is current.
+- VLANs that are missing or too many on a port. `list_vlans` and `list_interfaces` show them.
+- Packets that were thrown away because a port was too busy. `list_interfaces` shows their number.
+- Error counters that started again at 0. They do that after about 4 billion errors, and the share is too low then.
+- Many devices behind a group of ports.
+
 ## Active Directory
 
-**Not in v0.1.0.** Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
+Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).
 
 ### AD-001: A password never expires
 
@@ -290,7 +333,7 @@ No finding about these does not mean that they are fine.
 - Severity: medium, high for a server that already gets none
 - Example: A file server that runs Windows Server 2012 R2, or one with a version whose free updates end within half a year.
 - Why it matters: New security holes in it stay open, and they are public. Microsoft sells updates for some versions for a while longer; the directory does not say who bought them.
-- What to do: Install a newer Windows or replace the computer. If it has to stay, keep it away from the rest of the network.
+- What to do: Install a newer Windows, for Windows 11 its next version, or replace the computer. If it has to stay, keep it away from the rest of the network.
 - Where: On the computer itself. Settings > System > About shows its version.
 - Fine to leave: When you buy Microsoft's longer updates for it, or when it can't be replaced, such as the computer of a machine, and it reaches nothing but that machine.
 - [Documentation of the maker](https://learn.microsoft.com/en-us/lifecycle/products/)
@@ -384,7 +427,7 @@ No finding about these does not mean that they are fine.
 - Who signs in when and from where, and attacks that are going on.
 - Backups of the domain controllers, and whether they pass changes on to each other.
 - Delegation to certain services only, and delegation that is set on the target. AD-016 looks for delegation to every service.
-- Updates that are missing on a Windows that still gets them. AD-014 knows the version only, and can't judge Windows 11, where the end depends on the version and the edition, or systems from other makers.
+- Updates that are missing on a Windows that still gets them. AD-014 knows the version only. It can't judge systems from other makers, or a Windows 11 that is newer than this relay.
 - Group policies, except the password rules of the whole domain. That is also true for who may add computers to the domain.
 - Whether passwords need different kinds of characters, and whether the limit for wrong ones is much too high. AD-018 finds short passwords, and domains without any limit.
 - The local administrators of each computer, and whether their passwords are the same everywhere.

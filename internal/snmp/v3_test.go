@@ -32,7 +32,7 @@ func agentV3() *mock.Agent {
 }
 
 func configV3() Config {
-	return Config{User: "besfort", Auth: "sha256", AuthPassword: first, Priv: "aes128", PrivPassword: second, Timeout: 300 * time.Millisecond}
+	return Config{User: "besfort", Auth: "sha256", AuthPassword: first, Priv: "aes128", PrivPassword: second, Timeout: 3 * time.Second}
 }
 
 func TestEveryWayToSignIn(t *testing.T) {
@@ -51,6 +51,7 @@ func TestEveryWayToSignIn(t *testing.T) {
 }
 
 func TestSaysWhatIsWrong(t *testing.T) {
+	t.Parallel()
 	for want, change := range wrong {
 		for _, quiet := range []bool{false, true} {
 			a, cfg := agentV3(), configV3()
@@ -101,6 +102,7 @@ func TestSaltIsNew(t *testing.T) {
 
 // Somebody on the network changes answers, sends an old one again or signs with another password.
 func TestForgedAnswers(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	for what, attack := range map[string]func(a *mock.Agent, old []byte){
 		"a changed byte":   func(a *mock.Agent, _ []byte) { a.SetChange(func(b []byte) []byte { b[len(b)-3] ^= 1; return b }) },
@@ -209,6 +211,7 @@ func TestSignedAnswersThatDontCount(t *testing.T) {
 // After a reset it can count from the start again and still have the same id. Its answers can also
 // arrive twice.
 func TestDeviceStartsAgain(t *testing.T) {
+	t.Parallel()
 	for _, twice := range []bool{false, true} {
 		a := agentV3()
 		a.Twice = twice
@@ -234,6 +237,7 @@ func TestDeviceStartsAgain(t *testing.T) {
 // Somebody in between can say again and again that the device has started again. The relay must not
 // go on asking for ever.
 func TestAsksOnlyOnceMore(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []uint32{reportTime, reportEngine} {
 		a := agentV3()
 		var asked atomic.Int32
@@ -263,6 +267,7 @@ func TestAsksOnlyOnceMore(t *testing.T) {
 
 // The first answer has no signature. One to another question doesn't count, nor an id that can't be one.
 func TestFirstAnswer(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	a := agentV3()
 	var old []byte
@@ -514,10 +519,53 @@ func TestWrongIDInOneOfTwoSessions(t *testing.T) {
 		if rows, err := s.readV3(wrong, answer(wrong), 7, 7); !errors.Is(err, errOutOfStep) || c.engine != &r || wrong.confirmed {
 			t.Errorf("the answer of another device: %+v, %v", rows, err)
 		}
+		if s.known(wrong) || c.engine != &r {
+			t.Error("a late failure with the wrong id made the relay forget the right one")
+		}
 		c.engine = nil // as after a restart of the device
 		if c.keep(wrong) != nil || c.engine != nil {
 			t.Error("the wrong id is noted again")
 		}
+	}
+}
+
+// What a device says about itself counts only once a signed answer has proven it. When the first request fails, the next
+// one asks again, without a new start of the relay.
+func TestFailedFirstRequest(t *testing.T) {
+	t.Parallel()
+	name := MustOID("1.3.6.1.2.1.1.5.0")
+	cfg := configV3()
+	var asked atomic.Int32
+	var away atomic.Bool
+	cfg.Address = instead(t, start(t, agentV3(), values().Handler(), cfg).cfg.Address, func(request, answer []byte) [][]byte {
+		m, err := readV3(bytes.Clone(request))
+		switch {
+		case err != nil, away.Load():
+			return nil
+		case m.flags&flagAuth == 0 && asked.Add(1) == 1:
+			return [][]byte{v3Message(m.id, 0, security{engine: []byte("made up"), boots: 1, time: 1}, scoped(nil, nil))}
+		case asked.Load() == 1:
+			return nil // some devices say nothing about a request that isn't for their id
+		}
+		return [][]byte{answer}
+	})
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, c).Get(name); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("the first request: %v", err)
+	}
+	if rows, err := open(t, c).Get(name); err != nil || string(rows[0].Value.Bytes) != "switch-7" || asked.Load() != 2 {
+		t.Errorf("the next request: %+v, %v, asked %d times for the id", rows, err, asked.Load())
+	}
+	away.Store(true)
+	if _, err := open(t, c).Get(name); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("a device that is away: %v", err)
+	}
+	away.Store(false)
+	if _, err := open(t, c).Get(name); err != nil || asked.Load() != 2 {
+		t.Errorf("a proven id is asked for again: %v, %d times", err, asked.Load())
 	}
 }
 

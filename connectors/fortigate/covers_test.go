@@ -6,60 +6,13 @@ package fortigate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strconv"
 	"testing"
-	"time"
-)
 
-// What the names say about two lists. "Can't tell" is no way out where the answer is clear.
-func TestSideCovers(t *testing.T) {
-	list := func(names ...string) side { return side{names: names} }
-	not := func(names ...string) side { return side{names: names, negated: true} }
-	service := func(names ...string) side { return side{names: names, internet: true} }
-	unclear := func(names ...string) side { return side{names: names, unclear: true} }
-	for i, x := range []struct {
-		a, b side
-		want answer
-	}{
-		{list("all"), not("LAN"), yes},
-		{list("all"), service("Tor"), yes},
-		{list("LAN", "DMZ"), list("LAN"), yes},
-		{list("LAN"), list("LAN", "DMZ"), no},
-		{list("LAN"), list("all"), no},
-		{list("LAN"), not("LAN"), no},
-		{list("LAN"), service("LAN"), no},
-		{list(), list("LAN"), no},
-		{list(), list(), yes},
-		{not("LAN"), list("all"), no},
-		{not("all"), list("LAN"), no},
-		{not("LAN"), list("LAN", "DMZ"), no},
-		{not("LAN"), list("DMZ"), cantTell}, // the two may share addresses
-		{not("LAN"), not("LAN", "DMZ"), yes},
-		{not("LAN", "DMZ"), not("LAN"), cantTell}, // DMZ may be a part of LAN
-		{not("LAN"), service("LAN"), cantTell},    // the same name, but two different things
-		{unclear("feed"), list("LAN"), cantTell},  // it may stand for everything
-		{unclear("feed"), list("all"), cantTell},
-		{unclear("feed"), not("LAN"), cantTell},
-		{unclear("feed"), service("Tor"), cantTell},
-		{unclear("feed"), list("feed"), yes},
-		{list("LAN"), unclear("feed"), no},
-		{side{names: []string{"feed"}, unclear: true, negated: true}, list("all"), no},
-		{side{names: []string{"feed"}, unclear: true, negated: true}, list("feed"), no},
-		{service("Tor"), list("all"), no},
-		{service("Tor"), service("Mail"), no},
-		{service("Tor"), service("Tor"), cantTell}, // one may be FortiGuard's and one your own
-		{service("Tor"), service(someService), cantTell},
-		{service(someService), service("Tor"), cantTell},
-		{side{names: []string{"Tor"}, internet: true, negated: true}, side{names: []string{"Tor"}, internet: true, negated: true}, cantTell},
-	} {
-		if got := x.a.covers(x.b, "all"); got != x.want {
-			t.Errorf("%d: %+v covers %+v: %d, want %d", i, x.a, x.b, got, x.want)
-		}
-	}
-}
+	"github.com/besfort-ai/relay/internal/rules"
+)
 
 // A packet in a small world, where no two names mean the same addresses or ports.
 type packet struct {
@@ -69,6 +22,9 @@ type packet struct {
 	user, tag        string
 	fromPort, toPort string // the interfaces
 }
+
+// form is the policy in the common form of a rule.
+func form(p Policy) *rules.Rule { r := p.lists(); return &r }
 
 // lets says whether a policy is for the packet, the way FortiOS decides it.
 func lets(p Policy, x packet) bool {
@@ -160,7 +116,7 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 			}
 			all = all || family
 		}
-		got, some := p.open(false)
+		got, some := form(p).Open()
 		if got == no && strangers || got == yes && !all || got != no && !strangers {
 			t.Fatalf("open to strangers is %t, to all %t, but the answer is %d\n%+v", strangers, all, got, p)
 		}
@@ -177,15 +133,15 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 		}
 		reached := slices.ContainsFunc(world, func(x packet) bool { return x.from == "other" && x.port == "HTTPS" && lets(p, x) })
 		unknown := slices.Contains(p.negatedLists, "service") || len(p.InternetServices)+len(p.to6) > 0
-		if got, where, _ := p.letsIn([]string{"HTTPS", "ALL"}); got == no && reached || got == yes && !reached || got == cantTell && !reached && !unknown || got != no && len(where) == 0 {
+		if got, where, _ := form(p).LetsIn([]rules.Service{{Name: "HTTPS"}, {Name: "ALL"}}); got == no && reached || got == yes && !reached || got == cantTell && !reached && !unknown || got != no && len(where) == 0 {
 			t.Fatalf("a service open to strangers is %t, but the answer is %d, to %v\n%+v", reached, got, where, p)
 		} else if got == yes {
 			for _, to := range where {
-				for _, name := range to.names {
+				for _, name := range to.Names {
 					open := slices.ContainsFunc(world, func(x packet) bool {
 						return x.from == "other" && x.port == "HTTPS" && x.to == name && lets(p, x)
 					})
-					if name != "all" && !to.negated && !open {
+					if name != "all" && !to.Not && !open {
 						t.Fatalf("%s is named, but nobody reaches it\n%+v", name, p)
 					}
 				}
@@ -201,7 +157,7 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 				applies, hidden = true, hidden && lets(a, x)
 			}
 		}
-		got := hides(a, b)
+		got := rules.Hides(form(a), form(b))
 		if !applies { // nothing could hide a policy that matches nothing at all
 			if got != no {
 				t.Fatalf("b matches nothing, but the answer is %d\n%+v\n%+v", got, a, b)
@@ -215,56 +171,6 @@ func TestHidesAgainstEveryPacket(t *testing.T) {
 	}
 	if seen[no] < 1000 || seen[cantTell] < 100 || seen[yes] < 500 {
 		t.Errorf("too few of one kind: %v", seen)
-	}
-}
-
-// The lists of a policy can be very long. To compare two of them must not take minutes, because
-// nothing stops it in between.
-func TestLongLists(t *testing.T) {
-	list := func(from, n int) []string {
-		out := make([]string, n)
-		for i := range out {
-			out[i] = fmt.Sprintf("address %d", from+i)
-		}
-		return out
-	}
-	const many = 200_000
-	began := time.Now()
-	for name, x := range map[string]struct {
-		a, b side
-		want answer
-	}{
-		"the same":            {side{names: list(0, many)}, side{names: list(0, many)}, yes},
-		"one missing":         {side{names: list(0, many)}, side{names: list(1, many)}, no},
-		"nothing in common":   {side{names: list(0, many), negated: true}, side{names: list(many, many)}, cantTell},
-		"one in common":       {side{names: list(0, many), negated: true}, side{names: list(many-1, many)}, no},
-		"both negated":        {side{names: list(1, many-1), negated: true}, side{names: list(0, many), negated: true}, yes},
-		"both negated, other": {side{names: list(0, many), negated: true}, side{names: list(1, many), negated: true}, cantTell},
-	} {
-		if got := x.a.covers(x.b, "all"); got != x.want {
-			t.Errorf("%s: %d, want %d", name, got, x.want)
-		}
-	}
-	// For one name against a long list, a map of the list would take much longer than a look at each.
-	long, short := side{names: list(0, many)}, side{names: []string{"server"}}
-	not := side{names: long.names, negated: true}
-	if n := testing.AllocsPerRun(1, func() {
-		if long.covers(short, "all") != no || not.covers(short, "all") != cantTell {
-			t.Error("a name that is not in the list")
-		}
-	}); n > 10 {
-		t.Errorf("one name against a long list made %v things in memory", n)
-	}
-	// Half of the services of a policy are harmless, the other half is unknown.
-	p := Policy{Sources: []string{"all"}, Destinations: []string{"server"}, Services: list(0, many)}
-	if open, _, _ := p.letsIn(list(many, many)); open != no {
-		t.Errorf("no such service: %d", open)
-	}
-	if open, _, _ := p.letsIn(list(many-1, many)); open != yes {
-		t.Errorf("one such service: %d", open)
-	}
-	if took := time.Since(began); took > 20*time.Second {
-		t.Errorf("it took %s", took)
 	}
 }
 

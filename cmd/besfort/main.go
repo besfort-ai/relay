@@ -1,9 +1,9 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Command besfort runs the Besfort relay: read-only tools for FortiGate and Active Directory,
-// for AI clients, as a local MCP server (stdio) or over a connection to a Besfort server, plus
-// a review on the command line.
+// Command besfort runs the Besfort relay: read-only tools for firewalls, network switches
+// and Active Directory, for AI clients, as a local MCP server (stdio) or over a connection to a Besfort
+// server, plus a review on the command line.
 package main
 
 import (
@@ -32,6 +32,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
@@ -57,7 +58,8 @@ Commands:
   secret set REF       store a device credential (REF like keychain:fortigate-fw1)
   check                check the config and connect to every device
   review [--device N] [--json]
-                       look for common mistakes in a firewall or an Active Directory
+                       look for common mistakes in a firewall, a switch or
+                       an Active Directory
   review --backup FILE [--json]
                        review a FortiGate from its backup file, without
                        a connection to it and without settings
@@ -260,8 +262,12 @@ func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error 
 	if err != nil {
 		return shownError(err)
 	}
-	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. On a FortiGate: System > Certificates.\n",
-		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin)
+	where := "On a FortiGate: System > Certificates."
+	if strings.HasPrefix(strings.ToLower(args[0]), "ldaps:") {
+		where = "Step 2 of the guide for Active Directory has the commands for a domain controller. The thumbprint that Windows shows is another, shorter value."
+	}
+	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. %s\n",
+		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin, where)
 	return nil
 }
 
@@ -296,7 +302,7 @@ func cmdSecret(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		case "systemd":
 			return errors.New("systemd: run  systemd-creds encrypt --name=NAME - /etc/credstore.encrypted/NAME  and add  LoadCredentialEncrypted=NAME  to the unit, with your name for NAME")
 		}
-		return fmt.Errorf("%s: cannot store secrets on %s", backend, runtime.GOOS)
+		return fmt.Errorf("%s: %w", backend, secrets.ErrUnsupported)
 	}
 	if backend == "keychain" {
 		fmt.Fprintln(stderr, "macOS asks for the API token or password now (it is not shown while you type).")
@@ -346,10 +352,13 @@ type devices struct {
 	fortigate *fortigate.Connector
 	switches  *switches.Connector
 	directory *activedirectory.Connector
+	opnsense  *opnsense.Connector
 	broken    []notSetUp
 }
 
-func (d devices) all() []sdk.Connector { return []sdk.Connector{d.fortigate, d.switches, d.directory} }
+func (d devices) all() []sdk.Connector {
+	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense}
+}
 
 // loadDevices reads the config and builds the connectors.
 func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, error) {
@@ -370,7 +379,11 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, 
 	if err != nil {
 		return nil, devices{}, err
 	}
-	return cfg, devices{firewalls, sw, domains, broken}, nil
+	others, err := loadOPNsense(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, domains, others, broken}, nil
 }
 
 // notSetUp is a device that the relay can't ask, for example because its password is missing. The
@@ -428,7 +441,7 @@ func loadFortiGates(ctx context.Context, cfg *config.Config, res *secrets.Resolv
 func firewall(d config.FortiGate, token string) fortigate.DeviceConfig {
 	return fortigate.DeviceConfig{
 		Name: d.Name, URL: d.URL, VDOM: d.VDOM, Token: token,
-		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(), Hide: d.HideUsersAndPublicAddresses,
 	}
 }
 
@@ -458,6 +471,7 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		access.Auth, access.Priv = cmp.Or(d.Auth, "sha256"), cmp.Or(d.Priv, "aes128")
 	}
 	var missing error
+	said := map[string]bool{} // what stands in the error already
 	for _, c := range []struct {
 		field, ref string
 		to         *string
@@ -469,6 +483,12 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		if *c.to, err = find(c.ref); err == nil {
 			continue
 		}
+		text := err.Error()
+		if said[text] { // such as a server with the passwords that doesn't answer
+			missing = fmt.Errorf("%w, and the same for the setting %s", missing, c.field)
+			continue
+		}
+		said[text] = true
 		err = fmt.Errorf("%w (setting %s)", err, c.field) // "auth_credential: …" would look like a secret
 		if missing != nil {
 			err = fmt.Errorf("%w; %w", missing, err)
@@ -503,6 +523,31 @@ func domain(d config.ActiveDirectory, password string) activedirectory.DeviceCon
 	}
 }
 
+func loadOPNsense(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*opnsense.Connector, error) {
+	var clients []*opnsense.Client
+	for _, d := range cfg.OPNsense {
+		var cl *opnsense.Client
+		secret, err := res.Resolve(ctx, d.Credential)
+		device := opnSense(d, secret)
+		if err == nil {
+			cl, err = opnsense.NewClient(device)
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = opnsense.Unusable(device, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return opnsense.New(clients...)
+}
+
+func opnSense(d config.OPNsense, secret string) opnsense.DeviceConfig {
+	return opnsense.DeviceConfig{
+		Name: d.Name, URL: d.URL, Key: d.User, Secret: secret,
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+	}
+}
+
 // loadConfig reads the config, and says where the keys of its devices are.
 func loadConfig(cfgPath string) (*config.Config, *secrets.Resolver, error) {
 	cfg, err := config.Load(cfgPath)
@@ -526,7 +571,7 @@ func checkConfig(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	noKey := func(ref string) (string, error) { return "nobody has looked for the key", res.Check(ref) }
+	noKey := func(ref string) (string, error) { return "nobody-has-looked-for-the-key", res.Check(ref) }
 	for _, d := range cfg.FortiGate {
 		key, err := noKey(d.Credential)
 		if err != nil {
@@ -551,6 +596,15 @@ func checkConfig(cfgPath string) error {
 			return fmt.Errorf("config %s: active_directory %s: %w", cfgPath, d.Name, err)
 		}
 		if _, err := activedirectory.NewClient(domain(d, password)); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+	}
+	for _, d := range cfg.OPNsense {
+		secret, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: opnsense %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := opnsense.NewClient(opnSense(d, secret)); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 	}
@@ -579,15 +633,15 @@ func madeBySystemd(path string) bool {
 // oldKey is the age in days from which on the check advises a new key.
 const oldKey = 180
 
-// keyAge is the line about the age of a device's key or password. It is empty when nobody knows when the key was
-// stored. An old key is no fault, so the check doesn't fail because of it.
-func keyAge(what string, stored, now time.Time) string {
+// keyAge is the line about the age of a device's key or password, and where somebody makes a new one. It is empty when
+// nobody knows when the key was stored. An old key is no fault, so the check doesn't fail because of it.
+func keyAge(what, where string, stored, now time.Time) string {
 	if stored.IsZero() {
 		return ""
 	}
 	line := "    " + what + " stored on " + stored.Local().Format("2 Jan 2006")
 	if days := int(now.Sub(stored).Hours() / 24); days >= oldKey {
-		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n", line, days)
+		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it %s, store it with \"besfort secret set\" and start the relay again\n", line, days, where)
 	}
 	return line + "\n"
 }
@@ -662,6 +716,14 @@ func checkDomain(ctx context.Context, conn *activedirectory.Connector, name stri
 	return checked{what: shown("domain " + shown(d.Domain) + ", answered by " + shown(d.Controller))}
 }
 
+func checkOPNsense(ctx context.Context, conn *opnsense.Connector, name string) checked {
+	st, err := conn.Status(ctx, name)
+	if err != nil {
+		return checked{err: err}
+	}
+	return checked{what: shown(st.Name) + ", OPNsense " + shown(st.Version), note: st.Note}
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -679,15 +741,16 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
 	res := openStores()
-	// age is the line for what the relay signs in with. Of several passwords the oldest counts.
-	age := func(what string, refs ...string) string {
+	// age is the line for what the relay signs in with, as pairs of name and credential. The oldest of them counts.
+	age := func(where string, keys ...[2]string) string {
 		var oldest time.Time
-		for _, ref := range refs {
-			if at := res.Stored(ctx, ref); oldest.IsZero() || !at.IsZero() && at.Before(oldest) {
-				oldest = at
+		var what string
+		for _, k := range keys {
+			if at := res.Stored(ctx, k[1]); !at.IsZero() && (oldest.IsZero() || at.Before(oldest)) {
+				oldest, what = at, k[0]
 			}
 		}
-		return keyAge(what, oldest, time.Now())
+		return keyAge(what, where, oldest, time.Now())
 	}
 	var questions []func() checked
 	for _, d := range cfg.FortiGate {
@@ -698,6 +761,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	}
 	for _, d := range cfg.ActiveDirectory {
 		questions = append(questions, func() checked { return checkDomain(ctx, conn.directory, d.Name) })
+	}
+	for _, d := range cfg.OPNsense {
+		questions = append(questions, func() checked { return checkOPNsense(ctx, conn.opnsense, d.Name) })
 	}
 	next := askAll(questions)
 	var failed []string
@@ -715,13 +781,17 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprint(stdout, key)
 	}
 	for _, d := range cfg.FortiGate {
-		report(d.Name, age("Key", d.Credential))
+		report(d.Name, age("on the device", [2]string{"Key", d.Credential}))
 	}
 	for _, d := range cfg.Switches {
-		report(d.Name, age("Password", d.AuthCredential, d.PrivCredential, d.CommunityCredential))
+		report(d.Name, age("on the device", [2]string{"Password for the sign-in", d.AuthCredential},
+			[2]string{"Password for the encryption", d.PrivCredential}, [2]string{"Community", d.CommunityCredential}))
 	}
 	for _, d := range cfg.ActiveDirectory {
-		report(d.Name, age("Password", d.Credential))
+		report(d.Name, age("in the domain", [2]string{"Password", d.Credential}))
+	}
+	for _, d := range cfg.OPNsense {
+		report(d.Name, age("on the device", [2]string{"API key", d.Credential}))
 	}
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
@@ -871,6 +941,16 @@ func (d devices) review(name string) (*review, error) {
 			return r, 0, err
 		}, &fortigate.Report{}})
 	}
+	for _, s := range d.switches.Devices() {
+		names = append(names, s.Name)
+		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
+			r, err := d.switches.Review(ctx, s.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &switches.Report{}})
+	}
 	for _, a := range d.directory.Devices() {
 		names = append(names, a.Name)
 		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
@@ -888,7 +968,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate and an Active Directory")
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, a switch and an Active Directory")
 	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
@@ -915,7 +995,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)
@@ -943,7 +1023,7 @@ func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, conn
 		Version:        version,
 		Audit:          log,
 		MaxResultBytes: cfg.MaxResultBytes(),
-		CallsPerMinute: cfg.Rate(),
+		CallsPerMinute: cfg.CallsPerMinute,
 		Logger:         logger,
 	}, connectors...)
 	if err != nil {

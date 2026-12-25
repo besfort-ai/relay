@@ -775,3 +775,28 @@ func TestAddressInTheList(t *testing.T) {
 		}
 	}
 }
+
+// Before a domain controller has its certificate, it ends each connection at once.
+func TestNoCertificateYet(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	c, err := activedirectory.NewClient(activedirectory.DeviceConfig{Name: "office", URL: "ldaps://" + l.Addr().String(), User: directory.User, Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Try(t.Context(), func(*ldap.Conn) error { return nil }); err == nil || !strings.Contains(err.Error(), "has no certificate for LDAPS yet") {
+		t.Errorf("a domain controller without a certificate: %v", err)
+	}
+}

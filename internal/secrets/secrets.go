@@ -64,7 +64,7 @@ var ErrNotFound = errors.New("there is no secret under this name")
 var ErrForeign = errors.New("it belongs to somebody else on this computer, they can change it, or it is a link")
 
 // ErrUnsupported means the backend does not exist on this operating system.
-var ErrUnsupported = errors.New("secret backend not available on this system")
+var ErrUnsupported = errors.New("this place for keys is not on this system: keychain: is for macOS, dpapi: for Windows, systemd: for Linux")
 
 var errBadKey = errors.New("this name can't be used for a credential")
 
@@ -146,6 +146,25 @@ func (r *Resolver) place(ref string) (s Store, backend, key string, err error) {
 	return s, backend, key, nil
 }
 
+// hint says what to do when there is nothing under a name. It doesn't quote the name, because some people
+// put the key itself there.
+func hint(backend string, err error) string {
+	if !errors.Is(err, ErrNotFound) {
+		return ""
+	}
+	switch backend {
+	case "env":
+		return ". The variable is only there in the terminal where you set it: set it here, or start the relay from there"
+	case "file":
+		return ": put the key into a file with this name"
+	case "keychain":
+		return `: store the key with "besfort secret set" and the credential from the config`
+	case "systemd":
+		return ": store the key with systemd-creds, and name it in the unit with LoadCredentialEncrypted="
+	}
+	return "" // the others say it themselves
+}
+
 // Resolve returns the secret a reference points to.
 func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 	s, backend, key, err := r.place(ref)
@@ -154,11 +173,11 @@ func (r *Resolver) Resolve(ctx context.Context, ref string) (string, error) {
 	}
 	v, err := s.Get(ctx, key)
 	if err != nil {
-		return "", fmt.Errorf("credential in %s: %w", backend, err)
+		return "", fmt.Errorf("credential in %s: %w%s", backend, err, hint(backend, err))
 	}
 	v = strings.TrimRight(v, "\r\n")
 	if v == "" {
-		return "", fmt.Errorf("credential in %s: the secret is empty", backend)
+		return "", fmt.Errorf("credential in %s: the secret is empty: store the key once more", backend)
 	}
 	guard.Own(v) // so it never gets into an answer, an error or the audit file
 	return v, nil

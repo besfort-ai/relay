@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/secrets"
 )
 
@@ -27,7 +28,7 @@ type Config struct {
 	AuditFile string `json:"audit_file,omitempty"`
 	// MaxResultKB caps one tool result. Default 256.
 	MaxResultKB int `json:"max_result_kb,omitempty"`
-	// CallsPerMinute limits tool calls from the AI client. Default 60.
+	// CallsPerMinute limits tool calls from the AI client. Default 60, and more with over 10 devices.
 	CallsPerMinute int `json:"calls_per_minute,omitempty"`
 	// OpenBao is where credentials that begin with openbao: are kept. Nil means nowhere.
 	OpenBao *OpenBao `json:"openbao,omitempty"`
@@ -39,6 +40,8 @@ type Config struct {
 	Switches []Switch `json:"switches,omitempty"`
 	// ActiveDirectory lists the domains the relay may read.
 	ActiveDirectory []ActiveDirectory `json:"active_directory,omitempty"`
+	// OPNsense lists the OPNsense firewalls the relay may read.
+	OPNsense []OPNsense `json:"opnsense,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -109,7 +112,7 @@ func keyServer(part, name, own, address, credential, pin, caFile string) error {
 	var errs []error
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		errs = append(errs, fmt.Errorf("%s: url must be just https://host[:port]", part))
+		errs = append(errs, fmt.Errorf("%s: url must be just https://host[:port], without anything behind it", part))
 	}
 	switch {
 	case credential == "":
@@ -151,6 +154,9 @@ type FortiGate struct {
 	CAFile string `json:"ca_file,omitempty"`
 	// TimeoutSeconds per request. Default 20.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// HideUsersAndPublicAddresses keeps users, e-mail addresses and public IP addresses in the relay,
+	// and leaves comments out.
+	HideUsersAndPublicAddresses bool `json:"hide_users_and_public_addresses,omitempty"`
 }
 
 // Timeout returns the request timeout.
@@ -172,6 +178,12 @@ type ActiveDirectory struct {
 
 // Timeout returns the time to wait for one answer.
 func (a ActiveDirectory) Timeout() time.Duration { return timeout(a.TimeoutSeconds) }
+
+// OPNsense is one firewall. The user is the first part of an API key, and the credential its secret.
+type OPNsense ActiveDirectory
+
+// Timeout returns the time to wait for one answer.
+func (o OPNsense) Timeout() time.Duration { return timeout(o.TimeoutSeconds) }
 
 func timeout(seconds int) time.Duration {
 	if seconds <= 0 {
@@ -296,6 +308,11 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	for i := range c.OPNsense {
+		if err := caFile("opnsense", c.OPNsense[i].Name, i, &c.OPNsense[i].CAFile); err != nil {
+			return nil, err
+		}
+	}
 	if c.OpenBao != nil && hasControl(c.OpenBao.CAFile) || c.Infisical != nil && hasControl(c.Infisical.CAFile) {
 		return nil, fmt.Errorf("config %s: ca_file of the server with the keys: %w", path, errControl)
 	}
@@ -343,17 +360,21 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: name must be lowercase letters, digits, dash or underscore", where))
 		}
 		if seen[name] {
-			errs = append(errs, fmt.Errorf("%s: name used twice", where))
+			errs = append(errs, fmt.Errorf("%s: name used twice: give each device its own", where))
 		}
 		seen[name] = true
 	}
-	check := func(where, name, url, credential, pin, caFile string) { // what is reached over TLS
+	check := func(where, example, name, url, credential, pin, caFile string) { // what is reached over TLS
 		checkName(where, name)
 		if url == "" {
-			errs = append(errs, fmt.Errorf("%s: url is missing", where))
+			errs = append(errs, fmt.Errorf("%s: url is missing: the address of the device, for example %s", where, example))
 		}
 		if credential == "" {
-			errs = append(errs, fmt.Errorf("%s: credential is missing", where))
+			example := "fw1"
+			if nameRE.MatchString(name) { // anything else could be a key that somebody pasted
+				example = name
+			}
+			errs = append(errs, fmt.Errorf("%s: credential is missing: it says where the key or password is kept, for example keychain:%s", where, example))
 		}
 		if err := c.forDevice(credential); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
@@ -363,7 +384,11 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, f := range c.FortiGate {
-		check(which("fortigate", f.Name, i), f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		where := which("fortigate", f.Name, i)
+		check(where, "https://192.0.2.1", f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
+		if f.HideUsersAndPublicAddresses && guard.HasPublicAddress(f.Name) {
+			errs = append(errs, fmt.Errorf("%s: with hide_users_and_public_addresses, name can't have a public address in it: an AI client gets the name and asks with it", where))
+		}
 	}
 	for i, s := range c.Switches {
 		where := which("switch", s.Name, i)
@@ -376,14 +401,20 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 	}
+	withUser := func(where, example string, a ActiveDirectory) {
+		check(where, example, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
+		if a.User == "" {
+			errs = append(errs, fmt.Errorf("%s: user is missing", where))
+		}
+	}
 	users := map[string]bool{}
 	for i, a := range c.ActiveDirectory {
 		where := which("active_directory", a.Name, i)
-		check(where, a.Name, a.URL, a.Credential, a.PinSHA256, a.CAFile)
-		if a.User == "" {
-			errs = append(errs, fmt.Errorf("%s: user is missing", where))
-		} else if hasControl(a.User) {
+		withUser(where, "ldaps://dc1.example.lan", a)
+		if hasControl(a.User) {
 			errs = append(errs, fmt.Errorf(`%s: user: \ has to stand twice, as in "OFFICE\\besfort"`, where))
+		} else if a.User != "" && !strings.ContainsAny(a.User, `@\=`) { // the third one is a whole name such as CN=besfort,DC=example,DC=lan
+			errs = append(errs, fmt.Errorf(`%s: user needs the domain, too: besfort@example.lan, or "EXAMPLE\\besfort" with \ twice`, where))
 		}
 		// The relay stops after a wrong password, but it counts for each entry.
 		if user := strings.ToLower(a.User); user != "" && users[user] {
@@ -391,6 +422,9 @@ func (c *Config) Validate() error {
 		} else {
 			users[user] = true
 		}
+	}
+	for i, o := range c.OPNsense {
+		withUser(which("opnsense", o.Name, i), "https://192.0.2.1", ActiveDirectory(o))
 	}
 	return errors.Join(errs...)
 }
@@ -418,7 +452,9 @@ func (c *Config) forDevice(ref string) error {
 }
 
 // Devices returns how many devices the config has.
-func (c *Config) Devices() int { return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) }
+func (c *Config) Devices() int {
+	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense)
+}
 
 // MaxResultBytes returns the result cap in bytes.
 func (c *Config) MaxResultBytes() int {
@@ -426,12 +462,4 @@ func (c *Config) MaxResultBytes() int {
 		return 256 << 10
 	}
 	return c.MaxResultKB << 10
-}
-
-// Rate returns the allowed calls per minute.
-func (c *Config) Rate() int {
-	if c.CallsPerMinute <= 0 {
-		return 60
-	}
-	return c.CallsPerMinute
 }

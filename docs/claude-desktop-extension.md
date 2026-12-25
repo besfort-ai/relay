@@ -1,7 +1,5 @@
 # The extension for Claude Desktop
 
-**Not in v0.1.0.** That release has no such file, so take [the other way](claude-desktop.md) with it.
-
 One file for macOS and Windows. You enter the address and the key in a window and need no config file. A terminal is only
 needed to check the download. It is for one FortiGate, without a Besfort server. With several FortiGates, take [the other way](claude-desktop.md).
 
@@ -50,6 +48,7 @@ This step makes sure that nobody in between gets the key.
   [What is taken out before](threat-model.md)
 - **A new certificate** on the FortiGate: the relay stops and says so. [Find out why](fortigate-setup.md#certificate-changed)
   before you enter the new fingerprint. In that message and on that page the field is called `pin_sha256`.
+- **A new key** for the FortiGate: [in which order](fortigate-setup.md#a-new-key), so that nothing gets blocked.
 - **A new version** doesn't come by itself. Download the new file and install it in the same way.
 - **In a company** an administrator can switch off extensions or allow only some of them. Then Claude Desktop
   shows a message.

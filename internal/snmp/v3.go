@@ -24,27 +24,30 @@ func (s *Session) askV3(id int64, pdu []byte) ([]Row, error) {
 		message := e.seal(&s.c.cfg, try, pdu)
 		s.c.mu.Unlock()
 		rows, err := exchange(s, message, func(in []byte) ([]Row, error) { return s.readV3(e, in, try, id) })
-		if errors.Is(err, ErrNoAnswer) && !s.known(e) {
+		if err == nil {
+			return rows, nil
+		}
+		known := s.known(e)
+		if errors.Is(err, ErrNoAnswer) && !known {
 			return nil, fmt.Errorf("%w. It told its id before, so check the second password and its method: some devices say nothing when they can't decrypt a request", err)
 		}
 		if !errors.Is(err, errOutOfStep) {
 			return rows, err
 		}
-		s.c.mu.Lock()
-		if s.c.engine == e && !e.confirmed {
-			s.c.engine = nil
-		}
-		s.c.mu.Unlock()
 		if again {
 			return nil, errors.New("the clock of the device's SNMP part does not run evenly, so it refuses every request")
 		}
 	}
 }
 
-// known reports whether the device has ever sent a signed answer.
+// known reports whether the device has ever sent a signed answer. If not, what it said about itself is forgotten, and
+// the next request asks for it again.
 func (s *Session) known(e *engine) bool {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
+	if s.c.engine == e && !e.confirmed {
+		s.c.engine = nil
+	}
 	return e.confirmed
 }
 

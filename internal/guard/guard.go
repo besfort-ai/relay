@@ -85,6 +85,7 @@ type Result struct {
 	Warnings  []Warning // what was removed
 	Truncated bool      // true when the result was too large and replaced by a notice
 	RawBytes  int       // size before cleaning
+	Hidden    bool      // true when something has a stand-in or a comment was left out
 }
 
 // Check marshals v, cleans it and caps its size. maxBytes <= 0 means DefaultMaxBytes.
@@ -98,6 +99,11 @@ var ErrTime = errors.New("the time limit was over before the answer was checked 
 // CheckContext is Check for the answer to a call. When ctx is over before everything is checked,
 // there is no result. The error is ErrTime when it was a time limit.
 func CheckContext(ctx context.Context, v any, maxBytes int) (*Result, error) {
+	return (*Hide)(nil).CheckContext(ctx, v, maxBytes)
+}
+
+// CheckContext is [CheckContext] for a device whose users and addresses stay in the company.
+func (h *Hide) CheckContext(ctx context.Context, v any, maxBytes int) (*Result, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
@@ -112,7 +118,7 @@ func CheckContext(ctx context.Context, v any, maxBytes int) (*Result, error) {
 		return nil, fmt.Errorf("guard: %w", err)
 	}
 	res := &Result{RawBytes: len(raw)}
-	tree = walk(ctx, tree, "$", res)
+	tree = h.walk(ctx, tree, "$", false, res)
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.DeadlineExceeded):
 		return nil, ErrTime
@@ -158,8 +164,8 @@ func write(tree any) ([]byte, error) {
 // because looking at the name could take minutes.
 const maxName = 4096
 
-// walk cleans v. Once ctx is over it only comes to an end, and what it returns must not go out.
-func walk(ctx context.Context, v any, path string, res *Result) any {
+// walk cleans v. users says that it is what a field with users holds. Once ctx is over it only comes to an end, and what it returns must not go out.
+func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Result) any {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -171,7 +177,12 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 			if ctx.Err() != nil {
 				return nil
 			}
-			name, reason := fieldName(ctx, k, t, out, used)
+			if h != nil && slices.Contains(h.Comments, k) {
+				res.Hidden = res.Hidden || !isEmpty(t[k])
+				continue
+			}
+			name, reason := h.fieldName(ctx, k, t, out, used)
+			res.Hidden = res.Hidden || h != nil && reason == "" && name != Visible(k)
 			p := path + "." + name
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
@@ -181,12 +192,12 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
 			}
-			out[name] = walk(ctx, t[k], p, res)
+			out[name] = h.walk(ctx, t[k], p, h != nil && slices.Contains(h.Users, k), res)
 		}
 		return out
 	case []any:
 		for i, child := range t {
-			t[i] = walk(ctx, child, path+"["+strconv.Itoa(i)+"]", res)
+			t[i] = h.walk(ctx, child, path+"["+strconv.Itoa(i)+"]", users, res)
 		}
 		return t
 	case string:
@@ -194,6 +205,11 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 		clean, reason := check(ctx, shown, Visible(shown))
 		if reason != "" {
 			reasons = []string{reason} // the whole text is gone
+		} else if text, reason := h.again(ctx, clean, users); reason != "" {
+			clean, reasons = text, []string{reason}
+		} else {
+			res.Hidden = res.Hidden || text != clean
+			clean = text
 		}
 		if reasons != nil { // a text counts once, however many names are left out of it
 			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: strings.Join(reasons, " and ")})
@@ -213,10 +229,13 @@ func walk(ctx context.Context, v any, path string, res *Result) any {
 // already taken gets a number, so that no field is lost. used holds the last
 // number of each name in this object: starting over each time would let a device
 // keep the relay busy with many such names.
-func fieldName(ctx context.Context, k string, in, out map[string]any, used map[string]int) (name, reason string) {
+func (h *Hide) fieldName(ctx context.Context, k string, in, out map[string]any, used map[string]int) (name, reason string) {
 	text := func(s string) (clean, reason string) {
 		s, _ = withoutMarks(s)
-		return check(ctx, s, Visible(s))
+		if clean, reason = check(ctx, s, Visible(s)); reason != "" {
+			return clean, reason
+		}
+		return h.again(ctx, clean, false)
 	}
 	clean, reason := text(k)
 	if clean == k {
@@ -271,11 +290,19 @@ func Cut(s string, n int) string {
 const maxLook = 64 << 10
 
 func shorten(s string, n int, sign string) (clean, reason string) {
+	return (*Hide)(nil).shorten(s, n, sign)
+}
+
+// shorten hides before it cuts. What is left of an address after a cut doesn't look like one any more.
+func (h *Hide) shorten(s string, n int, sign string) (clean, reason string) {
 	long := len(s) > maxLook
 	if long {
 		s = start(s, maxLook)
 	}
 	clean, reason = Line(s)
+	if shown := h.Text(clean); reason == "" && shown != clean {
+		clean, reason = Line(shown)
+	}
 	switch {
 	case reason != "" || !long && len(clean) <= n:
 		return clean, reason
@@ -386,7 +413,10 @@ const CutSign = " [cut by relay: message too long]"
 // returns the message to pass on, on one line and cut when it is too long, and
 // how many texts were removed from it.
 func Error(err error) (msg string, removed int) {
-	clean, reason := shorten(err.Error(), maxErrorBytes, CutSign)
+	return (*Hide)(nil).Error(err)
+}
+
+func errorText(clean, reason string) (msg string, removed int) {
 	if reason == "" {
 		return clean, 0
 	}

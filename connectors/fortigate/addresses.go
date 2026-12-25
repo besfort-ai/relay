@@ -13,21 +13,29 @@ import (
 	"strings"
 
 	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
 )
 
 // AddressObject is what the review needs of an address object or a group: which addresses it holds.
 type AddressObject struct {
-	ranges   []addressRange // of a subnet or a range, and none for a name or a country
-	members  []string       // of a group
-	excludes bool           // the group leaves some of its members out again, or may do so
-	unclear  bool           // the FortiGate left something out, or the relay can't read it
+	ranges   []rules.Range // of a subnet or a range, and none for a name or a country
+	members  []string      // of a group
+	excludes bool          // the group leaves some of its members out again, or may do so
+	unclear  bool          // the FortiGate left something out, or the relay can't read it
 
 	scattered float64 // how many addresses fit a wildcard with holes, such as 10.0.0.5 255.0.0.255
 	elsewhere bool    // something outside of the object decides which addresses it holds
 	few       bool    // it holds a few addresses that nobody can name here, such as those of a DNS name
+
+	exact   []string // what else decides which addresses it holds, such as the DNS name or the country
+	leftOut []string // the members that a group leaves out again
+	hazy    bool     // the relay can't say everything that decides it, so a change could stay unseen
 }
 
-type addressRange struct{ from, to netip.Addr }
+// exactFields are the fields behind the kinds of objects that have no range. The kinds that aren't
+// here get their addresses from somewhere else.
+var exactFields = map[string][]string{"wildcard": {"wildcard"}, "fqdn": {"fqdn"}, "wildcard-fqdn": {"wildcard-fqdn"}, "geography": {"country"},
+	"mac": {"macaddr"}, "interface-subnet": {"interface", "subnet"}}
 
 // AddressObjects returns the address objects and groups for IPv4, or for IPv6 with six. Those that the
 // FortiGate sent without their name are under "".
@@ -52,6 +60,7 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		Name    string    `json:"name"`
 		Member  []nameRef `json:"member"`
 		Exclude string    `json:"exclude"`
+		LeftOut []nameRef `json:"exclude-member"`
 	}]
 	answer, err := c.get(ctx, groupPath, &groups)
 	if err != nil {
@@ -65,18 +74,18 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 	}
 	out := make(map[string]AddressObject, len(raw))
 	for _, e := range raw {
-		o, r, ok := AddressObject{}, addressRange{}, true
+		o, r, ok := AddressObject{}, rules.Range{}, true
 		switch e.raw.Type {
 		case plain:
 			r, ok = prefixRange(e.raw.Subnet + e.raw.IP6)
 			ok = ok && e.notSent(subnet) == nil
-			if ok && filledIn[e.raw.Name] && everyAddress([]addressRange{r}) {
+			if ok && filledIn[e.raw.Name] && rules.EveryAddress([]rules.Range{r}) {
 				ok = false
 			}
 		case "iprange":
 			from, err1 := netip.ParseAddr(e.raw.StartIP)
 			to, err2 := netip.ParseAddr(e.raw.EndIP)
-			r, ok = addressRange{from, to}, err1 == nil && err2 == nil && from.BitLen() == to.BitLen() && !to.Less(from)
+			r, ok = rules.Range{From: from, To: to}, err1 == nil && err2 == nil && from.BitLen() == to.BitLen() && !to.Less(from)
 		case "wildcard":
 			if r, ok = prefixRange(e.raw.Wildcard); !ok {
 				o.scattered, ok = wildcard(e.raw.Wildcard)
@@ -88,16 +97,25 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 		default: // a kind that the relay doesn't know, or the FortiGate left it out
 			ok = false
 		}
-		ok = ok && (!r.from.IsValid() || r.from.Is6() == six)
+		ok = ok && (!r.From.IsValid() || r.From.Is6() == six)
 		o.unclear = !ok || e.raw.Name == ""
-		if ok && r.from.IsValid() {
-			o.ranges = []addressRange{r}
+		for _, f := range exactFields[e.raw.Type] {
+			o.exact = append(o.exact, fmt.Sprint(e.all[f]))
+			o.hazy = o.hazy || e.lacks(f, f) != nil // of a list, such as macaddr, each entry has its value under the same name
+		}
+		o.hazy = o.hazy || e.raw.Type != plain && e.raw.Type != "iprange" && o.exact == nil
+		if ok && r.From.IsValid() {
+			o.ranges = []rules.Range{r}
 		}
 		out[e.raw.Name] = o
 	}
 	for _, g := range groups {
 		excludes := g.raw.Exclude != "disable" && (!never || g.raw.Exclude != "") // without a clear answer it may
-		out[g.raw.Name] = AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
+		o := AddressObject{members: names(g.raw.Member), excludes: excludes, unclear: g.without("member") != nil || g.raw.Name == ""}
+		if excludes {
+			o.leftOut, o.hazy = names(g.raw.LeftOut), g.raw.Exclude != "enable" || g.without("exclude-member") != nil
+		}
+		out[g.raw.Name] = o
 	}
 	return out, nil
 }
@@ -108,18 +126,12 @@ func (c *Client) AddressObjects(ctx context.Context, six bool) (map[string]Addre
 var filledIn = map[string]bool{"FABRIC_DEVICE": true, "FIREWALL_AUTH_PORTAL_ADDRESS": true}
 
 // prefixRange reads "10.0.0.0 255.0.0.0" and "2001:db8::/32".
-func prefixRange(text string) (addressRange, bool) {
+func prefixRange(text string) (rules.Range, bool) {
 	p, err := netip.ParsePrefix(ipMaskToPrefix(text))
 	if err != nil {
-		return addressRange{}, false
+		return rules.Range{}, false
 	}
-	p = p.Masked()
-	last := p.Addr().AsSlice()
-	for bit := p.Bits(); bit < len(last)*8; bit++ {
-		last[bit/8] |= 0x80 >> (bit % 8)
-	}
-	to, _ := netip.AddrFromSlice(last)
-	return addressRange{p.Addr(), to}, true
+	return rules.PrefixRange(p), true
 }
 
 // wildcard says how many IPv4 addresses "10.0.0.5 255.0.0.255" fits: each 0 in the mask can be both.
@@ -176,26 +188,11 @@ type summary struct {
 	elsewhere elsewhere
 }
 
-// Lists that hold this many addresses may well be meant for everybody: half of IPv4, or about half
-// of the IPv6 addresses that are handed out. In December 2026 those are nine blocks of the size /12
-// and some small ones.
-const (
-	many4 = 1 << 31
-	many6 = 1 << (128 - 10)
-)
-
 func newAddressBook(objects map[string]AddressObject, six bool, limit int) *addressBook {
 	if limit == 0 {
 		limit = maxSteps
 	}
 	return &addressBook{limit: limit, six: six, objects: objects, names: map[string]summary{}, lists: map[string]whole{}}
-}
-
-func (b *addressBook) many() float64 {
-	if b.six {
-		return many6
-	}
-	return many4
 }
 
 // whole says whether a list holds every address. "Can't tell" also means a large part of them, and
@@ -208,8 +205,9 @@ type whole struct {
 // holdsAll looks at the objects together. The names in others count as a few addresses. Once ctx is
 // over the answer is of no use.
 func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole, others elsewhere) {
+	result.answer = no
 	if b.objects == nil {
-		return whole{}, others
+		return result, others
 	}
 	size, unclear := 0.0, false
 	for _, name := range list {
@@ -226,20 +224,21 @@ func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole
 	if unclear {
 		result = whole{cantTell, true}
 	}
-	if size < b.many() { // so they don't hold everything together either
+	if size < rules.Many(b.six) { // so they don't hold everything together either
 		return result, others
 	}
 	key := strings.Join(list, "\x00")
 	known, ok := b.lists[key]
 	if !ok {
 		h := b.collect(ctx, list)
+		known.answer = no
 		switch {
-		case everyAddress(h.sure):
+		case rules.EveryAddress(h.sure):
 			known.answer = yes
-		case h.unclear, h.size(b.six) >= b.many():
+		case h.unclear, h.size(b.six) >= rules.Many(b.six):
 			// Of a wildcard with holes only the number of addresses is known, so with one the sum decides.
-			all := h.scattered > 0 && h.size(b.six) >= 2*many4
-			known = whole{cantTell, h.unclear || all || everyAddress(slices.Concat(h.sure, h.atMost))}
+			all := h.scattered > 0 && h.size(b.six) >= 2*rules.Many(false)
+			known = whole{cantTell, h.unclear || all || rules.EveryAddress(slices.Concat(h.sure, h.atMost))}
 		}
 		b.lists[key] = known
 	}
@@ -248,9 +247,9 @@ func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole
 
 // held is what a list of names holds.
 type held struct {
-	sure      []addressRange
-	atMost    []addressRange // of groups that leave something out again. Nobody works out here what is left.
-	scattered float64        // how many addresses fit a wildcard with holes
+	sure      []rules.Range
+	atMost    []rules.Range // of groups that leave something out again. Nobody works out here what is left.
+	scattered float64       // how many addresses fit a wildcard with holes
 	unclear   bool
 	few       bool // see AddressObject
 	elsewhere elsewhere
@@ -311,63 +310,7 @@ func (b *addressBook) collect(ctx context.Context, list []string) (h held) {
 
 // size is how many addresses there are at most, and in IPv6 how many of the internet.
 func (h held) size(six bool) float64 {
-	n := h.scattered
-	for _, r := range merged(slices.Concat(h.sure, h.atMost)) {
-		if six {
-			r.from, r.to = later(r.from, internet6.from), earlier(r.to, internet6.to)
-			if r.to.Less(r.from) {
-				continue
-			}
-		}
-		n += number(r.to) - number(r.from) + 1
-	}
-	return n
-}
-
-var internet6, _ = prefixRange("2000::/3") // all addresses of the IPv6 internet are in here
-
-func later(a, b netip.Addr) netip.Addr {
-	if a.Less(b) {
-		return b
-	}
-	return a
-}
-
-func earlier(a, b netip.Addr) netip.Addr {
-	if b.Less(a) {
-		return b
-	}
-	return a
-}
-
-func number(a netip.Addr) (n float64) {
-	for _, b := range a.AsSlice() {
-		n = n*256 + float64(b)
-	}
-	return n
-}
-
-// everyAddress reports whether the ranges, all of one IP version, leave nothing out.
-func everyAddress(ranges []addressRange) bool {
-	all := merged(ranges)
-	return len(all) == 1 && !all[0].from.Prev().IsValid() && !all[0].to.Next().IsValid()
-}
-
-// merged returns the same addresses in order, and as few ranges as possible.
-func merged(ranges []addressRange) []addressRange {
-	ranges = slices.Clone(ranges)
-	slices.SortFunc(ranges, func(a, b addressRange) int { return a.from.Compare(b.from) })
-	out := ranges[:0]
-	for _, r := range ranges {
-		if n := len(out); n > 0 {
-			if next := out[n-1].to.Next(); !next.IsValid() || !next.Less(r.from) {
-				out[n-1].to = later(out[n-1].to, r.to)
-				continue
-			}
-		}
-		out = append(out, r)
-	}
-	return out
+	return h.scattered + rules.Size(slices.Concat(h.sure, h.atMost), six)
 }
 
 // addressList is a list of a policy that holds address objects.

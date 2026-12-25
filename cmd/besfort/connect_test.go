@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,7 +90,8 @@ type besfortServer struct {
 	slow     atomic.Bool   // the FortiGate lists its VPN tunnels after a minute
 	down     atomic.Bool   // the server answers with an error
 	asked    chan struct{} // it got a request and is slow
-	gone     chan struct{} // and that request ended early
+	gone     chan int64    // and the request with this number ended early
+	slowOnes atomic.Int64  // how many there were
 
 	mu   sync.Mutex
 	code string
@@ -118,7 +122,7 @@ func (s *besfortServer) Key(context.Context, string) (ed25519.PublicKey, error) 
 
 func newBesfortServer(t *testing.T) *besfortServer {
 	t.Helper()
-	s := &besfortServer{t: t, keys: t.TempDir(), conns: make(chan *link.Conn, 10), code: "good-code", asked: make(chan struct{}, 9), gone: make(chan struct{}, 9)}
+	s := &besfortServer{t: t, keys: t.TempDir(), conns: make(chan *link.Conn, 10), code: "good-code", asked: make(chan struct{}, 9), gone: make(chan int64, 9)}
 	m, err := fortios.New("lab-token")
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +132,11 @@ func newBesfortServer(t *testing.T) *besfortServer {
 			m.ServeHTTP(w, r)
 			return
 		}
+		n := s.slowOnes.Add(1)
 		s.asked <- struct{}{}
 		select {
 		case <-r.Context().Done():
-			s.gone <- struct{}{}
+			s.gone <- n
 		case <-time.After(time.Minute):
 		}
 	}))
@@ -183,6 +188,34 @@ func (s *besfortServer) next() *link.Conn {
 // ask calls a tool like the app does for somebody.
 func ask(c *link.Conn, ctx context.Context, tool, args string) (link.Result, error) {
 	return c.Call(ctx, link.Call{Tool: tool, Args: json.RawMessage(args), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
+}
+
+// objects asks for the review as the page of a server does, and returns what the findings are about.
+func objects(t *testing.T, c *link.Conn) map[string]string {
+	t.Helper()
+	res, err := c.Call(t.Context(), link.Call{Tool: "review_firewall", Args: json.RawMessage(`{"limit":200}`), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}, Objects: true})
+	if err != nil || res.Failed {
+		t.Fatalf("a review: %v %+v", err, res)
+	}
+	var page struct {
+		Findings []struct {
+			ID      string            `json:"id"`
+			Objects map[string]string `json:"objects"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(res.Texts[0]), &page); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range page.Findings {
+		for name, mark := range f.Objects {
+			out[f.ID+" "+name] = mark
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("no finding says what it is about: %s", res.Texts[0])
+	}
+	return out
 }
 
 // lines waits for the audit file to have this many lines and returns the last one.
@@ -330,6 +363,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 			t.Errorf("a call for %s only: %v %+v", name, err, res)
 		}
 	}
+	before := objects(t, c)
 	s.cli(0, "", "audit", "verify")
 
 	s.down.Store(true)
@@ -352,10 +386,15 @@ func TestConnectRunDisconnect(t *testing.T) {
 	s.status(1, "not running")
 
 	last := s.start("--log")
-	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
+	c = s.next()
+	if res, err := ask(c, t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
-	s.lines(6)
+	// What somebody accepted stays accepted when the relay starts again.
+	if after := objects(t, c); !maps.Equal(before, after) {
+		t.Errorf("after a restart the findings are about %v, before %v", after, before)
+	}
+	s.lines(8)
 	key, err := os.ReadFile(filepath.Join(s.keys, "besfort-relay"))
 	if err != nil {
 		t.Fatal(err)
@@ -426,19 +465,22 @@ func TestRunRefusesCalls(t *testing.T) {
 	}
 }
 
-// Whoever ends a call ends the request to the device too, and the call has its audit line.
+// Whoever ends a call is free at once, and the audit line says that they stopped it. One request at most goes on
+// to the device, up to its time limit. All others end with their call, and a relay that stops ends every one.
 func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 	s := newBesfortServer(t)
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
 	r := s.start()
 	c := s.next()
 	for i, end := range []struct {
-		how string
-		do  func(cancel func())
+		how  string
+		do   func(cancel func())
+		gone []int64 // the requests that end with it, by their number
 	}{
-		{"a cancel", func(cancel func()) { cancel() }},
-		{"a cut line", func(func()) { c.Close() }},
-		{"a normal stop", func(func()) { _ = r.Process.Signal(syscall.SIGTERM) }},
+		{"the first cancel", func(cancel func()) { cancel() }, nil},
+		{"a second cancel", func(cancel func()) { cancel() }, []int64{2}},
+		{"a cut line", func(func()) { c.Close() }, []int64{3}},
+		{"a normal stop", func(func()) { _ = r.Process.Signal(syscall.SIGTERM) }, []int64{1, 4}},
 	} {
 		if end.how == "a normal stop" {
 			if runtime.GOOS == "windows" {
@@ -462,16 +504,23 @@ func TestTheEndOfACallReachesTheDevice(t *testing.T) {
 		}
 		began := time.Now()
 		end.do(cancel)
-		select {
-		case <-s.gone:
-			if took := time.Since(began); took > time.Second {
-				t.Errorf("after %s the device saw the end only after %s", end.how, took)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("after %s the request to the device goes on", end.how)
-		}
 		if e := s.lines(2*i + 2); e.Outcome != audit.Canceled {
 			t.Errorf("after %s: %+v", end.how, e)
+		}
+		var gone []int64
+		for range end.gone {
+			select {
+			case n := <-s.gone:
+				gone = append(gone, n)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("after %s a request to the device goes on, only these ended: %v", end.how, gone)
+			}
+		}
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("after %s it took %s until the call and its request ended", end.how, took)
+		}
+		if slices.Sort(gone); !slices.Equal(gone, end.gone) {
+			t.Errorf("after %s the requests %v ended, want %v", end.how, gone, end.gone)
 		}
 		cancel()
 	}
@@ -549,7 +598,7 @@ func TestConnectASecondRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.start()
-	s.next()
+	before := objects(t, s.next())
 	firstCfg, second := s.cfg, filepath.Join(t.TempDir(), "config.json")
 	config, _ := os.ReadFile(firstCfg)
 	audit, _ := json.Marshal(filepath.Join(filepath.Dir(firstCfg), "audit.jsonl"))
@@ -564,7 +613,12 @@ func TestConnectASecondRelay(t *testing.T) {
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "next-code")
 	s.status(1, "not running")
 	r := s.start()
-	s.next()
+	// The same firewall, but nobody can compare what the two relays say about it.
+	for name, mark := range objects(t, s.next()) {
+		if before[name] == "" || before[name] == mark {
+			t.Errorf("%s: %q from the first relay, %q from the second one", name, before[name], mark)
+		}
+	}
 	s.status(0, "Connected since")
 	s.cfg = firstCfg
 	s.status(0, "Connected since")
@@ -629,6 +683,8 @@ func TestConnectSparesTheCode(t *testing.T) {
 		"switch sw1: the sign-in must be":  broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth":"md5","auth_credential":"env:A","priv_credential":"env:B"}],`),
 		"active_directory ad: the cred":    broken(`^{`, `{"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"abcdef0123456789"}],`),
 		"no-such-domain.pem":               broken(`^{`, `{"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"env:A","ca_file":"no-such-domain.pem"}],`),
+		"opnsense edge: the credential":    broken(`^{`, `{"opnsense":[{"name":"edge","url":"https://192.0.2.9","user":"k","credential":"abcdef0123456789"}],`),
+		"no-such-firewall.pem":             broken(`^{`, `{"opnsense":[{"name":"edge","url":"https://192.0.2.9","user":"k","credential":"env:A","ca_file":"no-such-firewall.pem"}],`),
 	} {
 		if err := os.WriteFile(s.cfg, content, 0o600); err != nil {
 			t.Fatal(err)
@@ -659,11 +715,15 @@ func TestConnectSparesTheCode(t *testing.T) {
 	if n := s.requests.Load(); n != 0 {
 		t.Errorf("without a config, the server got %d requests", n)
 	}
+	right := broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth_credential":"env:A","priv_credential":"env:B"},{"name":"sw2","address":"192.0.2.8","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}],
+		"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"env:D"}],"opnsense":[{"name":"edge","url":"https://192.0.2.9","user":"k","credential":"env:E"}],`)
+	if err := os.WriteFile(s.cfg, right, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
 	if err := os.WriteFile(s.cfg, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	s.cli(1, link.ErrBadCode.Error(), "connect", "--ca-file", s.ca, s.url, "wrong-code")
 	s.cli(1, "not connected to a server", "status")
 	s.cli(0, "is now known", "connect", "--ca-file", s.ca, s.url, "good-code")
 }
@@ -858,5 +918,21 @@ func TestLogFile(t *testing.T) {
 	}
 	if _, errOut, code := runCLI(t, "run", "now"); code != 1 || !strings.Contains(errOut, "usage") {
 		t.Errorf("a word too many: %d %s", code, errOut)
+	}
+}
+
+// The key that proves who the relay is stays out of the fingerprints. The one made from it never
+// changes for the same relay: another one would open every accepted finding again.
+func TestFindingKey(t *testing.T) {
+	own := bytes.Repeat([]byte{7}, 32)
+	key, err := findingKey(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(key); got != "64dbcd0b42744d2fc3799c7316eae39b9c43f4805377d8fcf81058e2af1e70a3" || bytes.Equal(key, own) {
+		t.Errorf("%s", got)
+	}
+	if other, err := findingKey(bytes.Repeat([]byte{8}, 32)); err != nil || bytes.Equal(other, key) {
+		t.Errorf("two relays have the same: %v", err)
 	}
 }

@@ -1,8 +1,5 @@
 # Install the relay from a Linux package
 
-**Not in v0.1.0.** The newest release has no packages yet. Until there are some, take the `.tar.gz` from the
-[start guide](start.md#1-download).
-
 There is a `.deb` for Debian and Ubuntu and an `.rpm` for Fedora, Red Hat Enterprise Linux, its free relatives and
 openSUSE, each for `amd64` and `arm64`. Both bring the program, `/usr/bin/besfort`, the file of the service, and the
 user `besfort` for it. Nothing starts by itself: the service stays off until you turn it on.

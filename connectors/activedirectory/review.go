@@ -113,7 +113,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 		r.Notes = append(r.Notes, fmt.Sprintf("The last sign-in can be up to %d days too old in the directory. So an account counts as not used only when the directory says %d days.", age.days, inactiveDays+age.days))
 	}
 	admins, wide, missing, empty, errAdmins := s.privileged()
-	users, errUsers := s.accounts("(sAMAccountType=805306368)")
+	users, errUsers := s.accounts("(sAMAccountType=805306368)", nil)
 	if errDomain != nil && errAdmins != nil && errUsers != nil {
 		return nil, errUsers // nothing could be read
 	}
@@ -126,7 +126,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 		for _, a := range admins {
 			isAdmin[a.DN] = true
 		}
-		r.administrators(admins, now)
+		r.administrators(ctx, admins, now)
 		for _, g := range wide {
 			r.found(checkEverybody, checkEverybody.Severity, "group "+checks.Name(g.Name), "Everybody in "+checks.Name(g.Name)+" has the rights of an administrator", g.in()+" "+everybodyIn(g.Account))
 		}
@@ -149,7 +149,7 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	} else {
 		r.users(users, isAdmin, perUser, age, now)
 	}
-	if computers, err := s.accounts("(sAMAccountType=805306369)"); err != nil {
+	if computers, err := s.accounts("(sAMAccountType=805306369)", nil); err != nil {
 		r.gap(why(err), checkOldWindows, checkOldComputer, checkDelegation)
 	} else {
 		r.computers(computers, age, now)
@@ -162,8 +162,9 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 			r.gap(why(err), step.check)
 		}
 	}
+	err := checks.Sentences(ctx, r.Findings, r.NotChecked, r.Notes) // first, so that the order comes from what is shown
 	r.finish()
-	return r, checks.Sentences(ctx, r.Findings, r.NotChecked, r.Notes)
+	return r, err
 }
 
 // own reports whether somebody is in this domain, and not in one below it or only listed here for another one.
@@ -301,7 +302,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 }
 
 // administrators runs the checks on everybody in an admin group.
-func (r *Report) administrators(all []Privileged, now time.Time) {
+func (r *Report) administrators(ctx context.Context, all []Privileged, now time.Time) {
 	var domainAdmins []string
 	domainAdminsName := ""
 	unknown, unknownDomain, noDate := 0, 0, 0
@@ -348,7 +349,7 @@ func (r *Report) administrators(all []Privileged, now time.Time) {
 		}
 	}
 	if n := len(domainAdmins); n > manyAdmins {
-		slices.Sort(domainAdmins)
+		sortShown(ctx, domainAdmins, itself, nil)
 		names := strings.Join(checks.Names(domainAdmins[:min(n, 20)]), ", ")
 		if n > 20 {
 			names += fmt.Sprintf(" and %d more", n-20)
@@ -399,37 +400,10 @@ func (r *Report) finish() {
 
 // Markdown is the report for people. What could not be checked stands at the top.
 func (r *Report) Markdown() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Active Directory review: %s\n\n", r.Device)
+	heading := "# Active Directory review: " + checks.InMarkdown(r.Device) + "\n\n"
 	if r.Domain != "" {
-		fmt.Fprintf(&b, "Domain %s. ", r.Domain)
+		heading += "Domain " + checks.InMarkdown(r.Domain) + ". "
 	}
-	fmt.Fprintf(&b, "Generated %s. %d users, %d enabled, %d computers.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
-	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
-	if len(r.NotChecked) > 0 {
-		b.WriteString("## Could not be checked, or only in part\n\n")
-		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s, %s: %s\n", g.ID, g.Title, g.Reason)
-		}
-		b.WriteString("\n")
-	}
-	if len(r.Findings) == 0 {
-		b.WriteString("No findings.\n\n")
-	}
-	for i, f := range r.Findings {
-		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\n", strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail)
-		if i+1 < len(r.Findings) && r.Findings[i+1].ID == f.ID {
-			continue // the reason stands once, after the last of them
-		}
-		for _, c := range r.Checks {
-			if c.ID == f.ID {
-				fmt.Fprintf(&b, "Why it matters: %s\n\nWhat to do: %s\n\n", c.Reason, c.Fix)
-			}
-		}
-	}
-	b.WriteString("## Notes\n\n")
-	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", n)
-	}
-	return b.String()
+	heading += fmt.Sprintf("Generated %s. %d users, %d enabled, %d computers.", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
+	return checks.Report{Heading: heading, Counts: r.Counts, NotChecked: r.NotChecked, Findings: r.Findings, Checks: r.Checks, Notes: r.Notes}.Markdown()
 }

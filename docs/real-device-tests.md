@@ -3,10 +3,12 @@
 The test suite runs against a mock FortiOS API. These runs check the relay
 against a real device as well.
 
-Made for FortiOS 7.4 and tested on 7.4.14. Other versions are untested.
+Made for FortiOS 7.4 and tested on 7.4.14. Other versions are untested. For the other kinds of devices, see
+[devices and versions](devices.md).
 
 | Date | Model | FortiOS | Relay (commit) | Client | Result |
 |---|---|---|---|---|---|
+| 25 Dec 2026 | FortiGate-VM | 7.4.14 | 4571d7c | none, only `compare-fortigate` | 1,334 fields from 10 of the 11 tools, none different. `find_object_uses` answered, but was not compared. The device had no address translation |
 | 23 Dec 2026, second run | FortiGate-VM | 7.4.14 | f7c4efb | Claude Code 2.1.354 on Linux, through a Besfort server | Pass |
 | 23 Dec 2026, first run | FortiGate-VM | 7.4.14 | 72a2143 | Claude Code 2.1.354 on Linux, through a Besfort server | 988 fields, none different. Error texts to fix |
 | 21 Dec 2026 | FortiGate-VM | 7.4.14 | not noted | Claude Desktop on macOS | Pass |

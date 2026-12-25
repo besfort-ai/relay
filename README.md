@@ -29,7 +29,7 @@ What to do: Put these services behind the VPN, or restrict the source to known a
 ```
 
 That's one of 14 findings on the simulated firewall in this repo. There are
-[12 checks](docs/checks.md), and an assistant can run the same review and explain it.
+[12 checks for firewalls](docs/checks.md), and an assistant can run the same review and explain it.
 
 ## It doesn't trust your devices either
 
@@ -90,7 +90,8 @@ and the certificate are new at every start.
 
 [Connect your AI client](docs/claude-desktop.md): Claude Desktop, Claude Code and other MCP clients,
 local models too. Then ask in your own words.
-Every call is a line in a file on your machine. `besfort audit verify` shows if somebody changed one
+Every call is a line in a file on your machine. `besfort audit` shows the last ones, and `besfort audit verify`
+shows if somebody changed one
 ([limits](docs/threat-model.md#known-gaps)).
 Denied calls above 20 a minute are counted together.
 
@@ -106,13 +107,15 @@ Should your colleagues ask too, but without a key to your devices on every compu
 | Device | What it reads | Tested |
 |---|---|---|
 | FortiGate firewall | rules and their use, addresses, services, interfaces, VPN tunnels, status, and the review | made for FortiOS 7.4, [tested on 7.4.14](docs/real-device-tests.md), other versions are untested |
-| Network switch of any brand, over SNMP | ports, VLANs, neighbors, hardware addresses and power over Ethernet | [with simulated switches only](docs/switch-setup.md), not in v0.1.0 |
-| Active Directory | accounts, groups, admins and computers, and the review | [one domain on Windows Server 2025](docs/active-directory-setup.md), not in v0.1.0 |
+| Network switch of any brand, over SNMP | ports, VLANs, neighbors, hardware addresses, power over Ethernet, and the review (not in v0.2.0) | [with simulated switches only](docs/switch-setup.md) |
+| Active Directory | accounts, groups, admins and computers, and the review | [one domain on Windows Server 2025](docs/active-directory-setup.md) |
+| OPNsense firewall, from version 26.7 on | rules, port forwards (from 26.7.4 on, not in v0.2.0), aliases, interfaces, gateways and VPNs | [26.7.11 in a virtual machine](docs/opnsense-setup.md) |
 
 Yours is another device? [Tell us which one](https://github.com/besfort-ai/relay/issues), or
 [add it yourself](docs/add-a-device.md).
 
-More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat model](docs/threat-model.md)
+More to read: [all tools](docs/tools.md), [all checks](docs/checks.md), [threat model](docs/threat-model.md),
+[every connection the relay opens](docs/network.md)
 
 ## Build
 
@@ -125,4 +128,4 @@ The [Besfort name and logo](TRADEMARKS.md) are not included.
 [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md), [third-party licences](THIRD_PARTY_NOTICES).
 
 FortiGate and FortiOS are trademarks of Fortinet, Inc. Active Directory and Windows are trademarks of
-Microsoft. This project is not affiliated with or endorsed by either.
+Microsoft. OPNsense is a trademark of Deciso B.V. This project is not affiliated with or endorsed by any of them.

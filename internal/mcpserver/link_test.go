@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/mcpserver"
 	"github.com/besfort-ai/relay/pkg/link"
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -375,7 +377,7 @@ func TestCrashAndSize(t *testing.T) {
 	slow := slowConnector{}
 	c := linked(t, opts, slow)
 	res, err := ask(t.Context(), c, "slow", `{"do":"crash"}`)
-	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || e.Error != "the tool crashed" {
+	if e := log.last(t, 1); err != nil || !res.Failed || e.Outcome != audit.Failed || !strings.HasPrefix(e.Error, "the tool crashed. ") {
 		t.Errorf("crash: %+v, %v, %+v", res, err, e)
 	}
 	says := func(crashes int) {
@@ -630,6 +632,109 @@ func TestSeveralDevicesInOneCall(t *testing.T) {
 		res := tools.RunLink(t.Context(), link.Call{Tool: "asking"})
 		if e := log.last(t, 1); e.Device != want || res.Device != want {
 			t.Errorf("%v: %q and %q, want %q", devices, e.Device, res.Device, want)
+		}
+	}
+}
+
+// Only a server that asks gets what a finding is about, and only from a relay with a secret for it.
+// An AI client never gets it.
+func TestFindingsWithTheirObjects(t *testing.T) {
+	review := link.Call{Tool: "review_firewall", Args: json.RawMessage(`{"limit":200}`), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Besfort"}}
+	keys := map[string][]byte{"one": []byte("one"), "another": []byte("another"), "none": nil}
+	marks := map[string]map[string]string{} // of the first finding, by the relay
+	for name, key := range keys {
+		opts := mcpserver.Options{Version: "test", Audit: &memAudit{}, FindingKey: key}
+		c := linked(t, opts, labConnector(t))
+		for _, objects := range []bool{true, false} {
+			review.Objects = objects
+			res, err := c.Call(t.Context(), review)
+			if err != nil || res.Failed {
+				t.Fatalf("%s: %v %+v", name, err, res)
+			}
+			var page struct {
+				Findings []struct {
+					ID      string            `json:"id"`
+					Objects map[string]string `json:"objects"`
+				} `json:"findings"`
+			}
+			if err := json.Unmarshal([]byte(res.Texts[0]), &page); err != nil || len(page.Findings) == 0 {
+				t.Fatalf("%s: %v %s", name, err, res.Texts[0])
+			}
+			with := 0
+			for _, f := range page.Findings {
+				if len(f.Objects) > 0 {
+					with++
+				}
+			}
+			if want := objects && key != nil; want != (with == len(page.Findings)) || !want && (with > 0 || strings.Contains(res.Texts[0], `"objects"`)) {
+				t.Errorf("%s, asked %v: %d of %d findings say what they are about", name, objects, with, len(page.Findings))
+			}
+			if objects {
+				marks[name] = page.Findings[0].Objects
+			}
+		}
+		local, err := connect(t, opts, labConnector(t)).CallTool(t.Context(), &mcp.CallToolParams{Name: "review_firewall", Arguments: map[string]any{"limit": 200}})
+		if err != nil || local.IsError {
+			t.Fatal(err)
+		}
+		if out, _ := json.Marshal(local); strings.Contains(string(out), "objects\\\"") || strings.Contains(string(out), `"objects"`) {
+			t.Errorf("%s: an AI client gets the objects: %s", name, out)
+		}
+	}
+	for object, mark := range marks["one"] {
+		if other := marks["another"][object]; other == "" || other == mark {
+			t.Errorf("%s: two relays say %q and %q", object, mark, other)
+		}
+	}
+}
+
+// A review that fits only without the fingerprints goes out without them.
+func TestAReviewCountsMoreThanItsObjects(t *testing.T) {
+	ask := func(limit int, objects bool) (text string, truncated bool) {
+		t.Helper()
+		log := &memAudit{}
+		c := linked(t, mcpserver.Options{Version: "test", Audit: log, FindingKey: []byte("one"), MaxResultBytes: limit}, labConnector(t))
+		res, err := c.Call(t.Context(), link.Call{Tool: "review_firewall", Objects: objects, Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Besfort"}})
+		if err != nil || res.Failed {
+			t.Fatalf("%v %+v", err, res)
+		}
+		return res.Texts[0], strings.Contains(res.Texts[0], `"truncated":true`)
+	}
+	small, _ := ask(0, false)
+	large, _ := ask(0, true)
+	if len(large) <= len(small) || !strings.Contains(large, `"objects"`) {
+		t.Fatalf("%d bytes with them, %d without", len(large), len(small))
+	}
+	const some = 50 // the length of a review moves a little with the time in it
+	for limit, with := range map[int]bool{len(large) + some: true, len(large) - some: false, len(small) + some: false} {
+		if got, truncated := ask(limit, true); truncated || strings.Contains(got, `"objects"`) != with || !strings.Contains(got, `"FGT-001"`) {
+			t.Errorf("a limit of %d: %d bytes, with the objects: want %v", limit, len(got), with)
+		}
+	}
+	if _, truncated := ask(len(small)-some, true); !truncated {
+		t.Error("the review doesn't fit at all, and nobody says so")
+	}
+}
+
+// What looks for secrets must let every fingerprint through. Otherwise nobody could accept some findings.
+func TestFingerprintsPassTheCheck(t *testing.T) {
+	mark := sdk.Fingerprint(sdk.WithFingerprint(t.Context(), []byte("secret")))
+	objects := map[string]string{}
+	for i := range 5_000 {
+		text, err := mark(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects[fmt.Sprintf("policy %d", i)] = text
+	}
+	objects["setting password policy"], _ = mark("rules")
+	res, err := guard.Check(map[string]any{"findings": []any{map[string]any{"objects": objects}}}, 2<<20)
+	if err != nil || len(res.Warnings) != 0 || res.Truncated {
+		t.Fatalf("%v, %+v", err, res)
+	}
+	for name, text := range objects {
+		if !strings.Contains(string(res.JSON), `"`+name+`":"`+text+`"`) {
+			t.Fatalf("%s with %s is not there", name, text)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/besfort-ai/relay/internal/checks"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -106,6 +107,10 @@ type addressArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
 }
 
+type findArgs struct {
+	MAC string `json:"mac" jsonschema:"The hardware address of the device, such as 00:1b:21:aa:bb:cc."`
+}
+
 // Page is a part of a list. not_offered stands on every one, because each is read alone.
 type Page[T any] struct {
 	Device     string         `json:"device"`
@@ -127,10 +132,12 @@ func (p *Page[T]) take(all []T, offset, limit int) {
 	p.Total, p.Offset, p.Items, p.More = len(all), offset, append([]T{}, all[start:end]...), end < len(all)
 }
 
+var errNegative = &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
+
 // checked finds the device and looks at the page, before the switch is asked.
 func (c *Connector) checked(ctx context.Context, device string, offset, limit int) (*Client, error) {
 	if offset < 0 || limit < 0 {
-		return nil, &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
+		return nil, errNegative
 	}
 	return c.ask(ctx, device)
 }
@@ -163,7 +170,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return d.Interfaces(ctx, a.Port, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("list_vlans", "List VLANs",
-			"Works for network switches. VLANs with their names and the ports that carry them, tagged and untagged. When there is ports in place of the two, the switch doesn't say which ones are tagged. "+notes,
+			"Works for network switches. VLANs with their names and the ports that carry them, tagged and untagged. When there is ports in place of the two, the switch doesn't say which ones are tagged. A note at a VLAN says the same for this one. "+notes,
 			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
 				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
 				if err != nil {
@@ -188,6 +195,30 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return nil, err
 				}
 				return d.Addresses(ctx, a.Port, a.MAC, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("find_device_port", "Find the port of a device",
+			"Works for network switches, and asks all of them at once. Where is the device with this hardware address plugged in? Gives the switch, the port and the VLAN. "+
+				"answer is \"one port\", \"several ports\", \"port not known\" (the switch has the address, but not the port) or \"not seen\". With several ports, name them all and say that the switches don't show which one it is: never pick one. on_the_way has the ports that only lead to the switch where the device is. When there is a second way between switches, the device can also be at one of these, even when answer is \"one port\": say so. neighbors has at most ten names for each port, and more_neighbors is how many more there are. "+
+				"other_addresses above 0, or leads_to, or a neighbor that is a switch or an access point, mean that the device may not be plugged in at this port itself, but at something behind it: say so. another_port_has_this_name means that the name doesn't say which socket it is. The kind \"the switch itself\" means that the address belongs to the switch. "+
+				"A device that was quiet for some minutes is in no table, so not seen does not mean that it is gone. When there is switches_not_read, or not_offered for a switch, the device can be there: say so. "+notes,
+			sdk.Read, func(ctx context.Context, a findArgs) (any, error) {
+				return c.Find(ctx, a.MAC)
+			}),
+		sdk.MustTool("review_switch", "Review a switch",
+			"Works for network switches. Looks for ports with many broken packets, ports with half duplex, and whether the relay reads the switch without encryption. notes names ports that went down lately and ports with many devices. "+
+				"Findings come worst first; why each matters and how to fix it stands once for each check. not_checked names what could not be looked at: tell the user.",
+			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
+				if a.Offset < 0 || a.Limit < 0 {
+					return nil, errNegative
+				}
+				r, err := c.Review(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				var p Page[checks.Finding]
+				p.take(r.Findings, a.Offset, a.Limit)
+				r.Findings, r.Offset, r.More = p.Items, p.Offset, p.More
+				return r, nil
 			}),
 		sdk.MustTool("list_power_ports", "List ports with power over Ethernet",
 			"Works for network switches. Ports with power over Ethernet: whether they are on, whether they give power to a device now, and its power class. power_supplies says how much each unit has and how much is used. The standard numbers these ports by unit and port, and doesn't say which interface each one is. The numbers are usually those on the front of the switch. "+notes,
