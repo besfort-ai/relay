@@ -131,10 +131,11 @@ type ReviewInput struct {
 	Policies   []Policy
 	Services   []Service    // nil when they could not be read
 	Hits       []PolicyHits // nil when the counters could not be read
-	// Addresses are the address objects by name, and AddressesUnread says why some are missing.
-	Addresses, Addresses6 map[string]AddressObject
-	AddressesUnread       error
-	Interfaces            []Interface
+	// Addresses are the address objects by name, for IPv4 and for IPv6. AddressesUnread and Addresses6Unread say why
+	// some are missing.
+	Addresses, Addresses6             map[string]AddressObject
+	AddressesUnread, Addresses6Unread error
+	Interfaces                        []Interface
 	// InterfacesUnread is true when the key may not read them.
 	InterfacesUnread bool
 	Zones            map[string][]string // the interfaces in each zone
@@ -776,14 +777,16 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. The reason: "+zonesReason(in.ZonesUnread, in.SDWANUnread)+".")
 	}
-	if in.AddressesUnread != nil {
+	if in.AddressesUnread != nil || in.Addresses6Unread != nil {
+		which, reason := unreadAddresses(in.AddressesUnread, in.Addresses6Unread)
+		gap := "The " + which + " could not be read. Not judged: whether one with another name than \"all\" holds the whole internet."
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, unprotected} {
-			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
+			r.alsoGap(gap, c)
 		}
 		if len(in.Policies) > 1 {
-			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet. A policy that names such a one can hide later ones.", neverApplies)
+			r.alsoGap(gap+" A policy that names such a one can hide later ones.", neverApplies)
 		}
-		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
+		r.Notes = append(r.Notes, "The "+which+" could not be read. The reason: "+reason+".")
 	}
 	if v4.stopped || v6.stopped {
 		const why = "There are too many names in the address groups to look at all of them. Not judged: whether every group holds the whole internet."
@@ -1177,6 +1180,20 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "- %s\n", inMarkdown.Replace(n))
 	}
 	return b.String()
+}
+
+// unreadAddresses says which address objects could not be read, and why. Those for IPv4 and those for IPv6 are asked
+// for separately, so there can be two reasons. The same one is said once.
+func unreadAddresses(four, six error) (which, reason string) {
+	switch {
+	case six == nil:
+		return "address objects for IPv4", four.Error()
+	case four == nil:
+		return "address objects for IPv6", six.Error()
+	case strings.NewReplacer(PathAddresses6, PathAddresses, PathAddrGroups6, PathAddrGroups).Replace(six.Error()) == four.Error():
+		return "address objects", four.Error()
+	}
+	return "address objects", four.Error() + ". The reason for those for IPv6: " + six.Error()
 }
 
 // zonesReason says why the zones could not be read. Those of SD-WAN are asked for separately, so
