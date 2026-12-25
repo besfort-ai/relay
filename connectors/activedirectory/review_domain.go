@@ -23,7 +23,7 @@ const (
 )
 
 // computers runs the checks on every computer that is not disabled.
-func (r *Report) computers(all []Account, now time.Time) {
+func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 	unknown, silent, unjudged, noSignIn, noCreated, others, signIns := 0, 0, 0, 0, 0, 0, false
 	var unused []checks.Finding
 	for _, p := range all {
@@ -67,11 +67,12 @@ func (r *Report) computers(all []Account, now time.Time) {
 		switch {
 		case standsForMore(p):
 			others++
+		case passedOn.why != "": // said below
 		case p.SignInUnknown:
 			noSignIn++
 		case !signedIn && !made:
 			noCreated++
-		case signedIn && last > inactiveDays+lateDays:
+		case signedIn && last > inactiveDays+passedOn.days:
 			unused = append(unused, checkOldComputer.Found(object, fmt.Sprintf("%s was not used for more than %d days", name, inactiveDays), "The last sign-in in the directory is from "+p.LastSignIn.Format("2 January 2006")+"."))
 		case !signedIn && age > inactiveDays:
 			unused = append(unused, checkOldComputer.Found(object, name+" was never used", "Its account was made on "+p.Created.Format("2 January 2006")+"."))
@@ -86,6 +87,8 @@ func (r *Report) computers(all []Account, now time.Time) {
 	switch {
 	case r.Computers == 0: // the domain controller is a computer itself
 		r.gap("The relay's account can't see any computer.", checkOldWindows, checkOldComputer, checkDelegation)
+	case passedOn.why != "":
+		r.gap(passedOn.why+" So nobody can tell here which computers are unused.", checkOldComputer)
 	case !signIns:
 		r.gap("The relay's account can't see the last sign-in of any computer.", checkOldComputer)
 	default:

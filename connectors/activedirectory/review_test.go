@@ -331,7 +331,7 @@ func TestReviewSaysWhatItCouldNotCheck(t *testing.T) {
 		}
 	}
 	for what, c := range map[string]struct{ dn, attribute, want string }{
-		"how many computers one may add": {directory.Base, "ms-DS-MachineAccountQuota", "17"},
+		"how many computers one may add": {directory.Base, "ms-DS-MachineAccountQuota", "06 07 15 17"},
 		"the object of the recycle bin":  {directory.RecycleBin, "objectClass", "19"},
 		"the state of a computer":        {computer(4), "userAccountControl", "14 15 16"},
 		"which system a computer runs":   {computer(4), "operatingSystem", "14"},

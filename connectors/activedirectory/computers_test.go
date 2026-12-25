@@ -15,7 +15,7 @@ import (
 
 func TestComputers(t *testing.T) {
 	l := newLab(t, 3)
-	for args, want := range map[string]int{`{}`: 25, `{"old_system":true}`: 5, `{"search":"windows server"}`: 6, `{"inactive_days":90}`: 6} {
+	for args, want := range map[string]int{`{}`: 25, `{"old_system":true}`: 5, `{"search":"windows server"}`: 6, `{"inactive_days":90}`: 4, `{"inactive_days":85}`: 5} {
 		if p := must(call[accounts](l, l.conn, "list_directory_computers", args)); p.Total != want {
 			t.Errorf("%s: %d computers, want %d", args, p.Total, want)
 		}
@@ -109,7 +109,7 @@ func TestComputersOutOfSight(t *testing.T) {
 		l.dir.Set("CN=PC01,CN=Computers,"+directory.Base, attribute)
 	}
 	p := must(call[accounts](l, l.conn, "list_directory_computers", `{"inactive_days":1}`))
-	if notes := strings.Join(p.Notes, "\n"); p.Total != 23 || !strings.Contains(notes, "Nobody knows here when 1 of these") || !strings.Contains(notes, "the state of 1 of") {
+	if notes := strings.Join(p.Notes, "\n"); p.Total != 21 || !strings.Contains(notes, "Nobody knows here when 1 of these") || !strings.Contains(notes, "the state of 1 of") {
 		t.Errorf("computers: %d, %q", p.Total, p.Notes)
 	}
 	for _, args := range []string{`{"offset":-1}`, `{"limit":-1}`, `{"inactive_days":-1}`, `{"inactive_days":36501}`} {

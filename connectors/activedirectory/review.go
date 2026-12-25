@@ -24,9 +24,6 @@ const (
 	krbtgtDays   = 180
 	manyAdmins   = 5
 	shortLength  = 8 // Microsoft asks for at least 8
-
-	// The last sign-in that all domain controllers know can be this much too old.
-	lateDays = 14
 )
 
 // Report is the result of the domain review. The relay computes it; the model only explains it.
@@ -90,7 +87,6 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	r := &Report{
 		Device: s.c.cfg.Name, GeneratedAt: now, Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []Gap{}, Findings: []checks.Finding{},
 		Notes: []string{
-			fmt.Sprintf("The last sign-in can be up to %d days too old in the directory. So an account counts as not used only when the directory says %d days.", lateDays, inactiveDays+lateDays),
 			"Disabled accounts count only for " + checkDisabledAdmin.ID + ".",
 			"The relay read the directory only, with the rights of its own account. No finding does not mean that everything is fine.",
 		},
@@ -110,6 +106,10 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	}
 	perUser := []*checks.Check{checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription, checkDelegation}
 	perAdmin := []*checks.Check{checkDisabledAdmin, checkOldAdmin, checkAdminService, checkEverybody}
+	age := s.signInAge()
+	if age.why == "" {
+		r.Notes = append(r.Notes, fmt.Sprintf("The last sign-in can be up to %d days too old in the directory. So an account counts as not used only when the directory says %d days.", age.days, inactiveDays+age.days))
+	}
 	admins, missing, empty, errAdmins := s.privileged()
 	users, errUsers := s.accounts("(sAMAccountType=805306368)")
 	if errDomain != nil && errAdmins != nil && errUsers != nil {
@@ -140,12 +140,12 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	if errUsers != nil {
 		r.gap(why(errUsers), append(perUser, checkKrbtgt)...)
 	} else {
-		r.users(users, isAdmin, perUser, now)
+		r.users(users, isAdmin, perUser, age, now)
 	}
 	if computers, err := s.accounts("(sAMAccountType=805306369)"); err != nil {
 		r.gap(why(err), checkOldWindows, checkOldComputer, checkDelegation)
 	} else {
-		r.computers(computers, now)
+		r.computers(computers, age, now)
 	}
 	for _, step := range []struct {
 		check *checks.Check
@@ -175,7 +175,7 @@ func howMany[T any](all []T, is func(T) bool) (n int) {
 }
 
 // users runs the checks that look at one account at a time: those in perUser, and the one for krbtgt.
-func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks.Check, now time.Time) {
+func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks.Check, passedOn *signInAge, now time.Time) {
 	r.Users = len(all)
 	unknown, noSignIn, noCreated, signIns, krbtgt := 0, 0, 0, false, false
 	for _, u := range all {
@@ -238,11 +238,12 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 		last, signedIn := days(u.LastSignIn, now)
 		age, made := days(u.Created, now)
 		switch {
+		case passedOn.why != "": // said below
 		case u.SignInUnknown:
 			noSignIn++
 		case !signedIn && !made:
 			noCreated++
-		case signedIn && last > inactiveDays+lateDays:
+		case signedIn && last > inactiveDays+passedOn.days:
 			r.found(checkInactive, rate(checks.Low, checks.Medium), object, fmt.Sprintf("%s was not used for more than %d days", who, inactiveDays), "The last sign-in in the directory is from "+u.LastSignIn.Format("2 January 2006")+".")
 		case !signedIn && age > unusedDays:
 			r.found(checkNeverUsed, rate(checks.Low, checks.Medium), object, who+" was never used", "It was made on "+u.Created.Format("2 January 2006")+".")
@@ -260,6 +261,8 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 	}
 	switch {
 	case r.Enabled == 0: // said above
+	case passedOn.why != "":
+		r.gap(passedOn.why+" So nobody can tell here who is unused.", checkInactive, checkNeverUsed)
 	case signIns:
 		if noSignIn > 0 {
 			r.gap(fmt.Sprintf("Nobody knows here when %d of %d enabled users last signed in: the relay's account may not read it, or this domain controller doesn't know. They can be unused.", noSignIn, r.Enabled), checkInactive, checkNeverUsed)

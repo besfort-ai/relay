@@ -52,7 +52,7 @@ var readable = []string{
 	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
 	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
-	"configurationNamingContext", "ms-DS-MachineAccountQuota", "msDS-EnabledFeatureBL", "memberOf",
+	"configurationNamingContext", "ms-DS-MachineAccountQuota", "msDS-LogonTimeSyncInterval", "msDS-EnabledFeatureBL", "memberOf",
 }
 
 // searchable are attributes that only stand in filters. A filter on a secret attribute would tell
@@ -219,6 +219,7 @@ type session struct {
 
 	members map[string][]Account // what direct found, by group
 	objects int                  // found so far
+	signIns *signInAge           // nil: not asked yet
 }
 
 // open connects and signs in. The caller calls close.
