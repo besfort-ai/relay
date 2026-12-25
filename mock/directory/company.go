@@ -168,7 +168,11 @@ func (s *Server) fill(people int) {
 		s.add(dn, 3000+uint32(i), "person organizationalPerson user computer", "computer", "805306369", name+"$")
 		s.Set(dn, "dNSHostName", strings.ToLower(name)+".birkholm.example")
 		s.Set(dn, "operatingSystem", system)
-		s.Set(dn, "operatingSystemVersion", "10.0 (26100)")
+		version := "10.0 (26100)"
+		if system == "Windows 11 Pro" {
+			version = "10.0 (26200)"
+		}
+		s.Set(dn, "operatingSystemVersion", version)
 		s.Set(dn, "userAccountControl", flags)
 		s.Set(dn, "primaryGroupID", primary)
 		s.Set(dn, "pwdLastSet", s.days(i))

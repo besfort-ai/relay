@@ -101,7 +101,7 @@ var (
 		Leave:   "Never for long. But don't change it twice in a hurry: that breaks all sign-ins until people and services sign in again."}
 	checkOldWindows = &checks.Check{ID: "AD-014", Title: "A computer runs a Windows without free updates, or soon without", Severity: checks.Medium, Unless: "high for a server that already gets none", Docs: docsSupport,
 		Reason:  "New security holes in it stay open, and they are public. Microsoft sells updates for some versions for a while longer; the directory does not say who bought them.",
-		Fix:     "Install a newer Windows or replace the computer. If it has to stay, keep it away from the rest of the network.",
+		Fix:     "Install a newer Windows, for Windows 11 its next version, or replace the computer. If it has to stay, keep it away from the rest of the network.",
 		Example: "A file server that runs Windows Server 2012 R2, or one with a version whose free updates end within half a year.",
 		Repair:  "On the computer itself. Settings > System > About shows its version.",
 		Leave:   "When you buy Microsoft's longer updates for it, or when it can't be replaced, such as the computer of a machine, and it reaches nothing but that machine."}
@@ -170,7 +170,7 @@ var Checks = checks.System{Name: "Active Directory", Note: "**Not in v0.1.0.** I
 	"Who signs in when and from where, and attacks that are going on.",
 	"Backups of the domain controllers, and whether they pass changes on to each other.",
 	"Delegation to certain services only, and delegation that is set on the target. AD-016 looks for delegation to every service.",
-	"Updates that are missing on a Windows that still gets them. AD-014 knows the version only, and can't judge Windows 11, where the end depends on the version and the edition, or systems from other makers.",
+	"Updates that are missing on a Windows that still gets them. AD-014 knows the version only. It can't judge systems from other makers, or a Windows 11 that is newer than this relay.",
 	"Group policies, except the password rules of the whole domain. That is also true for who may add computers to the domain.",
 	"Whether passwords need different kinds of characters, and whether the limit for wrong ones is much too high. AD-018 finds short passwords, and domains without any limit.",
 	"The local administrators of each computer, and whether their passwords are the same everywhere.",
