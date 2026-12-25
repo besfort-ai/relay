@@ -184,6 +184,11 @@ number, these checks have no answer. A description that may hold a password is n
 |---|---|---|
 | `get_device_status` | `diagnostics/system/system_information`, `routes/gateway/status` | Version, and do the gateways work? |
 | `list_interfaces` | `interfaces/overview/interfaces_info` | Interfaces with addresses, VLAN and state |
+| `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
+| `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
+| `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
+
+OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
 
 ## Safety rules in the code
 
@@ -192,7 +197,7 @@ number, these checks have no answer. A description that may hold a password is n
   Use a FortiGate API admin with a read-only profile as the third layer.
   For Active Directory a gate on the connection lets only sign-in, search and sign-out
   through, and only searches for attributes from a fixed list.
-  For OPNsense, too, the requests are GET only, and only for three addresses. OPNsense has no key that
+  For OPNsense, too, the requests are GET only, and only for eight addresses. OPNsense has no key that
   can only read, so this list is what keeps the relay from changing anything.
 - **Credentials stay local.** Tokens live in the operating system's store
   (macOS Keychain, Windows DPAPI, systemd credentials). The config file only

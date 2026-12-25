@@ -3,17 +3,18 @@
 **Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
 
 The relay reads OPNsense firewalls through their API, from version 26.7 on. It was tried with OPNsense
-26.7.11 in a virtual machine, and with a simulated firewall made from the
+26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from the
 [public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.
 
 **OPNsense has no key that can only read.** One with rights to read could also be used to do more. So:
 
-- The relay itself only reads. It sends nothing but GET, and only to three addresses.
+- The relay itself only reads. It sends nothing but GET, and only to eight addresses.
 - The right "System: Deny config write" in step 1 makes OPNsense refuse changes to its settings with this key.
 - Somebody who steals the key could still make the firewall load its saved settings again: the rules, the
   routes, and any interface, also the one to the internet. They could also read every setting of the
-  interfaces, and that can be the password of an internet line. The relay leaves these settings out. Keep
-  the key as safe as a password.
+  interfaces, and that can be a secret for the internet line, for example for DHCPv6. With the right for
+  aliases, they could read the sign-in that is saved for a web page which fills an alias. The relay leaves
+  both out. With the rights for VPN they could also end VPN connections. Keep the key as safe as a password.
 
 ## 1. The user and the key
 
@@ -21,10 +22,13 @@ The relay reads OPNsense firewalls through their API, from version 26.7 on. It w
 
    | Right | For |
    |---|---|
-   | System: Deny config write | refuses changes with this key |
+   | System: Deny config write | refuses changes to the settings with this key |
    | Lobby: Dashboard | name and version |
    | System: Gateways | gateways |
    | Status: Interfaces | interfaces |
+   | Firewall: Rules. Before 26.7.11: **Firewall: Rules [new]** | rules and their counters |
+   | Firewall: Aliases | lists of addresses and ports |
+   | Status: IPsec, Status: OpenVPN, VPN: WireGuard: Status | VPN. Leave out what you don't use |
 
    Put the address of the relay's computer into **Source Networks** of the group, with `/32` at the end. The
    rights then count only from there.
@@ -75,6 +79,23 @@ The relay's computer has to reach the admin page of the firewall. A rule for thi
 
 ## Good to know
 
+- **Some rules in the old form are missing.** OPNsense doesn't send those that are switched off, and it can
+  leave out one whose schedule was not active when the rules were last loaded. Every answer with rules says so.
+- **Rules in the new form are the saved ones,** also with a change that nobody has applied yet. From 26.7.9 on,
+  rules in the old form and those of OPNsense itself are as they were when the rules were last loaded.
+- When the packet filter is switched off in the settings of OPNsense, the relay doesn't see that.
+- A name such as `lan` or `opt1` as a source is the network of that interface, and `lanip` is its address. The
+  list of interfaces has these names as `id`.
+- Rules in the new form whose interface doesn't exist any more are marked `not_applied`.
+- OPNsense counts packets for each rule, but doesn't say when a rule was last used. The numbers can be 5 minutes
+  old.
+- OPNsense calls an IPsec connection "connected" while it only tries. The relay says `up` only when there is
+  a tunnel for traffic. One tunnel is enough for that: others of the same connection can still be missing.
+- OPNsense lists IPsec and WireGuard only while the service runs. When there is none, the answer says so.
+- An OpenVPN client without an address in the VPN is `unknown`: it may only be trying to sign in.
+- An alias can come from a web page. The relay shows only the name of that web server, because a password or a
+  key can stand anywhere in the rest of the address. When an entry of the alias can be a part of such an
+  address, the relay shows none of its web addresses.
 - `HTTP 403` names the right that is missing. `HTTP 401` means that the key, the secret or the user is wrong.
 
 OPNsense is a trademark of Deciso B.V. This project is not affiliated with or endorsed by Deciso.

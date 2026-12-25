@@ -23,7 +23,7 @@ import (
 // An OPNsense firewall works from the config to an answer.
 func TestOPNsenseOnly(t *testing.T) {
 	const secret = "right-7Hs2kW9c"
-	sim := mock.New("other-" + secret)
+	sim := mock.New("other-"+secret, 0)
 	srv := httptest.NewTLSServer(sim)
 	defer srv.Close()
 	pin := sha256.Sum256(srv.Certificate().Raw)

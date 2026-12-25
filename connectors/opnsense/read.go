@@ -122,7 +122,7 @@ type Network struct {
 }
 
 // networks reads the interfaces. The answer also holds every setting of an interface, which can be a
-// password for the internet line. Only the fields named here are taken out of it.
+// secret for the internet line. Only the fields named here are taken out of it.
 func (c *Client) networks(ctx context.Context) ([]Network, error) {
 	type addresses []struct {
 		Address text `json:"ipaddr"`
