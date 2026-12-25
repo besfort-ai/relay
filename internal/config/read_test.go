@@ -75,6 +75,8 @@ func TestMistakes(t *testing.T) {
 		"{\"active_directory\": [{\"name\":\"office\",\"ca_file\":\"C:\\temp\\new.pem\"}]}":                                             "active_directory \"office\": ca_file: in a path, \\ has to stand twice",
 		"{\"active_directory\": [{\"name\":\"office\",\"url\":\"ldaps://dc1\",\"credential\":\"env:A\",\"user\":\"OFFICE\\besfort\"}]}": "active_directory \"office\": user: \\ has to stand twice",
 		"{\"active_directory\": [{\"name\":\"office\",\n\"url\":\"a\"\n\"user\":\"b\"}]}":                                               "line 2: a comma is missing at the end",
+		"{\"opnsense\": [{\"name\":\"edge\",\"ca_file\":\"C:\\temp\\new.pem\"}]}":                                                       "opnsense \"edge\": ca_file: in a path, \\ has to stand twice",
+		`{"opnsense":[{"name":"edge","url":"https://192.0.2.1","credential":"env:X"}]}`:                                                 `opnsense "edge": user is missing`,
 		"{\"fortigate\": [{\"name\":\"fw1\",\"ca_file\":\"C:\\temp\\new.pem\"}]}":                                                       "fortigate \"fw1\": ca_file: in a path, \\ has to stand twice",
 		`{"openbao":{"ca_file":"C:\new.pem"}}`:                                                                                          "ca_file of the server with the keys: in a path, \\ has",
 		`{"infisical":{"ca_file":"C:\new.pem"}}`:                                                                                        "ca_file of the server with the keys: in a path, \\ has",

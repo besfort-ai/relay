@@ -1,0 +1,220 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+// Package opnsense reads OPNsense firewalls through their API.
+package opnsense
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/devicetls"
+)
+
+const (
+	base = "/api/"
+	// maxAnswer is the most the relay reads from the firewall for one request.
+	maxAnswer = 32 << 20
+)
+
+// The addresses the relay may read. OPNsense has no key that can only read: with the rights for these, one
+// can also load the rules, the routes and the interfaces again. So nothing else than these is ever sent.
+const (
+	systemPath   = "diagnostics/system/system_information"
+	gatewaysPath = "routes/gateway/status"
+	networksPath = "interfaces/overview/interfaces_info"
+)
+
+// readPaths says which right in OPNsense each of them needs.
+var readPaths = map[string]string{
+	systemPath:   `"Lobby: Dashboard"`,
+	gatewaysPath: `"System: Gateways"`,
+	networksPath: `"Status: Interfaces"`,
+}
+
+// ErrNotReadOnly means that something else than reading was about to be sent to the firewall.
+var ErrNotReadOnly = errors.New("opnsense: only reading a fixed list of addresses is allowed (read-only connector)")
+
+// ErrIncomplete means that the firewall sent less than a whole answer.
+var ErrIncomplete = errors.New("the answer is not complete")
+
+// gate refuses every request that is not on the list, before anything is sent.
+type gate struct {
+	host string
+	next http.RoundTripper
+}
+
+func (g gate) RoundTrip(r *http.Request) (*http.Response, error) {
+	path, ok := strings.CutPrefix(r.URL.Path, base)
+	_, known := readPaths[path]
+	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.Body != nil || r.URL.Host != g.host || r.URL.RawPath != "" ||
+		!ok || !known || r.URL.RawQuery != "" {
+		return nil, ErrNotReadOnly
+	}
+	return g.next.RoundTrip(r)
+}
+
+// DeviceConfig describes one firewall.
+type DeviceConfig struct {
+	Name, URL string
+	// Key and Secret are the two parts of an API key.
+	Key, Secret string
+	// PinSHA256 or CAFile says which certificate is the right one.
+	PinSHA256, CAFile string
+	Timeout           time.Duration
+}
+
+// Client talks to one firewall.
+type Client struct {
+	name, host, key, secret string
+	http                    *http.Client
+	unusable                error // why nothing can be asked
+}
+
+// Unusable is a firewall that can't be asked, for example because its secret is missing. It stays in
+// the list of devices, and every question to it ends with this error.
+func Unusable(cfg DeviceConfig, why error) *Client {
+	return &Client{name: cfg.Name, host: devicetls.Host(cfg.URL), unusable: why}
+}
+
+// NewClient checks the config and builds a client. It does not contact the firewall.
+func NewClient(cfg DeviceConfig) (*Client, error) {
+	if cfg.Name == "" {
+		return nil, errors.New("opnsense: device needs a name")
+	}
+	host := devicetls.Host(cfg.URL)
+	if host == "" {
+		return nil, fmt.Errorf("opnsense %s: url must be just https://host or https://host:port", cfg.Name)
+	}
+	for what, part := range map[string]string{"user must be the key of the API key": cfg.Key, "the stored credential must be the secret of the API key": cfg.Secret} {
+		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r <= ' ' || r > '~' || r == ':' || r == '=' }) {
+			return nil, fmt.Errorf("opnsense %s: %s and nothing else, without \"key=\" or \"secret=\"", cfg.Name, what)
+		}
+	}
+	tlsCfg, err := devicetls.Config(cfg.PinSHA256, cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("opnsense %s: %w", cfg.Name, err)
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 20 * time.Second
+	}
+	return &Client{
+		name: cfg.Name, host: host, key: cfg.Key, secret: cfg.Secret,
+		http: &http.Client{
+			Timeout: cfg.Timeout,
+			Transport: gate{host: host, next: &http.Transport{
+				Proxy:               nil, // the key goes to the firewall and to nobody else
+				DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+				TLSClientConfig:     tlsCfg,
+				TLSHandshakeTimeout: 10 * time.Second,
+				MaxIdleConns:        4,
+				IdleConnTimeout:     60 * time.Second,
+				ForceAttemptHTTP2:   true,
+			}},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
+}
+
+// get reads one address. Errors never quote the firewall.
+func (c *Client) get(ctx context.Context, path string, into any) error {
+	u := url.URL{Scheme: "https", Host: c.host, Path: base + path}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.SetBasicAuth(c.key, c.secret)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return c.failed(path, devicetls.Error(err, ErrNotReadOnly))
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	switch {
+	case err != nil:
+		return c.failed(path, fmt.Errorf("%w: %w", ErrIncomplete, devicetls.Error(err)))
+	case len(body) > maxAnswer:
+		return c.failed(path, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswer>>20))
+	case res.StatusCode != http.StatusOK:
+		return c.failed(path, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, readPaths[path])))
+	case json.Unmarshal(body, into) != nil: // Go's own errors can quote the firewall
+		return c.failed(path, fmt.Errorf("%w or not in the form OPNsense uses", ErrIncomplete))
+	}
+	return nil
+}
+
+func (c *Client) failed(path string, err error) error {
+	return fmt.Errorf("opnsense %s: GET %s: %w", c.name, base+path, err)
+}
+
+func hint(status int, right string) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return ": the key was refused; check the key and the secret, and whether the user is switched off or has expired"
+	case http.StatusForbidden:
+		return ": the user of the key needs the right " + right
+	case http.StatusNotFound:
+		return ": this version of OPNsense does not know the address"
+	}
+	return ""
+}
+
+// list reads a whole list. OPNsense cuts one after 9,999 entries and only its total says so.
+func list[T any](ctx context.Context, c *Client, path string) ([]T, error) {
+	var answer struct {
+		Total *int `json:"total"`
+		Rows  *[]T `json:"rows"`
+	}
+	if err := c.get(ctx, path, &answer); err != nil {
+		return nil, err
+	}
+	switch {
+	case answer.Total == nil || answer.Rows == nil:
+		return nil, c.failed(path, fmt.Errorf("%w: it has no list", ErrIncomplete))
+	case *answer.Total != len(*answer.Rows):
+		return nil, c.failed(path, fmt.Errorf("%w: %d of %d entries", ErrIncomplete, len(*answer.Rows), *answer.Total))
+	}
+	return *answer.Rows, nil
+}
+
+// flag is yes or no. OPNsense writes it as "1" and "0", and in some lists as true, false or nothing.
+type flag bool
+
+func (f *flag) UnmarshalJSON(b []byte) error {
+	switch strings.Trim(string(b), `"`) {
+	case "1", "true":
+		*f = true
+	case "0", "false", "", "null":
+		*f = false
+	default:
+		return errors.New("neither yes nor no")
+	}
+	return nil
+}
+
+// text is a string that OPNsense sometimes writes as a number, or as null.
+type text string
+
+func (t *text) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, (*string)(t))
+	}
+	switch s := string(b); {
+	case s == "null", s == "false", s == "[]":
+		*t = ""
+	case strings.ContainsAny(s[:1], "-0123456789"):
+		*t = text(s)
+	default:
+		return errors.New("neither a text nor a number")
+	}
+	return nil
+}

@@ -60,6 +60,7 @@ type Report struct {
 	// NotChecked are the checks that could not be done, or not completely.
 	NotChecked []Gap     `json:"not_checked"`
 	Findings   []Finding `json:"findings"`
+	Admins     *Admins   `json:"admins,omitempty"` // only of a backup file
 	// Checks says once for every kind of finding why it matters and how to fix it.
 	Checks []*checks.Check `json:"checks"`
 	Notes  []string        `json:"notes"`
@@ -123,8 +124,9 @@ func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
 
 // ReviewInput is everything the review looks at.
 type ReviewInput struct {
-	VDOM       string // the one that is read, empty on a FortiGate without them
-	FromBackup bool   // the input is from a backup file, not from the device
+	VDOM       string  // the one that is read, empty on a FortiGate without them
+	FromBackup bool    // the input is from a backup file, not from the device
+	Admins     *Admins // only in a backup file
 	Device     string
 	Status     *SystemStatus
 	Policies   []Policy
@@ -756,6 +758,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		"Shadow checks compare object names, \"all\" and \"ALL\"; overlaps between different address objects are not checked.",
 		"Interfaces count as internet-facing when their role is WAN or they are the SD-WAN zone virtual-wan-link.",
 	}, r.Notes...)
+	if r.Admins = in.Admins; in.FromBackup && r.Admins == nil {
+		r.Notes = append(r.Notes, "The backup says nothing about the admins of the FortiGate. That is normal for the backup of a single VDOM, because they belong to the whole FortiGate.")
+	}
 	if len(zones) > 0 {
 		slices.Sort(zones)
 		r.Notes = append(r.Notes, "Zones with such an interface count too: "+strings.Join(checks.Names(zones), ", ")+".")
@@ -1160,6 +1165,9 @@ func (r *Report) Markdown() string {
 		}
 		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\nWhy it matters: %s\n\nWhat to do: %s\n\n",
 			strings.ToUpper(string(f.Severity)), inMarkdown.Replace(f.Title), f.ID, detail, reasons[f.ID], f.Recommendation)
+	}
+	if r.Admins != nil {
+		r.Admins.markdown(&b)
 	}
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Not checked, or not completely\n\n")

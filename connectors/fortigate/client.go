@@ -68,6 +68,7 @@ type Client struct {
 
 	backup map[string][]byte // the answers of a backup file, in place of a device
 	unread map[string]error  // what the backup file doesn't tell
+	admins *Admins           // of a backup file
 
 	unusable error // why nothing can be asked
 

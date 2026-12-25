@@ -73,6 +73,7 @@ can only be read by a service, so there [let systemd start the check](connect.md
 ## Good to know
 
 - **A new key for a device** counts from the next start of the relay.
+  [In which order for a FortiGate](fortigate-setup.md#a-new-key)
 - **When Infisical is away**, a relay that runs goes on. One that starts says what is wrong. When it can
   reach none of its devices without Infisical, it ends. Otherwise it goes on with the others. Start the
   relay again when Infisical is back, then it gets the keys of the rest. It has no copy of them.

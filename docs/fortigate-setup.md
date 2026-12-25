@@ -108,6 +108,50 @@ working because of that. With `env:` and with a key from OpenBao or Infisical it
 doesn't know it either for a key that an older version stored, and after a change by hand with `systemd-creds` it still
 shows the older day. Store the key again with `besfort secret set`, then the day is right.
 
+### A new key
+
+Take a second admin for it. Then both keys work for a while, and you see that the new one is good before the old one is gone:
+
+1. Make another REST API admin in the same way, for example `besfort-2`, with the same profile and the same trusted host.
+2. Store its key under the name you have already. A relay that runs goes on with the old key.
+   - On the computer itself: with the command from above.
+   - In a container: with the lines for the key from [step 2 of its guide](container.md#2-the-folders-and-the-keys).
+   - In [OpenBao](openbao.md#1-store-the-keys) or [Infisical](infisical.md#1-store-the-keys): where the old one is.
+   - With `env:`: put it into the variable, in the terminal where you start the AI client or `besfort run`.
+   - In the extension for Claude Desktop: in its settings. There is no check for it before it runs, so go on with step 4.
+3. Run `besfort check`, which takes the new key. For the service on Linux,
+   [let systemd start the check](connect.md#linux). In a container, it is `relay check` from
+   [step 3 of its guide](container.md#3-check-and-connect).
+
+   Does it say `HTTP 401`? Then don't just try again: **after three refused keys the FortiGate blocks this computer for a
+   while, and the relay that runs with the old key, too.** Look for the reason first, usually the trusted host or a key that
+   wasn't copied whole. Don't restart the relay before the check says `ok`.
+4. Start every relay on this computer again. This takes some seconds, with a long record of calls up to a minute. Ask
+   questions from that moment again.
+   - With an AI client: quit the client and open it again. Closing the window is often not enough.
+   - The service on Linux: `systemctl restart besfort`.
+   - In a container: `docker compose restart`, in the folder with `compose.yaml`.
+   - `besfort run` in a terminal: press Ctrl and C, then start it again.
+   - The service on Windows, in PowerShell opened with "Run as administrator":
+
+     ```powershell
+     Stop-ScheduledTask -TaskName "Besfort relay"
+     Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+     Start-ScheduledTask -TaskName "Besfort relay"
+     ```
+
+5. **Only for the extension for Claude Desktop:** ask something about this FortiGate now, while the old admin is still there.
+   This is the check for the new key. It counts only when you really quit Claude Desktop in step 4. With `HTTP 401`, the
+   trusted host is wrong or the key wasn't copied whole. Correct that, then quit Claude Desktop and open it again. Only then
+   ask again: until the restart the relay can go on saying `HTTP 401`, and here, too, the third refused key blocks this
+   computer. Go on only after an answer.
+6. Delete the old admin on the FortiGate, and ask something about this FortiGate. An answer shows that the relay has the new
+   key. The check or step 5 has shown that the new key is good. So `HTTP 401` now means that a relay still has the old one:
+   start it again.
+
+When you make a new key for the same admin instead, the FortiGate can refuse the old one from that moment on. The answers
+say `HTTP 401` until you have stored the new key and started the relay again.
+
 ## 3. Certificate
 
 FortiGates usually present a self-signed certificate. Pin it:
@@ -168,9 +212,10 @@ client sees the names and says which one it asks.
 - `besfort check` asks up to 50 at the same time and lists them in the order of the config. At the end it names the
   ones that failed. **Not in v0.1.0:** there it asks one after the other, so silent ones take their time.
 - One that hangs or is gone takes nothing from the others, and the start of the relay waits for none of them.
-- All of them together share the limit of 60 calls a minute, at most 10 at once. When somebody asks about every
-  FortiGate, that can be too few. With 50 of them, `"calls_per_minute": 300` at the top of the config allows 50 at once for an
-  AI client on the same computer. Through a Besfort server it stays at 16 at once.
+- All of them together share one limit: 60 calls a minute, at most 10 at once. **Not in v0.1.0:** from 11 FortiGates on it
+  grows, so that one question to each of them fits: with 50 it is 300 a minute, 50 at once. It never grows over 600 a
+  minute, 100 at once. `calls_per_minute` at the top of the config sets another number, in v0.1.0 too. Through a Besfort
+  server it stays at 16 at once.
 
 Tried with 50 simulated FortiGates, among them slow and silent ones, one with a wrong certificate and one that was gone.
 
@@ -194,6 +239,16 @@ value from the error.
 Better, give the FortiGate a stable certificate: import one and set it as
 `admin-server-cert`. Then the pin survives reboots. If it comes from your own
 CA, use `ca_file` instead of a pin.
+
+## What the relay doesn't see: the admins
+
+The relay can't tell you who may sign in to the FortiGate. On a FortiGate 7.4.14 that we tried, the question
+for its admins got an empty list, although it has some. A key sees only admins with the same rights as itself or fewer, said
+Fortinet's staff [in 2020](https://community.fortinet.com/t5/Support-Forum/Using-the-API-to-retrieve-admin-accounts/m-p/3777).
+Don't give the key more rights for it.
+
+To check your admins, look under System > Administrators on the FortiGate. **Not in v0.1.0:** the
+[review of a backup file](backup-review.md#3-look-at-the-admins) lists them.
 
 ## What the relay never does
 

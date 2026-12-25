@@ -423,6 +423,7 @@ leaves
 left
 less
 let
+lets
 letter
 letters
 level
@@ -455,7 +456,6 @@ logon
 long
 longer
 look
-looked
 looking
 looks
 lower
@@ -557,6 +557,7 @@ open
 openbao
 opened
 opens
+opnsense
 opposite
 option
 options
@@ -730,6 +731,7 @@ source_ip
 sources
 speak
 special
+ssh
 stand
 stands
 start

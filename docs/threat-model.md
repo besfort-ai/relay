@@ -1,14 +1,15 @@
 # Threat model
 
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
-switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
-Linux, the check for the relay's own keys, a server that lets an AI client read only some of the devices, and
-the fingerprints for a server of what a finding is about.
+switches, Active Directory and OPNsense, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI
+clients on Linux, the check for the relay's own keys, a limit of calls that grows with the number of devices, a server
+that lets an AI client read only some of the devices, the fingerprints for a server of what a finding is about, and the
+list of admins from a backup file.
 
-Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
-a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
-[Its files](#the-relays-own-files) and the [connection to a server](#connection-to-a-besfort-server) have
-sections of their own.
+Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
+OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
+[backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
+[connection to a server](#connection-to-a-besfort-server) have sections of their own.
 
 ## What we protect
 
@@ -17,6 +18,7 @@ sections of their own.
 | FortiGate API token | Read access to the whole firewall config |
 | Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Password of the Active Directory account | Sign-in to the domain as an ordinary user |
+| OPNsense API key | Read access to gateways and to every setting of the interfaces, which can be the password of an internet line. It can also make the firewall load its saved rules, routes and interfaces again, because OPNsense has no key that can only read |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -29,6 +31,7 @@ flowchart LR
   R -->|GET only| F[FortiGate<br/>output treated as untrusted]
   R -->|SNMP, reads only| W[Switch<br/>output treated as untrusted]
   R -->|sign-in and search only| D[Domain controller<br/>output treated as untrusted]
+  R -->|GET only| P[OPNsense<br/>output treated as untrusted]
   R --- S[(OS credential store)]
   R -->|only at the start, reads| O[(OpenBao or Infisical, if used)]
   R --> A[(Audit file)]
@@ -43,6 +46,7 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | The same for Active Directory | A gate on the connection lets only sign-in, search and sign-out through; an ordinary account without admin rights | `TestGate`, `TestConnector` |
+| The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only three addresses. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
 | Passwords, hashes or recovery keys are read from Active Directory | Only attributes from a fixed list are asked for, the gate refuses others; descriptions that may hold a password are removed, but the relay can miss some | `TestGate`, `TestConnector`, `TestDescriptions` |
 | A name typed by a person or the model changes the search in Active Directory | Text goes into a search only in escaped form | `TestSearchTricks` |
 | Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
@@ -54,7 +58,7 @@ not trusted either: a comment field can carry text written for the model.
 | Model or injected text makes the relay change a switch | The relay's own SNMP code builds only Get, GetNext and GetBulk; a read-only user on the switch | `TestOnlyRequestsThatRead` |
 | Somebody between relay and switch reads or changes the answers | SNMPv3 with sign-in (SHA-2) and encryption (AES). Wrongly signed, old and foreign answers are not used. SNMPv2c only with a setting for each switch, and `check` and the status say that it is readable. A config with a field twice is refused, because one switch could get the settings of another | `TestForgedAnswers`, `TestSwitches`, `TestCheckOfSwitches`, `TestAFieldThatIsThereTwice` |
 | A switch sends endless, huge or broken answers | At most 500,000 rows and 64 MB for one call, a time limit, no table read in circles. What is not complete is an error, never a shorter list | `TestBrokenDevices`, `TestTheSameRowsForEveryTime`, `FuzzReadPDU`, `FuzzReadV3` |
-| Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
+| Model floods the device with calls | Rate limit (60 a minute, up to 600 with many devices), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
 | A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey` |
@@ -84,7 +88,7 @@ change a folder or a file that was there before.
 
 | Threat | Control in code | Test |
 |---|---|---|
-| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
+| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. Of an admin, the relay reads only named settings, never an e-mail address or a phone number. Of a password or an SSH key it keeps only that there is one. A line with more values than its setting can have ends the reading, because it can hold a piece of the next line. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestAdminsOfABackup`, `TestEveryFieldOfAnAdmin`, `TestDamagedAdmins`, `TestBackupWithTwoLinesInOne`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
 | A made-up file keeps the relay busy or fills the memory | 32 MB, 20,000 entries of a kind (50,000 for addresses), 5,000 names in a line, 500,000 names in all lists, 4,096 bytes for a name or value. Beyond that, the relay refuses the file. With too many address objects or members of their groups, it leaves out only these, and says so if a policy needs them. Ctrl-C stops a review | `TestBackupAtTheLimits`, `TestBackupWithoutAddresses`, `TestBackupReviewStops` |
 | A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show | `TestBackupRefused`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
 
@@ -154,7 +158,7 @@ can read and change what goes through, if the relay trusts that authority.
   If you need that proof, copy the file to another machine, or keep the number of
   events and the last hash there. Later, the event with that `seq` must still have that hash.
 - The audit file has no limit. An AI client that keeps asking with the longest arguments adds about 500 MB
-  a day. It can be several times as much with a higher `calls_per_minute`, or when many secrets in the
+  a day. It can be several times as much with more than 10 devices or a higher `calls_per_minute`, or when many secrets in the
   arguments are replaced by a longer note. When the disk is full, the relay gives no more answers from devices.
 - Injection detection is a list of patterns, so it can be bypassed. The tools are
   read-only, so the worst case is a misleading explanation, not a change.

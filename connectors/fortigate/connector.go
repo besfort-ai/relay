@@ -346,7 +346,7 @@ func (c *Connector) Review(ctx context.Context, d *Client) (*Report, error) {
 	}
 	passwords, perr := d.PasswordPolicy(ctx)
 	in := ReviewInput{
-		VDOM: d.vdom, FromBackup: d.backup != nil,
+		VDOM: d.vdom, FromBackup: d.backup != nil, Admins: d.admins,
 		Addresses: addresses[0], Addresses6: addresses[1], AddressesUnread: aerr,
 		Device: d.Name(), Status: status, Policies: policies, Services: services, ServicesUnread: verr, Hits: hits,
 		Interfaces: interfaces, InterfacesUnread: unread, Zones: zones, ZonesUnread: zerr, SDWANUnread: serr, HitsUnread: herr, ScheduleEnds: ends, scheduleTimes: times, SchedulesUnread: eerr, PasswordPolicy: passwords, PasswordsUnread: perr, Now: c.now(),
