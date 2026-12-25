@@ -1,5 +1,7 @@
 # The extension for Claude Desktop
 
+**Not in v0.1.0.** That release has no such file, so take [the other way](claude-desktop.md) with it.
+
 One file for macOS and Windows. You enter the address and the key in a window and need no config file. A terminal is only
 needed to check the download. It is for one FortiGate, without a Besfort server. With several FortiGates, take [the other way](claude-desktop.md).
 
@@ -19,7 +21,7 @@ open until you have entered it in step 2.
 ## 2. Install the extension
 
 1. Download the file that ends with `claude-desktop.mcpb` from the
-   [releases](https://github.com/besfort-ai/relay/releases). Releases after v0.1.0 have it.
+   [releases](https://github.com/besfort-ai/relay/releases).
 2. [Check that it is the file we built](start.md#1-download). The program inside can read your firewall, and it has no
    signature that Claude Desktop, macOS or Windows would check.
 3. In Claude Desktop, open Settings > Desktop app and choose "Manage" next to Extensions. Then "Advanced settings", and

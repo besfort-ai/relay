@@ -92,7 +92,7 @@ Your AI client starts the relay itself. So close the client, copy the new progra
 
 A relay on macOS that is connected to a server works the same way: end `besfort run`, swap, and start it again.
 
-The [extension for Claude Desktop](claude-desktop-extension.md) is one file: install the new one
+The [extension for Claude Desktop](claude-desktop-extension.md), which isn't in v0.1.0, is one file: install the new one
 over it.
 
 ## 5. Go back
