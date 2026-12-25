@@ -21,6 +21,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
@@ -211,6 +212,14 @@ func deviceNames(clean *support.Cleaner, cfg *config.Config) map[string]string {
 		clean.Call(fmt.Sprintf("[file %d]", n), d.CAFile)
 		callFolders(clean, "[a folder]", d.CAFile)
 	}
+	for i, d := range cfg.OPNsense {
+		n := len(cfg.FortiGate) + len(cfg.Switches) + len(cfg.ActiveDirectory) + i + 1
+		name[d.Name] = fmt.Sprintf("device %d", n)
+		clean.Call(name[d.Name], d.Name)
+		clean.Call(fmt.Sprintf("[address %d]", n), addresses(d.URL)...)
+		clean.Call(fmt.Sprintf("[file %d]", n), d.CAFile)
+		callFolders(clean, "[a folder]", d.CAFile)
+	}
 	clean.Call("[the audit file]", cfg.AuditFile)
 	callFolders(clean, "[a folder]", cfg.AuditFile)
 	if v := cfg.OpenBao; v != nil {
@@ -335,6 +344,27 @@ func deviceList(cfg *config.Config, res *secrets.Resolver) []device {
 			return "", err
 		}})
 	}
+	for _, d := range cfg.OPNsense {
+		list = append(list, device{d.Name, fmt.Sprintf("OPNsense, key in %s, %s, time limit %d s", keptIn(d.Credential), certificate(d.PinSHA256, d.CAFile), int(d.Timeout().Seconds())), func(ctx context.Context) (string, error) {
+			secret, err := res.Resolve(ctx, d.Credential)
+			if err != nil {
+				return "", err
+			}
+			client, err := opnsense.NewClient(opnSense(d, secret))
+			if err != nil {
+				return "", err
+			}
+			conn, err := opnsense.New(client)
+			if err != nil {
+				return "", err
+			}
+			st, err := conn.Status(ctx, d.Name)
+			if err != nil {
+				return "", err
+			}
+			return ", OPNsense " + st.Version, nil // the connector takes only digits, points and the number of a patch
+		}})
+	}
 	return list
 }
 
@@ -455,10 +485,11 @@ func ownTools() map[string]bool {
 	firewalls, err := fortigate.New()
 	sw, err2 := switches.New()
 	domains, err3 := activedirectory.New()
-	if errors.Join(err, err2, err3) != nil {
+	others, err4 := opnsense.New()
+	if errors.Join(err, err2, err3, err4) != nil {
 		return names
 	}
-	for _, t := range slices.Concat(firewalls.Tools(), sw.Tools(), domains.Tools()) {
+	for _, t := range slices.Concat(firewalls.Tools(), sw.Tools(), domains.Tools(), others.Tools()) {
 		names[t.Name] = true
 	}
 	return names
