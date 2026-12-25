@@ -9,7 +9,7 @@ You open no port. The relay's key is made on this computer and never leaves it.
 The server's page can show your devices: once a minute the relay checks them and tells the server
 their name, address, firmware version, whether they answer, and if not, why. Their credentials stay with the relay.
 
-Does the relay have to run in Docker? Then follow [its own guide](container.md) instead of this page. Version v0.1.0 can't do that yet.
+Does the relay have to run in Docker? Then follow [its own guide](container.md) instead of this page.
 
 ## 1. Connect
 
@@ -48,9 +48,6 @@ computer that nobody else uses, because another user could take the server's pla
 | macOS | your keychain | yourself |
 
 ### Behind a company proxy
-
-Version v0.1.0 uses a proxy in the same way, but its messages say less. **Not in v0.1.0:** the name of the authority in the
-message about the certificate, and what `besfort status` says about WebSocket.
 
 Best is a rule that lets this computer reach the address of your Besfort server directly, or at least a proxy that
 doesn't open this traffic. A proxy that opens it can read all questions and answers, and can ask questions itself.

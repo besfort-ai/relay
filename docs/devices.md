@@ -3,7 +3,7 @@
 What the relay reads, and on what it was really tried. "Simulated" means a program of ours that answers
 like the device. It can have the same mistake as the relay, so it proves less than a real device.
 
-**Not in v0.1.0:** every device but the FortiGate, address translation, and where an object is used.
+**Not in v0.2.0:** the port of a device over all switches, and the port forwards of an OPNsense.
 
 <!-- Made from the code by: make docs -->
 

@@ -100,10 +100,10 @@ an old copy is still on the computer, the relay says where, and that an Administ
 On Linux the credential is only readable for a service with `LoadCredentialEncrypted=fortigate-fw1`
 in its unit ([example](../service/besfort.service)).
 
-**Not in v0.1.0,** so [build the relay yourself](start.md#newer-than-the-release) for it: if your company keeps its secrets in [OpenBao](openbao.md) or
+If your company keeps its secrets in [OpenBao](openbao.md) or
 [Infisical](infisical.md), the relay can read the key from there.
 
-**Not in v0.1.0:** `besfort check` says on which day the relay stored a key, and from 180 days on it advises a new one. Nothing stops
+`besfort check` says on which day the relay stored a key, and from 180 days on it advises a new one. Nothing stops
 working because of that. With `env:` and with a key from OpenBao or Infisical it doesn't know the day. On Linux it
 doesn't know it either for a key that an older version stored, and after a change by hand with `systemd-creds` it still
 shows the older day. Store the key again with `besfort secret set`, then the day is right.
@@ -194,7 +194,7 @@ until it is up, then restart the relay. Too many requests also lead to `HTTP 429
 A question that gets no answer can also have been a try with a wrong key. When the FortiGate
 is too slow, or you stop a question, the relay waits a minute before it asks again, and 5
 minutes when that goes on. Until then the error says what happened last. A key that worked
-before gets one more try first. **Not in v0.1.0:** you are free at once when you stop a question, but the relay
+before gets one more try first. **Not in v0.2.0:** you are free at once when you stop a question, but the relay
 goes on waiting for its answer, up to the time limit and for one such question at a time. A good answer
 shows that the key is right, and then nobody has to wait.
 
@@ -212,11 +212,11 @@ One relay can read many of them. Give each one its own entry in the config, with
 client sees the names and says which one it asks.
 
 - `besfort check` asks up to 50 at the same time and lists them in the order of the config. At the end it names the
-  ones that failed. **Not in v0.1.0:** there it asks one after the other, so silent ones take their time.
+  ones that failed.
 - One that hangs or is gone takes nothing from the others, and the start of the relay waits for none of them.
-- All of them together share one limit: 60 calls a minute, at most 10 at once. **Not in v0.1.0:** from 11 FortiGates on it
+- All of them together share one limit: 60 calls a minute, at most 10 at once. From 11 FortiGates on it
   grows, so that one question to each of them fits: with 50 it is 300 a minute, 50 at once. It never grows over 600 a
-  minute, 100 at once. `calls_per_minute` at the top of the config sets another number, in v0.1.0 too. Through a Besfort
+  minute, 100 at once. `calls_per_minute` at the top of the config sets another number. Through a Besfort
   server it stays at 16 at once.
 
 Tried with 50 simulated FortiGates, among them slow and silent ones, one with a wrong certificate and one that was gone.
@@ -236,9 +236,8 @@ is the most that the relay had in use:
 | rules of 50 at the same time | 9 seconds, 160 MB | 45 seconds, 1.3 GB |
 
 The time of a real FortiGate comes on top. Of all calls, four work on a large answer at the same time, and the others wait for
-their turn. **Not in v0.1.0:** there all work at the same time, so many large FortiGates at once need more memory. A waiting call keeps the text of its answer, so with more FortiGates at the same time the memory still grows, only
-more slowly. A call ends after two minutes at the latest: with many
-large FortiGates, ask for the reviews one after the other.
+their turn. A waiting call keeps the text of its answer, so with more FortiGates at the same time the memory still grows, only
+more slowly. A call ends after two minutes at the latest: with many large FortiGates, ask for the reviews one after the other.
 
 ### Certificate changed
 
@@ -268,7 +267,7 @@ for its admins got an empty list, although it has some. A key sees only admins w
 Fortinet's staff [in 2020](https://community.fortinet.com/t5/Support-Forum/Using-the-API-to-retrieve-admin-accounts/m-p/3777).
 Don't give the key more rights for it.
 
-To check your admins, look under System > Administrators on the FortiGate. **Not in v0.1.0:** the
+To check your admins, look under System > Administrators on the FortiGate. The
 [review of a backup file](backup-review.md#3-look-at-the-admins) lists them.
 
 ## What the relay never does

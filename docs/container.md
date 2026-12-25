@@ -1,7 +1,5 @@
 # Run the relay in a container
 
-**Not in v0.1.0.** The newest release can't do what this page needs.
-
 For a computer that runs its programs in Docker. The relay in it is connected to a Besfort server. There is no ready image
 to download yet: you build it from a release, which takes a minute. The image has only the relay and the certificate authorities
 of the internet in it, no shell, and it never runs as root.
