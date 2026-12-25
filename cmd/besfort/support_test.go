@@ -393,7 +393,7 @@ func TestSupportKnowsAllFolders(t *testing.T) {
 			[]string{in("Our Company Network Device"), in("Our Company Network Record"), in("Our Company Network Bao"), in("Our Company Network Infisical")},
 		},
 		"written in other ways": {
-			`{"audit_file":"` + strings.ReplaceAll(json("Our \\u0026 Company Network Record"), "/", `\/`) + `","openbao":{"ca_file":"` + strings.ReplaceAll(json("Our 19\\\" Company Network Bern"), "/Management", "//Management") + `"},
+			`{"audit_file":"` + strings.NewReplacer("/", `\/`, "&", `\u0026`).Replace(json("Our & Company Network Record")) + `","openbao":{"ca_file":"` + strings.NewReplacer("/Management", "//Management", `"`, `\"`).Replace(json(`Our 19" Company Network Bern`)) + `"},
 			"infisical":{"ca_file":"../B\u00fcro Company Network Bern//My Company Network file"}}`,
 			[]string{in("Our & Company Network Record"), in(`Our 19" Company Network Bern`), filepath.Join(top, "Büro Company Network Bern", "My Company Network file"), filepath.FromSlash("../Büro Company Network Bern/My Company Network file")},
 		},
