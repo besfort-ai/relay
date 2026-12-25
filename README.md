@@ -90,7 +90,8 @@ and the certificate are new at every start.
 
 [Connect your AI client](docs/claude-desktop.md): Claude Desktop, Claude Code and other MCP clients,
 local models too. Then ask in your own words.
-Every call is a line in a file on your machine. `besfort audit verify` shows if somebody changed one
+Every call is a line in a file on your machine. `besfort audit` shows the last ones, and `besfort audit verify`
+shows if somebody changed one
 ([limits](docs/threat-model.md#known-gaps)).
 Denied calls above 20 a minute are counted together.
 
