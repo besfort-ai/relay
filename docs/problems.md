@@ -84,8 +84,8 @@ Each client starts a relay of its own, and some start one for every window. They
 - **The record:** they write into one file, one line after the other. `besfort audit` shows with each call which client asked.
 - **The limit:** each relay counts its own calls. Two of them can ask a device twice as often.
 - **A new key, or a change in the config:** each relay reads them only when it starts. So restart every client.
-- **A wrong key:** each relay tries it. A FortiGate blocks the computer after a few of these. So quit the clients
-  first, then correct the key and run `besfort check`.
+- **A wrong key:** each relay tries it. A FortiGate blocks the computer after a few of these, and a domain can lock
+  the account. So quit the clients first, then correct the key and run `besfort check`.
 
 This is also true on Linux when the relays run [under a user of their own](linux-ai-client.md).
 
