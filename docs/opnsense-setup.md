@@ -79,6 +79,9 @@ The relay's computer has to reach the admin page of the firewall. A rule for thi
 
 ## Good to know
 
+- **The relay does not read port forwards.** One that is set to "Pass" lets traffic in without a rule, so no answer
+  shows it. Look at Firewall > NAT > Destination NAT yourself. One set to "Register rule" has a rule, which is among
+  those that OPNsense makes itself: ask for them too.
 - **Some rules in the old form are missing.** OPNsense doesn't send those that are switched off, and it can
   leave out one whose schedule was not active when the rules were last loaded. Every answer with rules says so.
 - **Rules in the new form are the saved ones,** also with a change that nobody has applied yet. From 26.7.9 on,

@@ -144,6 +144,9 @@ func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*Clien
 const OldRules = "Rules in the old form that are switched off are missing here, because OPNsense does not send them. One whose schedule was not active when the rules were last loaded can be missing, too. " +
 	"OPNsense does not say when a rule in the old form is only for one VLAN priority."
 
+// Forwards is a way in that no rule shows.
+const Forwards = "The relay does not read port forwards. One that is set to Pass lets traffic in without a rule, so it is missing here. Look in OPNsense under Firewall, NAT, Destination NAT."
+
 const forOPNsense = "Works for OPNsense. "
 
 // Tools implements sdk.Connector. Every tool here is read-only.
@@ -162,7 +165,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 			}),
 		sdk.MustTool("list_firewall_rules", "List firewall rules",
 			forOPNsense+"Rules in the order in which the firewall looks at them: for all or several interfaces first, then for groups, then for one interface. "+
-				"A rule with quick decides at once. Without quick, the last rule that fits decides, and only when no rule with quick fits. Traffic that no rule allows is blocked. "+
+				"A rule with quick decides at once. Without quick, the last rule that fits decides, and only when no rule with quick fits. Traffic that no rule allows is blocked, except through a port forward set to Pass, which is not in this list. "+
 				"In sources and destinations, a name such as lan or opt1 is the network of the interface with this id, and lanip its address: list_interfaces has the ids. "+
 				"packets can be 5 minutes old. It counts since the rules were last loaded, or longer when OPNsense is set to keep the counters; when it is missing, it is not known. "+
 				"Rules in the new form are the saved ones, also with changes that nobody has applied yet. Those in the old form and OPNsense's own can be as they were when the rules were last loaded.",
@@ -176,7 +179,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 					if err != nil {
 						return nil, nil, err
 					}
-					kept, notes := []Rule{}, []string{OldRules}
+					kept, notes := []Rule{}, []string{OldRules, Forwards}
 					if note != "" {
 						notes = append(notes, note)
 					}
