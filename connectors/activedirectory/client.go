@@ -26,6 +26,7 @@ import (
 
 	"github.com/besfort-ai/relay/internal/crash"
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 var (
@@ -36,10 +37,10 @@ var (
 )
 
 const (
-	pageSize = 1000 // the most a domain controller sends at once by default
+	pageSize = 500 // a domain controller sends up to 1,000 at once by default, but one page has to fit into memory 16 times
 	maxPages = 5000
 	// With the groups that each one is in, the objects are larger.
-	groupPageSize = 100
+	groupPageSize = 50
 )
 
 func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxMessageBytes, maxNesting }
@@ -74,13 +75,15 @@ type DeviceConfig struct {
 
 // Client reads one domain.
 type Client struct {
-	cfg     DeviceConfig
-	host    string
-	tls     *tls.Config
-	limit   int // bytes the relay reads for one tool call
-	objects int // the same for objects
-	groups  int // groups inside a group that the relay follows
-	now     func() time.Time
+	cfg      DeviceConfig
+	host     string
+	tls      *tls.Config
+	limit    int // bytes the relay reads for one tool call
+	objects  int // the same for objects
+	groups   int // groups inside a group that the relay follows
+	unseen   int // members that no search finds
+	inGroups int // members in all lists of groups
+	now      func() time.Time
 
 	unusable error // why nothing can be asked
 
@@ -119,7 +122,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
-	return &Client{cfg: cfg, host: host, tls: t, limit: maxAnswerBytes, objects: maxObjects, groups: maxGroups, now: time.Now, turn: make(chan struct{}, 1)}, nil
+	return &Client{cfg: cfg, host: host, tls: t, limit: maxAnswerBytes, objects: maxObjects, groups: maxGroups, unseen: maxUnseen, inGroups: maxInGroups, now: time.Now, turn: make(chan struct{}, 1)}, nil
 }
 
 // Name is the domain's name in the relay.
@@ -217,10 +220,12 @@ type session struct {
 	root *ldap.Entry
 	base string // the domain, such as DC=example,DC=lan
 
-	members map[string][]Account // what direct found, by group
-	objects int                  // found so far
-	signIns *signInAge           // nil: not asked yet
-	now     time.Time
+	members  map[string][]Account // what direct found, by group
+	objects  int                  // found so far
+	unseen   int                  // members so far that only the list of a group has
+	inGroups int                  // members so far in all lists of groups
+	signIns  *signInAge           // nil: not asked yet
+	now      time.Time
 }
 
 // open connects and signs in. The caller calls close.
@@ -390,6 +395,48 @@ func (s *session) reason(err error) error {
 	return reason
 }
 
+// room waits until the relay has room for a call that reads much.
+func (s *session) room() error {
+	if (s.objects+s.unseen+s.inGroups/10 > manyObjects || s.gate.all.Load() > manyBytes) && sdk.Room(s.ctx) != nil {
+		return s.failed("search", nil)
+	}
+	return nil
+}
+
+// members counts the values of the two lists that say who is in which group. All others are short.
+func members(e *ldap.Entry) (n int) {
+	for _, a := range e.Attributes {
+		if name, _, _ := strings.Cut(strings.ToLower(a.Name), ";"); name == "member" || name == "memberof" {
+			n += len(a.ByteValues)
+		}
+	}
+	return n
+}
+
+// tooLong refuses values that are longer than Active Directory lets them be. Names stand in an answer many
+// times, such as those of groups with each of their members.
+func tooLong(e *ldap.Entry) error {
+	if len(e.DN) > maxDN {
+		return broken("distinguishedName")
+	}
+	for _, a := range e.Attributes {
+		name, _, _ := strings.Cut(strings.ToLower(a.Name), ";")
+		most := maxValue
+		switch name {
+		case "samaccountname", "cn", "displayname", "name":
+			most = maxName
+		case "member", "memberof":
+			most = maxDN
+		}
+		for _, v := range a.ByteValues {
+			if len(v) > most {
+				return broken(name)
+			}
+		}
+	}
+	return nil
+}
+
 // search calls each for every object found, through all pages.
 func (s *session) search(base string, scope int, filter string, attributes []string, each func(*ldap.Entry) error) error {
 	limit := int(math.Ceil(s.c.cfg.Timeout.Seconds())) // 0 would mean no limit
@@ -411,7 +458,20 @@ func (s *session) search(base string, scope int, filter string, attributes []str
 			return fmt.Errorf("active directory %s: search: %w", s.c.cfg.Name, errTooManyThings)
 		}
 		for _, e := range found.Entries {
-			if err := each(e); err != nil {
+			s.inGroups += members(e)
+		}
+		if s.inGroups > s.c.inGroups {
+			return fmt.Errorf("active directory %s: search: %w", s.c.cfg.Name, errTooManyInGroups)
+		}
+		if err := s.room(); err != nil {
+			return err
+		}
+		for _, e := range found.Entries {
+			err := tooLong(e)
+			if err == nil {
+				err = each(e)
+			}
+			if err != nil {
 				return fmt.Errorf("active directory %s: %w", s.c.cfg.Name, err)
 			}
 		}

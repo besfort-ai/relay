@@ -184,13 +184,13 @@ func TestReviewChecks(t *testing.T) {
 	pages := 0
 	for _, r := range many.dir.Requests() {
 		if strings.Contains(r, "attribute=memberOf") {
-			if pages++; !strings.Contains(r, "size=100") {
+			if pages++; !strings.Contains(r, "size=50") {
 				t.Errorf("a page of groups with their own groups: %s", r)
 			}
 		}
 	}
-	if pages != 3 {
-		t.Errorf("%d pages of groups, want 3", pages)
+	if pages != 6 {
+		t.Errorf("%d pages of groups, want 6", pages)
 	}
 	// Domain Admins has three enabled members, two of them through a group. Five are fine.
 	for n, want := range map[int]int{2: 0, 3: 1} {
@@ -632,7 +632,7 @@ func TestReviewOfALargeDomain(t *testing.T) {
 	if r.Users != people || r.Total != r.Counts["high"]+r.Counts["medium"]+r.Counts["low"] || r.Total < 2000 || len(r.Findings) != 200 || !r.More {
 		t.Errorf("%d users, %d findings, %v, %d on this page", r.Users, r.Total, r.Counts, len(r.Findings))
 	}
-	// The users come 1,000 at a time. A question for each of them would be 20,000.
+	// The users come 500 at a time. A question for each of them would be 20,000.
 	if n := len(l.dir.Requests()); n > 200 {
 		t.Errorf("the domain controller was asked %d times", n)
 	}

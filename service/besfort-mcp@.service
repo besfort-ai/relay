@@ -23,6 +23,9 @@ UMask=0077
 # When the client is gone, calls that still run get a moment, so that the audit file is complete.
 TimeoutStopSec=20
 
+# With a few devices the relay needs far less. When something goes wrong, it ends and not the programs beside it.
+MemoryMax=50%
+
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -33,6 +33,21 @@ func (c *Client) Limit(bytes int) { c.limit = bytes }
 // LimitObjects sets how many objects the relay reads for one tool call.
 func (c *Client) LimitObjects(n int) { c.objects = n }
 
+// LimitUnseen sets how many members that no search finds the relay reads for one tool call.
+func (c *Client) LimitUnseen(n int) { c.unseen = n }
+
+// LimitInGroups sets how many members in all lists of groups the relay reads for one tool call.
+func (c *Client) LimitInGroups(n int) { c.inGroups = n }
+
+// The limits for the length of values, and from how many objects on a call waits for room.
+const (
+	MaxName, MaxDN, MaxValue, MaxPath = maxName, maxDN, maxValue, maxPath
+	ManyObjects                       = manyObjects
+)
+
+// TooLong is the check of each object for values that are too long.
+var TooLong = tooLong
+
 // LimitGroups sets how many groups inside a group the relay follows.
 func (c *Client) LimitGroups(n int) { c.groups = n }
 

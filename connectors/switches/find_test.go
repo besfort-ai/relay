@@ -20,6 +20,7 @@ import (
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/internal/snmp"
 	mock "github.com/besfort-ai/relay/mock/snmp"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 const (
@@ -433,6 +434,43 @@ func TestFindWithoutATurn(t *testing.T) {
 	f, err := c.Find(ctx, wanted)
 	if err != nil || len(f.NotRead) != 21 || f.NotRead[0].Why != "switch a slow one 00: it did not give the whole answer in time" || f.NotRead[20].Why != "switch floor: it was not asked, because the others took all the time" {
 		t.Errorf("%v %+v", err, f)
+	}
+}
+
+// Only two switches of one search have a large table in memory at the same time, and then the others get their turn.
+func TestFindWithLargeTables(t *testing.T) {
+	t.Parallel()
+	v := mock.Switch()
+	for i := range 10_001 {
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.2.2.1.2.1.2.0.0.%d.%d.%d", i>>16, i>>8&255, i&255), "int", 1)
+	}
+	var clients []*switches.Client
+	for i := range 5 {
+		clients = append(clients, named(t, fmt.Sprintf("large%d", i), v.Handler()))
+	}
+	c, err := switches.New(append(clients, named(t, "small", mock.Switch().Handler()))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waiting atomic.Int32
+	goOn := make(chan struct{})
+	ctx := sdk.OnRoom(t.Context(), func() error { waiting.Add(1); <-goOn; return nil })
+	go func() {
+		defer close(goOn)
+		for end := time.Now().Add(time.Minute); waiting.Load() < 2 && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(time.Second) // a third one would come now
+		if n := waiting.Load(); n != 2 {
+			t.Errorf("%d switches with a large table at the same time, want 2", n)
+		}
+	}()
+	f, err := c.Find(ctx, wanted)
+	if err != nil || len(f.NotRead) != 0 || f.Asked != 6 {
+		t.Errorf("%v %+v", err, f)
+	}
+	if n := waiting.Load(); n < 5 {
+		t.Errorf("%d times a place for a large table, want one for each of 5 switches", n)
 	}
 }
 

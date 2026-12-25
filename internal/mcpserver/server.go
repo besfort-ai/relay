@@ -92,8 +92,8 @@ type Tools struct {
 }
 
 // maxRooms is how many calls work on a large answer at the same time. With 5,000 firewall rules, one of
-// them takes about 100 MB.
-const maxRooms = 4
+// them takes about 100 MB, and close to the limits of an answer several hundred.
+const maxRooms = 2
 
 // room is the place of one call in rooms.
 type room struct {

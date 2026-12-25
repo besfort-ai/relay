@@ -24,6 +24,9 @@ RestartSec=10
 # 4: somebody has to connect the relay first, starting again does not help.
 RestartPreventExitStatus=4
 
+# With a few devices the relay needs far less. When something goes wrong, it ends and not the programs beside it.
+MemoryMax=50%
+
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict

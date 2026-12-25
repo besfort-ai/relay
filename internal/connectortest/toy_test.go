@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/connectortest"
+	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -160,6 +161,9 @@ func (c *toy) get(ctx context.Context, path string, into any) error {
 			}
 		}
 		return fmt.Errorf("%s answered %d", c.device.Name, resp.StatusCode)
+	}
+	if err := devicejson.TooMany(body); err != nil && c.bad != "makes something of each entry before it counts" {
+		return fmt.Errorf("%s: %w", c.device.Name, err)
 	}
 	if err := errors.Join(readErr, json.Unmarshal(body, into)); err != nil {
 		if c.bad == "quotes a short broken answer" && len(body) < 1000 {

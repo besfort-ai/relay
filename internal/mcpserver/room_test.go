@@ -80,7 +80,7 @@ func TestRoomForLargeAnswers(t *testing.T) {
 			return text(res), res.IsError
 		}
 		var all sync.WaitGroup
-		for range 12 {
+		for range 6 {
 			all.Go(func() {
 				if out, failed := call(3, false); failed {
 					t.Error(out)
@@ -88,14 +88,14 @@ func TestRoomForLargeAnswers(t *testing.T) {
 			})
 		}
 		time.Sleep(time.Second)
-		if _, failed := call(0, true); failed || r.small.Load() != 1 || r.working.Load() != 4 {
-			t.Errorf("a small answer has to wait, or %d calls work and not 4", r.working.Load())
+		if _, failed := call(0, true); failed || r.small.Load() != 1 || r.working.Load() != 2 {
+			t.Errorf("a small answer has to wait, or %d calls work and not 2", r.working.Load())
 		}
 		all.Wait()
-		if r.most.Load() != 4 {
+		if r.most.Load() != 2 {
 			t.Errorf("%d calls worked at once", r.most.Load())
 		}
-		// Four that never end: they and those behind them stop with the time of a call, and give their places back.
+		// Two that never end: they and those behind them stop with the time of a call, and give their places back.
 		for range 6 {
 			all.Go(func() {
 				if out, failed := call(60, false); !failed || !strings.Contains(out, "time limit") {

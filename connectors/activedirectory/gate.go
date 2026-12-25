@@ -14,30 +14,43 @@ import (
 )
 
 const (
-	maxAnswerBytes  = 512 << 20 // for one tool call
+	maxAnswerBytes  = 160 << 20 // for one tool call. An ordinary account has less than 1 KB
 	maxMessageBytes = 4 << 20   // for one object. A group with 5,000 members, the most at once, needs about 1 MB
 	maxParts        = 20_000    // in one message. Such a group has about 5,000
-	// In all answers to one request. That is a page of 1,000 accounts at most, or one group.
-	maxPageParts = 300_000 // such a page has about 80,000
-	maxPageBytes = 32 << 20
-	maxObjects   = 300_000 // for one tool call
-	maxGroups    = 5000    // inside a group, on all levels
-	maxNesting   = 16      // answers and the relay's own filters need less than ten levels
+	// In all answers to one request. That is a page of 500 accounts at most, or one group.
+	maxPageParts = 100_000   // such a page has about 40,000
+	maxPageBytes = 8 << 20   // such a page has less than 1 MB
+	maxObjects   = 150_000   // for one tool call
+	maxInGroups  = 1_000_000 // for one tool call: how often an object stands in the list of a group, or a group in the list of an object
+	maxGroups    = 5000      // inside a group, on all levels
+	maxUnseen    = 50_000    // members for one tool call that a group names and no search finds
+	manyObjects  = 2000      // from here on, only a few calls go on at the same time
+	manyBytes    = 4 << 20   // the same
+	// In Active Directory, a name has 256 characters at most, a description 1,024, and the place of an object is far
+	// shorter than this.
+	maxName    = 1000
+	maxDN      = 10_000
+	maxValue   = 5000 // of every other value
+	maxPath    = 4000 // the names of all groups between a group and somebody in it
+	maxNesting = 16   // answers and the relay's own filters need less than ten levels
 	// Before the sign-in anybody can be at the other end, and its answer is short.
 	maxBeforeSignIn = 64 << 10
 	maxControls     = 64 << 10 // what stands behind an answer, such as the place of the next page
 )
 
 var (
-	errPartTooLarge  = fmt.Errorf("%w: one part of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxMessageBytes>>20)
-	errTooLarge      = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
-	errTooManyParts  = fmt.Errorf("%w: one object has more than %d values, the most the relay reads", ErrIncomplete, maxParts)
-	errTooManyInPage = fmt.Errorf("%w: one page of it has more than %d values, the most the relay reads", ErrIncomplete, maxPageParts)
-	errLargePage     = fmt.Errorf("%w: one page of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxPageBytes>>20)
-	errTooManyThings = fmt.Errorf("%w: it has more than %d objects, the most the relay reads", ErrIncomplete, maxObjects)
-	errLongSignIn    = errors.New("the answer to the sign-in is too long for a domain controller")
-	errNotLDAP       = errors.New("the answer was not LDAP")
-	errTooManyLevels = errors.New("the answer was not LDAP: it has too many levels")
+	errPartTooLarge    = fmt.Errorf("%w: one part of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxMessageBytes>>20)
+	errTooLarge        = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
+	errTooManyParts    = fmt.Errorf("%w: one object has more than %d values, the most the relay reads", ErrIncomplete, maxParts)
+	errTooManyInPage   = fmt.Errorf("%w: one page of it has more than %d values, the most the relay reads", ErrIncomplete, maxPageParts)
+	errLargePage       = fmt.Errorf("%w: one page of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxPageBytes>>20)
+	errTooManyThings   = fmt.Errorf("%w: it has more than %d objects, the most the relay reads", ErrIncomplete, maxObjects)
+	errTooManyInGroups = fmt.Errorf("%w: its groups have more than %d members together, the most the relay reads", ErrIncomplete, maxInGroups)
+	errTooManyUnseen   = fmt.Errorf("%w: its groups name more than %d members that no search finds, the most the relay reads", ErrIncomplete, maxUnseen)
+	errLongPath        = fmt.Errorf("%w: it has too many groups inside each other", ErrIncomplete)
+	errLongSignIn      = errors.New("the answer to the sign-in is too long for a domain controller")
+	errNotLDAP         = errors.New("the answer was not LDAP")
+	errTooManyLevels   = errors.New("the answer was not LDAP: it has too many levels")
 )
 
 // gate is the connection to the domain controller. Everything the relay sends passes it, and it
@@ -49,6 +62,7 @@ type gate struct {
 
 	// In the answers since the last request.
 	parts, bytes atomic.Int64
+	all          atomic.Int64 // bytes in all answers
 
 	read    int    // bytes so far
 	message []byte // the rest of the one that is handed over now
@@ -104,6 +118,7 @@ func (g *gate) next() ([]byte, error) {
 	if g.read += start + size; g.read > most {
 		return nil, g.shut(tooMuch)
 	}
+	g.all.Add(int64(start + size))
 	if g.bytes.Add(int64(start+size)) > maxPageBytes {
 		return nil, g.shut(errLargePage)
 	}

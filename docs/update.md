@@ -39,6 +39,21 @@ systemctl restart besfort
 besfort --version
 ```
 
+The service file can change, too. This shows the difference, and nothing when there is none:
+
+```sh
+diff /etc/systemd/system/besfort.service FOLDER/besfort.service
+```
+
+Your lines from `systemctl edit besfort` are in a file of their own and stay. If you never changed `besfort.service` itself,
+take the new one. Otherwise put the new lines into yours:
+
+```sh
+install -m 644 FOLDER/besfort.service /etc/systemd/system/besfort.service
+systemctl daemon-reload
+systemctl restart besfort
+```
+
 An [AI client on this computer](linux-ai-client.md) that asks through the socket gets the new version when you start the client
 again.
 

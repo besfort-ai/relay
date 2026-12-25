@@ -688,7 +688,7 @@ func TestLargeObjects(t *testing.T) {
 		}
 		return n, err
 	}
-	for range 10 {
+	for range 4 {
 		if _, err := io.ReadFull(g, b); err != nil || !bytes.Equal(b, object) {
 			t.Fatalf("a changed object, or %v", err)
 		}
@@ -697,7 +697,7 @@ func TestLargeObjects(t *testing.T) {
 	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
 		t.Fatal(err)
 	}
-	if n, err := page(); n != 16 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it has more than 300000 values") {
+	if n, err := page(); n != 6 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it has more than 100000 values") {
 		t.Errorf("%d objects in one page: %v", n, err)
 	}
 	// So are a few very large ones.
@@ -712,7 +712,7 @@ func TestLargeObjects(t *testing.T) {
 		}
 	}()
 	g, b = activedirectory.SignedIn(from, 1<<30), make([]byte, len(large))
-	for range 10 {
+	for range 2 {
 		if _, err := io.ReadFull(g, b); err != nil {
 			t.Fatal(err)
 		}
@@ -721,11 +721,11 @@ func TestLargeObjects(t *testing.T) {
 	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
 		t.Fatal(err)
 	}
-	if n, err := page(); n != 11 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it is larger than 32 MB") {
+	if n, err := page(); n != 3 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it is larger than 8 MB") {
 		t.Errorf("%d large objects in one page: %v", n, err)
 	}
 	l := newLab(t, 3)
-	if bytes, objects := l.client(l.pin, password).Limits(); bytes != 512<<20 || objects != 300_000 {
+	if bytes, objects := l.client(l.pin, password).Limits(); bytes != 160<<20 || objects != 150_000 {
 		t.Errorf("a new client reads up to %d bytes and %d objects for one call", bytes, objects)
 	}
 }

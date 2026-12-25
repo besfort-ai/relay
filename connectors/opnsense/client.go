@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/internal/devicetls"
 )
 
@@ -23,6 +24,9 @@ const (
 	base = "/api/"
 	// maxAnswer is the most the relay reads from the firewall for one request.
 	maxAnswer = 32 << 20
+	// maxVersion is the same for the version. That answer is short, and with a Besfort server the relay asks
+	// for it once a minute.
+	maxVersion = 1 << 20
 )
 
 // The addresses the relay may read. OPNsense has no key that can only read: with the rights for these, one
@@ -151,18 +155,29 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 		return c.failed(path, devicetls.Error(err, ErrNotReadOnly))
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	most := maxAnswer
+	if path == systemPath {
+		most = maxVersion
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(most)+1))
 	switch {
 	case err != nil:
 		return c.failed(path, fmt.Errorf("%w: %w", ErrIncomplete, devicetls.Error(err)))
-	case len(body) > maxAnswer:
-		return c.failed(path, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswer>>20))
+	case len(body) > most:
+		return c.failed(path, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, most>>20))
 	case res.StatusCode != http.StatusOK:
 		return c.failed(path, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, readPaths[path].right)))
-	case json.Unmarshal(body, into) != nil: // Go's own errors can quote the firewall
-		return c.failed(path, fmt.Errorf("%w or not in the form OPNsense uses", ErrIncomplete))
 	}
-	return nil
+	switch err := devicejson.Read(ctx, body, into); {
+	case err == nil:
+		return nil
+	case errors.Is(err, devicejson.ErrForm):
+		return c.failed(path, fmt.Errorf("%w or not in the form OPNsense uses", ErrIncomplete))
+	case errors.Is(err, devicejson.ErrBusy):
+		return c.failed(path, err)
+	default:
+		return c.failed(path, fmt.Errorf("%w: %w", ErrIncomplete, err))
+	}
 }
 
 func (c *Client) failed(path string, err error) error {

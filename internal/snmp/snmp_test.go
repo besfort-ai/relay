@@ -17,6 +17,7 @@ import (
 	"time"
 
 	mock "github.com/besfort-ai/relay/mock/snmp"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 func agent() *mock.Agent { return &mock.Agent{Community: "readable"} }
@@ -162,6 +163,39 @@ func TestBrokenDevices(t *testing.T) {
 		limit(c)
 		if _, err := walk(open(t, c), "1.3.6.1.2.1.2"); !errors.Is(err, ErrIncomplete) {
 			t.Errorf("more %s than allowed: %v", name, err)
+		}
+	}
+}
+
+// A row with a long name takes more memory, so it counts as several.
+func TestRowsWithLongNames(t *testing.T) {
+	v := mock.Values{}
+	for i := range 100 {
+		v.Set(fmt.Sprintf("1.3.6.1.2.1.2.%d%s", i+1, strings.Repeat(".1", 3*longName-8)), "gauge", i)
+	}
+	for most, want := range map[int]error{400: nil, 399: ErrIncomplete} {
+		c := start(t, agent(), v.Handler(), config())
+		c.maxRows = most
+		if names, err := walk(open(t, c), "1.3.6.1.2.1.2"); !errors.Is(err, want) || want == nil && len(names) != 100 {
+			t.Errorf("at most %d: %d rows, %v", most, len(names), err)
+		}
+	}
+}
+
+// Only a session with many rows waits for room, and it reads no more when there is none.
+func TestRoomForManyRows(t *testing.T) {
+	c := start(t, agent(), values().Handler(), config())
+	for many, want := range map[int]error{300: nil, 299: context.DeadlineExceeded} {
+		c.manyRows = many
+		asked := 0
+		s, err := c.Open(sdk.OnRoom(t.Context(), func() error { asked++; return context.DeadlineExceeded }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, err := walk(s, "1.3.6.1.2.1.2")
+		s.Close()
+		if !errors.Is(err, want) || asked > 0 != (want != nil) || want == nil && len(names) != 300 {
+			t.Errorf("many are more than %d: asked %d times, %d rows, %v", many, asked, len(names), err)
 		}
 	}
 }
