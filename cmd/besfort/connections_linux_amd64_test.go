@@ -337,6 +337,8 @@ func TestNoOtherConnection(t *testing.T) {
 				args["group"] = "Administrators"
 			case "find_object_uses":
 				args["name"] = "all"
+			case "find_device_port": // asks every switch at once
+				args = map[string]any{"mac": "00:1b:21:aa:bb:cc"}
 			}
 			res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
 			for end := time.Now().Add(time.Minute); err == nil && tooMany(res) && time.Now().Before(end); { // a fast computer gets to the limit
