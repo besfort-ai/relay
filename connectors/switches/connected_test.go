@@ -73,9 +73,9 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(neighborID+"4.900.7.1", "int", 5)
 			v.Set(neighborID+"5.900.7.1", "hex", "01c0000214")
 		}, "list_neighbors", onPort2, `"id":"192.0.2.20"`},
-		"no name of a neighbor":       {without(neighborID + "9."), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","description":"Made-up phone","id":"00:1b:21:00:00:20","remote_port":"uplink","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false,"not_offered":["name"]}`},
+		"no name of a neighbor":       {without(neighborID + "9."), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","description":"Made-up phone","id":"00:1b:21:00:00:20","remote_port":"1/1/25","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false,"not_offered":["name"]}`},
 		"an empty name of a neighbor": {func(v mock.Values) { v.Set(neighborID+"9.900.7.1", "text", "") }, "list_neighbors", onPort2, `"items":[{"port":"1/1/2","name":"","description"`},
-		"no id of any neighbor":       {without(neighborID + "5."), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","name":"phone-20","description":"Made-up phone","remote_port":"uplink","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false,"not_offered":["id"]}`},
+		"no id of any neighbor":       {without(neighborID + "5."), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","name":"phone-20","description":"Made-up phone","remote_port":"1/1/25","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false,"not_offered":["id"]}`},
 		"no id of one neighbor":       {func(v mock.Values) { v.Set(neighborID+"5.900.7.1", "int", 3) }, "list_neighbors", `{}`, `"total":2,"offset":0,"items":[{"port":"1/1/2","name":"phone-20","description"`},
 		"an empty id of a neighbor": {func(v mock.Values) {
 			v.Set(neighborID+"5.900.7.1", "hex", "")

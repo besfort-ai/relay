@@ -81,9 +81,9 @@ func Switch() Values {
 	v.Address(20, "0.27.33.0.0.32", 2)
 	v.Address(30, "0.27.33.0.0.48", 25)
 
-	v.Set("1.0.8802.1.1.2.1.3.2.0", "hex", "001b210000ff")
-	v.neighbor(7, "1/1/2", "001b21000020", "phone-20", "Made-up phone", "192.0.2.20")
-	v.neighbor(9, "1/1/25", "001b21000099", "sw-core", "Made-up core switch", "192.0.2.1")
+	v.Chassis("001b210000ff")
+	v.Neighbor(7, "1/1/2", "001b21000020", "phone-20", "Made-up phone", "192.0.2.20")
+	v.Neighbor(9, "1/1/25", "001b21000099", "sw-core", "Made-up core switch", "192.0.2.1")
 
 	for port, state := range map[int]int{1: 2, 2: 3, 3: 2, 4: 1} {
 		on := 1
@@ -105,10 +105,17 @@ func (v Values) Address(vlan int, mac string, port int) {
 	v.Set(fmt.Sprintf("1.3.6.1.2.1.17.7.1.2.2.1.3.%d.%s", 1000+vlan, mac), "int", 3)
 }
 
-func (v Values) neighbor(port int, name, chassis, system, description, address string) {
+// Chassis sets the hardware address with which the switch names itself over LLDP.
+func (v Values) Chassis(mac string) {
+	v.Set("1.0.8802.1.1.2.1.3.1.0", "int", 4)
+	v.Set("1.0.8802.1.1.2.1.3.2.0", "hex", mac)
+}
+
+// Neighbor adds a device that says over LLDP that it is on a port.
+func (v Values) Neighbor(port int, name, chassis, system, description, address string) {
 	v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.3.7.1.3.%d", port), "text", name)
 	for column, value := range map[int]Row{
-		4: {Type: "int", Value: 4}, 5: {Type: "hex", Value: chassis}, 6: {Type: "int", Value: 5}, 7: {Type: "text", Value: "uplink"},
+		4: {Type: "int", Value: 4}, 5: {Type: "hex", Value: chassis}, 6: {Type: "int", Value: 5}, 7: {Type: "text", Value: "1/1/25"},
 		8: {Type: "text", Value: "Uplink"}, 9: {Type: "text", Value: system}, 10: {Type: "text", Value: description},
 	} {
 		v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.%d.900.%d.1", column, port), value.Type.(string), value.Value)

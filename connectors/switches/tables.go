@@ -221,6 +221,9 @@ func nameOf(names []string, n uint64) string {
 
 // names reads which interfaces there are and how they are called.
 func (r *reading) names() ([]*Interface, error) {
+	if r.interfaceNames != nil {
+		return r.interfaceNames, nil
+	}
 	var all []*Interface
 	byIndex := map[uint32]*Interface{}
 	name := func(i snmp.OID, b []byte) {
@@ -248,6 +251,7 @@ func (r *reading) names() ([]*Interface, error) {
 			f.Name = fmt.Sprintf("interface %d", f.Index)
 		}
 	}
+	r.interfaceNames = all
 	return all, nil
 }
 
@@ -503,7 +507,7 @@ func (c *Client) VLANs(ctx context.Context, offset, limit int) (*Page[*VLAN], er
 			names := []string{}
 			for port := uint32(1); port < maxPort; port++ {
 				if in(port) {
-					n, _ := name(port)
+					n, _, _ := name(port)
 					names = append(names, n)
 					if err := r.grows(len(n) + 3); err != nil {
 						return nil, err
@@ -538,7 +542,8 @@ func (c *Client) VLANs(ctx context.Context, offset, limit int) (*Page[*VLAN], er
 }
 
 // portNames returns the name of the interface for a port number of the VLAN and address tables.
-func (r *reading) portNames() (func(port uint32) (name string, known bool), error) {
+// index is the number of that interface, when known.
+func (r *reading) portNames() (func(port uint32) (name string, index uint32, known bool), error) {
 	all, err := r.names()
 	if err != nil {
 		return nil, err
@@ -551,10 +556,10 @@ func (r *reading) portNames() (func(port uint32) (name string, known bool), erro
 	for _, f := range all {
 		byIndex[f.Index] = f.Name
 	}
-	return func(port uint32) (string, bool) {
+	return func(port uint32) (string, uint32, bool) {
 		if name := byIndex[ports[port]]; name != "" {
-			return name, true
+			return name, ports[port], true
 		}
-		return fmt.Sprintf("bridge port %d", port), false
+		return fmt.Sprintf("bridge port %d", port), 0, false
 	}, nil
 }

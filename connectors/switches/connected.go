@@ -49,7 +49,7 @@ type Neighbor struct {
 	PortDescription *string  `json:"remote_port_description,omitempty"`
 	Addresses       []string `json:"addresses,omitempty"`
 
-	known                 bool // Port is the name of an interface
+	index                 uint32 // of the interface with the name Port, or 0
 	local, remote         uint32
 	chassisKind, portKind uint64
 	chassis, portID       []byte
@@ -68,93 +68,24 @@ var neighborFields = []field[*Neighbor]{
 func (c *Client) Neighbors(ctx context.Context, port string, offset, limit int) (*Page[*Neighbor], error) {
 	p := &Page[*Neighbor]{Device: c.name}
 	missing, err := c.read(ctx, func(r *reading) error {
-		var all []*Neighbor
 		only, err := r.port(port)
 		if err != nil {
 			return err
 		}
-		rows, err := r.Get(lldpLocalChassis)
+		all, err := r.neighbors()
 		if err != nil {
 			return err
 		}
-		byKey := map[[2]uint32]*Neighbor{}
-		const hardwareFamily = 6 // of an address
-		// Each column can name a neighbor. When a switch leaves one out, the neighbor is still there.
-		at := func(i snmp.OID) *Neighbor {
-			key := [2]uint32{i[0], i[1]} // the port and the number of the neighbor there
-			if byKey[key] == nil {
-				byKey[key] = &Neighbor{local: i[0], remote: i[1]}
-				all = append(all, byKey[key])
+		if len(all) > 0 {
+			ports, err := r.localPorts()
+			if err != nil {
+				return err
 			}
-			return byKey[key]
-		}
-		var columns []column
-		add := func(o snmp.OID, set func(n *Neighbor, v snmp.Value)) {
-			columns = append(columns, column{oid: o, timed: true, any: func(i snmp.OID, v snmp.Value) {
-				if len(i) == 2 {
-					set(at(i), v)
-				}
-			}})
-		}
-		kind := func(o snmp.OID, set func(*Neighbor, uint64)) {
-			add(o, func(n *Neighbor, v snmp.Value) {
-				if k, ok := number(v); ok {
-					set(n, k)
-				}
-			})
-		}
-		octets := func(o snmp.OID, set func(*Neighbor, []byte)) {
-			add(o, func(n *Neighbor, v snmp.Value) {
-				if v.Kind == snmp.Octets {
-					set(n, v.Bytes)
-				}
-			})
-		}
-		kind(lldpChassisKind, func(n *Neighbor, k uint64) { n.chassisKind = k })
-		octets(lldpChassis, func(n *Neighbor, b []byte) { n.chassis = b })
-		kind(lldpPortKind, func(n *Neighbor, k uint64) { n.portKind = k })
-		octets(lldpPort, func(n *Neighbor, b []byte) { n.portID = b })
-		octets(lldpPortDescription, func(n *Neighbor, b []byte) { n.PortDescription = textOf(b) })
-		octets(lldpName, func(n *Neighbor, b []byte) { n.Name = textOf(b) })
-		octets(lldpDescription, func(n *Neighbor, b []byte) { n.Description = textOf(b) })
-		columns = append(columns, column{oid: lldpAddress, timed: true, any: func(i snmp.OID, _ snmp.Value) {
-			// the port, the neighbor, the family, the length and the address itself
-			if len(i) <= 4 || uint64(len(i)) != 4+uint64(i[3]) || slices.Max(i[4:]) > 255 {
-				return
-			}
-			var b []byte
-			for _, part := range i[4:] {
-				b = append(b, byte(part)) //nolint:gosec // not over 255
-			}
-			a := ip(i[2], b)
-			if i[2] == hardwareFamily {
-				a = mac(b)
-			}
-			n := at(i)
-			if n.Addresses == nil {
-				n.Addresses = []string{} // the switch has one, also when the relay can't read it
-			}
-			if a != "" {
-				n.Addresses = append(n.Addresses, a)
-			}
-		}})
-		if err := r.columns(columns...); err != nil {
-			return err
-		}
-		if len(all) == 0 {
-			if !rows[0].Value.Exists() {
-				r.lacks("neighbors")
-			}
-			p.take(all, offset, limit)
-			return nil
-		}
-		noted(r, all, neighborFields)
-		if err := r.localPorts(all); err != nil {
-			return err
+			onPorts(all, ports)
 		}
 		if only != "" {
 			all = slices.DeleteFunc(all, func(n *Neighbor) bool {
-				if !n.known {
+				if n.index == 0 {
 					r.lacks("the ports of some neighbors")
 				}
 				return n.Port != only
@@ -181,6 +112,87 @@ func (c *Client) Neighbors(ctx context.Context, port string, offset, limit int) 
 	}
 	p.NotOffered = missing
 	return p, nil
+}
+
+// neighbors reads all of them. onPorts then says on which ports they are.
+func (r *reading) neighbors() ([]*Neighbor, error) {
+	var all []*Neighbor
+	rows, err := r.Get(lldpLocalChassis)
+	if err != nil {
+		return nil, err
+	}
+	byKey := map[[2]uint32]*Neighbor{}
+	const hardwareFamily = 6 // of an address
+	// Each column can name a neighbor. When a switch leaves one out, the neighbor is still there.
+	at := func(i snmp.OID) *Neighbor {
+		key := [2]uint32{i[0], i[1]} // the port and the number of the neighbor there
+		if byKey[key] == nil {
+			byKey[key] = &Neighbor{local: i[0], remote: i[1]}
+			all = append(all, byKey[key])
+		}
+		return byKey[key]
+	}
+	var columns []column
+	add := func(o snmp.OID, set func(n *Neighbor, v snmp.Value)) {
+		columns = append(columns, column{oid: o, timed: true, any: func(i snmp.OID, v snmp.Value) {
+			if len(i) == 2 {
+				set(at(i), v)
+			}
+		}})
+	}
+	kind := func(o snmp.OID, set func(*Neighbor, uint64)) {
+		add(o, func(n *Neighbor, v snmp.Value) {
+			if k, ok := number(v); ok {
+				set(n, k)
+			}
+		})
+	}
+	octets := func(o snmp.OID, set func(*Neighbor, []byte)) {
+		add(o, func(n *Neighbor, v snmp.Value) {
+			if v.Kind == snmp.Octets {
+				set(n, v.Bytes)
+			}
+		})
+	}
+	kind(lldpChassisKind, func(n *Neighbor, k uint64) { n.chassisKind = k })
+	octets(lldpChassis, func(n *Neighbor, b []byte) { n.chassis = b })
+	kind(lldpPortKind, func(n *Neighbor, k uint64) { n.portKind = k })
+	octets(lldpPort, func(n *Neighbor, b []byte) { n.portID = b })
+	octets(lldpPortDescription, func(n *Neighbor, b []byte) { n.PortDescription = textOf(b) })
+	octets(lldpName, func(n *Neighbor, b []byte) { n.Name = textOf(b) })
+	octets(lldpDescription, func(n *Neighbor, b []byte) { n.Description = textOf(b) })
+	columns = append(columns, column{oid: lldpAddress, timed: true, any: func(i snmp.OID, _ snmp.Value) {
+		// the port, the neighbor, the family, the length and the address itself
+		if len(i) <= 4 || uint64(len(i)) != 4+uint64(i[3]) || slices.Max(i[4:]) > 255 {
+			return
+		}
+		var b []byte
+		for _, part := range i[4:] {
+			b = append(b, byte(part)) //nolint:gosec // not over 255
+		}
+		a := ip(i[2], b)
+		if i[2] == hardwareFamily {
+			a = mac(b)
+		}
+		n := at(i)
+		if n.Addresses == nil {
+			n.Addresses = []string{} // the switch has one, also when the relay can't read it
+		}
+		if a != "" {
+			n.Addresses = append(n.Addresses, a)
+		}
+	}})
+	if err := r.columns(columns...); err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		if !rows[0].Value.Exists() {
+			r.lacks("neighbors")
+		}
+		return nil, nil
+	}
+	noted(r, all, neighborFields)
+	return all, nil
 }
 
 // port looks for the interface that a question is about, if any. That comes first, so that a name
@@ -218,44 +230,64 @@ func lldpID(kind, hardware, network uint64, b []byte) string {
 	return s
 }
 
-// localPorts names the port each neighbor is on. LLDP has its own numbers for ports. The switch
-// says for each one what it is called, and that is compared with the names of its interfaces.
-func (r *reading) localPorts(all []*Neighbor) error {
+// localPort is a port with a number of LLDP. index is the one of the interface, or 0.
+type localPort struct {
+	name   string
+	index  uint32
+	itself string // how the switch calls it when it speaks to the neighbors
+}
+
+// localPorts names the ports of LLDP, which has its own numbers for them. The switch says for each one
+// what it is called, and that is compared with the names of its interfaces.
+func (r *reading) localPorts() (map[uint32]localPort, error) {
 	interfaces, err := r.names()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	const nameOfInterface = 5 // the kind of an id
 	kinds, ids, descriptions := map[uint32]uint64{}, map[uint32]string{}, map[uint32]string{}
+	all := map[uint32]localPort{}
 	if err := r.columns(
 		column{oid: lldpLocalPortKind, number: func(i snmp.OID, n uint64) { kinds[one(i)] = n }},
-		column{oid: lldpLocalPort, octets: func(i snmp.OID, b []byte) { ids[one(i)] = lldpID(kinds[one(i)], 3, 4, b) }},
-		column{oid: lldpLocalDescription, octets: func(i snmp.OID, b []byte) { descriptions[one(i)] = text(b) }},
+		column{oid: lldpLocalPort, octets: func(i snmp.OID, b []byte) {
+			ids[one(i)], all[one(i)] = lldpID(kinds[one(i)], 3, 4, b), localPort{itself: string(b)}
+		}},
+		column{oid: lldpLocalDescription, octets: func(i snmp.OID, b []byte) {
+			descriptions[one(i)], all[one(i)] = text(b), all[one(i)]
+		}},
 	); err != nil {
-		return err
+		return nil, err
 	}
 	byName := map[string][]*Interface{}
 	for _, f := range interfaces {
 		byName[strings.ToLower(f.Name)] = append(byName[strings.ToLower(f.Name)], f)
 	}
-	for _, n := range all {
+	for number, p := range all {
 		// Any other kind of id can look like the name of another interface, such as "3".
-		names := []string{descriptions[n.local], ids[n.local]}
-		if kinds[n.local] == nameOfInterface {
+		names := []string{descriptions[number], ids[number]}
+		if kinds[number] == nameOfInterface {
 			slices.Reverse(names)
 		}
-		n.Port = cmp.Or(names[0], names[1], fmt.Sprintf("LLDP port %d", n.local))
+		p.name = cmp.Or(names[0], names[1])
 		for _, name := range names {
 			if f := byName[strings.ToLower(name)]; len(f) == 1 {
-				n.Port, n.known = f[0].Name, true
+				p.name, p.index = f[0].Name, f[0].Index
 				break
 			}
 		}
+		all[number] = p
+	}
+	return all, nil
+}
+
+// onPorts gives each neighbor the name of its port.
+func onPorts(all []*Neighbor, ports map[uint32]localPort) {
+	for _, n := range all {
+		n.Port, n.index = cmp.Or(ports[n.local].name, fmt.Sprintf("LLDP port %d", n.local)), ports[n.local].index
 	}
 	slices.SortStableFunc(all, func(a, b *Neighbor) int {
 		return cmp.Or(cmp.Compare(a.local, b.local), cmp.Compare(a.remote, b.remote))
 	})
-	return nil
 }
 
 // Address is a hardware address and the port behind which the switch last saw it.
@@ -268,8 +300,8 @@ type Address struct {
 	Database uint32 `json:"address_table,omitempty"`
 	Kind     string `json:"kind,omitempty"`
 
-	number uint32
-	known  bool // Port is the name of an interface
+	number, index uint32 // of the port of the bridge, and of the interface when known
+	known         bool   // Port is the name of an interface
 }
 
 var addressKinds = []string{1: "other", 2: "invalid", 3: "learned", 4: "the switch itself", 5: "set by an admin"}
@@ -278,8 +310,9 @@ var addressKinds = []string{1: "other", 2: "invalid", 3: "learned", 4: "the swit
 func (c *Client) Addresses(ctx context.Context, port, address string, offset, limit int) (*Page[*Address], error) {
 	want := ""
 	if address != "" {
-		if want = normalMAC(address); want == "" {
-			return nil, errors.New("mac must have 12 hexadecimal digits, such as 00:1b:21:aa:bb:cc")
+		var err error
+		if want, err = wantedMAC(address); err != nil {
+			return nil, err
 		}
 	}
 	p := &Page[*Address]{Device: c.name}
@@ -288,71 +321,9 @@ func (c *Client) Addresses(ctx context.Context, port, address string, offset, li
 		if err != nil {
 			return err
 		}
-		var all []*Address
-		byKey := map[string]*Address{}
-		withoutPort := false
-		// Rows are named by the number of the table and the address, or only by the address.
-		read := func(ports, kinds snmp.OID, tables int) error {
-			return r.columns(column{oid: ports, number: func(i snmp.OID, n uint64) {
-				if len(i) != 6+tables || n >= 1<<32 {
-					return
-				}
-				if a := (&Address{MAC: mac(i[tables:]), number: uint32(n)}); a.MAC != "" {
-					if tables == 1 {
-						a.Database = i[0]
-					}
-					byKey[i.String()] = a
-					all = append(all, a)
-				}
-			}}, column{oid: kinds, number: func(i snmp.OID, n uint64) {
-				if a := byKey[i.String()]; a != nil {
-					a.Kind = nameOf(addressKinds, n)
-				} else {
-					withoutPort = true
-				}
-			}})
-		}
-		if err := read(vlanAddressPort, vlanAddressStatus, 1); err != nil {
-			return err
-		}
-		if len(all) > 0 {
-			if err := r.tablesOfVLANs(all); err != nil {
-				return err
-			}
-		} else {
-			if err := read(bridgeAddressPort, bridgeAddressStatus, 0); err != nil {
-				return err
-			}
-			if len(all) == 0 {
-				rows, err := r.Get(bridgeAgingTime)
-				if err != nil {
-					return err
-				}
-				if withoutPort || !rows[0].Value.Exists() {
-					r.lacks("addresses")
-					p.take(all, offset, limit)
-					return nil
-				}
-			} else {
-				r.lacks("vlans of the addresses")
-			}
-			// Some switches have such a table for each VLAN and show only one of them.
-			r.lacks("addresses of other VLANs")
-		}
-		if withoutPort {
-			r.lacks("some addresses")
-		}
-		if len(all) > 0 {
-			noted(r, all, []field[*Address]{{"kind", func(a *Address) bool { return a.Kind != "" }}})
-		}
-		name, err := r.portNames()
+		all, err := r.addresses()
 		if err != nil {
 			return err
-		}
-		for _, a := range all {
-			if a.number != 0 { // 0 means that the switch doesn't know the port
-				a.Port, a.known = name(a.number)
-			}
 		}
 		if only != "" {
 			all = slices.DeleteFunc(all, func(a *Address) bool {
@@ -380,11 +351,81 @@ func (c *Client) Addresses(ctx context.Context, port, address string, offset, li
 	return p, nil
 }
 
+// addresses reads the whole table, each address with the name of its port.
+func (r *reading) addresses() ([]*Address, error) {
+	var all []*Address
+	byKey := map[string]*Address{}
+	withoutPort := false
+	// Rows are named by the number of the table and the address, or only by the address.
+	read := func(ports, kinds snmp.OID, tables int) error {
+		return r.columns(column{oid: ports, number: func(i snmp.OID, n uint64) {
+			if len(i) != 6+tables || n >= 1<<32 {
+				return
+			}
+			if a := (&Address{MAC: mac(i[tables:]), number: uint32(n)}); a.MAC != "" {
+				if tables == 1 {
+					a.Database = i[0]
+				}
+				byKey[i.String()] = a
+				all = append(all, a)
+			}
+		}}, column{oid: kinds, number: func(i snmp.OID, n uint64) {
+			if a := byKey[i.String()]; a != nil {
+				a.Kind = nameOf(addressKinds, n)
+			} else {
+				withoutPort = true
+			}
+		}})
+	}
+	if err := read(vlanAddressPort, vlanAddressStatus, 1); err != nil {
+		return nil, err
+	}
+	if len(all) > 0 {
+		if err := r.tablesOfVLANs(all); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := read(bridgeAddressPort, bridgeAddressStatus, 0); err != nil {
+			return nil, err
+		}
+		if len(all) == 0 {
+			rows, err := r.Get(bridgeAgingTime)
+			if err != nil {
+				return nil, err
+			}
+			if withoutPort || !rows[0].Value.Exists() {
+				r.lacks("addresses")
+				return nil, nil
+			}
+		} else {
+			r.lacks("vlans of the addresses")
+		}
+		// Some switches have such a table for each VLAN and show only one of them.
+		r.lacks("addresses of other VLANs")
+	}
+	if withoutPort {
+		r.lacks("some addresses")
+	}
+	if len(all) > 0 {
+		noted(r, all, []field[*Address]{{"kind", func(a *Address) bool { return a.Kind != "" }}})
+	}
+	name, err := r.portNames()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range all {
+		if a.number != 0 { // 0 means that the switch doesn't know the port
+			a.Port, a.index, a.known = name(a.number)
+		}
+	}
+	return all, nil
+}
+
 // tablesOfVLANs says which VLANs each address belongs to. Several VLANs can share one table.
 func (r *reading) tablesOfVLANs(all []*Address) error {
 	vlans := map[uint32][]uint32{}
 	if err := r.columns(column{oid: vlanDatabase, timed: true, number: func(i snmp.OID, n uint64) {
-		if n < 1<<32 && one(i) != 0 {
+		if n < 1<<32 && one(i) != 0 && one(i) <= maxVLAN {
 			vlans[uint32(n)] = append(vlans[uint32(n)], one(i))
 		}
 	}}); err != nil {
@@ -399,6 +440,13 @@ func (r *reading) tablesOfVLANs(all []*Address) error {
 		}
 	}
 	return nil
+}
+
+func wantedMAC(s string) (string, error) {
+	if s = normalMAC(s); s == "" {
+		return "", errors.New("mac must have 12 hexadecimal digits, such as 00:1b:21:aa:bb:cc")
+	}
+	return s, nil
 }
 
 // normalMAC takes the usual ways to write an address.
