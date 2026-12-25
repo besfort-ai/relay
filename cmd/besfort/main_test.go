@@ -465,6 +465,18 @@ func TestNothingBehindTheCommand(t *testing.T) {
 	}
 }
 
+// Each system gets a way that exists there.
+func TestKeyInAVariable(t *testing.T) {
+	for system, want := range map[string]string{"linux": "read -rs NAME && export NAME", "darwin": "secret set keychain:fortigate-fw1", "windows": "secret set dpapi:fortigate-fw1"} {
+		if got := notInEnv(system); !strings.Contains(got, want) || strings.Contains(got, "read -rs") != (system == "linux") {
+			t.Errorf("%s: %s", system, got)
+		}
+	}
+	if _, errOut, code := runCLI(t, "secret", "set", "env:FGT_KEY"); code != 1 || !strings.Contains(errOut, "Never write the key itself") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
 // Only root can store a key on Linux, and then only the service can read it.
 func TestInitSaysWhatWorksForThisPerson(t *testing.T) {
 	for _, c := range []struct {
