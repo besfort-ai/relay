@@ -5,7 +5,9 @@ package audit
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -271,13 +273,44 @@ func TestStartReadsWithoutTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock(other.f)
-	l, err := read(path)
+	l, err := read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
 	if l.seq != 2 {
 		t.Errorf("read %d events, want 2: all but the last one", l.seq)
+	}
+}
+
+// stopsAfter is a context that ends after it was asked that many times.
+type stopsAfter struct {
+	context.Context
+	left int
+}
+
+func (s *stopsAfter) Err() error {
+	if s.left--; s.left < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A relay that is stopped while it starts doesn't read a long file to its end, and calls no file broken that
+// it hasn't read.
+func TestStopWhileALongFileIsRead(t *testing.T) {
+	path, lines := recordOf(t, slices.Repeat([]string{strings.Repeat("a", 1000)}, 500)...)
+	for _, reads := range []int{0, 1, 3} {
+		ctx := &stopsAfter{t.Context(), reads}
+		if _, err := OpenContext(ctx, path); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "move the file") {
+			t.Errorf("stopped after %d reads: %v", reads, err)
+		}
+		if ctx.left < -10 {
+			t.Errorf("stopped after %d reads, and it read on %d times", reads, -ctx.left)
+		}
+	}
+	if n, _, err := VerifyFile(path); err != nil || n != int64(len(lines)) {
+		t.Errorf("the file after it: %d events, %v", n, err)
 	}
 }
 
@@ -293,7 +326,7 @@ func TestStartWhileALineIsTakenBack(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, before := recordOf(t, "a", "b")
-			started, err := read(path)
+			started, err := read(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -308,7 +341,7 @@ func TestStartWhileALineIsTakenBack(t *testing.T) {
 			if err := os.WriteFile(path, append(bytes.Join(lines, nil), '\n'), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := started.join(); err != nil {
+			if err := started.join(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := started.Append(Event{Tool: "x"}); err != nil {
@@ -324,7 +357,7 @@ func TestStartWhileALineIsTakenBack(t *testing.T) {
 // The last lines are read only when no other relay is writing.
 func TestStartWaitsForTheWriter(t *testing.T) {
 	path, _ := recordOf(t, "a", "b")
-	started, err := read(path)
+	started, err := read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +371,7 @@ func TestStartWaitsForTheWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := make(chan error, 1)
-	go func() { joined <- started.join() }()
+	go func() { joined <- started.join(t.Context()) }()
 	select {
 	case err := <-joined:
 		t.Errorf("it didn't wait: %v", err)

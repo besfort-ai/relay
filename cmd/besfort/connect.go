@@ -431,7 +431,10 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 	if err := loaded.serve(cfg, logger); err != nil {
 		return err
 	}
-	log, err := audit.Open(cfg.AuditFile)
+	log, err := audit.OpenContext(ctx, cfg.AuditFile)
+	if errors.Is(err, context.Canceled) {
+		return nil // stopped while it read a long file
+	}
 	if err != nil {
 		return err
 	}
