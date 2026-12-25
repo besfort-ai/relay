@@ -88,7 +88,7 @@ func TestDevicesThatMisbehave(t *testing.T) {
 		"a header without an end":    {raw("HTTP/1.1 200 OK\r\n", "X-Name: an address\r\n"), "did not send a valid answer"},
 		"early hints without an end": {raw("", "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n"), "did not send a valid answer"},
 		"moved for good":             {redirect(http.StatusMovedPermanently), "HTTP 301"},
-		"moved for now":              {redirect(http.StatusTemporaryRedirect), "HTTP 307"},
+		"moved for a while":          {redirect(http.StatusTemporaryRedirect), "HTTP 307"},
 	}
 	client := func(name string, ts *httptest.Server, wait time.Duration) *fortigate.Client {
 		sum := sha256.Sum256(ts.Certificate().Raw)
