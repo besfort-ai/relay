@@ -13,6 +13,10 @@ const (
 	docsManaged  = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview"
 	docsRevert   = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/store-passwords-using-reversible-encryption"
 	docsKrbtgt   = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password"
+	docsSupport  = "https://learn.microsoft.com/en-us/lifecycle/products/"
+	docsQuota    = "https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/identity-infrastructure"
+	docsLength   = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/minimum-password-length"
+	docsRecycle  = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/adac/active-directory-recycle-bin"
 )
 
 // The checks of the domain review. An ID never gets another meaning.
@@ -95,6 +99,48 @@ var (
 		Example: "The password of krbtgt is from the day the domain was made.",
 		Repair:  "Active Directory Users and Computers: turn on View, Advanced Features, or krbtgt stays hidden. Then Users: right-click krbtgt, Reset Password. What you type there doesn't matter, Windows makes its own.",
 		Leave:   "Never for long. But don't change it twice in a hurry: that breaks all sign-ins until people and services sign in again."}
+	checkOldWindows = &checks.Check{ID: "AD-014", Title: "A computer runs a Windows without free updates", Severity: checks.Medium, Unless: "high for a server", Docs: docsSupport,
+		Reason:  "New security holes in it stay open, and they are public. Microsoft sells updates for some versions for a while longer; the directory does not say who bought them.",
+		Fix:     "Install a newer Windows or replace the computer. If it has to stay, keep it away from the rest of the network.",
+		Example: "A file server that runs Windows Server 2012 R2, or one with a version whose free updates end within half a year.",
+		Repair:  "On the computer itself. Settings > System > About shows its version.",
+		Leave:   "When you buy Microsoft's longer updates for it, or when it can't be replaced, such as the computer of a machine, and it reaches nothing but that machine."}
+	checkOldComputer = &checks.Check{ID: "AD-015", Title: "A computer was not used for 90 days", Severity: checks.Low, Docs: docsAccounts,
+		Reason:  "It is probably gone, but its account still works. If it comes back, it misses months of updates.",
+		Fix:     "Ask who has it. If nobody knows, disable the account, and delete it some weeks later.",
+		Example: "The account of a notebook that was last on the network in May.",
+		Repair:  "Active Directory Users and Computers: right-click the computer, Disable Account.",
+		Leave:   "For a computer that is used only now and then, such as one for training. Start it once a month, so that it gets its updates. And for an account that is no single computer, when you know what it is for. The review leaves out the names of clusters and AZUREADSSOACC, the account for the sign-in with Microsoft Entra ID."}
+	checkDelegation = &checks.Check{ID: "AD-016", Title: "Trusted for delegation to every service", Severity: checks.High, Docs: docsAccounts,
+		Reason:  "Whoever signs in there leaves a ticket that can be used in their name everywhere in the domain. Whoever controls this computer or account can become an administrator that way. Domain controllers need it and are left out.",
+		Fix:     "On the Delegation tab, choose \"Trust this computer for delegation to specified services only\", or turn it off if nothing needs it. Mark admin accounts as \"sensitive and cannot be delegated\".",
+		Example: "The account of a web server has \"Trust this computer for delegation to any service\" chosen.",
+		Repair:  "Active Directory Users and Computers, Properties of the computer or account, Delegation tab.",
+		Leave:   "Hardly ever. Some old programs need it. Then mark all admin accounts as \"sensitive and cannot be delegated\" first."}
+	checkQuota = &checks.Check{ID: "AD-017", Title: "Everybody may add computers to the domain", Severity: checks.Medium, Docs: docsQuota,
+		Reason:  "Every account can add computers nobody knows about and controls them. This is how Windows sets up a new domain.",
+		Fix:     "Give the right to join computers to the people who do it, then set the attribute ms-DS-MachineAccountQuota of the domain to 0.",
+		Example: "ms-DS-MachineAccountQuota is 10, as in every new domain.",
+		Repair:  "In PowerShell: `Set-ADDomain DOMAIN -Replace @{\"ms-DS-MachineAccountQuota\"=\"0\"}`. First give the right to those who need it: right-click the folder for computers, Delegate Control.",
+		Leave:   "When the policy \"Add workstations to domain\" on the domain controllers names only the people who do it; the relay can't see that. Or when everybody has to be able to join their own computer, and somebody looks at new computers regularly."}
+	checkPasswordRules = &checks.Check{ID: "AD-018", Title: "The password rules of the domain are weak", Severity: checks.Medium, Unless: "high when passwords can be short and accounts are never locked", Docs: docsLength,
+		Reason:  "Short passwords are guessed quickly. Without a lockout, somebody can try as many as they like.",
+		Fix:     "In the Default Domain Policy, set a minimum length of at least 8, better 14, and lock accounts after about 10 wrong attempts. Microsoft names 8 and 10.",
+		Example: "The minimum length is 7, or the number of wrong attempts before a lockout is 0.",
+		Repair:  "Group Policy Management, Default Domain Policy, Edit: Computer Configuration > Policies > Windows Settings > Security Settings > Account Policies.",
+		Leave:   "When rules of their own for groups are stricter and cover everybody. The review can't see them, so the finding stays."}
+	checkRecycleBin = &checks.Check{ID: "AD-019", Title: "The recycle bin of Active Directory is off", Severity: checks.Low, Docs: docsRecycle,
+		Reason:  "A user, group or whole department that somebody deletes by mistake comes back only from a backup.",
+		Fix:     "Turn it on in the Active Directory Administrative Center. It can't be turned off again, and it takes more room.",
+		Example: "The domain is older than Windows Server 2008 R2, or nobody has ever turned the recycle bin on. It is off in every new domain.",
+		Repair:  "Active Directory Administrative Center: select the domain, Enable Recycle Bin.",
+		Leave:   "When a backup program can bring back single users and groups, and you have tried it."}
+	checkCircle = &checks.Check{ID: "AD-020", Title: "Groups contain each other", Severity: checks.Low, Unless: "medium when an admin group is one of them", Docs: docsLeast,
+		Reason:  "Everybody in one of these groups is in all of them. So nobody sees at a glance who has which rights, and one wrong member counts for all.",
+		Fix:     "Decide which group should contain the other, and remove the membership in the other direction.",
+		Example: "The group `Office` is in `Sales`, and `Sales` is in `Office`.",
+		Repair:  "Active Directory Users and Computers, the group's Properties, Members and Member Of tabs.",
+		Leave:   "When all these groups are meant to have the same members and the same rights. One group would do then."}
 	checkEverybody = &checks.Check{ID: "AD-021", Title: "Everybody is in an admin group", Severity: checks.High, Docs: docsLeast,
 		Reason:  "Windows has built-in identities that stand for many people at once, such as Everyone or Authenticated Users. In an admin group, one of them makes everybody with any account an administrator.",
 		Fix:     "Take it out of the group, and give the few people who need these rights accounts of their own for it.",
@@ -106,7 +152,8 @@ var (
 // Checks are all checks of the domain review.
 var Checks = checks.System{Name: "Active Directory", Note: "Ideas for these checks come from [Maester](https://github.com/maester365/maester) (MIT).", Checks: []*checks.Check{
 	checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription,
-	checkManyAdmins, checkDisabledAdmin, checkOldAdmin, checkAdminService, checkKrbtgt, checkEverybody,
+	checkManyAdmins, checkDisabledAdmin, checkOldAdmin, checkAdminService, checkKrbtgt,
+	checkOldWindows, checkOldComputer, checkDelegation, checkQuota, checkPasswordRules, checkRecycleBin, checkCircle, checkEverybody,
 }, NotLookedAt: []string{
 	"Passwords and service names of computers and managed service accounts in an admin group. Windows changes these passwords by itself, so AD-011 and AD-012 look only at users. AD-009 and AD-010 count them all.",
 	"Rights on single accounts and groups, such as who may reset the password of an administrator. Somebody can be as powerful as an administrator that way without being in an admin group.",
@@ -121,5 +168,10 @@ var Checks = checks.System{Name: "Active Directory", Note: "Ideas for these chec
 	"Accounts in Microsoft Entra ID.",
 	"Who signs in when and from where, and attacks that are going on.",
 	"Backups of the domain controllers, and whether they pass changes on to each other.",
-	"The computers, and the settings of the domain other than its password for krbtgt.",
+	"Delegation to certain services only, and delegation that is set on the target. AD-016 looks for delegation to every service.",
+	"Updates that are missing on a Windows that still gets them. AD-014 knows the version only, and can't judge Windows 11, where the end depends on the version and the edition, or systems from other makers.",
+	"Group policies, except the password rules of the whole domain. That is also true for who may add computers to the domain.",
+	"Whether passwords need different kinds of characters, and whether the limit for wrong ones is much too high. AD-018 finds short passwords, and domains without any limit.",
+	"The local administrators of each computer, and whether their passwords are the same everywhere.",
+	"Old ways to sign in and to share files, such as NTLM and SMB 1.",
 }}

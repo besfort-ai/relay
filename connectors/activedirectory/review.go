@@ -23,6 +23,7 @@ const (
 	adminPwdDays = 365
 	krbtgtDays   = 180
 	manyAdmins   = 5
+	shortLength  = 8 // Microsoft asks for at least 8
 
 	// The last sign-in that all domain controllers know can be this much too old.
 	lateDays = 14
@@ -35,6 +36,7 @@ type Report struct {
 	GeneratedAt time.Time      `json:"generated_at"`
 	Users       int            `json:"users_reviewed"`
 	Enabled     int            `json:"users_enabled"`
+	Computers   int            `json:"computers_reviewed"`
 	Counts      map[string]int `json:"counts"`
 	CountsByID  map[string]int `json:"counts_by_id"`
 	// NotChecked are checks without an answer, or with one that has gaps.
@@ -98,14 +100,15 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 	domain, errDomain := s.domain()
 	if errDomain == nil {
 		r.Domain = domain.Domain
+		r.passwordRules(domain)
 		if domain.Reversible {
 			r.found(checkReversible, checkReversible.Severity, "domain "+checks.Name(domain.Domain), "The whole domain stores passwords so that they can be turned back",
 				"The password rules of the domain have \"Store passwords using reversible encryption\" turned on.")
 		}
 	} else {
-		r.gap("The password rules of the domain: "+why(errDomain), checkReversible)
+		r.gap("The password rules of the domain: "+why(errDomain), checkReversible, checkPasswordRules)
 	}
-	perUser := []*checks.Check{checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription}
+	perUser := []*checks.Check{checkNeverExpires, checkNoPassword, checkReversible, checkNoPreauth, checkDES, checkInactive, checkNeverUsed, checkDescription, checkDelegation}
 	perAdmin := []*checks.Check{checkDisabledAdmin, checkOldAdmin, checkAdminService, checkEverybody}
 	admins, missing, empty, errAdmins := s.privileged()
 	users, errUsers := s.accounts("(sAMAccountType=805306368)")
@@ -138,6 +141,19 @@ func (s *session) review(ctx context.Context, now time.Time) (*Report, error) {
 		r.gap(why(errUsers), append(perUser, checkKrbtgt)...)
 	} else {
 		r.users(users, isAdmin, perUser, now)
+	}
+	if computers, err := s.accounts("(sAMAccountType=805306369)"); err != nil {
+		r.gap(why(err), checkOldWindows, checkOldComputer, checkDelegation)
+	} else {
+		r.computers(computers, now)
+	}
+	for _, step := range []struct {
+		check *checks.Check
+		run   func(*Report) error
+	}{{checkQuota, s.quota}, {checkRecycleBin, s.recycleBin}, {checkCircle, s.circles}} {
+		if err := step.run(r); err != nil {
+			r.gap(why(err), step.check)
+		}
 	}
 	r.finish()
 	return r, checks.Sentences(ctx, r.Findings, r.NotChecked, r.Notes)
@@ -213,6 +229,7 @@ func (r *Report) users(all []Account, isAdmin map[string]bool, perUser []*checks
 			{0x80, checkReversible, "The password of " + name + " is stored so that it can be turned back", "The account has the option \"Store password using reversible encryption\"."},
 			{0x400000, checkNoPreauth, who + " signs in without Kerberos pre-authentication", "The account has the option \"Do not require Kerberos preauthentication\"."},
 			{0x200000, checkDES, who + " may only use DES encryption", "The account has the option \"Use only Kerberos DES encryption types for this account\"."},
+			{trustedForDelegation, checkDelegation, who + " is trusted for delegation to every service", "The account has the option \"Trust this user for delegation to any service\"."},
 		} {
 			if u.flags&f.flag != 0 {
 				r.found(f.check, rate(f.check.Severity, checks.High), object, f.title, f.detail)
@@ -365,7 +382,7 @@ func (r *Report) Markdown() string {
 	if r.Domain != "" {
 		fmt.Fprintf(&b, "Domain %s. ", r.Domain)
 	}
-	fmt.Fprintf(&b, "Generated %s. %d users, %d enabled.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled)
+	fmt.Fprintf(&b, "Generated %s. %d users, %d enabled, %d computers.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
 	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Could not be checked, or only in part\n\n")

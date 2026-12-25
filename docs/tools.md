@@ -139,7 +139,7 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 | Tool | Answers |
 |---|---|
-| `review_directory` | Which common mistakes are there with accounts and administrators? |
+| `review_directory` | Which common mistakes are there with accounts, administrators, computers and the domain? |
 | `get_directory_domain` | What are the password and lockout rules? |
 | `list_directory_users` | Who is disabled, locked, never signed in, or hasn't for 90 days? Whose password never expires? |
 | `list_directory_groups` | Which groups are there? |

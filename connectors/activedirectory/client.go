@@ -38,6 +38,8 @@ var (
 const (
 	pageSize = 1000 // the most a domain controller sends at once by default
 	maxPages = 5000
+	// With the groups that each one is in, the objects are larger.
+	groupPageSize = 100
 )
 
 func init() { ber.MaxPacketLengthBytes, ber.MaxNestingDepth = maxMessageBytes, maxNesting }
@@ -50,6 +52,7 @@ var readable = []string{
 	"objectClass", "objectSid", "sAMAccountName", "displayName", "userPrincipalName", "description", "whenCreated",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp", "lastLogon",
 	"groupType", "member", "dNSHostName", "operatingSystem", "operatingSystemVersion", "servicePrincipalName",
+	"configurationNamingContext", "ms-DS-MachineAccountQuota", "msDS-EnabledFeatureBL", "memberOf",
 }
 
 // searchable are attributes that only stand in filters. A filter on a secret attribute would tell
@@ -236,7 +239,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = g.Close() }) // ends a running search as well
 	close = func() { stop(); _ = s.ldap.Close() }
-	err = s.search("", ldap.ScopeBaseObject, "(objectClass=*)", []string{"defaultNamingContext", "dnsHostName", "domainFunctionality"},
+	err = s.search("", ldap.ScopeBaseObject, "(objectClass=*)", []string{"defaultNamingContext", "configurationNamingContext", "dnsHostName", "domainFunctionality"},
 		func(e *ldap.Entry) error { s.root = e; return nil })
 	if err == nil && (s.root == nil || s.root.GetEqualFoldAttributeValue("defaultNamingContext") == "") {
 		err = fmt.Errorf("active directory %s: %w: it does not say which domain it holds", c.cfg.Name, ErrIncomplete)
@@ -389,7 +392,11 @@ func (s *session) reason(err error) error {
 func (s *session) search(base string, scope int, filter string, attributes []string, each func(*ldap.Entry) error) error {
 	limit := int(math.Ceil(s.c.cfg.Timeout.Seconds())) // 0 would mean no limit
 	r := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 0, limit, false, filter, attributes, nil)
-	page := ldap.NewControlPaging(pageSize)
+	size := uint32(pageSize)
+	if slices.Contains(attributes, "memberOf") {
+		size = groupPageSize
+	}
+	page := ldap.NewControlPaging(size)
 	if scope != ldap.ScopeBaseObject {
 		r.Controls = []ldap.Control{page}
 	}
