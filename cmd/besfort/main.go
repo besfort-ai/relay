@@ -422,9 +422,10 @@ func firewall(d config.FortiGate, token string) fortigate.DeviceConfig {
 }
 
 func loadSwitches(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*switches.Connector, error) {
+	find := func(ref string) (string, error) { return res.Resolve(ctx, ref) }
 	var clients []*switches.Client
 	for _, d := range cfg.Switches {
-		access, err := switchAccess(ctx, d, res)
+		access, err := switchAccess(d, find)
 		var cl *switches.Client
 		if err == nil {
 			cl, err = switches.NewClient(switches.DeviceConfig{Name: d.Name, SNMP: access})
@@ -438,8 +439,9 @@ func loadSwitches(ctx context.Context, cfg *config.Config, res *secrets.Resolver
 	return switches.New(clients...)
 }
 
-// switchAccess reads the passwords of a switch, or its community. The error names each that is missing.
-func switchAccess(ctx context.Context, d config.Switch, res *secrets.Resolver) (snmp.Config, error) {
+// switchAccess says how to sign in to a switch. It asks find for each password, or for the community,
+// and the error names each that is missing.
+func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.Config, error) {
 	access := snmp.Config{Address: d.Address, User: d.User, Timeout: d.Timeout()}
 	if !d.AllowUnencrypted {
 		access.Auth, access.Priv = cmp.Or(d.Auth, "sha256"), cmp.Or(d.Priv, "aes128")
@@ -453,7 +455,7 @@ func switchAccess(ctx context.Context, d config.Switch, res *secrets.Resolver) (
 			continue // the config says which ones are needed
 		}
 		var err error
-		if *c.to, err = res.Resolve(ctx, c.ref); err == nil {
+		if *c.to, err = find(c.ref); err == nil {
 			continue
 		}
 		err = fmt.Errorf("%w (setting %s)", err, c.field) // "auth_credential: …" would look like a secret
@@ -468,13 +470,10 @@ func switchAccess(ctx context.Context, d config.Switch, res *secrets.Resolver) (
 func loadDomains(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*activedirectory.Connector, error) {
 	var clients []*activedirectory.Client
 	for _, d := range cfg.ActiveDirectory {
-		device := activedirectory.DeviceConfig{
-			Name: d.Name, URL: d.URL, User: d.User,
-			CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
-		}
 		var cl *activedirectory.Client
-		var err error
-		if device.Password, err = res.Resolve(ctx, d.Credential); err == nil {
+		password, err := res.Resolve(ctx, d.Credential)
+		device := domain(d, password)
+		if err == nil {
 			cl, err = activedirectory.NewClient(device)
 		}
 		if err != nil {
@@ -484,6 +483,13 @@ func loadDomains(ctx context.Context, cfg *config.Config, res *secrets.Resolver,
 		clients = append(clients, cl)
 	}
 	return activedirectory.New(clients...)
+}
+
+func domain(d config.ActiveDirectory, password string) activedirectory.DeviceConfig {
+	return activedirectory.DeviceConfig{
+		Name: d.Name, URL: d.URL, User: d.User, Password: password,
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+	}
 }
 
 // loadConfig reads the config, and says where the keys of its devices are.
@@ -509,12 +515,32 @@ func checkConfig(cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	noKey := func(ref string) (string, error) { return "nobody has looked for the key", res.Check(ref) }
 	for _, d := range cfg.FortiGate {
-		if _, err := fortigate.NewClient(firewall(d, "nobody has looked for the key")); err != nil {
+		key, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: fortigate %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := fortigate.NewClient(firewall(d, key)); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
-		if err := res.Check(d.Credential); err != nil {
-			return fmt.Errorf("config %s: fortigate %s: %w", cfgPath, d.Name, err)
+	}
+	for _, d := range cfg.Switches {
+		access, err := switchAccess(d, noKey)
+		if err != nil {
+			return fmt.Errorf("config %s: switches %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := switches.NewClient(switches.DeviceConfig{Name: d.Name, SNMP: access}); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+	}
+	for _, d := range cfg.ActiveDirectory {
+		password, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: active_directory %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := activedirectory.NewClient(domain(d, password)); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 	}
 	var signIn []string
