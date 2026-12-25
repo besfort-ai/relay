@@ -111,6 +111,7 @@ func TestLimits(t *testing.T) {
 		{false, map[string]any{"divert-to": "3128"}, `"divert_to":"3128"`},
 		{false, map[string]any{"max": "1", "action": "block"}, ``},
 		{false, map[string]any{"source_port": "1024", "ipprotocol": "inet6"}, `"ip_version":"6","protocol":"any","sources":["lan"],"source_port":"1024"`},
+		{false, map[string]any{"source_net": "any", "source_not": "1", "destination_net": "any", "destination_not": "1"}, `"sources":["any"],"destinations":["any"],"log"`},
 		{true, map[string]any{"floating": "yes", "quick": "yes", "log": "yes"}, `"quick":true`}, // saved by a very old version
 		{true, map[string]any{"floating": "yes", "quick": ""}, `"quick":false`},
 	} {

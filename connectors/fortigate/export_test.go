@@ -6,7 +6,9 @@ package fortigate
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/besfort-ai/relay/pkg/sdk"
@@ -61,5 +63,14 @@ func LargeGroupForTest(name string, members int) map[string]AddressObject {
 		out[n], group.members = AddressObject{exact: []string{n}}, append(group.members, n)
 	}
 	out[name] = group
+	return out
+}
+
+// FieldsForTest are the fields that the relay reads, for each part of a backup.
+func FieldsForTest() map[string][]string {
+	out := map[string][]string{}
+	for part, p := range backupParts {
+		out[part] = append(append(slices.Sorted(maps.Keys(p.fields)), p.lists...), backupValues[part]...)
+	}
 	return out
 }

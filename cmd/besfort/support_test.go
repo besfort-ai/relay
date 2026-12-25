@@ -201,7 +201,7 @@ func TestSupportWithDomains(t *testing.T) {
 		entry("office", url, directory.User, "env:AD_RIGHT"),
 		entry("company", url, "zebra@company.example", "env:AD_WRONG"),
 		entry("north", "ldaps://dc1.zebra.invalid", "ZEBRA\\account", "env:AD_RIGHT"),
-		entry("server", url, "zebra-2", "env:ZEBRA_NONE"),
+		entry("server", url, "zebra-2@company.example", "env:ZEBRA_NONE"),
 	}, ",")+"]}")
 	log, err := audit.Open(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
 	if err != nil {

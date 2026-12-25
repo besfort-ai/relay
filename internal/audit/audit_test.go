@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -543,6 +544,7 @@ func TestRecordOfTheFirstRelease(t *testing.T) {
 func TestLongFile(t *testing.T) {
 	const events = 400 // each with 10 kB, so more parts than any computer reads at once with a few processors
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	running := runtime.NumGoroutine()
 	filler := strings.Repeat("x", 10_000)
 	event := func(line int, tool, prev string) (text, hash string) {
 		e := Event{Seq: int64(line), Time: time.Unix(int64(line), 0).UTC(), Tool: tool, Args: json.RawMessage(`{"device":"` + filler + `"}`), PrevHash: prev}
@@ -594,4 +596,53 @@ func TestLongFile(t *testing.T) {
 	try("a mistake behind empty lines", slices.Insert(append(slices.Clone(lines[:299]), changed(300)), 200, "", ""), 299, "line 302: hash does not match")
 	try("a line that is too long", append(slices.Clone(lines), strings.Repeat("x", 5<<20)), events, "bufio.Scanner: token too long")
 	try("a mistake before a line that is too long", append(append(slices.Clone(lines[:398]), changed(399)), strings.Repeat("x", 5<<20)), 398, "line 399: hash does not match")
+	for end := time.Now().Add(time.Minute); runtime.NumGoroutine() > running; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d goroutines stay behind", runtime.NumGoroutine()-running)
+		}
+	}
+}
+
+// ahead counts what was read of a file.
+type ahead struct {
+	from io.Reader
+	n    int
+}
+
+func (a *ahead) Read(p []byte) (int, error) {
+	n, err := a.from.Read(p)
+	a.n += n
+	return n, err
+}
+
+// A record with very long lines doesn't fill the memory of a computer with many processors.
+func TestLongLines(t *testing.T) {
+	const events, size = 10, 3_500_000
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(12))
+	var file strings.Builder
+	prev, filler := Genesis, strings.Repeat("x", size)
+	for i := range events {
+		e := Event{Seq: int64(i + 1), Time: time.Unix(0, 0).UTC(), Tool: "get_device_status", Args: json.RawMessage(`{"device":"` + filler + `"}`), PrevHash: prev}
+		var err error
+		if e.Hash, err = Hash(e); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Write(b)
+		file.WriteByte('\n')
+		prev = e.Hash
+	}
+	source, seen, most := &ahead{from: strings.NewReader(file.String())}, 0, 0
+	if err := Read(source, func(Event) {
+		most = max(most, source.n-seen*size)
+		seen++
+	}); err != nil || seen != events {
+		t.Fatalf("%d events, %v", seen, err)
+	}
+	if most > 28<<20 {
+		t.Errorf("%d MB were read ahead", most>>20)
+	}
 }

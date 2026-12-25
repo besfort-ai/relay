@@ -1,5 +1,12 @@
 # Tools and checks
 
+**Not in v0.2.0,** so [build the relay yourself](start.md#newer-than-the-release) for it:
+
+- the tool `find_device_port`
+- `list_nat_rules` for an OPNsense
+
+Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
+
 ## FortiGate firewalls
 
 | Tool | Reads | Answers |
@@ -24,12 +31,30 @@
 | `list_interfaces` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB | Which ports are down, and for how long? Speed, traffic, errors, VLANs |
 | `list_vlans` | Q-BRIDGE-MIB | Which ports are in which VLAN, tagged or not? |
 | `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
-| `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | On which port is this device? |
+| `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | Which devices are behind this port? |
+| `find_device_port` | the same, LLDP-MIB, IEEE8023-LAG-MIB | Where is this device plugged in? Asks all switches at once |
 | `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
 
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
 have it, or the relay's user may not read it. **Tested with simulated switches only**, see the
 [switch guide](switch-setup.md).
+
+**`find_device_port` leaves a port out only when the port leads to another switch of the relay.** Both
+switches have to say over LLDP that they are connected to each other there. The other one has to have seen the
+device in the same VLANs, and the way has to end at a port where no other switch is heard. When several ports
+are left, it names them all. So it also does when a switch doesn't use LLDP or doesn't say the VLAN. A switch
+that gave no full answer in time, or that the relay didn't get to, is named, too.
+
+**It can still name a wrong port in one situation:** the device is on a small unmanaged switch in the cable between
+two switches, and this cable is not in use because there is a second way. It happens when the relay can't follow
+the second way to its end:
+
+- a switch there is not known, or didn't see the device
+- a cable there has no LLDP, or only in one direction
+- a switch doesn't say which of its ports or port groups LLDP means
+
+LLDP also has no proof of who speaks: a switch that says something false can appear instead of the right port. In
+all these cases, the right port stands under `on_the_way`.
 
 ## The names
 
@@ -166,6 +191,7 @@ number, these checks have no answer. A description that may hold a password is n
 | `get_device_status` | `diagnostics/system/system_information`, `routes/gateway/status` | Version, and do the gateways work? |
 | `list_interfaces` | `interfaces/overview/interfaces_info` | Interfaces with addresses, VLAN and state |
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
+| `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
@@ -178,11 +204,11 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
   Use a FortiGate API admin with a read-only profile as the third layer.
   For Active Directory a gate on the connection lets only sign-in, search and sign-out
   through, and only searches for attributes from a fixed list.
-  For OPNsense, too, the requests are GET only, and only for eight addresses. OPNsense has no key that
+  For OPNsense, too, the requests are GET only, and only for nine addresses. OPNsense has no key that
   can only read, so this list is what keeps the relay from changing anything.
-- **Credentials stay local.** Tokens live in the operating system's store
-  (macOS Keychain, Windows DPAPI, systemd credentials). The config file only
-  says where a token is; a token pasted into it is rejected.
+- **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
+  Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The
+  config file only says where. A key pasted into it is rejected.
 - **SNMP only reads.** The relay's own SNMP code refuses to build anything but Get, GetNext and
   GetBulk. SNMPv3 signs and encrypts. SNMPv2c needs a setting for each switch.
 - **Pinned device certificate.** The relay checks the certificate of every device that has one
@@ -197,5 +223,4 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
   has a line too, with the outcome `canceled`. The decision `denied` says that the
   call never reached its tool. In one minute, 20 denied calls get their own line.
   The others are counted, and a line with `left_out` gives their number.
-- **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates), which
-  v0.1.0 doesn't do.
+- **Rate limit.** 60 calls a minute by default, and more with over [10 devices](fortigate-setup.md#several-fortigates).

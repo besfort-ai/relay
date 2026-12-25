@@ -227,8 +227,9 @@ type whole struct {
 // holdsAll looks at the objects together. The names in others count as a few addresses. Once ctx is
 // over the answer is of no use.
 func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole, others elsewhere) {
+	result.answer = no
 	if b.objects == nil {
-		return whole{}, others
+		return result, others
 	}
 	size, unclear := 0.0, false
 	for _, name := range list {
@@ -252,6 +253,7 @@ func (b *addressBook) holdsAll(ctx context.Context, list []string) (result whole
 	known, ok := b.lists[key]
 	if !ok {
 		h := b.collect(ctx, list)
+		known.answer = no
 		switch {
 		case everyAddress(h.sure):
 			known.answer = yes

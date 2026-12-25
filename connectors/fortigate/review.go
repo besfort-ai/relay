@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
 )
 
 // Severity of a review finding.
@@ -131,10 +132,11 @@ type ReviewInput struct {
 	Policies   []Policy
 	Services   []Service    // nil when they could not be read
 	Hits       []PolicyHits // nil when the counters could not be read
-	// Addresses are the address objects by name, and AddressesUnread says why some are missing.
-	Addresses, Addresses6 map[string]AddressObject
-	AddressesUnread       error
-	Interfaces            []Interface
+	// Addresses are the address objects by name, for IPv4 and for IPv6. AddressesUnread and Addresses6Unread say why
+	// some are missing.
+	Addresses, Addresses6             map[string]AddressObject
+	AddressesUnread, Addresses6Unread error
+	Interfaces                        []Interface
 	// InterfacesUnread is true when the key may not read them.
 	InterfacesUnread bool
 	Zones            map[string][]string // the interfaces in each zone
@@ -279,6 +281,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 
 	var uncounted, unclear []string         // policies whose use can't be judged, and those that allow everything to nobody knows where
 	var endless []string                    // policies that end, but not clearly when
+	var unscheduled []string                // policies whose schedule could not be read
 	limited := map[*checks.Check][]string{} // policies that would be found without their other limits
 
 	left := map[*checks.Check]map[string][]string{} // what the FortiGate left out, such as "status of policy", and where
@@ -332,17 +335,21 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		if p.Enabled {
 			var others elsewhere
 			in.Policies[i], others = p.lookInside(ctx, v4, v6)
-			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" {
+			if over, _, _ := in.ending(p, now); p.Action == "accept" && over == "" && !in.unscheduled(p) {
 				decidedElsewhere.add(others.names...)
 				decidedElsewhere.more = decidedElsewhere.more || others.more
 			}
 		}
 	}
+	forms := make([]rules.Rule, len(in.Policies))
+	for i, p := range in.Policies {
+		forms[i] = p.lists()
+	}
 	for i, p := range in.Policies {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		label := in.policyLabel(i)
+		rule, label := &forms[i], in.policyLabel(i)
 		object := "policy " + label
 		if !can(switchedOff, "policy", label, p.NotSent) { // then nobody knows whether the rest applies
 			for _, c := range Checks.Checks {
@@ -363,6 +370,10 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		over, when, unclearEnd := in.ending(p, now)
 		if over != "" {
 			add(switchedOff, switchedOff.Found(object, "Policy "+label+" has run out", over+" It matches no traffic any more."), p.ID, "")
+			continue
+		}
+		if in.unscheduled(p) { // it can be over, and then none of the rest is true
+			unscheduled = append(unscheduled, label)
 			continue
 		}
 		if unclearEnd {
@@ -389,9 +400,12 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		whom, to, from := !p.missing(whomFields), outside(p.To), outside(p.From)
 		before := len(r.Findings)
 		every := services.every(p.Services)
-		open, some := p.open(every)
+		rule.EveryPort = every
+		open, some := rule.Open()
 		if in.ServicesUnread != nil && !every && whom && accept && slices.ContainsFunc(p.Services, func(n string) bool { return !riskyInbound[n] || strings.HasPrefix(n, "ALL_") }) {
-			all, certain := p.open(true) // if they were every port
+			wider := *rule
+			wider.EveryPort = true // if they were every port
+			all, certain := wider.Open()
 			unknownServices = unknownServices || all != no || certain != no && to != no && inside(p.From) != no
 		}
 		wide := "service ALL"
@@ -434,55 +448,57 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 
 		if whom && accept && from == yes {
-			var risky, names, unknown, unknownNames []string
+			var risky, unknown []rules.Service
 			var plain openPorts
 			var certain []somewhere
 			// The destinations in a service are for IPv4.
-			everywhere := p.src(false).everything("all") && p.dst(false).everything("all")
+			everywhere := rule.Paths[0].From.Everything() && rule.Paths[0].To.Everything()
 			for _, s := range p.Services {
 				all := services.of(s)
 				o := all.to(everywhere)
 				plain, certain = plain|all.ports, also(certain, o.somewhere)
 				if len(o.risky) > 0 {
-					risky, names = append(risky, described(s, o.risky)), append(names, s)
+					risky = append(risky, rules.Service{Name: s, Shown: described(s, o.risky)})
 				}
 				if !o.sure {
-					unknown, unknownNames = append(unknown, checks.Name(s)), append(unknownNames, s)
+					unknown = append(unknown, rules.Service{Name: s, Shown: checks.Name(s)})
 				}
 			}
-			open, where, partly := p.letsIn(names)
+			open, where, partly := rule.LetsIn(risky)
 			if open != no {
 				note := services.onlyFor(certain, plain) + when
 				found(open, opensService, opensService.Found(object,
-					"Policy "+label+" opens "+strings.Join(risky, ", ")+" to the whole internet",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), places(where), strings.Join(checks.Names(p.Services), ","), note)))
+					"Policy "+label+" opens "+rules.Texts(risky)+" to the whole internet",
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s.%s", strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), note)))
 			}
 			if open == yes && partly && !p.limited() { // a finding for IPv4, and nobody knows about IPv6, or the other way round
 				limited[opensService] = append(limited[opensService], label)
 			}
-			// When letsIn can't say which services these are, the policy already counts as unclear.
-			unclearAnyway, _, _ := p.letsIn(nil)
-			if open, _, _ := p.letsIn(unknownNames); open != no && unclearAnyway == no {
-				unresolved = append(unresolved, label+" with "+strings.Join(unknown, ", "))
+			// When LetsIn can't say which services these are, the policy already counts as unclear.
+			unclearAnyway, _, _ := rule.LetsIn(nil)
+			if open, _, _ := rule.LetsIn(unknown); open != no && unclearAnyway == no {
+				unresolved = append(unresolved, label+" with "+rules.Texts(unknown))
 			}
 		}
 
 		// Another finding about the same opening is worse, and enough.
 		worse := slices.ContainsFunc(r.Findings[before:], func(f Finding) bool { return f.ID == allowsEverything.ID || f.ID == opensService.ID })
 		if way := min(from, inside(p.To)); whom && accept && way != no && !p.againstAttacks && !worse {
-			everywhere := p.src(false).everything("all") && p.dst(false).everything("all")
-			var sure, some []string
-			for _, s := range p.Services {
-				switch services.carries(s, everywhere, carries[everywhere]) {
+			everywhere := rule.Paths[0].From.Everything() && rule.Paths[0].To.Everything()
+			var sure, some, all []rules.Service
+			for _, name := range p.Services {
+				s := rules.Service{Name: name, Shown: checks.Name(name)}
+				all = append(all, s)
+				switch services.carries(name, everywhere, carries[everywhere]) {
 				case yes:
 					sure = append(sure, s)
 				case cantTell:
 					some = append(some, s)
 				}
 			}
-			open, where, partly := p.letsIn(sure)
-			maybe, _, _ := p.letsIn(append(some, sure...))
-			anyway, _, half := p.letsIn(p.Services) // without a look at what the services open
+			open, where, partly := rule.LetsIn(sure)
+			maybe, _, _ := rule.LetsIn(append(some, sure...))
+			anyway, _, half := rule.LetsIn(all) // without a look at what the services open
 			group := p.ProfileGroup != ""
 			left := p.missing([]string{"profile-type", "profile-group", "ips-sensor"}) && (len(p.SecurityProfiles) > 0 || p.NoProfileChosen)
 			switch {
@@ -492,9 +508,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 					limited[unprotected] = append(limited[unprotected], label)
 				}
 				add(unprotected, unprotected.Found(object,
-					"Policy "+label+" lets the whole internet reach "+places(where)+" without IPS",
+					"Policy "+label+" lets the whole internet reach "+rules.Places(where)+" without IPS",
 					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s. Neither IPS nor a web application firewall looks at it.%s",
-						strings.Join(checks.Names(p.From), ","), places(where), strings.Join(checks.Names(p.Services), ","), when)), p.ID, "")
+						strings.Join(checks.Names(p.From), ","), rules.Places(where), strings.Join(checks.Names(p.Services), ","), when)), p.ID, "")
 			default: // each reason that there is, and a missing utm-status is named above already
 				if group {
 					groups[unprotected] = append(groups[unprotected], label+" with "+checks.Name(p.ProfileGroup))
@@ -509,7 +525,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 					limited[unprotected] = append(limited[unprotected], label)
 				}
 				if open == no {
-					unknownIn = append(unknownIn, label+" with "+strings.Join(checks.Names(some), ", "))
+					unknownIn = append(unknownIn, label+" with "+rules.Texts(some))
 				}
 			}
 		}
@@ -547,7 +563,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				add(notInspected, notInspected.Found(object, "Internet traffic in policy "+label+" is not inspected", detail+"."+when), p.ID, "")
 			case p.ProfileGroup != "":
 				groups[notInspected] = append(groups[notInspected], label+" with "+checks.Name(p.ProfileGroup))
-			case readable(p.ports(false)) && readable(p.ports(true)):
+			case p.readable():
 				// Nothing to decrypt.
 			case slices.Contains(p.NotSent, "ssl-ssh-profile"):
 				lacks(notInspected, "ssl-ssh-profile of policy", label)
@@ -577,7 +593,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			if earlier.missing(neededFields[neverApplies]) {
 				continue // it was named itself
 			}
-			switch hides(earlier, p) {
+			switch rules.Hides(&forms[k], rule) {
 			case no:
 				continue
 			case cantTell:
@@ -588,7 +604,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			detail := fmt.Sprintf("Policy %s comes first and matches all traffic this policy would match, so this one never applies.", in.policyLabel(k))
 			if earlier.Action != p.Action {
 				sev = High
-				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", checks.Name(earlier.Action), checks.Name(p.Action))
+				detail += fmt.Sprintf(" The earlier policy has the opposite action (%s instead of %s).", actionName(earlier.Action), actionName(p.Action))
 			}
 			f := neverApplies.Found(object, "Policy "+label+" is hidden by an earlier policy", detail)
 			f.Severity = sev
@@ -776,14 +792,16 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The "+which+" could not be read. If a policy names one with an interface to the internet, findings about it can be missing, "+
 			"and an outbound policy that allows everything can be rated too high. The reason: "+zonesReason(in.ZonesUnread, in.SDWANUnread)+".")
 	}
-	if in.AddressesUnread != nil {
+	if in.AddressesUnread != nil || in.Addresses6Unread != nil {
+		which, reason := unreadAddresses(in.AddressesUnread, in.Addresses6Unread)
+		gap := "The " + which + " could not be read. Not judged: whether one with another name than \"all\" holds the whole internet."
 		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, unprotected} {
-			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet.", c)
+			r.alsoGap(gap, c)
 		}
 		if len(in.Policies) > 1 {
-			r.alsoGap("The address objects could not be read. Not judged: whether one with another name than \"all\" holds the whole internet. A policy that names such a one can hide later ones.", neverApplies)
+			r.alsoGap(gap+" A policy that names such a one can hide later ones.", neverApplies)
 		}
-		r.Notes = append(r.Notes, "The address objects could not be read. The reason: "+in.AddressesUnread.Error()+".")
+		r.Notes = append(r.Notes, "The "+which+" could not be read. The reason: "+reason+".")
 	}
 	if v4.stopped || v6.stopped {
 		const why = "There are too many names in the address groups to look at all of them. Not judged: whether every group holds the whole internet."
@@ -806,7 +824,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		r.Notes = append(r.Notes, "The services could not be read, so of those open to the internet the review recognizes only some of FortiOS's own risky ones by name, such as RDP and SSH. The reason: "+in.ServicesUnread.Error()+".")
 	}
 	if in.SchedulesUnread != nil {
-		r.Notes = append(r.Notes, "The schedules could not be read completely, so a finding can be about a policy whose schedule is over. The reason: "+in.SchedulesUnread.Error()+".")
+		r.Notes = append(r.Notes, "The schedules could not be read completely. A policy with a schedule that the relay doesn't know can be over, so the review doesn't judge it. The reason: "+in.SchedulesUnread.Error()+".")
 	}
 	if len(endless) > 0 {
 		r.alsoGap("Not judged: whether "+these("policy", endless)+" ran out. The relay could not read clearly when the schedule or the policy ends.", switchedOff)
@@ -833,6 +851,13 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		}
 		r.gap(why+".", neverUsed, longUnused)
 		r.Notes = append(r.Notes, why+", so these were not checked for use.")
+	}
+	if unscheduled != nil {
+		for _, c := range Checks.Checks {
+			if !slices.Contains(ofDevice, c) {
+				r.alsoGap("Not judged: "+these("policy", unscheduled)+". The relay could not read the schedule, so nobody can tell whether it is over.", c)
+			}
+		}
 	}
 	if len(oneWayUnused) > 0 {
 		for _, c := range []*checks.Check{neverUsed, longUnused} {
@@ -971,6 +996,12 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	return r, nil
 }
 
+// unscheduled reports whether a policy has a schedule that could not be read.
+func (in ReviewInput) unscheduled(p Policy) bool {
+	_, read := in.ScheduleEnds[p.Schedule]
+	return in.SchedulesUnread != nil && p.Schedule != "" && p.Schedule != "always" && !read
+}
+
 // ending says when a policy stops by itself: why it is over already, or when that will be, or that
 // this is not clear.
 func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, unclear bool) {
@@ -985,7 +1016,7 @@ func (in ReviewInput) ending(p Policy, now time.Time) (over, later string, uncle
 			return "Its schedule " + checks.Name(p.Schedule) + " ended on " + end.Format(day) + ".", "", false
 		case ends && !end.IsZero():
 			later += ", which ends on " + end.Format(day)
-		case ends || nameless || in.SchedulesUnread != nil:
+		case ends || nameless:
 			unclear = true
 		}
 		later += "."
@@ -1011,9 +1042,11 @@ var utmFields = append([]string{"utm-status", "profile-type", "profile-group"}, 
 // neverEncrypted are services of FortiOS whose traffic is always readable.
 var neverEncrypted = map[string]bool{"HTTP": true, "DNS": true, "PING": true, "ALL_ICMP": true, "TRACEROUTE": true, "NTP": true, "SYSLOG": true, "FTP": true, "TFTP": true, "TELNET": true, "DHCP": true}
 
-// readable reports whether only services that are never encrypted are in the list.
-func readable(s side) bool {
-	return len(s.names) > 0 && !s.negated && !slices.ContainsFunc(s.names, func(n string) bool { return !neverEncrypted[n] })
+// readable reports whether the policy lets only services through that are never encrypted. An internet
+// service as the destination has ports of its own, which nobody knows here.
+func (p Policy) readable() bool {
+	return len(p.InternetServices)+len(p.to6) == 0 && len(p.Services) > 0 && !p.negates("service") &&
+		!slices.ContainsFunc(p.Services, func(n string) bool { return !neverEncrypted[n] })
 }
 
 // neededFields are the fields without which a check would guess.
@@ -1022,15 +1055,23 @@ var neededFields = map[*checks.Check][]string{
 	unprotected:       append(slices.Clone(whomFields), "utm-status"),
 	noLogging:         {"action", "logtraffic"},
 	notInspected:      {"action", "srcintf", "dstintf", "utm-status"},
-	neverApplies:      append(slices.Clone(whomFields), "schedule"),
-	switchedOff:       {"status"},
+	neverApplies:      neededFor[rules.WhatComesFirst],
+	switchedOff:       neededFor[rules.WhetherOn],
 	neverUsed:         {"policyid"},
 	longUnused:        {"policyid", "last_used"},
 	adminFromInternet: {"role"}, // each list of admin access is looked at on its own
 }
 
-func (p Policy) missing(fields []string) bool {
-	return slices.ContainsFunc(p.NotSent, func(f string) bool { return slices.Contains(fields, f) })
+func (p Policy) missing(fields []string) bool { return p.firstMissing(fields) != "" }
+
+// firstMissing is the first of the fields that the FortiGate left out.
+func (p Policy) firstMissing(fields []string) string {
+	for _, f := range p.NotSent {
+		if slices.Contains(fields, f) {
+			return f
+		}
+	}
+	return ""
 }
 
 // these names all of the policies or interfaces, and policies only by their numbers when there
@@ -1179,6 +1220,20 @@ func (r *Report) Markdown() string {
 	return b.String()
 }
 
+// unreadAddresses says which address objects could not be read, and why. Those for IPv4 and those for IPv6 are asked
+// for separately, so there can be two reasons. The same one is said once.
+func unreadAddresses(four, six error) (which, reason string) {
+	switch {
+	case six == nil:
+		return "address objects for IPv4", four.Error()
+	case four == nil:
+		return "address objects for IPv6", six.Error()
+	case strings.NewReplacer(PathAddresses6, PathAddresses, PathAddrGroups6, PathAddrGroups).Replace(six.Error()) == four.Error():
+		return "address objects", four.Error()
+	}
+	return "address objects", four.Error() + ". The reason for those for IPv6: " + six.Error()
+}
+
 // zonesReason says why the zones could not be read. Those of SD-WAN are asked for separately, so
 // there can be two reasons. The same one is said once.
 func zonesReason(zones, sdwan error) string {
@@ -1189,4 +1244,12 @@ func zonesReason(zones, sdwan error) string {
 		return zones.Error()
 	}
 	return zones.Error() + ". The reason for those of SD-WAN: " + sdwan.Error()
+}
+
+// actionName is the action of a policy for a text. In a damaged backup file anything can stand there.
+func actionName(action string) string {
+	if slices.Contains([]string{"accept", "deny", "ipsec"}, action) {
+		return action
+	}
+	return "another one"
 }

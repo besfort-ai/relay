@@ -50,6 +50,7 @@ func TestConnector(t *testing.T) {
 		},
 		ReadPaths: []string{"/get", "/bulk"},
 		Query:     []string{"oid", "rows"},
+		Args:      map[string][]string{"find_device_port": {`{"mac":"00:1b:21:00:00:01"}`}},
 	})
 }
 
@@ -62,6 +63,11 @@ func ask(t *testing.T, h http.Handler) func(tool, args string) string {
 // open starts a simulated switch and returns a client for it.
 func open(t *testing.T, a *mock.Agent, h http.Handler, cfg snmp.Config) *switches.Client {
 	t.Helper()
+	return openAs(t, "sw1", a, h, cfg)
+}
+
+func openAs(t *testing.T, name string, a *mock.Agent, h http.Handler, cfg snmp.Config) *switches.Client {
+	t.Helper()
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +75,7 @@ func open(t *testing.T, a *mock.Agent, h http.Handler, cfg snmp.Config) *switche
 	t.Cleanup(func() { _ = conn.Close() })
 	go a.Serve(conn, h)
 	cfg.Address, cfg.Timeout = conn.LocalAddr().String(), 3*time.Second
-	d, err := switches.NewClient(switches.DeviceConfig{Name: "sw1", SNMP: cfg})
+	d, err := switches.NewClient(switches.DeviceConfig{Name: name, SNMP: cfg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +117,7 @@ func TestAnswers(t *testing.T) {
 		{"list_interfaces", `{"port":"1/1/4"}`, `"enabled":false,"state":"down"`},
 		{"list_interfaces", `{"port":"9/9/9"}`, `no interface with this name`},
 		{"list_vlans", `{}`, `"items":[{"id":1,"name":"default","untagged_ports":["1/1/4","1/1/25"],"tagged_ports":[]},{"id":10,"name":"office","untagged_ports":["1/1/1","1/1/2","1/1/3"],"tagged_ports":["1/1/25"]},{"id":20,"name":"phones","untagged_ports":[],"tagged_ports":["1/1/2","1/1/25"]},{"id":30,"name":"guests","untagged_ports":[],"tagged_ports":["1/1/25"]}],"more":false}`},
-		{"list_neighbors", `{"port":"1/1/2"}`, `"items":[{"port":"1/1/2","name":"phone-20","description":"Made-up phone","id":"00:1b:21:00:00:20","remote_port":"uplink","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false}`},
+		{"list_neighbors", `{"port":"1/1/2"}`, `"items":[{"port":"1/1/2","name":"phone-20","description":"Made-up phone","id":"00:1b:21:00:00:20","remote_port":"1/1/25","remote_port_description":"Uplink","addresses":["192.0.2.20"]}],"more":false}`},
 		{"list_mac_addresses", `{"port":"1/1/2"}`, `"items":[{"mac":"00:1b:21:00:00:02","port":"1/1/2","vlans":[10],"kind":"learned"},{"mac":"00:1b:21:00:00:20","port":"1/1/2","vlans":[20],"kind":"learned"}],"more":false}`},
 		{"list_mac_addresses", `{"mac":"001B.2100.0030"}`, `"total":1,"offset":0,"items":[{"mac":"00:1b:21:00:00:30","port":"1/1/25","vlans":[30],"kind":"learned"}]`},
 		{"list_power_ports", `{}`, `{"unit":1,"port_number":2,"enabled":true,"state":"delivering power","class":2},{"unit":1,"port_number":3,"enabled":true,"state":"searching"},{"unit":1,"port_number":4,"enabled":false,"state":"disabled"}],"more":false,"power_supplies":[{"unit":1,"supply_watts":370,"consumed_watts":6}]`},

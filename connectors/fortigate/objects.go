@@ -285,7 +285,7 @@ func (l looker) address(name string, six int) meaning {
 			return []any{ranges, o.exact, members, o.excludes, without}, ok && known && !o.unclear && !o.hazy
 		}
 		r, there := l.forwards[six][name]
-		if !there || l.AddressesUnread != nil || l.ForwardsUnread != nil || len(r.NotSent) > 0 || r.odd || r.Type == "access-proxy" { // the servers behind that one stand in another place
+		if !there || l.AddressesUnread != nil || l.Addresses6Unread != nil || l.ForwardsUnread != nil || len(r.NotSent) > 0 || r.odd || r.Type == "access-proxy" { // the servers behind that one stand in another place
 			return nil, false
 		}
 		inner, ok := all(r.Members, of)

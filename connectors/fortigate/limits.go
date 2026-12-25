@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/rules"
 )
 
 // otherLimits are the fields that make a policy apply to less than its interfaces, addresses,
@@ -38,9 +40,6 @@ func LimitFields(version string) []string {
 	return append(fields, "srcaddr6-negate", "dstaddr6-negate", "internet-service-negate", "internet-service-src-negate",
 		"internet-service6-negate", "internet-service6-src-negate", "policy-expiry")
 }
-
-// someService stands for internet services that the FortiGate doesn't name.
-const someService = "(internet service)"
 
 // KnownPolicyField reports whether the relay knows what a field of a policy does.
 func KnownPolicyField(name string) bool {
@@ -93,7 +92,7 @@ func limits(all map[string]any, version string, out *Policy) {
 	}
 	for kind, list := range map[string]*[]string{"internet-service": &out.InternetServices, "internet-service-src": &out.SourceServices} {
 		if *list = services(kind); on(kind) && len(*list) == 0 {
-			*list, out.unsaid = []string{someService}, true
+			*list, out.unsaid = []string{rules.Unnamed}, true
 		}
 	}
 	for _, field := range otherLimits {
@@ -108,8 +107,12 @@ func limits(all map[string]any, version string, out *Policy) {
 		case field == "fabric-policy": // a part of its own, always sent and mostly with nothing in it
 			part, _ := all[field].(map[string]any)
 			for _, name := range slices.Sorted(maps.Keys(part)) {
-				if (name == "from" || name == "to") && len(values(part[name])) > 0 {
-					v = append(v, name+" "+strings.Join(values(part[name]), ", "))
+				names := values(part[name])
+				if s, _ := part[name].(string); s != "" { // also "0" or "disable" can be a name
+					names = []string{s}
+				}
+				if (name == "from" || name == "to") && len(names) > 0 {
+					v = append(v, name+" "+strings.Join(names, ", "))
 				} else if filled(part[name]) {
 					v, out.unsaid = append(v, name), true
 				}
@@ -130,7 +133,7 @@ func limits(all map[string]any, version string, out *Policy) {
 			v = services(field)
 			if list := map[string]*[]string{"internet-service6-src": &out.from6, "internet-service6": &out.to6}[field]; list != nil {
 				if *list = v; len(v) == 0 {
-					*list, out.unsaid = []string{someService}, true
+					*list, out.unsaid = []string{rules.Unnamed}, true
 				}
 			}
 		}

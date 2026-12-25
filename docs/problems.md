@@ -49,6 +49,21 @@ again: each try with a wrong password counts.
 | `url must be just https://host[:port]` | Something stands behind the address in the config, for example `/login` | Take it away. `https://192.0.2.1:8443` is enough |
 | `does not know this VDOM` | `vdom` in the config is misspelled | Compare it with the FortiGate, also capital and small letters |
 
+## The domain controller doesn't answer
+
+**Not in v0.2.0.** Most of the table above goes for a domain, too, but a browser can't open `ldaps://`. These are different:
+
+| What you see | Why | What to do |
+|---|---|---|
+| `the connection broke off before it was encrypted` | The port in `url` is not the one for LDAPS, or the domain controller has no certificate for LDAPS yet | Use port 636, or leave the port out. If it is right, see [step 2 of the guide](active-directory-setup.md#2-the-certificate) |
+| `the name server of the relay's computer could not say where ... is` | The name server doesn't answer, or answers with an error | Check it. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
+| `the name ... is not known in the relay's network; check it, and that this computer asks a name server that knows the domain` | The computer asks a name server outside of your network, or the name is misspelled | Compare the name. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
+| `certificate is not made for` | `url` has the IP address or a short name | Use the full name of the domain controller |
+| `ca_file holds no certificate that the relay can read` | The file isn't in Base-64. Windows saves it differently at first | The `certutil` line in [step 2](active-directory-setup.md#2-the-certificate) |
+| `as the thumbprint that Windows shows` | `pin_sha256` has the shorter value of Windows | `besfort fingerprint` shows the right one |
+| `user needs the domain, too` | `user` has only the name of the account | Write `besfort@example.lan` |
+| `the domain controller refuses the account` | The message says why, if the domain controller does | Correct it before you try again, because the domain can lock the account |
+
 ## The AI client shows no tools
 
 1. Run `besfort check`. When it stops at once with `error:` and a message about the config, the client can't start the
@@ -119,9 +134,9 @@ as long. This is what we measured with four processors:
 | 1,000,000 | 650 MB | 17 seconds | 80 seconds |
 
 A million calls are 2,700 on each day of a year. Does the start take too long for you, or does your AI client give up
-before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit` and
-`besfort audit verify` read the old file as before, when you name it. Keep the number of events and the last hash that
-`verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
+before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit`
+and `besfort audit verify` read the old file as before, when you name it. Keep the number of events and
+the last hash that `verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
 
 ## The connection to a server
 

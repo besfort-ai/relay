@@ -238,7 +238,7 @@ func TestServerWithoutTheServices(t *testing.T) {
 
 // Every reason that is true stands there, in any mix of what can't be read.
 func TestServerWithSeveralRefused(t *testing.T) {
-	parts := []struct{ path, says string }{{fortigate.PathInterfaces, "may not read the interfaces"}, {fortigate.PathAddresses, "address objects could not be read"}, {fortigate.PathZones, "zones outside SD-WAN could not be read"}, {fortigate.PathSDWAN, "SD-WAN zones could not be read"}}
+	parts := []struct{ path, says string }{{fortigate.PathInterfaces, "may not read the interfaces"}, {fortigate.PathAddresses, "address objects for IPv4 could not be read"}, {fortigate.PathZones, "zones outside SD-WAN could not be read"}, {fortigate.PathSDWAN, "SD-WAN zones could not be read"}}
 	for mix := range 1 << len(parts) {
 		conn, m := serverLab(t, ``)
 		if err := errors.Join(m.SetResults(fortigate.PathZones, raw()), m.SetResults(fortigate.PathInterfaces, raw(`{"name":"wan1","role":"wan"}`, `{"name":"dmz","role":"dmz"}`))); err != nil {

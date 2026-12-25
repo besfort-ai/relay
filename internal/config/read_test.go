@@ -74,6 +74,7 @@ func TestMistakes(t *testing.T) {
 		"{\n \"audit_file\": \"C:\\new\\test.jsonl\"}":                                                                                  "audit_file: in a path, \\ has to stand twice",
 		"{\"active_directory\": [{\"name\":\"office\",\"ca_file\":\"C:\\temp\\new.pem\"}]}":                                             "active_directory \"office\": ca_file: in a path, \\ has to stand twice",
 		"{\"active_directory\": [{\"name\":\"office\",\"url\":\"ldaps://dc1\",\"credential\":\"env:A\",\"user\":\"OFFICE\\besfort\"}]}": "active_directory \"office\": user: \\ has to stand twice",
+		`{"active_directory":[{"name":"office","url":"ldaps://dc1","credential":"env:A","user":"besfort"}]}`:                            `active_directory "office": user needs the domain, too: besfort@example.lan, or "EXAMPLE\\besfort" with \ twice`,
 		"{\"active_directory\": [{\"name\":\"office\",\n\"url\":\"a\"\n\"user\":\"b\"}]}":                                               "line 2: a comma is missing at the end",
 		"{\"opnsense\": [{\"name\":\"edge\",\"ca_file\":\"C:\\temp\\new.pem\"}]}":                                                       "opnsense \"edge\": ca_file: in a path, \\ has to stand twice",
 		`{"opnsense":[{"name":"edge","url":"https://192.0.2.1","credential":"env:X"}]}`:                                                 `opnsense "edge": user is missing`,

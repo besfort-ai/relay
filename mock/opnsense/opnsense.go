@@ -33,6 +33,7 @@ type Server struct {
 func New(secret string, more int) *Server {
 	all := answers()
 	all["firewall/filter/search_rule"] = rules(more)
+	all["firewall/d_nat/search_rule"] = forwards()
 	maps.Copy(all, lists())
 	return &Server{secret: secret, Answers: all, Refused: map[string]int{}}
 }

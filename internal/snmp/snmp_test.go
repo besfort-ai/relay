@@ -21,7 +21,8 @@ import (
 
 func agent() *mock.Agent { return &mock.Agent{Community: "readable"} }
 
-func config() Config { return Config{Community: "readable", Timeout: 300 * time.Millisecond} }
+// The limit is long enough for a computer that is busy for a moment. The tests that wait for silence run side by side.
+func config() Config { return Config{Community: "readable", Timeout: 3 * time.Second} }
 
 func start(t *testing.T, a *mock.Agent, h http.Handler, cfg Config) *Client {
 	t.Helper()
@@ -101,6 +102,7 @@ func readsEverything(t *testing.T, a *mock.Agent, cfg Config) {
 func TestRead(t *testing.T) { readsEverything(t, agent(), config()) }
 
 func TestNoAnswer(t *testing.T) {
+	t.Parallel()
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	cfg := config()
 	cfg.Community = "wrong"
@@ -214,6 +216,7 @@ func TestErrorForManyColumns(t *testing.T) {
 // Rows with long texts don't fit into one message together, so the device sends fewer of them than
 // it was asked for. And an answer can get lost.
 func TestLongAndLostAnswers(t *testing.T) {
+	t.Parallel()
 	v := mock.Values{}
 	for i := range 40 {
 		v.Set(fmt.Sprintf("1.3.6.1.2.1.2.%d", i+1), "text", strings.Repeat("x", 1000))
@@ -233,6 +236,7 @@ func TestLongAndLostAnswers(t *testing.T) {
 // An answer to the first question comes again after the second one. Its rows are behind the second
 // table, so that this table would look empty.
 func TestOldAnswer(t *testing.T) {
+	t.Parallel()
 	a, n, old := agent(), 0, []byte(nil)
 	a.SetChange(func(b []byte) []byte {
 		if n++; n == 1 {

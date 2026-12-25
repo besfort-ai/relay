@@ -1,7 +1,8 @@
 # Start with the relay
 
 From the download to the first answer. You need a FortiGate, an admin who may create an API key on it,
-and a computer that reaches its admin page.
+and a computer that reaches its admin page. For a [switch](switch-setup.md), an [OPNsense](opnsense-setup.md) or a
+[domain](active-directory-setup.md), do steps 1 and 2 here and go on with its own guide.
 
 ## 1. Download
 
@@ -33,6 +34,8 @@ Without it, compare the SHA-256 of the file with the line in `SHA256SUMS` on the
 
 Windows shows capital letters, `SHA256SUMS` has small ones. That makes no difference. If Safari left a file that ends
 with `.tar`, switch off "Open safe files after downloading" in its settings and download it again.
+
+On a computer with Linux you can also [build the same file yourself](same-files.md) and compare.
 
 ## 2. Unpack
 
@@ -202,3 +205,16 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 3. Delete the stored key. On Windows it was in the folder of step 2. On macOS, open Keychain Access and search
    for `besfort`. On Linux nothing was stored: close the terminal.
 4. Delete the API admin on the FortiGate.
+
+## Newer than the release
+
+The guides here are always the newest ones, so that corrections reach you. So some parts are about something that the newest
+release, v0.2.0, doesn't have. Each of them begins with **Not in v0.2.0**. If you need one of them now, build the relay
+yourself, with [Go](https://go.dev/dl/) 1.27.5 or newer:
+
+```sh
+go install github.com/besfort-ai/relay/cmd/besfort@main
+```
+
+This is the state of today and not a release. The program is in `~/go/bin`, on Windows in `%USERPROFILE%\go\bin`. Put it where
+the downloaded one is, as in step 2. Without a path, `besfort --version` shows which one your terminal finds.

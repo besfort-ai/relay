@@ -2,6 +2,9 @@
 
 This page is about the relay as it is in the repository today.
 
+<!-- Is something here newer than the newest release? Write "**Not in v0.2.0:**" here, and below it a list: one entry on each
+line, in the order of the alphabet. -->
+
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
 OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
 [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
@@ -14,7 +17,7 @@ OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate
 | FortiGate API token | Read access to the whole firewall config |
 | Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Password of the Active Directory account | Sign-in to the domain as an ordinary user |
-| OPNsense API key | Read access to rules, gateways, VPNs, aliases with the sign-in of a web page that fills one, and every setting of the interfaces, which can be a secret for the internet line. It can also make the firewall load its saved rules, routes and interfaces again and end VPN connections, because OPNsense has no key that can only read |
+| OPNsense API key | Read access to rules, port forwards, gateways, VPNs, aliases with the sign-in of a web page that fills one, and every setting of the interfaces, which can be a secret for the internet line. It can also make the firewall load its saved rules, routes and interfaces again and end VPN connections, because OPNsense has no key that can only read |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -42,7 +45,7 @@ not trusted either: a comment field can carry text written for the model.
 |---|---|---|
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | The same for Active Directory | A gate on the connection lets only sign-in, search and sign-out through; an ordinary account without admin rights | `TestGate`, `TestConnector` |
-| The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only eight addresses with a fixed query. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
+| The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only nine addresses with a fixed query. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
 | Passwords, hashes or recovery keys are read from Active Directory | Only attributes from a fixed list are asked for, the gate refuses others; descriptions that may hold a password are removed, but the relay can miss some | `TestGate`, `TestConnector`, `TestDescriptions` |
 | A name typed by a person or the model changes the search in Active Directory | Text goes into a search only in escaped form | `TestSearchTricks` |
 | Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
@@ -86,7 +89,7 @@ change a folder or a file that was there before.
 |---|---|---|
 | Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. Of an admin, the relay reads only named settings, never an e-mail address or a phone number. Of a password or an SSH key it keeps only that there is one. A line with more values than its setting can have ends the reading, because it can hold a piece of the next line. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestAdminsOfABackup`, `TestEveryFieldOfAnAdmin`, `TestDamagedAdmins`, `TestBackupWithTwoLinesInOne`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
 | A made-up file keeps the relay busy or fills the memory | 32 MB, 20,000 entries of a kind (50,000 for addresses), 5,000 names in a line, 500,000 names in all lists, 4,096 bytes for a name or value. Beyond that, the relay refuses the file. With too many address objects or members of their groups, it leaves out only these, and says so if a policy needs them. Ctrl-C stops a review | `TestBackupAtTheLimits`, `TestBackupWithoutAddresses`, `TestBackupReviewStops` |
-| A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show | `TestBackupRefused`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
+| A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show. FortiOS puts every name in quotes, so a name without them counts as damage | `TestBackupRefused`, `TestDamagedValues`, `TestNamesWithoutQuotes`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
 
 Nothing proves that a backup is complete or comes from your FortiGate. The review says what is in the file.
 

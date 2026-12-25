@@ -458,10 +458,12 @@ func verify(r io.Reader, n int64, prev string, see func(Event)) (int64, string, 
 		}
 		return nil
 	}
-	var waiting []chan []checked // the parts that are being read, oldest first
+	var waiting []reading // the parts that are being read, oldest first
+	held := 0             // the size of all of them
 	for more := true; more; {
 		var part []string
-		for size := 0; size < 256<<10; {
+		size := 0
+		for size < 256<<10 {
 			if more = sc.Scan(); !more {
 				break
 			}
@@ -476,15 +478,24 @@ func verify(r io.Reader, n int64, prev string, see func(Event)) (int64, string, 
 		}
 		done := make(chan []checked, 1) // so that nobody waits when an earlier line is wrong
 		go func() { done <- checkLines(part) }()
-		waiting = append(waiting, done)
-		for len(waiting) > 0 && (!more || len(waiting) > runtime.GOMAXPROCS(0)) {
-			if err := follow(<-waiting[0]); err != nil {
+		waiting = append(waiting, reading{done, size})
+		held += size
+		// A line can have 4 MB. With many of them, fewer parts wait, or a computer with many processors needs a lot of memory.
+		for len(waiting) > 0 && (!more || len(waiting) > runtime.GOMAXPROCS(0) || held > 16<<20) {
+			if err := follow(<-waiting[0].done); err != nil {
 				return n, prev, err
 			}
+			held -= waiting[0].size
 			waiting = waiting[1:]
 		}
 	}
 	return n, prev, sc.Err()
+}
+
+// reading is a part of the file that a processor is just reading.
+type reading struct {
+	done chan []checked
+	size int
 }
 
 // checked is what a line says by itself.

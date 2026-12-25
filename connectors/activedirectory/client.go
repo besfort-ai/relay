@@ -230,7 +230,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 	defer cancel()
 	conn, err := dialer.DialContext(dialing, "tcp", c.host)
 	if err != nil {
-		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.Error(err))
+		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.ErrorLDAPS(err))
 	}
 	g := &gate{Conn: conn, limit: c.limit}
 	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true), members: map[string][]Account{}}
@@ -323,7 +323,7 @@ func (s *session) answer(err error) error {
 		c.held, c.refused = nil, false
 		return nil
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
+		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay if it is running; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
 		c.refused, c.stopped = true, c.refused
 		return c.held
 	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork: // an answer, but not about the account

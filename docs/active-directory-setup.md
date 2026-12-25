@@ -22,7 +22,11 @@ New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort
 
 LDAPS works as soon as the domain controller has a certificate for its name, for example
 from Active Directory Certificate Services. The relay never connects without encryption
-and never skips the check. There are two ways to say which certificate is the right one:
+and never skips the check. Does `besfort check` or `besfort fingerprint` say that the connection broke off before it
+was encrypted (v0.2.0 says it in other words)? Then look at the port first, LDAPS uses 636. If that is right, the domain
+controller probably has no certificate for LDAPS yet.
+
+There are two ways to say which certificate is the right one:
 
 - **`ca_file`**, better for most: a PEM file with your own certificate authority. Use the
   full name of the domain controller in `url`, because the relay checks the name too. It
@@ -81,13 +85,47 @@ besfort check
 **On Windows the terminal decides who can read the password.** When Claude Desktop or another program of yours starts
 the relay, use a normal one. When the relay runs as a [service](connect.md), use one opened with "Run as administrator".
 The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details, also for Linux with systemd.
+
+**Only to try it in a terminal on Linux,** without root, write `"credential": "env:AD_PASSWORD"` and type the password there:
+
+```sh
+read -rs AD_PASSWORD && export AD_PASSWORD
+besfort check
+```
+
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the
 password from there.
+
+`besfort check` also says on which day the relay stored the password, and from 180 days on it advises a new one. For
+some stores it [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
 
 When the domain controller refuses the account, `besfort check` says why and what to do, for example that
 its name or password is wrong, that the password has expired or that it is locked.
 **Correct that before you run it again.** Each `besfort check` and each start of the relay is one more try, and a
 domain locks an account after some wrong ones. A relay that already runs tries a refused account only once more.
+
+## 4. Ask
+
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
+Start with these:
+
+- "Review our domain. What should we clean up first, and why?"
+- "Who has the rights of an administrator in our domain, and through which groups?"
+- "Which accounts have not been used for 90 days?"
+- "Which computers run a Windows without free updates?"
+
+**The answers name people:** their account, their name, often the department, and the last sign-in. What the assistant reads goes to the
+company that runs its AI model, unless the model runs on your own computer. Decide first whether that is fine for you.
+
+You can also have the review without any AI:
+
+```sh
+besfort review --device office > review.md
+```
+
+It starts with what it could not check, and why, and then ends with exit code 3. [All checks](checks.md) are on a page of their own. The report names
+accounts and their weak points, so treat it like a password list: keep it where only administrators can read it.
 
 ## What the relay reads
 

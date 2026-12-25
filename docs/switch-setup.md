@@ -106,6 +106,9 @@ besfort secret set keychain:sw1-priv    # the password for the encryption
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read both
 from there, each as a secret of its own.
 
+`besfort check` says on which day the relay stored the older of the two, and from 180 days on it advises a new one. For
+some stores it [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
+
 `besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
 have none, take the whole `fortigate` part out. Put your switches into one list, next to `fortigate` or without it:
 
@@ -169,6 +172,7 @@ Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md), 
 - "Which ports of sw1 are down, and since when?"
 - "Which ports of sw1 have errors?"
 - "What is connected to sw1, and on which port?"
+- "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once (not in v0.2.0).
 
 An answer can have the list `not_offered`. It names what the switch gave no data for: it doesn't
 have it, or the user may not read it. Then look at the read view of the user on the switch.

@@ -60,3 +60,31 @@ func rules(more int) list {
 	}
 	return all
 }
+
+// Forward is a port forward with the values that OPNsense gives a new one. fields replace them.
+func Forward(n int, fields object) object {
+	r := object{
+		"uuid": fmt.Sprintf("00000000-0000-4000-8000-%012d", n), "sequence": fmt.Sprint(n), "sort_order": fmt.Sprintf("400000.0%06d", n), "prio_group": "400000", "disabled": "0", "nordr": "0", "interface": "wan", "%interface": "WAN",
+		"ipprotocol": "inet", "%ipprotocol": "IPv4", "protocol": "tcp", "%protocol": "TCP", "source.network": "any", "source.address": "any", "source.port": "", "source.not": "0",
+		"destination.network": "wanip", "%destination.network": "WAN address", "destination.address": "wanip", "destination.port": "", "destination.not": "0", "target": "", "local-port": "", "poolopts": "", "%poolopts": "Default",
+		"log": "0", "category": "", "categories": "", "descr": "", "tag": "", "tagged": "", "nosync": "0", "natreflection": "", "%natreflection": "Use system default", "pass": "", "%pass": "Manual", "category_colors": list{},
+	}
+	for k, v := range fields {
+		r[k] = v
+	}
+	return r
+}
+
+// forwards are the port forwards of the firewall. Its own one comes first and lacks some fields.
+func forwards() list {
+	return list{
+		object{
+			"uuid": "automatic_pf_1", "ipprotocol": "", "%ipprotocol": "*", "protocol": "tcp", "%protocol": "TCP", "disabled": "0", "nordr": "1", "interface": "lan", "%interface": "LAN", "source.network": "", "source.port": "", "source.not": "0",
+			"destination.network": "lanip", "destination.port": "443", "destination.not": "0", "target": "", "local-port": "", "natreflection": "", "descr": "Anti lockout", "is_automatic": true, "ref": "", "sort_order": "100000.0000001", "prio_group": "100000", "category_colors": list{},
+		},
+		Forward(61, object{"destination.port": "443", "target": "192.0.2.80", "local-port": "8443", "pass": "pass", "%pass": "Pass", "descr": "Shop without a rule"}),
+		Forward(62, object{"destination.port": "80", "target": "192.0.2.80", "local-port": "80", "pass": "rule", "%pass": "Register rule", "descr": "For a port forward"}),
+		Forward(63, object{"source.network": "Helpdesk", "protocol": "tcp/udp", "destination.port": "3389-3391", "target": "Terminals", "local-port": "3389", "descr": "Remote help", "tagged": "helpdesk", "interface": "wan,opt1", "%interface": "WAN, DMZ"}),
+		Forward(64, object{"disabled": "1", "protocol": "", "ipprotocol": "", "%ipprotocol": "any", "target": "192.0.2.99", "local-port": "22", "pass": "pass", "%pass": "Pass", "descr": "Everything to one computer"}),
+	}
+}

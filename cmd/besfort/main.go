@@ -261,8 +261,12 @@ func cmdFingerprint(ctx context.Context, args []string, stdout io.Writer) error 
 	if err != nil {
 		return shownError(err)
 	}
-	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. On a FortiGate: System > Certificates.\n",
-		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin)
+	where := "On a FortiGate: System > Certificates."
+	if strings.HasPrefix(strings.ToLower(args[0]), "ldaps:") {
+		where = "Step 2 of the guide for Active Directory has the commands for a domain controller. The thumbprint that Windows shows is another, shorter value."
+	}
+	fmt.Fprintf(stdout, "Subject:  %s\nIssuer:   %s\nExpires:  %s\nSHA-256:  %s\n\nCompare the SHA-256 with the certificate on the device itself before you put it in pin_sha256. %s\n",
+		shown(cert.Subject.String()), shown(cert.Issuer.String()), cert.NotAfter.Format("2 Jan 2006"), pin, where)
 	return nil
 }
 
@@ -466,6 +470,7 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		access.Auth, access.Priv = cmp.Or(d.Auth, "sha256"), cmp.Or(d.Priv, "aes128")
 	}
 	var missing error
+	said := map[string]bool{} // what stands in the error already
 	for _, c := range []struct {
 		field, ref string
 		to         *string
@@ -477,6 +482,12 @@ func switchAccess(d config.Switch, find func(ref string) (string, error)) (snmp.
 		if *c.to, err = find(c.ref); err == nil {
 			continue
 		}
+		text := err.Error()
+		if said[text] { // such as a server with the passwords that doesn't answer
+			missing = fmt.Errorf("%w, and the same for the setting %s", missing, c.field)
+			continue
+		}
+		said[text] = true
 		err = fmt.Errorf("%w (setting %s)", err, c.field) // "auth_credential: …" would look like a secret
 		if missing != nil {
 			err = fmt.Errorf("%w; %w", missing, err)
@@ -621,15 +632,15 @@ func madeBySystemd(path string) bool {
 // oldKey is the age in days from which on the check advises a new key.
 const oldKey = 180
 
-// keyAge is the line about the age of a device's key or password. It is empty when nobody knows when the key was
-// stored. An old key is no fault, so the check doesn't fail because of it.
-func keyAge(what string, stored, now time.Time) string {
+// keyAge is the line about the age of a device's key or password, and where somebody makes a new one. It is empty when
+// nobody knows when the key was stored. An old key is no fault, so the check doesn't fail because of it.
+func keyAge(what, where string, stored, now time.Time) string {
 	if stored.IsZero() {
 		return ""
 	}
 	line := "    " + what + " stored on " + stored.Local().Format("2 Jan 2006")
 	if days := int(now.Sub(stored).Hours() / 24); days >= oldKey {
-		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it on the device, store it with \"besfort secret set\" and start the relay again\n", line, days)
+		return fmt.Sprintf("%s, %d days ago. Time for a new one: make it %s, store it with \"besfort secret set\" and start the relay again\n", line, days, where)
 	}
 	return line + "\n"
 }
@@ -729,15 +740,16 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "  No device is configured yet, so the relay offers no tools.")
 	}
 	res := openStores()
-	// age is the line for what the relay signs in with. Of several passwords the oldest counts.
-	age := func(what string, refs ...string) string {
+	// age is the line for what the relay signs in with, as pairs of name and credential. The oldest of them counts.
+	age := func(where string, keys ...[2]string) string {
 		var oldest time.Time
-		for _, ref := range refs {
-			if at := res.Stored(ctx, ref); oldest.IsZero() || !at.IsZero() && at.Before(oldest) {
-				oldest = at
+		var what string
+		for _, k := range keys {
+			if at := res.Stored(ctx, k[1]); !at.IsZero() && (oldest.IsZero() || at.Before(oldest)) {
+				oldest, what = at, k[0]
 			}
 		}
-		return keyAge(what, oldest, time.Now())
+		return keyAge(what, where, oldest, time.Now())
 	}
 	var questions []func() checked
 	for _, d := range cfg.FortiGate {
@@ -768,16 +780,17 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 		fmt.Fprint(stdout, key)
 	}
 	for _, d := range cfg.FortiGate {
-		report(d.Name, age("Key", d.Credential))
+		report(d.Name, age("on the device", [2]string{"Key", d.Credential}))
 	}
 	for _, d := range cfg.Switches {
-		report(d.Name, age("Password", d.AuthCredential, d.PrivCredential, d.CommunityCredential))
+		report(d.Name, age("on the device", [2]string{"Password for the sign-in", d.AuthCredential},
+			[2]string{"Password for the encryption", d.PrivCredential}, [2]string{"Community", d.CommunityCredential}))
 	}
 	for _, d := range cfg.ActiveDirectory {
-		report(d.Name, age("Password", d.Credential))
+		report(d.Name, age("in the domain", [2]string{"Password", d.Credential}))
 	}
 	for _, d := range cfg.OPNsense {
-		report(d.Name, age("API key", d.Credential))
+		report(d.Name, age("on the device", [2]string{"API key", d.Credential}))
 	}
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
