@@ -417,7 +417,7 @@ func reason(err error) error {
 // of the secrets isn't there yet, and a later start finds it.
 func (d devices) serve(cfg *config.Config, logger *slog.Logger) error {
 	if len(d.broken) > 0 && len(d.broken) == cfg.Devices() {
-		return fmt.Errorf("device %s: %w", d.broken[0].device, d.broken[0].why)
+		return fmt.Errorf("device %s: %w", d.broken[0].device, shownError(d.broken[0].why))
 	}
 	for _, b := range d.broken {
 		logger.Error("this device is not set up, the others are", "device", b.device, "error", shownError(b.why).Error())

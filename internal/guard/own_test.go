@@ -55,6 +55,8 @@ func TestOwnKeyNeverPasses(t *testing.T) {
 		"hex":                hex.EncodeToString([]byte(ownKey)),
 		"hex with colons":    each("%02X:"),
 		"hex as a list":      each("0x%02x, "),
+		"for a web page":     each("&#%d;"),
+		"the same in hex":    each("&#x%02X;"),
 		"base64 for the web": base64.URLEncoding.EncodeToString([]byte(ownKey)),
 	}
 	for before := range 4 {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"html"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,8 +65,12 @@ func Own(key string) {
 	}
 }
 
-// coded is one sign as programs write it for each other: %41, \x41, \u0041, 0x41.
-var coded = regexp.MustCompile(`(?:%|0x|\\x|\\u00|\\U000000)([0-9a-fA-F]{2})`)
+// coded is one sign as programs write it for each other: %41, \x41, \u0041, 0x41. codedWeb is the same for web
+// pages: &#65; and &#x41;.
+var (
+	coded    = regexp.MustCompile(`(?:%|0x|\\x|\\u00|\\U000000)([0-9a-fA-F]{2})`)
+	codedWeb = regexp.MustCompile(`&#[xX]?0{0,6}[0-9a-fA-F]{2,3};`)
+)
 
 // holdsOwn reports whether one of the relay's own keys is in s. When ctx is over before the end, it says
 // yes.
@@ -85,6 +90,9 @@ func holdsOwn(ctx context.Context, s string) bool {
 				n, _ := strconv.ParseUint(sign[len(sign)-2:], 16, 8)
 				return string([]byte{byte(n)})
 			})
+		}
+		if strings.Contains(plain, "&#") {
+			plain = codedWeb.ReplaceAllStringFunc(plain, html.UnescapeString)
 		}
 		if plain == s {
 			return false
