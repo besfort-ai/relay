@@ -86,6 +86,53 @@ type Log struct {
 	unended bool
 }
 
+func open(path string, flag int) (*os.File, error) {
+	f, err := secrets.OpenFile(path, flag|os.O_RDWR|appendFlag, 0o600)
+	if errors.Is(err, secrets.ErrForeign) {
+		return nil, fmt.Errorf("audit: the relay does not write to %s: %w. In a terminal opened with \"Run as administrator\", rename the file and keep it, because it is a record. The relay then starts a new one", path, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	return f, nil
+}
+
+// ErrNoFolder means that the folder of the audit file is not there and this user cannot make it.
+var ErrNoFolder = errors.New("audit: the folder of the audit file is not there, and this user cannot make it")
+
+// Writable says whether this user can write to the audit file at path. It leaves nothing behind:
+// a file that root makes here would later be closed to the user of a service.
+func Writable(path string) error {
+	f, err := open(path, 0)
+	if err == nil {
+		return f.Close()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	folder, missing := filepath.Dir(path), false
+	for {
+		// Windows says of a file in the place of a folder only that the folder is not there.
+		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
+			return fmt.Errorf("audit: %s is a file and not a folder", folder)
+		}
+		probe, err := os.CreateTemp(folder, ".besfort-*")
+		switch {
+		case err == nil:
+			return errors.Join(probe.Close(), os.Remove(probe.Name()))
+		case errors.Is(err, os.ErrNotExist) && filepath.Dir(folder) != folder:
+			folder, missing = filepath.Dir(folder), true
+		case missing:
+			return ErrNoFolder
+		default:
+			if why := (*os.PathError)(nil); errors.As(err, &why) {
+				err = why.Err // without the made-up name
+			}
+			return fmt.Errorf("audit: no file can be made in %s: %w", folder, err)
+		}
+	}
+}
+
 // Open opens or creates the audit file at path and checks the whole chain.
 // A broken chain is an error: the relay does not append to a file it cannot trust.
 func Open(path string) (*Log, error) {
@@ -120,12 +167,9 @@ func read(path string) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	f, err := secrets.OpenFile(path, os.O_CREATE|os.O_RDWR|appendFlag, 0o600)
-	if errors.Is(err, secrets.ErrForeign) {
-		return nil, fmt.Errorf("audit: the relay does not write to %s: %w. In a terminal opened with \"Run as administrator\", rename the file and keep it, because it is a record. The relay then starts a new one", path, err)
-	}
+	f, err := open(path, os.O_CREATE)
 	if err != nil {
-		return nil, fmt.Errorf("audit: %w", err)
+		return nil, err
 	}
 	l := &Log{f: f, prev: Genesis, now: func() time.Time { return time.Now().UTC() }}
 	if info, err := f.Stat(); err == nil {

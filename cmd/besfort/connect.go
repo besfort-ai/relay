@@ -180,6 +180,14 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 	} else if !errors.Is(err, errNotConnected) {
 		return err
 	}
+	// The code works once. So find out before whether besfort run could start with this config. The
+	// keys of the devices stay out of it: on Linux only the service can read them.
+	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the code was not used, because there is no config at %s yet: run besfort init, enter your devices, then run this command again", cfgPath)
+	}
+	if err := checkConfig(cfgPath); err != nil {
+		return fmt.Errorf("the code was not used: %w", err)
+	}
 	address, err := link.Address(fs.Arg(0))
 	if err != nil {
 		return err
@@ -210,7 +218,7 @@ func cmdConnect(ctx context.Context, cfgPath string, args []string, stdout, stde
 		key += "-" + strings.ToLower(rand.Text())
 	}
 	c.Key = backend + ":" + key
-	// The code works once. So find out before whether both places can be written.
+	// Can both places be written?
 	if err := secrets.MakeFolder(filepath.Dir(cfgPath)); err != nil {
 		return err
 	}
