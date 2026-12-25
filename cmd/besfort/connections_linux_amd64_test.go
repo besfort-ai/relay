@@ -243,7 +243,7 @@ func addDomain(t *testing.T, cfg string) string {
 func addOPNsense(t *testing.T, cfg string) string {
 	t.Helper()
 	const secret = "right-7Hs2kW9c"
-	srv := httptest.NewTLSServer(opnsense.New(secret))
+	srv := httptest.NewTLSServer(opnsense.New(secret, 0))
 	t.Cleanup(srv.Close)
 	t.Setenv("BESFORT_OPN", secret)
 	pin := sha256.Sum256(srv.Certificate().Raw)
