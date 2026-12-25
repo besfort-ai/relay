@@ -319,23 +319,31 @@ func cmdStatus(cfgPath string, stdout io.Writer) error {
 	}
 	// Without the relay's id: people post this text when they ask for help.
 	fmt.Fprintf(stdout, "Server: %s\nRelay:  %q\n", c.Server, c.Name)
-	var s state
-	b, err := os.ReadFile(statePath(cfg, c.Relay))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	s, err := readState(cfg, c)
+	if err != nil {
 		return err
-	}
-	// The file is replaced in one step, so a broken one means the same as none.
-	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written) > 3*beat {
-		if note := serviceOnly(); note != "" {
-			return errors.New(note)
-		}
-		return errors.New("the relay is not running: start it with besfort run, or start its service")
 	}
 	if !s.Connected {
 		return fmt.Errorf("not connected since %s, trying again: %q", s.Since.Local().Format(time.DateTime), s.Problem)
 	}
 	fmt.Fprintf(stdout, "Connected since %s.\n", s.Since.Local().Format(time.DateTime))
 	return nil
+}
+
+// readState returns what a running relay wrote down last. An error says why there is nothing.
+func readState(cfg *config.Config, c connection) (s state, err error) {
+	b, err := os.ReadFile(statePath(cfg, c.Relay))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return s, err
+	}
+	// The file is replaced in one step, so a broken one means the same as none.
+	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written) > 3*beat {
+		if note := serviceOnly(); note != "" {
+			return s, errors.New(note)
+		}
+		return s, errors.New("the relay is not running: start it with besfort run, or start its service")
+	}
+	return s, nil
 }
 
 // logPath is the file for "besfort run --log". It is always in the relay's own folder, which on

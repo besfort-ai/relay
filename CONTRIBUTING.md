@@ -49,6 +49,9 @@ In the same release, the notes about the one before go out, because it has all o
 git grep -nE 'Not in v|v0\.1\.0|newer versions' -- docs internal/checks # with the number of the last release
 ```
 
+Run `go generate ./internal/support` too. It collects the words of the relay's messages, because the file from
+`besfort support` shows no others.
+
 ## New connectors
 
 [Add a device](docs/add-a-device.md) shows the way, with a small example. A connector

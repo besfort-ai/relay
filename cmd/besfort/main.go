@@ -76,6 +76,8 @@ Commands:
   audit [--last N] [--day YYYY-MM-DD] [--device N] [--refused] [FILE]
                        show the last calls, and check the audit file on the way
   audit verify [FILE]  check the hash chain of the audit file
+  support              write a file for somebody who helps you, without the names,
+                       addresses and keys of your network
   version              print the version
 
 Exit codes: 0 worked, 1 failed, 2 no such command, 3 there is no complete review,
@@ -103,10 +105,10 @@ func (q quietLog) Write(p []byte) (int, error) {
 }
 
 // commands are the ones in the switch of run.
-var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "extension", "connect", "run", "status", "disconnect", "audit", "version", "help"}
+var commands = []string{"init", "fingerprint", "secret", "check", "review", "mcp", "extension", "connect", "run", "status", "disconnect", "audit", "support", "version", "help"}
 
 // alone are the commands that take nothing. The others look at what stands behind them by themselves.
-var alone = []string{"init", "check", "extension", "status", "disconnect", "version"}
+var alone = []string{"init", "check", "extension", "status", "disconnect", "support", "version"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	messages := stdout // for programs, not for a terminal
@@ -176,6 +178,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdDisconnect(ctx, *cfgPath, stdout)
 	case "audit":
 		err = cmdAudit(*cfgPath, rest[1:], stdout)
+	case "support":
+		err = cmdSupport(ctx, *cfgPath, stdout)
 	case "help", "-h", "--help":
 		global.Usage()
 	default:
@@ -185,6 +189,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
+		if rest[0] == "check" {
+			fmt.Fprintln(stderr, "To ask others for help: besfort support writes a file without the names, addresses and keys of your network.")
+		}
 		if errors.As(err, new(incompleteError)) {
 			return 3
 		}
