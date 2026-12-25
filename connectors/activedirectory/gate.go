@@ -17,8 +17,11 @@ const (
 	maxAnswerBytes  = 512 << 20 // for one tool call
 	maxMessageBytes = 4 << 20   // for one object. A group with 5,000 members, the most at once, needs about 1 MB
 	maxParts        = 20_000    // in one message. Such a group has about 5,000
-	maxPageParts    = 2_000_000 // in all answers to one request, which is one page
-	maxNesting      = 16        // answers and the relay's own filters need less than ten levels
+	// In all answers to one request. That is a page of 1,000 accounts at most, or one group.
+	maxPageParts = 300_000 // such a page has about 80,000
+	maxPageBytes = 32 << 20
+	maxObjects   = 300_000 // for one tool call
+	maxNesting   = 16      // answers and the relay's own filters need less than ten levels
 	// Before the sign-in anybody can be at the other end, and its answer is short.
 	maxBeforeSignIn = 64 << 10
 	maxControls     = 64 << 10 // what stands behind an answer, such as the place of the next page
@@ -29,6 +32,8 @@ var (
 	errTooLarge      = fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswerBytes>>20)
 	errTooManyParts  = fmt.Errorf("%w: one object has more than %d values, the most the relay reads", ErrIncomplete, maxParts)
 	errTooManyInPage = fmt.Errorf("%w: one page of it has more than %d values, the most the relay reads", ErrIncomplete, maxPageParts)
+	errLargePage     = fmt.Errorf("%w: one page of it is larger than %d MB, the most the relay reads", ErrIncomplete, maxPageBytes>>20)
+	errTooManyThings = fmt.Errorf("%w: it has more than %d objects, the most the relay reads", ErrIncomplete, maxObjects)
 	errLongSignIn    = errors.New("the answer to the sign-in is too long for a domain controller")
 	errNotLDAP       = errors.New("the answer was not LDAP")
 	errTooManyLevels = errors.New("the answer was not LDAP: it has too many levels")
@@ -41,9 +46,11 @@ type gate struct {
 	limit    int         // bytes the relay reads after the sign-in
 	signedIn atomic.Bool // before that the limits are much lower
 
-	parts   atomic.Int64 // in the answers since the last request
-	read    int          // bytes so far
-	message []byte       // the rest of the one that is handed over now
+	// In the answers since the last request.
+	parts, bytes atomic.Int64
+
+	read    int    // bytes so far
+	message []byte // the rest of the one that is handed over now
 
 	mu     sync.Mutex
 	reason error // why the gate closed the connection
@@ -54,6 +61,7 @@ func (g *gate) Write(p []byte) (int, error) {
 		return 0, g.shut(ErrNotReadOnly)
 	}
 	g.parts.Store(0)
+	g.bytes.Store(0)
 	return g.Conn.Write(p)
 }
 
@@ -94,6 +102,9 @@ func (g *gate) next() ([]byte, error) {
 	}
 	if g.read += start + size; g.read > most {
 		return nil, g.shut(tooMuch)
+	}
+	if g.bytes.Add(int64(start+size)) > maxPageBytes {
+		return nil, g.shut(errLargePage)
 	}
 	// It grows with what arrives, not with what is announced.
 	in := bytes.NewBuffer(head[:start:start])
