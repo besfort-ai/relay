@@ -202,7 +202,7 @@ number, these checks have no answer. A description that may hold a password is n
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
-| `review_firewall` | version, rules, aliases and interfaces | Which rules are too open, never apply or do nothing? Six [checks](checks.md) |
+| `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md) |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
 OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
