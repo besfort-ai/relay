@@ -27,9 +27,11 @@ for this. Look for "SNMPv3 user" in the guide of your switch and set:
 | Allowed address | the computer that runs the relay, if the switch can limit it |
 | SNMPv1 and SNMPv2c | off, and no community such as `public`, if no other program needs them. They send everything readable |
 
-Use long random passwords. Who records the traffic between the relay and the switch can try out
-passwords on it later. Give each switch passwords of its own: with the same ones, somebody who gets
-into one switch can answer for all of them.
+Use long random passwords. Who records the traffic between the relay and the switch, or answers in the place
+of the switch, can try out passwords on it later. With 16 letters and digits or more, the relay also
+recognizes its own password when a switch sends it back, for example in a description, and leaves it out. Give
+each switch passwords of its own: with the same ones, somebody who gets into one switch can answer for all of
+them.
 
 A switch that only has MD5 or SHA-1 for the sign-in doesn't work with the relay today.
 

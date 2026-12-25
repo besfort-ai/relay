@@ -5,6 +5,8 @@ package switches
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +62,24 @@ func TestSortWithoutTime(t *testing.T) {
 		if left := len(f.Between); late && left != 0 || !late && left != 1 || len(f.Ports)+left != 2 {
 			t.Errorf("late %v: %d ports, %d on the way", late, len(f.Ports), left)
 		}
+	}
+}
+
+// When the names of neighbors are gone and the answer is short enough, no port has to go. One switch has more
+// than its part of the answer here.
+func TestFitWithoutNames(t *testing.T) {
+	f := &Found{Asked: 10}
+	for i := range 50 {
+		p := &FoundPort{Device: "large", Port: strconv.Itoa(i)}
+		if i == 0 {
+			p.Neighbors = []string{strings.Repeat("x", 20_000)}
+		}
+		f.Ports = append(f.Ports, p)
+	}
+	if err := f.fit(20_000); err != nil || len(f.Ports) != 50 || f.NotRead != nil || f.Ports[0].Neighbors != nil || f.Ports[0].MoreNeighbors != 1 {
+		t.Errorf("%v: %d ports, %+v, %+v", err, len(f.Ports), f.NotRead, f.Ports[0])
+	}
+	if err := f.fit(2_000); err != nil || len(f.Ports) == 50 || len(f.NotRead) != 1 {
+		t.Errorf("too long also without names: %v: %d ports, %+v", err, len(f.Ports), f.NotRead)
 	}
 }

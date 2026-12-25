@@ -224,7 +224,7 @@ func (r *Report) down(all []*Interface) {
 	}
 }
 
-// crowded notes the ports with many devices where no neighbor explains them.
+// crowded notes the ports with many devices, and whether a neighbor explains them.
 func (c *Client) crowded(ctx context.Context, r *Report, ports []*Interface) {
 	devices := map[uint32]map[string]bool{} // by the index of the port, because two can have one name
 	explained := map[uint32]bool{}
@@ -280,10 +280,16 @@ func (c *Client) crowded(ctx context.Context, r *Report, ports []*Interface) {
 	if len(nowhere) > 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf("Devices that the switch saw without naming their port: %d. They are not in what this report says about ports with many devices.", len(nowhere)))
 	}
-	var many []counted
+	var many, behind []counted
 	for _, f := range ports {
-		if n := len(devices[f.Index]); n >= manyDevices && !explained[f.Index] {
-			many = append(many, counted{fmt.Sprintf("%s (%d)", checks.Name(f.Name), n), float64(n)})
+		n := len(devices[f.Index])
+		port := counted{fmt.Sprintf("%s (%d)", checks.Name(f.Name), n), float64(n)}
+		switch {
+		case n < manyDevices:
+		case explained[f.Index]:
+			behind = append(behind, port)
+		default:
+			many = append(many, port)
 		}
 	}
 	if len(many) > 0 {
@@ -295,6 +301,9 @@ func (c *Client) crowded(ctx context.Context, r *Report, ports []*Interface) {
 			note += " Some neighbors are on ports that the switch does not name, so it can be one of those, too."
 		}
 		r.Notes = append(r.Notes, note)
+	}
+	if len(behind) > 0 { // without the names of the neighbors, because they can say anything
+		r.Notes = append(r.Notes, "Many devices are behind these ports, and a neighbor is there: "+most(behind)+". This is normal for a port to another switch or an access point. list_neighbors shows what each neighbor says about itself, and nobody checks that.")
 	}
 }
 
