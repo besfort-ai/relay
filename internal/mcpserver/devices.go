@@ -142,6 +142,9 @@ func (ts *Tools) checkDevice(ctx context.Context, device string, check func(cont
 			version, err = "", fmt.Errorf("the check crashed")
 		}
 	}()
+	if check == nil {
+		return "", errors.New("the relay has no check for this device")
+	}
 	ctx, cancel := context.WithTimeout(ctx, checkTime)
 	defer cancel()
 	version, err = check(ctx)
