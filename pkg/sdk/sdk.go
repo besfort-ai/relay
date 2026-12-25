@@ -193,6 +193,24 @@ func WithFingerprint(ctx context.Context, secret []byte) context.Context {
 	})
 }
 
+type roomKey struct{}
+
+// Room waits until the relay has room for the work on a large answer of a device. That takes many times
+// the memory of the answer, so only a few calls do it at the same time. A connector asks when the answer
+// is there and before it reads it, so that a silent device takes no room from others. A call keeps its room
+// until it ends, and asking again costs nothing. The error means that the call is over.
+func Room(ctx context.Context) error {
+	if wait, ok := ctx.Value(roomKey{}).(func() error); ok {
+		return wait()
+	}
+	return nil
+}
+
+// OnRoom returns a context with which [Room] calls wait.
+func OnRoom(ctx context.Context, wait func() error) context.Context {
+	return context.WithValue(ctx, roomKey{}, wait)
+}
+
 // Device is one of a connector's devices. A Besfort server gets to see its texts, so they
 // must hold nothing secret.
 type Device struct {

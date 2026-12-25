@@ -219,6 +219,25 @@ client sees the names and says which one it asks.
 
 Tried with 50 simulated FortiGates, among them slow and silent ones, one with a wrong certificate and one that was gone.
 
+### How much computer it needs
+
+A small one is enough. Tried with simulated FortiGates and one core of a desktop processor from 2017 (Intel i7-8700K). Memory
+is the most that the relay had in use:
+
+| | 500 rules each | 5,000 rules each |
+|---|---|---|
+| at rest | 14 MB | 14 MB |
+| rules of one FortiGate | 0.2 seconds, 26 MB | 2 seconds, 100 MB |
+| review of one FortiGate | 0.3 seconds, 25 MB | 8 seconds, 120 MB |
+| rules of 10 at the same time | 2 seconds, 80 MB | 15 seconds, 550 MB |
+| review of 10 at the same time | 4 seconds, 65 MB | 70 seconds, 500 MB |
+| rules of 50 at the same time | 9 seconds, 160 MB | 45 seconds, 1.3 GB |
+
+The time of a real FortiGate comes on top. Of all calls, four work on a large answer at the same time, and the others wait for
+their turn. **Not in v0.1.0:** there all work at the same time, so many large FortiGates at once need more memory. A waiting call keeps the text of its answer, so with more FortiGates at the same time the memory still grows, only
+more slowly. A call ends after two minutes at the latest: with many
+large FortiGates, ask for the reviews one after the other.
+
 ### Certificate changed
 
 If `check` fails with `certificate does not match the pinned SHA-256`, the relay
