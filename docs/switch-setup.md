@@ -33,7 +33,8 @@ into one switch can answer for all of them.
 
 A switch that only has MD5 or SHA-1 for the sign-in doesn't work with the relay today.
 
-This makes a good password. Run it twice, once for the sign-in and once for the encryption:
+This makes a good password. Run it twice, once for the sign-in and once for the encryption. Windows mostly has no
+`openssl`: let your password manager make two, with letters and digits only.
 
 ```sh
 openssl rand -hex 16
@@ -43,7 +44,16 @@ openssl rand -hex 16
 
 **These commands follow the makers' own pages. Nobody tried them with the relay on a real switch yet.** They can
 differ in your version, so compare them with the page of your version first. Put your own passwords in place of
-`SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`, and save the configuration of the switch afterwards.
+`SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`. None of the three limits the address that may ask: do that in the way of your
+switch.
+
+Type the commands in the configuration mode of the switch, and save them afterwards. Otherwise the user is gone when the
+switch starts again:
+
+| Switch | First | At the end |
+|---|---|---|
+| Cisco, Aruba CX | `configure terminal` | `end`, then `write memory` |
+| Juniper | `configure` | `commit`. Until then nothing changes |
 
 **Cisco Catalyst with IOS XE.** SHA-256 is there from version 17.10 on, says Cisco's
 [SNMP guide](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/snmp/configuration/xe-17-x/snmp-xe-17-book/nm-snmp-cfg-snmp-support.html).
@@ -94,14 +104,24 @@ set snmp v3 vacm access group besfort default-context-prefix security-model usm 
 
 ## 2. Config
 
-Store both passwords on the computer that runs the relay. The
-[FortiGate guide](fortigate-setup.md#2-rest-api-admin) says which store to use. `keychain:` is the one of macOS. On
-Windows and Linux put the other name in its place, here and in the config:
+Store both passwords on the computer that runs the relay, first the one for the sign-in, then the one for the encryption.
+`besfort` asks for each and shows nothing while you type:
+
+| System | Commands | In the config |
+|---|---|---|
+| macOS | `besfort secret set keychain:sw1-auth`<br>`besfort secret set keychain:sw1-priv` | `keychain:sw1-auth` and `keychain:sw1-priv` |
+| Windows, in the [right terminal](fortigate-setup.md#2-rest-api-admin) | `besfort secret set dpapi:sw1-auth`<br>`besfort secret set dpapi:sw1-priv` | `dpapi:sw1-auth` and `dpapi:sw1-priv` |
+| Linux, for the [service](connect.md) or [an AI client](linux-ai-client.md), as root | `besfort secret set systemd:sw1-auth`<br>`besfort secret set systemd:sw1-priv` | `systemd:sw1-auth` and `systemd:sw1-priv` |
+| Linux, only to try it in a terminal, not as root | the two below | `env:SW1_AUTH` and `env:SW1_PRIV` |
+
+To try it on Linux, give the relay the passwords for this terminal only:
 
 ```sh
-besfort secret set keychain:sw1-auth    # the password for the sign-in
-besfort secret set keychain:sw1-priv    # the password for the encryption
+read -rs SW1_AUTH && export SW1_AUTH
+read -rs SW1_PRIV && export SW1_PRIV
 ```
+
+Every program that you start from this terminal has them then. Close it afterwards.
 
 If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read both
 from there, each as a secret of its own.
@@ -109,8 +129,10 @@ from there, each as a secret of its own.
 `besfort check` says on which day the relay stored the older of the two, and from 180 days on it advises a new one. For
 some stores it [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
 
-`besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
-have none, take the whole `fortigate` part out. Put your switches into one list, next to `fortigate` or without it:
+`besfort init` makes the config file, if there is none yet, and says where it is. To try the relay on Linux, run it as your
+normal user, not as root and without `sudo`. Its example and the next steps it prints are for a FortiGate: if you have
+none, skip those steps and take the whole `fortigate` part out. Put your switches into one list, next to `fortigate` or
+without it, with the names from the table above:
 
 ```json
 {
@@ -145,8 +167,8 @@ besfort check
 | Text | What to look at |
 |---|---|
 | there is no secret under this name | the password of the setting in the brackets: store it under the name from the config. The other devices work without it. Start the relay again afterwards |
-| did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. When the text goes on with "It told its id before": the second password and `priv` |
-| nothing answers at this address and port | SNMP is off on the switch |
+| did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. With a community: it is wrong, or the switch only takes SNMPv3. When the text goes on with "It told its id before": the second password and `priv` |
+| nothing answers at this address and port | SNMP is off on the switch, or the address or the port in the config is wrong |
 | does not know this user | the user name |
 | refuses the sign-in | the first password and `auth` |
 | can't decrypt the request | the second password and `priv` |
@@ -167,7 +189,8 @@ the questions below to see that.
 
 ## 4. Ask
 
-Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md), and start with these:
+Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md). On Linux, take
+[the way that keeps the passwords from the client](linux-ai-client.md). Then start with these:
 
 - "Which ports of sw1 are down, and since when?"
 - "Review sw1. What should I look at first?" (not in v0.2.0)

@@ -7,7 +7,7 @@ This page is for the relay alone: it runs on the same computer as your AI client
 Besfort server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md)
 instead.
 
-The computer has to reach your firewall, in the office or over your VPN. The firewall only answers the
+The computer has to reach your devices, in the office or over your VPN. A FortiGate only answers the
 address you entered under [Trusted Hosts](fortigate-setup.md#2-rest-api-admin). When your computer comes
 with another address, for example over the VPN, enter that one too.
 
@@ -59,6 +59,8 @@ Ask:
 - "Review my firewall."
 - "Which policies have no hits?"
 - "Which VPN tunnels are down?"
+
+With a [switch](switch-setup.md#4-ask): "Which ports are down, and since when?"
 
 Then run `besfort audit verify`. Each call is in the audit file, and
 calls from Claude Desktop show the client as `claude-ai` with its version.
@@ -163,6 +165,8 @@ the relay, and without the key it doesn't start. Pass it on by its name, so that
 | VS Code | `"env": {"FGT_KEY": "${FGT_KEY}"}` |
 | Cline in the editor, Cursor | `"env": {"FGT_KEY": "${env:FGT_KEY}"}` |
 | Codex | `env_vars = ["FGT_KEY"]` |
+
+For a switch, do the same with both names from your config, `SW1_AUTH` and `SW1_PRIV`.
 
 The client itself, and every command it runs, can read the key as well. Never write the key itself into the settings.
 

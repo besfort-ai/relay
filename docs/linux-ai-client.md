@@ -7,6 +7,10 @@ reaches it through a socket and can only ask questions.
 You need systemd 251 or newer, `sudo`, and a key from [step 3 of the start page](start.md#3-create-a-key-on-the-fortigate).
 For macOS and Windows there is no such setup yet. [What is true there](start.md#7-ask-your-assistant)
 
+This page shows a FortiGate with the key `fortigate-fw1`. **For a [switch](switch-setup.md),** take the config from its
+guide and leave out the fingerprint. Write each line with `fortigate-fw1` twice, with `sw1-auth` and with `sw1-priv`. In the
+check of step 2, only `-p LoadCredentialEncrypted=fortigate-fw1` is there twice.
+
 **Can you become root without a password?** Then every program that runs as you can too, also a command of the client, and
 this page protects nothing. That is so when `sudo` asks for no password, and also when you are in the group `docker`, `lxd`
 or `incus-admin`: whoever may start containers can read every file. `id` shows your groups. Change that first, or run the relay
