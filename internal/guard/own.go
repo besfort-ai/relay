@@ -68,7 +68,7 @@ func Own(key string) {
 // coded is one sign as programs write it for each other: %41, \x41, \u0041, 0x41. codedWeb is the same for web
 // pages: &#65; and &#x41;.
 var (
-	coded    = regexp.MustCompile(`(?:%|0x|\\x|\\u00|\\U000000)([0-9a-fA-F]{2})`)
+	coded    = regexp.MustCompile(`(?:%|0[xX]|\\x|\\u00|\\U000000)([0-9a-fA-F]{2})`)
 	codedWeb = regexp.MustCompile(`&#[xX]?0{0,6}[0-9a-fA-F]{2,3};`)
 )
 
@@ -80,17 +80,11 @@ func holdsOwn(ctx context.Context, s string) bool {
 	if len(own.pieces) == 0 {
 		return false
 	}
-	for range 3 { // coded twice is possible too
+	for range codedTimes {
 		if ctx.Err() != nil || ownPieceIn(lettersAndDigits(s)) {
 			return true
 		}
-		plain := s
-		if strings.ContainsAny(s, `%\`) || strings.Contains(s, "0x") {
-			plain = coded.ReplaceAllStringFunc(s, func(sign string) string {
-				n, _ := strconv.ParseUint(sign[len(sign)-2:], 16, 8)
-				return string([]byte{byte(n)})
-			})
-		}
+		plain := decoded(s)
 		if strings.Contains(plain, "&#") {
 			plain = codedWeb.ReplaceAllStringFunc(plain, html.UnescapeString)
 		}
@@ -100,6 +94,20 @@ func holdsOwn(ctx context.Context, s string) bool {
 		s = plain
 	}
 	return false
+}
+
+// codedTimes is how often a text is decoded, because coded twice is possible too.
+const codedTimes = 3
+
+// decoded returns s with the signs that programs write for each other read once.
+func decoded(s string) string {
+	if !strings.ContainsAny(s, `%\`) && !strings.Contains(s, "0x") && !strings.Contains(s, "0X") {
+		return s
+	}
+	return coded.ReplaceAllStringFunc(s, func(sign string) string {
+		n, _ := strconv.ParseUint(sign[len(sign)-2:], 16, 8)
+		return string([]byte{byte(n)})
+	})
 }
 
 func ownPieceIn(s string) bool {
