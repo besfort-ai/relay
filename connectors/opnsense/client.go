@@ -32,6 +32,7 @@ const (
 	gatewaysPath  = "routes/gateway/status"
 	networksPath  = "interfaces/overview/interfaces_info"
 	rulesPath     = "firewall/filter/search_rule"
+	forwardsPath  = "firewall/d_nat/search_rule"
 	aliasesPath   = "firewall/alias/search_item"
 	ipsecPath     = "ipsec/sessions/search_phase1"
 	openvpnPath   = "openvpn/service/search_sessions"
@@ -44,6 +45,7 @@ var readPaths = map[string]struct{ query, right string }{
 	gatewaysPath:  {"", `"System: Gateways"`},
 	networksPath:  {"", `"Status: Interfaces"`},
 	rulesPath:     {"show_all=1", `"Firewall: Rules", called "Firewall: Rules [new]" before 26.7.11`}, // the counters come only with show_all
+	forwardsPath:  {"", `"Firewall: NAT: Destination NAT"`},
 	aliasesPath:   {"", `"Firewall: Aliases"`},
 	ipsecPath:     {"", `"Status: IPsec"`},
 	openvpnPath:   {"", `"Status: OpenVPN"`},

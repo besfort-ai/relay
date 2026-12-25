@@ -133,7 +133,7 @@ func TestGate(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		"/api/routing/settings/reconfigure", "/api/interfaces/overview/reload_interface/wan", "/api/firewall/filter/apply", "/api/firewall/filter/set_rule/1", "/api/firewall/filter/toggle_rule/1", "/api/firewall/filter/del_rule/1", "/api/firewall/filter/get_rule/1", "/api/firewall/filter/search_rule",
+		"/api/routing/settings/reconfigure", "/api/interfaces/overview/reload_interface/wan", "/api/firewall/filter/apply", "/api/firewall/filter/set_rule/1", "/api/firewall/filter/toggle_rule/1", "/api/firewall/filter/del_rule/1", "/api/firewall/filter/get_rule/1", "/api/firewall/filter/search_rule", "/api/firewall/d_nat/apply", "/api/firewall/d_nat/set_rule/1", "/api/firewall/d_nat/toggle_rule/1", "/api/firewall/d_nat/search_rule?x=1",
 		"/api/firewall/filter/search_rule?show_all=1&x=1", "/api/firewall/filter/../filter/apply", "/api/firewall/filter/search_rule/../apply?show_all=1", "/api/core/system/reboot", "/api/core/backup/download/this",
 		"/api/ipsec/sessions/disconnect/1", "/api/wireguard/service/reconfigure", "/api/firewall/alias/get", "/api/firewall/alias/search_item?x=1", "/api/firewall%2Falias/search_item", "/api/interfaces%2Foverview/interfaces_info", "/api/interfaces/overview/interfaces_info?x=1", "/diagnostics/system/system_information", "/", "",
 	} {

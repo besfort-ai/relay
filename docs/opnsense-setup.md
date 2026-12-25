@@ -2,13 +2,13 @@
 
 **Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
 
-The relay reads OPNsense firewalls through their API, from version 26.7 on. It was tried with OPNsense
-26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from the
-[public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.
+The relay reads OPNsense firewalls through their API, from version 26.7 on, and port forwards from 26.7.4 on. It was
+tried with OPNsense 26.7.11 in a virtual machine with made-up rules, and with a simulated firewall made from
+the [public source](https://github.com/opnsense/core). Nobody has used it on a firewall in real use yet.
 
 **OPNsense has no key that can only read.** One with rights to read could also be used to do more. So:
 
-- The relay itself only reads. It sends nothing but GET, and only to eight addresses.
+- The relay itself only reads. It sends nothing but GET, and only to nine addresses.
 - The right "System: Deny config write" in step 1 makes OPNsense refuse changes to its settings with this key.
 - Somebody who steals the key could still make the firewall load its saved settings again: the rules, the
   routes, and any interface, also the one to the internet. They could also read every setting of the
@@ -27,6 +27,7 @@ The relay reads OPNsense firewalls through their API, from version 26.7 on. It w
    | System: Gateways | gateways |
    | Status: Interfaces | interfaces |
    | Firewall: Rules. Before 26.7.11: **Firewall: Rules [new]** | rules and their counters |
+   | Firewall: NAT: Destination NAT | port forwards |
    | Firewall: Aliases | lists of addresses and ports |
    | Status: IPsec, Status: OpenVPN, VPN: WireGuard: Status | VPN. Leave out what you don't use |
 
@@ -86,11 +87,9 @@ Connect your AI client as in the [guide for AI clients](claude-desktop.md). If t
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
 Start with these:
 
-- "Which rules on edge let somebody in from the internet, and to where?"
+- "Which rules and port forwards on edge let somebody in from the internet, and to where?"
 - "What do the aliases in these rules hold?"
 - "Which VPN connections on edge are down?"
-
-**Port forwards are not in the first answer.** [What to look at yourself](#good-to-know).
 
 Compare the first answers with the firewall. The relay can't change anything there: it only reads, and the group
 from step 1 refuses changes to the settings.
@@ -99,9 +98,9 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 
 ## Good to know
 
-- **The relay does not read port forwards.** One that is set to "Pass" lets traffic in without a rule, so no answer
-  shows it. Look at Firewall > NAT > Destination NAT yourself. One set to "Register rule" has a rule, which is among
-  those that OPNsense makes itself: ask for them too.
+- **A port forward that is set to "Pass" lets traffic in without a rule,** so the list of rules doesn't show it.
+  Ask for the port forwards too. The relay doesn't read one-to-one NAT, the translation of traffic that goes out,
+  and ports that programs open over UPnP.
 - **Some rules in the old form are missing.** OPNsense doesn't send those that are switched off, and it can
   leave out one whose schedule was not active when the rules were last loaded. Every answer with rules says so.
 - **Rules in the new form are the saved ones,** also with a change that nobody has applied yet. From 26.7.9 on,
