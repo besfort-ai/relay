@@ -178,6 +178,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "disconnect":
 		err = cmdDisconnect(ctx, *cfgPath, stdout)
 	case "audit":
+		stop() // it only reads, so Ctrl+C may end it at once, also in the middle of a long file
 		err = cmdAudit(*cfgPath, rest[1:], stdout)
 	case "support":
 		err = cmdSupport(ctx, *cfgPath, stdout)
@@ -825,7 +826,10 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	if err != nil {
 		return err
 	}
-	log, err := audit.Open(cfg.AuditFile)
+	log, err := audit.OpenContext(ctx, cfg.AuditFile)
+	if errors.Is(err, context.Canceled) {
+		return errStopped
+	}
 	if err != nil {
 		return err
 	}
@@ -1003,7 +1007,10 @@ func cmdMCP(ctx context.Context, cfgPath string, stderr io.Writer) error {
 }
 
 func serveMCP(ctx context.Context, cfg *config.Config, logger *slog.Logger, connectors ...sdk.Connector) error {
-	log, err := audit.Open(cfg.AuditFile)
+	log, err := audit.OpenContext(ctx, cfg.AuditFile)
+	if errors.Is(err, context.Canceled) {
+		return nil // stopped while it read a long file
+	}
 	if err != nil {
 		return err
 	}
