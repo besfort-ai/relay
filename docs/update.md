@@ -66,22 +66,25 @@ cd "C:\Program Files\Besfort"
 .\besfort-new.exe check
 ```
 
-Go on only when every device says `ok`. Windows doesn't let anybody replace a program that runs, so stop it for a moment:
+Go on only when every device says `ok`. Windows doesn't let anybody replace a program that runs, but it can get another
+name. So swap the two first, and then start the relay again:
 
 ```powershell
+if (Test-Path .\besfort-new.exe) { Move-Item -Force .\besfort.exe .\besfort-old.exe }
+Move-Item .\besfort-new.exe .\besfort.exe
 Stop-ScheduledTask -TaskName "Besfort relay"
 Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
-Copy-Item .\besfort.exe .\besfort-old.exe
-Move-Item -Force .\besfort-new.exe .\besfort.exe
 Start-ScheduledTask -TaskName "Besfort relay"
 .\besfort.exe --version
 ```
 
-Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`.
+Wait some seconds, then run `.\besfort.exe status`. As on Linux, it can need a moment until it says `Connected since`, with a
+time from just now.
 
-`Move-Item` says that the file is in use? Then an AI client or another window still runs the relay, or Windows has just
-started it again by itself, as it does every five minutes. Close the client, run the first two lines again, and go on
-with `Move-Item`.
+Does a line end with an error? Then another program may still use one of the files, such as an AI client that
+runs since the last update, or a virus scanner. Close the client or wait a moment, and run all of these lines again. That
+does no harm: what is done already stays as it is, and its line only says that there is no `besfort-new.exe` any more.
+An AI client that uses the relay on this computer gets the new version when you start the client again.
 
 ## 4. Without a server
 
@@ -141,9 +144,21 @@ systemctl start besfort
 
 After some seconds, `besfort status` says `Connected since` again.
 
-On Windows, run the lines of step 3 that stop the task and wait. Then move the audit file and `besfort-old.exe` in the
-same way, and start the task again.
-`besfort check` says where the audit file is. Without a server, close the AI client first, move both files, and open it again.
+On Windows, in PowerShell as Administrator. `besfort check` says where the audit file is. If yours has another place, change
+the line for it first:
+
+```powershell
+cd "C:\Program Files\Besfort"
+if (Test-Path .\besfort-old.exe) { Move-Item -Force .\besfort.exe .\besfort-new.exe }
+Move-Item .\besfort-old.exe .\besfort.exe
+Stop-ScheduledTask -TaskName "Besfort relay"
+Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+Move-Item C:\ProgramData\Besfort\relay\audit.jsonl "C:\ProgramData\Besfort\relay\audit-$(Get-Date -Format yyyyMMdd-HHmmss).jsonl"
+Start-ScheduledTask -TaskName "Besfort relay"
+```
+
+`besfort-new.exe` is then the version that you left. When a line ends with an error, you can run all of them again, as in step 3.
+Without a server, close the AI client first, move both files, and open it again.
 
 **Keep the moved file.** It is the record of your calls. Its name has the date and the time, and `mv -n` replaces no file,
 so it never takes the place of one from before. Give it such a name on Windows and macOS too. The newer version can
@@ -171,7 +186,7 @@ The commands for Linux in steps 2 and 5, on Ubuntu 26.04 with two builds of the 
 test server. No systemd was there: the relay was stopped and started by hand, and the check ran directly as root, not
 with `systemd-run` as the user of the service. Also on Linux, with the released v0.1.0 and a build from 25 December 2026:
 each could go on with the config and the audit file of the other, and found nothing changed in it. On Windows Server 2025,
-a test runs the commands of step 3 and goes back to the older version, with a simulated FortiGate and a test server.
+a test runs the commands of steps 3 and 5 for the service, with a simulated FortiGate and a test server.
 Not tried: the service on Linux, step 4, the first look with `besfort-old` and the commands for a missing one, the way
 back from keys in OpenBao, Infisical or a file, and everything on macOS. If a step doesn't work, please
 [open an issue](https://github.com/besfort-ai/relay/issues).

@@ -222,7 +222,7 @@ This is not the record of the calls. That one is the audit file.
 - To move to another server, disconnect and connect again, then restart the service.
 - To move the relay to another computer, follow [this guide](move.md).
 - To take a newer version of the relay, follow [this guide](update.md).
-- Before you go back to an older version of the relay, stop it and move the audit file to another folder. A newer
+- Before you go back to an older version of the relay, stop it and move the audit file away. A newer
   version can write something into a line that the older one doesn't know. The older one then takes the file for
   changed and doesn't start. Keep the file: the newer version can still check it.
   [All steps](update.md#5-go-back) are in the guide for updates.
@@ -282,8 +282,9 @@ Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
 cd \
 ```
 
-Now the record of all calls is complete. To keep it, copy `C:\ProgramData\Besfort\relay\audit.jsonl` to another
-folder that only you can open, because the next command deletes it, with the config, the log and the device tokens:
+Now the record of all calls is complete. To keep it, copy `audit.jsonl` from `C:\ProgramData\Besfort\relay` to
+another folder that only you can open. Did you go back to an older version once? Then copy the files `audit-DATE.jsonl` too.
+The next command deletes all of them, with the config, the log and the device tokens:
 
 ```powershell
 Remove-Item -Recurse -Force "C:\Program Files\Besfort", "$env:ProgramData\Besfort"
