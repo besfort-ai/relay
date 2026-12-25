@@ -240,6 +240,16 @@ Better, give the FortiGate a stable certificate: import one and set it as
 `admin-server-cert`. Then the pin survives reboots. If it comes from your own
 CA, use `ca_file` instead of a pin.
 
+## What the relay doesn't see: the admins
+
+The relay can't tell you who may sign in to the FortiGate. On a FortiGate 7.4.14 that we tried, the question
+for its admins got an empty list, although it has some. A key sees only admins with the same rights as itself or fewer, said
+Fortinet's staff [in 2020](https://community.fortinet.com/t5/Support-Forum/Using-the-API-to-retrieve-admin-accounts/m-p/3777).
+Don't give the key more rights for it.
+
+To check your admins, look under System > Administrators on the FortiGate. **Not in v0.1.0:** the
+[review of a backup file](backup-review.md#3-look-at-the-admins) lists them.
+
 ## What the relay never does
 
 It sends only `GET` requests, never passes the token in a URL, never follows

@@ -423,6 +423,7 @@ leaves
 left
 less
 let
+lets
 letter
 letters
 level
@@ -730,6 +731,7 @@ source_ip
 sources
 speak
 special
+ssh
 stand
 stands
 start

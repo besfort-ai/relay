@@ -3,7 +3,8 @@
 This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
 switches and Active Directory, the container, the extension for Claude Desktop, `besfort mcp --socket` for AI clients on
 Linux, the check for the relay's own keys, a limit of calls that grows with the number of devices, a server that lets an
-AI client read only some of the devices, and the fingerprints for a server of what a finding is about.
+AI client read only some of the devices, the fingerprints for a server of what a finding is about, and the list of admins
+from a backup file.
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches and Active Directory, as
 a local MCP server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
@@ -84,7 +85,7 @@ change a folder or a file that was there before.
 
 | Threat | Control in code | Test |
 |---|---|---|
-| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
+| Secrets in the file get into the report or a message | The relay keeps only the settings that the review needs. From one it doesn't know, it takes the name and not the value. An error names the line and quotes nothing. Of an admin, the relay reads only named settings, never an e-mail address or a phone number. Of a password or an SSH key it keeps only that there is one. A line with more values than its setting can have ends the reading, because it can hold a piece of the next line. The report passes the same guard as an answer of a device | `TestBackupRefused`, `TestAdminsOfABackup`, `TestEveryFieldOfAnAdmin`, `TestDamagedAdmins`, `TestBackupWithTwoLinesInOne`, `TestReviewBackup`, `TestBackupLikeTheDevice` |
 | A made-up file keeps the relay busy or fills the memory | 32 MB, 20,000 entries of a kind (50,000 for addresses), 5,000 names in a line, 500,000 names in all lists, 4,096 bytes for a name or value. Beyond that, the relay refuses the file. With too many address objects or members of their groups, it leaves out only these, and says so if a policy needs them. Ctrl-C stops a review | `TestBackupAtTheLimits`, `TestBackupWithoutAddresses`, `TestBackupReviewStops` |
 | A damaged or unknown file looks like a safe firewall | A file that can't be read completely gives no report at all, except when only the address objects or their groups are too many. If a policy needs them, that stands under "not checked", and so does what a backup can't show | `TestBackupRefused`, `TestBackupWithoutAddresses`, `TestBackupLikeTheDevice` |
 
