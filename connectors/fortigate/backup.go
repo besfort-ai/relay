@@ -222,6 +222,20 @@ type level struct {
 	names map[string]bool // the entries that were there already
 	owner map[string]any  // what is around interfaceSecond or apiTrusted
 	once  map[string]bool // in an account, the settings that were there already
+	in    *inPolicy       // set in a part of a policy, and in what is in that part
+}
+
+// inPolicy is a part of a policy that the relay doesn't read. It counts as a field with a value as soon as
+// something in it is set, because an empty one limits nothing.
+type inPolicy struct {
+	policy map[string]any
+	name   string
+}
+
+func (p *inPolicy) filled() {
+	if p != nil {
+		p.policy[p.name] = notShown
+	}
 }
 
 func (b *backup) read(text []byte) error {
@@ -280,19 +294,25 @@ func (b *backup) read(text []byte) error {
 				open = append(open, level{name: apiTrusted, names: map[string]bool{}, owner: top.entry})
 				continue
 			} else {
+				part := top.in
 				if top.entry != nil && backupParts[top.name].allNames {
 					if top.reads(words[1]) || top.apiOnly(words[1]) { // a value, not a part
 						return wrong
 					}
-					top.entry[name] = notShown
+					part = &inPolicy{top.entry, name}
 				}
-				name = ""
+				if len(words) > 2 { // the end of the line is missing, and what stands there can be a limit
+					part.filled()
+				}
+				open = append(open, level{names: map[string]bool{}, in: part})
+				continue
 			}
 			open = append(open, level{name: name, names: map[string]bool{}})
 		case verb == "end" && len(words) == 1 && inside && !top.edit:
 			open = open[:len(open)-1]
 		case verb == "edit" && len(words) == 2 && inside && !top.edit:
 			next := level{name: top.name, edit: true}
+			top.in.filled()
 			if top.name != "" {
 				if r.bare && slices.Contains(adminParts, top.name) { // a stored password or key can stand there when a piece of the file is missing
 					return wrong
@@ -357,6 +377,9 @@ func (b *backup) read(text []byte) error {
 			if top.isSwitch(words[1]) {
 				b.switches[words[1]] = words[2]
 			}
+			if strings.Join(words[2:], "") != "" { // a file leaves defaults out, so even "disable" can be a limit
+				top.in.filled()
+			}
 			if top.reads(words[1]) {
 				size := 0
 				for _, w := range words[2:] {
@@ -395,6 +418,7 @@ func (b *backup) read(text []byte) error {
 			if top.isSwitch(words[1]) {
 				delete(b.switches, words[1])
 			}
+			top.in.filled() // a file has this when a default was taken away, and that can be a limit
 			top.unset(words[1], b.version)
 		default:
 			return wrong
@@ -579,7 +603,8 @@ func (l level) set(field string, words []string) bool {
 		l.entry[field] = value != ""
 	case l.reads(field):
 		l.entry[field] = value
-	case p.allNames && value != "enable" && len(values(value)) == 0: // not set, so there is nothing to hide
+	// Not set, so there is nothing to hide. In a new field, "disable" can be a limit: a file leaves defaults out.
+	case p.allNames && value != "enable" && len(values(value)) == 0 && (value == "" || KnownPolicyField(field)):
 		l.entry[field] = value
 	case p.allNames:
 		l.entry[field] = notShown
