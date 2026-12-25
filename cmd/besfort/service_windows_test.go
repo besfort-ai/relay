@@ -189,19 +189,18 @@ func TestWindowsService(t *testing.T) {
 	answers.want(t, 3)
 	connected()
 
-	// Back to the old version, with the record of the calls put aside.
-	aside := filepath.Join(t.TempDir(), "besfort-audit.jsonl")
-	if out, err := powershell(t, `Stop-ScheduledTask -TaskName "Besfort relay"
-Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
-Move-Item "`+filepath.Join(relay, "audit.jsonl")+`" "`+aside+`"
-Move-Item -Force "`+filepath.Join(programs, "besfort-old.exe")+`" "`+program+`"
-Start-ScheduledTask -TaskName "Besfort relay"`); err != nil {
+	// Back to the old version, with the record of the calls put aside, as in docs/update.md.
+	if out, err := powershell(t, guide(t, "../../docs/update.md", "## 5. Go back", 1)[0]); err != nil {
 		t.Fatalf("the way back: %v\n%s", err, out)
 	}
 	answers.want(t, 4)
 	connected()
 	must("besfort v0.0.1 ", "", "--version")
-	must("3 events, chain intact", "", "audit", "verify", aside)
+	aside, err := filepath.Glob(filepath.Join(relay, "audit-*.jsonl"))
+	if err != nil || len(aside) != 1 {
+		t.Fatalf("files put aside: %v %v, want one", aside, err)
+	}
+	must("3 events, chain intact", "", "audit", "verify", aside[0])
 	must("1 events, chain intact", "", "audit", "verify", filepath.Join(relay, "audit.jsonl"))
 
 	// Remove it, as in docs/connect.md. Nothing stays.
