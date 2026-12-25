@@ -122,9 +122,9 @@ as long. This is what we measured with four processors:
 | 1,000,000 | 650 MB | 17 seconds | 80 seconds |
 
 A million calls are 2,700 on each day of a year. Does the start take too long for you, or does your AI client give up
-before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit` and
-`besfort audit verify` read the old file as before, when you name it. Keep the number of events and the last hash that
-`verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
+before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit`
+(not in v0.1.0) and `besfort audit verify` read the old file as before, when you name it. Keep the number of events and
+the last hash that `verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
 
 ## The connection to a server
 
