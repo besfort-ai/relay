@@ -611,8 +611,10 @@ func TestReviewShowsNamesAsText(t *testing.T) {
 	r.NotChecked = []checks.Gap{{ID: "AD-001", Title: "A check", Reason: "nobody<b>\r\n# knows"}}
 	r.Findings = append(r.Findings, checks.Finding{ID: "AD-001", Title: "One more", Detail: "Its group is g<b>\n[x](y)."})
 	r.Notes = append(r.Notes, "a note\u2028[about](it)")
+	r.Users, r.Enabled, r.Computers = 41, 40, 7
+	r.Counts = map[string]int{"high": 11, "medium": 12, "low": 13, "info": 14}
 	text := r.Markdown()
-	for _, want := range []string{"# Active Directory review: dc&lt;b>\n", "Domain corp&lt;b>. Generated ", "The password of a]&#40;https:/&#47;example.com)&lt;b> never expires", "PC04 runs Windows 7 [help]&#40;https:/&#47;example.com)&lt;b>", "- AD-001, A check: nobody&lt;b> # knows\n", "\n\nIts group is g&lt;b> [x]&#40;y).\n", "- a note [about]&#40;it)\n"} {
+	for _, want := range []string{"41 users, 40 enabled, 7 computers.", "| 11 | 12 | 13 | 14 |", "Why it matters: ", "# Active Directory review: dc&lt;b>\n", "Domain corp&lt;b>. Generated ", "The password of a]&#40;https:/&#47;example.com)&lt;b> never expires", "PC04 runs Windows 7 [help]&#40;https:/&#47;example.com)&lt;b>", "- AD-001, A check: nobody&lt;b> # knows\n", "\n\nIts group is g&lt;b> [x]&#40;y).\n", "- a note [about]&#40;it)\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("without %q:\n%s", want, text)
 		}
