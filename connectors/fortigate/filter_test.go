@@ -290,7 +290,42 @@ func TestRuleFiltersInDoubt(t *testing.T) {
 		"an SD-WAN zone without members asked for, and a member without its zone": {func(m *fortios.Server) error {
 			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"dstintf":[{"name":"wan2"}]}`, `{"policyid":2,"dstintf":[{"name":"lan"}]}`)),
 				m.SetResults(fortigate.PathSDWAN, json.RawMessage(`{"zone":[{"name":"virtual-wan-link"}],"members":[{"interface":"wan2"}]}`)))
-		}, `"to_interface":"virtual-wan-link"`, "1?to_interface 2?to_interface"},
+		}, `"to_interface":"virtual-wan-link"`, "1?to_interface"},
+		"a zone of SD-WAN among the interfaces, and a member without its zone": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"sd2"}]}`, `{"policyid":2,"srcintf":[{"name":"p1"}]}`)),
+				m.SetResults(fortigate.PathSDWAN, json.RawMessage(`{"zone":[{"name":"virtual-wan-link"},{"name":"sd2"}],"members":[{"interface":"p2","zone":null}]}`)),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"p1","type":"physical"}`, `{"name":"p2","type":"physical"}`, `{"name":"sd2","type":"physical"}`)))
+		}, `"from_interface":"p2"`, "1?from_interface"},
+		"a zone of SD-WAN without interfaces, that no rule names": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"p1"}]}`)),
+				m.SetResults(fortigate.PathSDWAN, json.RawMessage(`{"zone":[{"name":"virtual-wan-link"},{"name":"sd9"}],"members":[]}`)),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"p1","type":"physical"}`)))
+		}, `"from_interface":"sd9"`, ""},
+		"a zone of SD-WAN without its name": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"sd2"}]}`, `{"policyid":2,"srcintf":[{"name":"p1"}]}`)),
+				m.SetResults(fortigate.PathSDWAN, json.RawMessage(`{"zone":[{"name":"virtual-wan-link"},{}],"members":[{"interface":"p2","zone":null}]}`)),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"p1","type":"physical"}`, `{"name":"p2","type":"physical"}`)))
+		}, `"from_interface":"p2"`, "1?from_interface"},
+		"a port that no rule names, beside an interface without its type": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"internal"}]}`, `{"policyid":2,"srcintf":[{"name":"lan"}]}`)),
+				m.SetResults(fortigate.PathZones, raw()),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"lan","type":"physical","member":[]}`, `{"name":"port3","type":"physical","member":[]}`, `{"name":"internal","type":null,"member":[]}`)))
+		}, `"from_interface":"port3"`, "1?from_interface"},
+		"a port with a rule of its own, and a zone with a member without its name": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"z2"}]}`, `{"policyid":2,"srcintf":[{"name":"lan"}]}`)),
+				m.SetResults(fortigate.PathZones, raw(`{"name":"z2","interface":[{}]}`)),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"lan","type":"physical"}`)))
+		}, `"from_interface":"lan"`, "1?from_interface 2"},
+		"an interface without its type, and everything else read": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"lan"}]}`, `{"policyid":2,"srcintf":[{"name":"port3"}]}`)),
+				m.SetResults(fortigate.PathZones, raw()),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"lan","type":"physical"}`, `{"name":"port3","type":null,"member":[]}`)))
+		}, `"from_interface":"lan"`, "1"},
+		"a zone that no rule names, among the interfaces": {func(m *fortios.Server) error {
+			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"srcintf":[{"name":"z2"}]}`)),
+				m.SetResults(fortigate.PathZones, raw(`{"name":"z1","interface":[{"interface-name":"p1"}]}`, `{"name":"z2","interface":[{"interface-name":"p2"}]}`)),
+				m.SetResults(fortigate.PathInterfaces, raw(`{"name":"p1","type":"physical"}`, `{"name":"p2","type":"physical"}`, `{"name":"z1","type":"physical"}`)))
+		}, `"from_interface":"z1"`, ""},
 		"an SD-WAN zone asked for, and a member without its name and its zone": {func(m *fortios.Server) error {
 			return errors.Join(m.SetResults(fortigate.PathPolicies, raw(`{"policyid":1,"dstintf":[{"name":"wan2"}]}`)),
 				m.SetResults(fortigate.PathSDWAN, json.RawMessage(`{"zone":[{"name":"virtual-wan-link"}],"members":[{"interface":"wan","zone":"virtual-wan-link"},{}]}`)))
