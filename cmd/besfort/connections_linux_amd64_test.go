@@ -251,6 +251,11 @@ func addOPNsense(t *testing.T, cfg string) string {
 	return srv.Listener.Addr().String()
 }
 
+// tooMany reports whether the relay refused a call because of its limit.
+func tooMany(res *mcp.CallToolResult) bool {
+	return res.IsError && len(res.Content) == 1 && strings.HasPrefix(res.Content[0].(*mcp.TextContent).Text, "Too many calls")
+}
+
 // The page docs/network.md says that the relay opens these connections and no other one.
 func TestNoOtherConnection(t *testing.T) {
 	s := newBesfortServer(t)
@@ -334,8 +339,12 @@ func TestNoOtherConnection(t *testing.T) {
 				args["name"] = "all"
 			}
 			res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
-			if err != nil {
-				t.Errorf("%s: %v", tool.Name, err)
+			for end := time.Now().Add(time.Minute); err == nil && tooMany(res) && time.Now().Before(end); { // a fast computer gets to the limit
+				time.Sleep(50 * time.Millisecond)
+				res, err = client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+			}
+			if err != nil || tooMany(res) {
+				t.Errorf("%s for %s: %v %v", tool.Name, device, res, err)
 			} else if !res.IsError {
 				answered = true
 			}
