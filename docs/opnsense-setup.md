@@ -77,6 +77,23 @@ On Linux with systemd it works as described for the [FortiGate](fortigate-setup.
 keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read this one from there.
 The relay's computer has to reach the admin page of the firewall. A rule for this one computer is enough.
 
+## 4. Ask
+
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
+Start with these:
+
+- "Which rules on edge let somebody in from the internet, and to where?"
+- "What do the aliases in these rules hold?"
+- "Which VPN connections on edge are down?"
+
+**Port forwards are not in the first answer.** [What to look at yourself](#good-to-know).
+
+Compare the first answers with the firewall. The relay can't change anything there: it only reads, and the group
+from step 1 refuses changes to the settings.
+
+What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
+
 ## Good to know
 
 - **The relay does not read port forwards.** One that is set to "Pass" lets traffic in without a rule, so no answer
