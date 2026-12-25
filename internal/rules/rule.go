@@ -46,6 +46,9 @@ type Rule struct {
 	// Midway says that the rule also takes TCP packets that don't begin a connection. An earlier one that
 	// allows traffic and doesn't say so leaves them to it.
 	Midway bool
+	// Marks says that the rule does something that also counts when another one decides, such as setting a tag
+	// for a later rule. So nobody can say that it does nothing.
+	Marks bool
 
 	On     Answer
 	Over   string // a sentence that says why the rule has ended by itself, if it has
@@ -369,7 +372,7 @@ func Hides(a, b *Rule) Answer {
 	if !applies {
 		return No
 	}
-	if perhaps || unsure || a.Limited || a.Ends || a.Skipped || b.Midway && !a.Midway && a.Allows != No {
+	if perhaps || unsure || a.Limited || a.Ends || a.Skipped || b.Marks || b.Midway && !a.Midway && a.Allows != No {
 		return min(result, CantTell)
 	}
 	return result

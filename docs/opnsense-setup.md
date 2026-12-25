@@ -111,6 +111,9 @@ What the assistant reads goes to the company that runs its AI model, unless the 
 - When the packet filter is switched off in the settings of OPNsense, the relay doesn't see that.
 - A name such as `lan` or `opt1` as a source is the network of that interface, and `lanip` is its address. The
   list of interfaces has these names as `id`.
+- **"Review my OPNsense firewall"** looks for rules that are too open, and for rules that never apply because
+  another one comes first. [The checks](checks.md) say what each finding means, and what is not looked at.
+  Not in v0.2.0.
 - Rules in the new form whose interface doesn't exist any more are marked `not_applied`.
 - OPNsense counts packets for each rule, but doesn't say when a rule was last used. The numbers can be 5 minutes
   old.

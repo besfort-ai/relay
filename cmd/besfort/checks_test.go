@@ -9,6 +9,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/checks"
 )
@@ -16,7 +17,7 @@ import (
 // docs/checks.md is made from the checks in the code. "make docs" writes it.
 func TestChecksPage(t *testing.T) {
 	const path = "../../docs/checks.md"
-	systems := []checks.System{fortigate.Checks, switches.Checks, activedirectory.Checks}
+	systems := []checks.System{fortigate.Checks, opnsense.Checks, switches.Checks, activedirectory.Checks}
 	want := checks.Page(systems)
 	if os.Getenv("BESFORT_WRITE_DOCS") == "1" {
 		if err := os.WriteFile(path, []byte(want), 0o644); err != nil {

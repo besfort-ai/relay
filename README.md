@@ -109,7 +109,7 @@ Should your colleagues ask too, but without a key to your devices on every compu
 | FortiGate firewall | rules and their use, addresses, services, interfaces, VPN tunnels, status, and the review | made for FortiOS 7.4, [tested on 7.4.14](docs/real-device-tests.md), other versions are untested |
 | Network switch of any brand, over SNMP | ports, VLANs, neighbors, hardware addresses, power over Ethernet, and the review (not in v0.2.0) | [with simulated switches only](docs/switch-setup.md) |
 | Active Directory | accounts, groups, admins and computers, and the review | [one domain on Windows Server 2025](docs/active-directory-setup.md) |
-| OPNsense firewall, from version 26.7 on | rules, port forwards (from 26.7.4 on, not in v0.2.0), aliases, interfaces, gateways and VPNs | [26.7.11 in a virtual machine](docs/opnsense-setup.md) |
+| OPNsense firewall, from version 26.7 on | rules, port forwards (from 26.7.4 on, not in v0.2.0), aliases, interfaces, gateways and VPNs, and the review (not in v0.2.0) | [26.7.11 in a virtual machine](docs/opnsense-setup.md) |
 
 Yours is another device? [Tell us which one](https://github.com/besfort-ai/relay/issues), or
 [add it yourself](docs/add-a-device.md).

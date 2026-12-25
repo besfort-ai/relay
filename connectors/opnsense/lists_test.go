@@ -105,7 +105,7 @@ func TestAliasFromTheWeb(t *testing.T) {
 		// One entry that is no clean web address, and all web addresses of the alias are hidden.
 		{"urltable", "https://bob:4711\ncanary@lists.example.com/x", []string{hidden, hidden}}, {"external", "https://canary1\n192.0.2.1\ncanary2@lists.example.com/x", []string{hidden, "192.0.2.1", hidden}},
 		{"urltable", "https://bob:4711\ncanary%40lists.example.com", []string{hidden, hidden}}, {"url", "https://canary1\nhttps://lists.example.com/x@y", []string{hidden, hidden}},
-		{"host", "https://lists.example.com/get?key=ab\ncanary\n192.0.2.1", []string{hidden, hidden, "192.0.2.1"}}, {"host", "www.example.com\nbob@example.com", []string{hidden, hidden}}, {"host", "192.0.2.1?1=2\ncanary", []string{hidden, hidden}}, {"host", "canary\nlists.example.com/x", []string{hidden, hidden}},
+		{"host", "https://lists.example.com/get?key=ab\ncanary\n192.0.2.1", []string{hidden, hidden, "192.0.2.1"}}, {"host", "www.example.com\nbob@example.com", []string{hidden, hidden}}, {"host", "192.0.2.1?1\ncanary", []string{hidden, hidden}}, {"host", "canary\n1#2", []string{hidden, hidden}}, {"host", "canary\n1%2", []string{hidden, hidden}}, {"host", "canary\n1=2", []string{hidden, hidden}}, {"host", "canary\n1&2", []string{hidden, hidden}}, {"host", "www.example.com\na;b", []string{"www.example.com", hidden}}, {"host", "canary\nlists.example.com/x", []string{hidden, hidden}},
 		{"urltable", "https://a.example/x\nhttps://b.example", []string{"https://a.example/ (the rest is not shown)", "https://b.example"}}, {"external", "192.0.2.1\nhttps://b.example", []string{"192.0.2.1", "https://b.example"}},
 		{"port", "80\nwhois++\nhttps", []string{"80", hidden, "https"}}, {"network", "Servers\n10.0.0.0/08", []string{"Servers", hidden}},
 	} {
@@ -147,6 +147,10 @@ func TestLongAliasFromTheWeb(t *testing.T) {
 	sim.Answers["firewall/alias/search_item"] = []any{map[string]any{"name": "Long", "type": "urltable", "enabled": "1", "content": "https://canary\n" + strings.Repeat("192.0.2.1\n", 250) + "x@lists.example.com"}}
 	if got, err := call(t, c, "list_address_objects", `{}`); err != nil || strings.Contains(got, "canary") || !strings.Contains(got, `"more_content":52`) {
 		t.Errorf("%v %s", err, got)
+	}
+	sim.Answers["firewall/alias/search_item"] = []any{map[string]any{"name": "Long", "type": "host", "enabled": "1", "content": "canary\n" + strings.Repeat("192.0.2.1\n", 250) + "x@lists.example.com"}}
+	if got, err := call(t, c, "list_address_objects", `{}`); err != nil || strings.Contains(got, "canary") || !strings.Contains(got, `"more_content":52`) {
+		t.Errorf("names: %v %s", err, got)
 	}
 }
 

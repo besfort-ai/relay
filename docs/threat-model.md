@@ -6,6 +6,7 @@ This page is about the relay as it is in the repository today. **Not in v0.2.0:*
 - a look at the room on the disk, in `besfort check`
 - a stopped question to a FortiGate that goes on
 - port forwards of an OPNsense
+- the reviews of a switch and an OPNsense
 - the setting that hides users and public addresses
 
 <!-- Is something here newer than the newest release? Add a line to this list, in the order of the alphabet. -->

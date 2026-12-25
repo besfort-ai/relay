@@ -84,6 +84,13 @@ type PageArgs struct {
 	Limit  int `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
 }
 
+// ReviewArgs says which findings of the review are in the answer.
+type ReviewArgs struct {
+	DeviceArg
+	Offset int `json:"offset,omitempty" jsonschema:"Skip this many findings. Default 0."`
+	Limit  int `json:"limit,omitempty" jsonschema:"Return at most this many findings. Default 100, at most 200."`
+}
+
 // RuleArgs filter the rules. All filters apply together.
 type RuleArgs struct {
 	DeviceArg
@@ -131,13 +138,17 @@ func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*Clien
 	if st.Note != "" {
 		notes = append([]string{st.Note}, notes...)
 	}
-	limit := a.Limit
+	from, to := part(a.Offset, a.Limit, 500, len(all))
+	return &Page[T]{Device: cl.name, Total: len(all), Offset: a.Offset, Items: all[from:to], More: to < len(all), Notes: notes}, nil
+}
+
+// part says which items of a list are in the answer.
+func part(offset, limit, most, total int) (from, to int) {
 	if limit == 0 {
 		limit = 100
 	}
-	from := min(a.Offset, len(all))
-	to := min(from+min(limit, 500), len(all))
-	return &Page[T]{Device: cl.name, Total: len(all), Offset: a.Offset, Items: all[from:to], More: to < len(all), Notes: notes}, nil
+	from = min(offset, total)
+	return from, min(from+min(limit, most), total)
 }
 
 // OldRules is what OPNsense doesn't tell about rules in the old form.
@@ -227,6 +238,21 @@ func (c *Connector) Tools() []*sdk.Tool {
 						return a.Name != "" && (hidden != "" || !strings.Contains(strings.ToLower(shown), strings.ToLower(a.Name)))
 					}), nil, err
 				})
+			}),
+		sdk.MustTool("review_firewall", "Review a firewall",
+			forOPNsense+"Reviews the rules: what is open to the internet, rules that allow everything, rules that never apply, and rules nobody needs. "+
+				"Findings come worst first; why each matters and how to fix it stands once for each check. not_checked names what could not be judged: tell the user.",
+			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
+				if a.Offset < 0 || a.Limit < 0 {
+					return nil, errNegative
+				}
+				r, err := c.Review(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				from, to := part(a.Offset, a.Limit, 200, r.Total)
+				r.Findings, r.Offset, r.More = r.Findings[from:to], a.Offset, to < r.Total
+				return r, nil
 			}),
 		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",
 			forOPNsense+"IPsec, OpenVPN and WireGuard connections and whether they work. For IPsec, up means that at least one tunnel for traffic is there, and others of the same connection can still be missing. Status quiet means that WireGuard had no contact for a while, "+

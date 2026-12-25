@@ -5,6 +5,7 @@
 - the tool `find_device_port`
 - `list_nat_rules` for an OPNsense
 - the review of a network switch, `review_switch`
+- the review of an OPNsense, `review_firewall`
 - the setting that keeps [users and public addresses](fortigate-setup.md#keep-users-and-public-addresses-in-the-company) in the company
 
 Which question goes to which device, and with which versions it was tried: [devices and versions](devices.md).
@@ -201,9 +202,13 @@ number, these checks have no answer. A description that may hold a password is n
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
+| `review_firewall` | version, rules, aliases and interfaces | Which rules are too open, never apply or do nothing? Six [checks](checks.md) |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
 OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
+
+`besfort review --device NAME` prints the whole review. If something could not be judged, such as a rule with an
+alias whose addresses come from the internet, the report starts with it, and the command ends with exit code 3.
 
 ## Safety rules in the code
 

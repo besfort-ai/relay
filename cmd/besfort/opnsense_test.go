@@ -64,6 +64,19 @@ func TestOPNsenseOnly(t *testing.T) {
 	if got := call(t, overStdio(t, cfg), "list_interfaces", "edge"); !strings.Contains(got, `"name":"DMZ"`) {
 		t.Errorf("interfaces: %s", got)
 	}
+	out, errOut, code := runCLI(t, "--config", cfg, "review")
+	if code != 3 || !strings.HasPrefix(out, "# Firewall review: edge\n") || !strings.Contains(out, "(OPN-006)") || !strings.Contains(errOut, "some checks have no answer") {
+		t.Errorf("review: %d %s %s", code, out, errOut)
+	}
+	if got := call(t, overStdio(t, cfg), "review_firewall", "edge"); !strings.Contains(got, "OPN-006") {
+		t.Errorf("review for an AI client: %s", got)
+	}
+	rules := sim.Answers["firewall/filter/search_rule"]
+	sim.Answers["firewall/filter/search_rule"] = []any{map[string]any{}}
+	if out, errOut, code := runCLI(t, "--config", cfg, "review"); code != 3 || out != "" || !strings.Contains(errOut, "There is no report, because it would have gaps") {
+		t.Errorf("review with a rule nobody can read: %d %s %s", code, out, errOut)
+	}
+	sim.Answers["firewall/filter/search_rule"] = rules
 	sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense 27.1-amd64"}}
 	if out, _, code := runCLI(t, "--config", cfg, "check"); code != 0 || !strings.Contains(out, "Version 27.1 is untested.") {
 		t.Errorf("a newer version: %d %s", code, out)

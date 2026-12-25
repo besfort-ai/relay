@@ -1,0 +1,271 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package opnsense
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/internal/rules"
+)
+
+var (
+	ruleChecks = rules.Checks{AllowsEverything: checkEverything, OpensService: checkOpens, NoLogging: checkNoLog, NeverApplies: checkHidden, SwitchedOff: checkOff}
+	words      = rules.Words{Rule: "rule", Everybody: "source any", Everywhere: "Source any, destination any", EveryService: "every port"}
+)
+
+// shownRules is how many rules one sentence names.
+const shownRules = 20
+
+// Report is the result of the review. The relay computes it; the model only explains it.
+type Report struct {
+	Device      string         `json:"device"`
+	Version     string         `json:"version"`
+	Note        string         `json:"version_note,omitempty"`
+	GeneratedAt time.Time      `json:"generated_at"`
+	Rules       int            `json:"rules_reviewed"`
+	RulesOn     int            `json:"rules_on"`
+	Counts      map[string]int `json:"counts"`
+	CountsByID  map[string]int `json:"counts_by_id"`
+	// NotChecked are checks without an answer, or with one that has gaps.
+	NotChecked []checks.Gap     `json:"not_checked"`
+	Findings   []checks.Finding `json:"findings"`
+	Checks     []*checks.Check  `json:"checks"`
+	Notes      []string         `json:"notes"`
+	Total      int              `json:"total"`
+	Offset     int              `json:"offset"`
+	More       bool             `json:"more"`
+}
+
+// Review runs all checks on one firewall and returns every finding.
+func (c *Connector) Review(ctx context.Context, device string) (*Report, error) {
+	cl, err := c.client(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	return cl.review(ctx)
+}
+
+// Markdown renders the report for people.
+func (r *Report) Markdown() string {
+	heading := fmt.Sprintf("# Firewall review: %s\n\nOPNsense %s. Generated %s. %d rules, %d of them on.", r.Device, r.Version, r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Rules, r.RulesOn)
+	if r.Note != "" {
+		heading += "\n\n**Read this first:** " + r.Note
+	}
+	return checks.Report{Heading: heading, Counts: r.Counts, NotChecked: r.NotChecked, Findings: r.Findings, Checks: r.Checks, Notes: r.Notes}.Markdown()
+}
+
+func (r *Report) gap(reason string, all ...*checks.Check) {
+	for _, c := range all {
+		r.NotChecked = append(r.NotChecked, checks.Gap{ID: c.ID, Title: c.Title, Reason: reason})
+	}
+}
+
+func (c *Client) review(ctx context.Context) (*Report, error) {
+	st, err := c.version(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := c.rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	networks, err := c.networks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	aliases, noAliases := c.aliases(ctx)
+	r := &Report{Device: c.name, Version: st.Version, Note: st.Note, GeneratedAt: time.Now().UTC(), Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []checks.Gap{}, Findings: []checks.Finding{}, Notes: []string{}}
+	if noAliases != nil {
+		r.gap("The aliases could not be read, so nobody knows here which addresses and ports are in them: "+noAliases.Error(), checkEverything, checkOpens, checkHidden)
+	}
+	if err := r.look(ctx, all, networks, aliases); err != nil {
+		return nil, err
+	}
+	r.notes(all)
+
+	slices.SortStableFunc(r.Findings, func(a, b checks.Finding) int {
+		return cmp.Or(cmp.Compare(slices.Index(checks.Severities, a.Severity), slices.Index(checks.Severities, b.Severity)), cmp.Compare(a.ID, b.ID))
+	})
+	for _, f := range r.Findings {
+		r.Counts[string(f.Severity)]++
+		r.CountsByID[f.ID]++
+	}
+	r.Checks = checks.Used(Checks.Checks, r.Findings, func(f checks.Finding) string { return f.ID })
+	r.Total = len(r.Findings)
+	if err := checks.Sentences(ctx, r.Findings, r.NotChecked, r.Notes); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// look runs the checks over the rules in the common form.
+func (r *Report) look(ctx context.Context, all []Rule, networks []Network, aliases []Alias) error {
+	common, from, cut := translate(all, networks, aliases)
+	result, err := rules.Look(ctx, common, rules.Options{Checks: ruleChecks, Words: words})
+	if err != nil {
+		return err
+	}
+	type found struct {
+		checks.Finding
+		place int
+	}
+	var list []found
+	var actions []string
+	stopped := map[int]bool{} // rules that let nothing in, because an earlier one stops all of it
+	for _, f := range result.Findings {
+		if f.HiddenBy > 0 && common[f.HiddenBy-1].Stops {
+			stopped[f.Place] = true
+		}
+	}
+	for _, f := range result.Findings {
+		rule := common[f.Place]
+		if stopped[f.Place] && f.Check != checkHidden {
+			continue
+		}
+		switch f.Check {
+		case checkEverything:
+			if all[from[f.Place]].Direction == "out" {
+				continue // OPNsense lets out everything that it let in, also without this rule
+			}
+			if rule.FromInternet == rules.Yes {
+				f.Severity = checks.High
+			}
+		case checkNoLog:
+			if rule.FromInternet != rules.Yes {
+				continue
+			}
+		}
+		list = append(list, found{f.Finding, from[f.Place]})
+	}
+	for i, rule := range all {
+		if rule.Enabled && !rule.NotApplied && !knownAction(&all[i]) {
+			actions = append(actions, ruleLabel(&all[i])+" with "+checks.Name(rule.Action))
+		}
+		if rule.Automatic {
+			continue
+		}
+		r.Rules++
+		if rule.Enabled {
+			r.RulesOn++
+		}
+		if rule.Enabled && rule.NotApplied {
+			label := ruleLabel(&all[i])
+			list = append(list, found{checkGone.Found("rule "+label, "The interface of rule "+label+" doesn't exist any more", "It is for "+strings.Join(checks.Names(rule.Interfaces), ",")+"."), i})
+		}
+	}
+	slices.SortStableFunc(list, func(a, b found) int { return cmp.Compare(a.place, b.place) }) // as the maker's page has them
+	for _, f := range list {
+		r.Findings = append(r.Findings, f.Finding)
+	}
+
+	if !slices.ContainsFunc(networks, func(n Network) bool { return n.DefaultWay && !n.NotAssigned }) {
+		r.gap("Not judged: no interface has a default route now, for example because the line is down. So the relay can't tell which one leads to the internet, and a rule that lets it in can be missing here.", checkOpens, checkNoLog)
+	}
+	if len(actions) > 0 {
+		r.gap("Not judged: "+these(actions)+". The relay doesn't know what this action does, so it can't tell either whether other rules still apply.", checkEverything, checkOpens, checkNoLog, checkHidden)
+	}
+	var limited [2][]string // what is open there depends on more than is known: everything, and a risky service
+	var mayHide, side, silent []string
+	out := map[string]bool{}
+	for k := range common {
+		out[common[k].Label] = all[from[k]].Direction == "out"
+	}
+	for i, c := range []*checks.Check{checkEverything, checkOpens} {
+		for _, label := range result.Limited[c] {
+			if !out[label] {
+				limited[i] = append(limited[i], label)
+			}
+		}
+		if len(limited[i]) > 0 {
+			r.gap("Not judged: "+these(limited[i])+". How open it is depends on more than the relay knows: on a list from the internet, a very large or negated list, or one of other_limits in the list of rules.", c)
+		}
+	}
+	if len(result.Unresolved) > 0 {
+		r.gap("Not judged: which ports are open to the internet in "+these(result.Unresolved)+". The relay can't tell which ports these names stand for.", checkOpens)
+	}
+	for k := range common {
+		rule := &common[k]
+		if !result.Active[k] || rule.Allows != rules.Yes || rule.FromInternet != rules.CantTell || stopped[k] {
+			continue
+		}
+		if rule.Logs == rules.No {
+			silent = append(silent, rule.Label)
+		}
+		if open, _, _ := rule.LetsIn(slices.Concat(rule.Risky, rule.Unresolved)); open != rules.No {
+			side = append(side, rule.Label)
+		}
+	}
+	if len(side) > 0 {
+		r.gap("Not judged: "+these(side)+". As far as the relay knows, everybody may come in there. But it can't tell whether the interface leads to the internet: "+noSide, checkOpens)
+	}
+	if len(silent) > 0 {
+		r.gap("Not judged: "+these(silent)+". There is no log, but the relay can't tell whether the interface leads to the internet: "+noSide, checkNoLog)
+	}
+	for _, k := range result.MayHide {
+		if !common[k].Given {
+			mayHide = append(mayHide, common[k].Label)
+		}
+	}
+	if len(mayHide) > 0 {
+		r.gap("Not judged: whether "+these(mayHide)+" can hide others. It can depend on a list from the internet, a negated list, the interfaces in a group, a gateway that can be down, packets in the middle of a connection, a tag that the other rule sets, or one of other_limits in the list of rules.", checkHidden)
+	}
+	if cut {
+		r.gap(fmt.Sprintf("Only in part: more than %d addresses of other rules lie in one list. Rules that are hidden by a rule with this list can be missing here.", maxNames), checkHidden)
+	}
+	return nil
+}
+
+const noSide = "it is a group, or it has a gateway, gets its address from outside or has none, as in a bridge, without being the way to the internet now."
+
+func (r *Report) notes(all []Rule) {
+	var silent, unlogged []string
+	for i := range all {
+		rule := &all[i]
+		if rule.Automatic || !rule.Enabled || rule.NotApplied {
+			continue
+		}
+		if rule.Packets != nil && *rule.Packets == 0 {
+			silent = append(silent, ruleLabel(rule))
+		}
+		if rule.Action == "pass" && !rule.Log {
+			unlogged = append(unlogged, ruleLabel(rule))
+		}
+	}
+	if len(silent) > 0 {
+		r.Notes = append(r.Notes, "No packet has fitted "+these(silent)+" since the rules were last loaded, or for longer when OPNsense is set to keep the counters. It does not say when that was, so this alone is no reason to delete one.")
+	}
+	if len(unlogged) > 0 {
+		r.Notes = append(r.Notes, "Without a log: "+these(unlogged)+". Only those that surely let the internet in are findings.")
+	}
+	r.Notes = append(r.Notes, OldRules,
+		"Rules in the new form are the saved ones, also with changes that nobody has applied yet. Those in the old form can be as they were when the rules were last loaded. The review does not look at port forwards.",
+		"The relay only read what OPNsense says about itself. No finding does not mean that everything is fine.")
+}
+
+// ruleLabel is the place and the description of a rule.
+func ruleLabel(r *Rule) string {
+	label := fmt.Sprint(r.Place)
+	if r.Description != "" {
+		label += " " + checks.Bracketed(r.Description)
+	}
+	return label
+}
+
+// these names the rules, and how many more there are.
+func these(labels []string) string {
+	what := "rule "
+	if len(labels) > 1 {
+		what = "rules "
+	}
+	if n := len(labels) - shownRules; n > 0 {
+		return what + strings.Join(labels[:shownRules], ", ") + fmt.Sprintf(" and %d more", n)
+	}
+	return what + strings.Join(labels, ", ")
+}
