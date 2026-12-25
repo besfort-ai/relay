@@ -19,7 +19,8 @@ import (
 // tool is what the relay offers under one name. When several kinds of devices have it, each
 // connector brings its own, and a call goes to the one that has the device.
 type tool struct {
-	*sdk.Tool // what an AI client gets to see
+	*sdk.Tool      // what an AI client gets to see
+	own       bool // of the relay itself: it keeps to the devices of a call by itself
 	offers    []offer
 	all       []sdk.DeviceLister // every connector with devices, to say what a device is
 }
@@ -55,6 +56,7 @@ func collect(own []*sdk.Tool, connectors []sdk.Connector) ([]*tool, error) {
 		if err := add(t, nil); err != nil {
 			return nil, err
 		}
+		byName[t.Name].own = true
 	}
 	var listers []sdk.DeviceLister
 	owner := map[string]int{} // the connector of each device

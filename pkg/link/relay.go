@@ -92,8 +92,11 @@ type Relay struct {
 	// [ErrCanceled], [ErrTimeLimit], or [ErrDisconnected] also when the relay itself stops.
 	// A call takes one of the MaxCalls places until Run has returned.
 	Run func(ctx context.Context, c Call) Result
+	// Limits says that Run keeps to the devices in [Call.Only]. Without it, a call that is
+	// limited to some devices never reaches Run.
+	Limits bool
 	// Refused hears of every valid call that never reaches Run: with [ErrUnknownTool],
-	// [ErrBusy], or [ErrCanceled] and [ErrDisconnected] for one that waited for a place.
+	// [ErrBusy], [ErrOldRelay], or [ErrCanceled] and [ErrDisconnected] for one that waited for a place.
 	Refused func(c Call, why error)
 	// Devices checks the devices and says what the server may know about them. It is asked
 	// about once a minute while the relay is connected. Leave it out to tell the server nothing.
@@ -163,7 +166,7 @@ func (r *Relay) Connect(ctx context.Context) error {
 }
 
 func (r *Relay) hello() message {
-	return message{Kind: kindHello, Version: r.Version, Tools: r.Tools}
+	return message{Kind: kindHello, Version: r.Version, Tools: r.Tools, Limits: r.Limits}
 }
 
 // once connects and answers calls until the connection ends.
@@ -336,7 +339,11 @@ func (r *Relay) do(ctx context.Context, w wire, run *running, m message, place b
 }
 
 func (m message) call() Call {
-	return Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection}
+	c := Call{Tool: m.Tool, Args: m.Args, Person: *m.Person, Connection: *m.Connection}
+	if m.Only != nil {
+		c.Only = append([]string{}, m.Only...) // never nil, which would mean every device
+	}
+	return c
 }
 
 func (r *Relay) run(ctx context.Context, m message) (answer message) {
@@ -348,6 +355,10 @@ func (r *Relay) run(ctx context.Context, m message) (answer message) {
 	if !known {
 		r.Refused(m.call(), ErrUnknownTool)
 		return failed(ErrUnknownTool)
+	}
+	if m.Only != nil && !r.Limits {
+		r.Refused(m.call(), ErrOldRelay)
+		return failed(ErrOldRelay)
 	}
 	limit := MaxLimit
 	if m.LimitMS < MaxLimit.Milliseconds() {

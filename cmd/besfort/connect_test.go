@@ -321,6 +321,14 @@ func TestConnectRunDisconnect(t *testing.T) {
 	if res, err := ask(c, t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after the review: %v %+v", err, res)
 	}
+	// The server can keep a call to some of the devices.
+	for name, refused := range map[string]bool{"lab": false, "other": true} {
+		res, err := c.Call(t.Context(), link.Call{Tool: "get_device_status", Args: json.RawMessage(`{"device":"lab"}`), Only: []string{name},
+			Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
+		if err != nil || res.Failed != refused {
+			t.Errorf("a call for %s only: %v %+v", name, err, res)
+		}
+	}
 	s.cli(0, "", "audit", "verify")
 
 	s.down.Store(true)
@@ -346,7 +354,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 	if res, err := ask(s.next(), t.Context(), "get_device_status", `{}`); err != nil || res.Failed {
 		t.Errorf("a call after a restart: %v %+v", err, res)
 	}
-	s.lines(4)
+	s.lines(6)
 	key, err := os.ReadFile(filepath.Join(s.keys, "besfort-relay"))
 	if err != nil {
 		t.Fatal(err)
