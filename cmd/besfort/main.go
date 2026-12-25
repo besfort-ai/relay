@@ -1,9 +1,9 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Command besfort runs the Besfort relay: read-only tools for FortiGate and Active Directory,
-// for AI clients, as a local MCP server (stdio) or over a connection to a Besfort server, plus
-// a review on the command line.
+// Command besfort runs the Besfort relay: read-only tools for firewalls, network switches
+// and Active Directory, for AI clients, as a local MCP server (stdio) or over a connection to a Besfort
+// server, plus a review on the command line.
 package main
 
 import (
@@ -32,6 +32,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/activedirectory"
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
@@ -346,10 +347,13 @@ type devices struct {
 	fortigate *fortigate.Connector
 	switches  *switches.Connector
 	directory *activedirectory.Connector
+	opnsense  *opnsense.Connector
 	broken    []notSetUp
 }
 
-func (d devices) all() []sdk.Connector { return []sdk.Connector{d.fortigate, d.switches, d.directory} }
+func (d devices) all() []sdk.Connector {
+	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense}
+}
 
 // loadDevices reads the config and builds the connectors.
 func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, error) {
@@ -370,7 +374,11 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, 
 	if err != nil {
 		return nil, devices{}, err
 	}
-	return cfg, devices{firewalls, sw, domains, broken}, nil
+	others, err := loadOPNsense(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, domains, others, broken}, nil
 }
 
 // notSetUp is a device that the relay can't ask, for example because its password is missing. The
@@ -503,6 +511,31 @@ func domain(d config.ActiveDirectory, password string) activedirectory.DeviceCon
 	}
 }
 
+func loadOPNsense(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*opnsense.Connector, error) {
+	var clients []*opnsense.Client
+	for _, d := range cfg.OPNsense {
+		var cl *opnsense.Client
+		secret, err := res.Resolve(ctx, d.Credential)
+		device := opnSense(d, secret)
+		if err == nil {
+			cl, err = opnsense.NewClient(device)
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = opnsense.Unusable(device, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return opnsense.New(clients...)
+}
+
+func opnSense(d config.OPNsense, secret string) opnsense.DeviceConfig {
+	return opnsense.DeviceConfig{
+		Name: d.Name, URL: d.URL, Key: d.User, Secret: secret,
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+	}
+}
+
 // loadConfig reads the config, and says where the keys of its devices are.
 func loadConfig(cfgPath string) (*config.Config, *secrets.Resolver, error) {
 	cfg, err := config.Load(cfgPath)
@@ -526,7 +559,7 @@ func checkConfig(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	noKey := func(ref string) (string, error) { return "nobody has looked for the key", res.Check(ref) }
+	noKey := func(ref string) (string, error) { return "nobody-has-looked-for-the-key", res.Check(ref) }
 	for _, d := range cfg.FortiGate {
 		key, err := noKey(d.Credential)
 		if err != nil {
@@ -551,6 +584,15 @@ func checkConfig(cfgPath string) error {
 			return fmt.Errorf("config %s: active_directory %s: %w", cfgPath, d.Name, err)
 		}
 		if _, err := activedirectory.NewClient(domain(d, password)); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+	}
+	for _, d := range cfg.OPNsense {
+		secret, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: opnsense %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := opnsense.NewClient(opnSense(d, secret)); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 	}
@@ -662,6 +704,14 @@ func checkDomain(ctx context.Context, conn *activedirectory.Connector, name stri
 	return checked{what: shown("domain " + shown(d.Domain) + ", answered by " + shown(d.Controller))}
 }
 
+func checkOPNsense(ctx context.Context, conn *opnsense.Connector, name string) checked {
+	st, err := conn.Status(ctx, name)
+	if err != nil {
+		return checked{err: err}
+	}
+	return checked{what: shown(st.Name) + ", OPNsense " + shown(st.Version), note: st.Note}
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -699,6 +749,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	for _, d := range cfg.ActiveDirectory {
 		questions = append(questions, func() checked { return checkDomain(ctx, conn.directory, d.Name) })
 	}
+	for _, d := range cfg.OPNsense {
+		questions = append(questions, func() checked { return checkOPNsense(ctx, conn.opnsense, d.Name) })
+	}
 	next := askAll(questions)
 	var failed []string
 	report := func(name, key string) {
@@ -722,6 +775,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	}
 	for _, d := range cfg.ActiveDirectory {
 		report(d.Name, age("Password", d.Credential))
+	}
+	for _, d := range cfg.OPNsense {
+		report(d.Name, age("API key", d.Credential))
 	}
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
