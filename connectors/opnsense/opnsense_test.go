@@ -152,6 +152,26 @@ func TestGate(t *testing.T) {
 			refused(method, "/api/"+path, nil)
 		}
 	}
+	for name, change := range map[string]func(*http.Request){
+		"another address behind the host": func(r *http.Request) { r.URL.Opaque = "//" + r.URL.Host + "/api/core/system/reboot" },
+		"a ? without anything behind it":  func(r *http.Request) { r.URL.ForceQuery = true },
+		"another name for the host":       func(r *http.Request) { r.Host = "other.example.com" },
+		"nothing":                         nil,
+	} {
+		req, err := http.NewRequest(http.MethodGet, url+"/api/interfaces/overview/interfaces_info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if change != nil {
+			change(req)
+		}
+		if err := cl.DoForTest(req); errors.Is(err, opnsense.ErrNotReadOnly) != (change != nil) {
+			t.Errorf("a request with %s: %v", name, err)
+		}
+	}
+	if cl.UsesProxyForTest() {
+		t.Error("the key can go to a proxy")
+	}
 	if err := cl.SendForTest(http.MethodGet, strings.Replace(url, "https", "http", 1)+"/api/interfaces/overview/interfaces_info", nil); !errors.Is(err, opnsense.ErrNotReadOnly) {
 		t.Errorf("without encryption: %v", err)
 	}

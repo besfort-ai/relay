@@ -68,6 +68,7 @@ func (g gate) RoundTrip(r *http.Request) (*http.Response, error) {
 	path, ok := strings.CutPrefix(r.URL.Path, base)
 	allowed, known := readPaths[path]
 	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.Body != nil || r.URL.Host != g.host || r.URL.RawPath != "" ||
+		r.URL.Opaque != "" || r.URL.ForceQuery || r.Host != "" && r.Host != g.host || // these change what goes out, too
 		!ok || !known || r.URL.RawQuery != allowed.query {
 		return nil, ErrNotReadOnly
 	}

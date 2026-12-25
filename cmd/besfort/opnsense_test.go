@@ -53,6 +53,14 @@ func TestOPNsenseOnly(t *testing.T) {
 	if out, errOut, code := runCLI(t, "--config", other, "check"); code != 0 || !strings.Contains(out, "edge: ok") {
 		t.Errorf("check with ca_file: %d %s %s", code, out, errOut)
 	}
+	if err := os.WriteFile(other, fmt.Appendf(nil, `{"opnsense":[{"name":"edge","url":%q,"user":%q,"credential":"env:BESFORT_OPN","ca_file":%q}]}`, srv.URL, mock.Key, "other-"+secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"mcp", "check"} {
+		if out, errOut, code := runCLI(t, "--config", other, command); code != 1 || !strings.Contains(out+errOut, "edge") || strings.Contains(out+errOut, secret) {
+			t.Errorf("%s with the wrong text in ca_file: %d %s %s", command, code, out, errOut)
+		}
+	}
 	if got := call(t, overStdio(t, cfg), "list_interfaces", "edge"); !strings.Contains(got, `"name":"DMZ"`) {
 		t.Errorf("interfaces: %s", got)
 	}

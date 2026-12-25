@@ -14,6 +14,16 @@ func (c *Client) SendForTest(method, url string, body io.Reader) error {
 	if err != nil {
 		return err
 	}
+	return c.DoForTest(req)
+}
+
+// UsesProxyForTest reports whether something could send the key to a proxy.
+func (c *Client) UsesProxyForTest() bool {
+	return c.http.Transport.(gate).next.(*http.Transport).Proxy != nil
+}
+
+// DoForTest is the same for a whole request.
+func (c *Client) DoForTest(req *http.Request) error {
 	res, err := c.http.Do(req)
 	if err == nil {
 		_ = res.Body.Close()
