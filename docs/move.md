@@ -66,11 +66,9 @@ Do this when the new relay has worked for a day or two.
 3. On the old computer, stop the relay and run `besfort disconnect`. It deletes the relay's own key. **Do nothing on the
    server,** although the message says so: the server knows only the new relay by now, and you would switch that one
    off.
-4. Remove the relay from the old computer. For Linux there are [the steps](connect.md#4-remove-it-from-linux). Leave out
-   `besfort disconnect`, which you have done, and the last sentence about the server and the API admins: it would hit
-   the new relay. On Windows, first delete the task "Besfort relay" in the Task Scheduler. On Windows and macOS, delete
-   the program and the folder with `config.json`, once the audit file is safe. On macOS, also search for `besfort` in
-   Keychain Access and delete the old tokens.
+4. Remove the relay from the old computer, on [Linux](connect.md#4-remove-it-from-linux),
+   [Windows](connect.md#5-remove-it-from-windows) or [macOS](connect.md#6-remove-it-from-macos). Leave out `disconnect`, which
+   you have done, and the last sentence about the server and the API admins: it would hit the new relay.
 
 ## If the old computer is broken or stolen
 

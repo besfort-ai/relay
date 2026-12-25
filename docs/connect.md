@@ -217,6 +217,8 @@ This is not the record of the calls. That one is the audit file.
 - Keep the audit file of the service in `%ProgramData%\Besfort\relay`. In another folder the relay doesn't check who
   can change it.
 - `besfort disconnect` deletes the key and forgets the server. Remove the relay on the server too.
+- To take the relay off the computer: [Linux](#4-remove-it-from-linux), [Windows](#5-remove-it-from-windows),
+  [macOS](#6-remove-it-from-macos).
 - To move to another server, disconnect and connect again, then restart the service.
 - To move the relay to another computer, follow [this guide](move.md).
 - To take a newer version of the relay, follow [this guide](update.md).
@@ -261,6 +263,55 @@ The device tokens are still there. Delete the file of each one, with the NAME fr
 
 ```sh
 rm /etc/credstore.encrypted/NAME
+```
+
+Remove the relay on the server too, and delete the API admin on each FortiGate.
+
+## 5. Remove it from Windows
+
+Do this in PowerShell opened with "Run as administrator". First stop the relay for good:
+
+```powershell
+cd "C:\Program Files\Besfort"
+.\besfort.exe disconnect
+Stop-ScheduledTask -TaskName "Besfort relay"
+Unregister-ScheduledTask -TaskName "Besfort relay" -Confirm:$false
+Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+cd \
+```
+
+Now the record of all calls is complete. To keep it, copy `C:\ProgramData\Besfort\relay\audit.jsonl` to another
+folder that only you can open, because the next command deletes it, with the config, the log and the device tokens:
+
+```powershell
+Remove-Item -Recurse -Force "C:\Program Files\Besfort", "$env:ProgramData\Besfort"
+```
+
+It says that a file is in use? Then an AI client still runs the relay. Close it and run the line again.
+
+- Did you set `HTTPS_PROXY` for the relay, and nothing else uses it? Take it out of the system variables.
+- Did you use the relay with an AI client on this computer too? Then its own config and tokens are in
+  `%LOCALAPPDATA%\Besfort`. [Take that out](start.md#remove-it) as well.
+
+Remove the relay on the server too, and delete the API admin on each FortiGate.
+
+## 6. Remove it from macOS
+
+End `besfort run` with Ctrl and C. An AI client on this Mac uses the same config and the same keys, so take the relay out
+of it too. Then:
+
+```sh
+besfort disconnect
+```
+
+To keep the record of all calls, copy `audit.jsonl` out of `~/Library/Application Support/besfort/relay` now. Then delete
+the stored device tokens. The name is the part of `credential` behind `keychain:`, so repeat the first line for each device,
+and for the sign-in to OpenBao or Infisical if it is in the keychain:
+
+```sh
+security delete-generic-password -s besfort -a fortigate-fw1
+rm -r "$HOME/Library/Application Support/besfort"
+sudo rm /usr/local/bin/besfort
 ```
 
 Remove the relay on the server too, and delete the API admin on each FortiGate.
