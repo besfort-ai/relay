@@ -599,6 +599,29 @@ func TestReviewKeepsTextsSafe(t *testing.T) {
 	}
 }
 
+// A name of an account or a system stays a name in the report for people.
+func TestReviewShowsNamesAsText(t *testing.T) {
+	l := newReview(t, 40)
+	l.dir.Set(directory.UserDN(1), "userAccountControl", "66048")
+	l.dir.Set(directory.UserDN(1), "sAMAccountName", "a](https://example.com)<b>")
+	l.dir.Set(computer(4), "operatingSystem", "Windows 7 [help](https://example.com)<b>")
+	r := review(t, l)
+	r.Device = "dc<b>"
+	r.Domain = "corp<b>"
+	r.NotChecked = []checks.Gap{{ID: "AD-001", Title: "A check", Reason: "nobody<b>\r\n# knows"}}
+	r.Findings = append(r.Findings, checks.Finding{ID: "AD-001", Title: "One more", Detail: "Its group is g<b>\n[x](y)."})
+	r.Notes = append(r.Notes, "a note\u2028[about](it)")
+	text := r.Markdown()
+	for _, want := range []string{"# Active Directory review: dc&lt;b>\n", "Domain corp&lt;b>. Generated ", "The password of a]&#40;https://example.com)&lt;b> never expires", "PC04 runs Windows 7 [help]&#40;https://example.com)&lt;b>", "- AD-001, A check: nobody&lt;b> # knows\n", "\n\nIts group is g&lt;b> [x]&#40;y).\n", "- a note [about]&#40;it)\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("without %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "](") || strings.Contains(text, "<b>") {
+		t.Errorf("a name is more than text:\n%s", text)
+	}
+}
+
 func TestReviewOfALargeDomain(t *testing.T) {
 	const people = 20_000
 	l := newLab(t, people)

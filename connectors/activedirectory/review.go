@@ -400,16 +400,16 @@ func (r *Report) finish() {
 // Markdown is the report for people. What could not be checked stands at the top.
 func (r *Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Active Directory review: %s\n\n", r.Device)
+	fmt.Fprintf(&b, "# Active Directory review: %s\n\n", checks.InMarkdown(r.Device))
 	if r.Domain != "" {
-		fmt.Fprintf(&b, "Domain %s. ", r.Domain)
+		fmt.Fprintf(&b, "Domain %s. ", checks.InMarkdown(r.Domain))
 	}
 	fmt.Fprintf(&b, "Generated %s. %d users, %d enabled, %d computers.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
 	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
 	if len(r.NotChecked) > 0 {
 		b.WriteString("## Could not be checked, or only in part\n\n")
 		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s, %s: %s\n", g.ID, g.Title, g.Reason)
+			fmt.Fprintf(&b, "- %s, %s: %s\n", g.ID, g.Title, checks.InMarkdown(g.Reason))
 		}
 		b.WriteString("\n")
 	}
@@ -417,7 +417,7 @@ func (r *Report) Markdown() string {
 		b.WriteString("No findings.\n\n")
 	}
 	for i, f := range r.Findings {
-		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\n", strings.ToUpper(string(f.Severity)), f.Title, f.ID, f.Detail)
+		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\n", strings.ToUpper(string(f.Severity)), checks.InMarkdown(f.Title), f.ID, checks.InMarkdown(f.Detail))
 		if i+1 < len(r.Findings) && r.Findings[i+1].ID == f.ID {
 			continue // the reason stands once, after the last of them
 		}
@@ -429,7 +429,7 @@ func (r *Report) Markdown() string {
 	}
 	b.WriteString("## Notes\n\n")
 	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", n)
+		fmt.Fprintf(&b, "- %s\n", checks.InMarkdown(n))
 	}
 	return b.String()
 }
