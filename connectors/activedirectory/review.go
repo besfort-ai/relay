@@ -400,37 +400,10 @@ func (r *Report) finish() {
 
 // Markdown is the report for people. What could not be checked stands at the top.
 func (r *Report) Markdown() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Active Directory review: %s\n\n", checks.InMarkdown(r.Device))
+	heading := "# Active Directory review: " + checks.InMarkdown(r.Device) + "\n\n"
 	if r.Domain != "" {
-		fmt.Fprintf(&b, "Domain %s. ", checks.InMarkdown(r.Domain))
+		heading += "Domain " + checks.InMarkdown(r.Domain) + ". "
 	}
-	fmt.Fprintf(&b, "Generated %s. %d users, %d enabled, %d computers.\n\n", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
-	fmt.Fprintf(&b, "| High | Medium | Low | Info |\n|---|---|---|---|\n| %d | %d | %d | %d |\n\n", r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
-	if len(r.NotChecked) > 0 {
-		b.WriteString("## Could not be checked, or only in part\n\n")
-		for _, g := range r.NotChecked {
-			fmt.Fprintf(&b, "- %s, %s: %s\n", g.ID, g.Title, checks.InMarkdown(g.Reason))
-		}
-		b.WriteString("\n")
-	}
-	if len(r.Findings) == 0 {
-		b.WriteString("No findings.\n\n")
-	}
-	for i, f := range r.Findings {
-		fmt.Fprintf(&b, "## [%s] %s (%s)\n\n%s\n\n", strings.ToUpper(string(f.Severity)), checks.InMarkdown(f.Title), f.ID, checks.InMarkdown(f.Detail))
-		if i+1 < len(r.Findings) && r.Findings[i+1].ID == f.ID {
-			continue // the reason stands once, after the last of them
-		}
-		for _, c := range r.Checks {
-			if c.ID == f.ID {
-				fmt.Fprintf(&b, "Why it matters: %s\n\nWhat to do: %s\n\n", c.Reason, c.Fix)
-			}
-		}
-	}
-	b.WriteString("## Notes\n\n")
-	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "- %s\n", checks.InMarkdown(n))
-	}
-	return b.String()
+	heading += fmt.Sprintf("Generated %s. %d users, %d enabled, %d computers.", r.GeneratedAt.Format("2 Jan 2006 15:04 MST"), r.Users, r.Enabled, r.Computers)
+	return checks.Report{Heading: heading, Counts: r.Counts, NotChecked: r.NotChecked, Findings: r.Findings, Checks: r.Checks, Notes: r.Notes}.Markdown()
 }
