@@ -123,7 +123,7 @@ func placesIn(s string, tries int) (all []place) {
 	case len(found) == 0:
 		return nil
 	case tries == 0: // many addresses stuck together
-		return []place{{0, len(s), "hidden", s}}
+		return words(s, found)
 	}
 	for _, p := range append(found, place{from: len(s)}) {
 		for _, more := range placesIn(s[done:p.from], tries-1) {
@@ -133,6 +133,29 @@ func placesIn(s string, tries int) (all []place) {
 		all, done = append(all, p), p.to
 	}
 	return all[:len(all)-1]
+}
+
+// words widens each place to the blanks around it. What touches then gets one stand-in.
+func words(s string, found []place) (all []place) {
+	for _, p := range found {
+		if n := len(all); n > 0 && p.to <= all[n-1].to {
+			continue // in a word that has a stand-in already. A long one with many places is read only once
+		}
+		from := 0
+		if i := strings.LastIndexFunc(s[:p.from], unicode.IsSpace); i >= 0 {
+			_, n := utf8.DecodeRuneInString(s[i:])
+			from = i + n
+		}
+		to := len(s)
+		if i := strings.IndexFunc(s[p.to:], unicode.IsSpace); i >= 0 {
+			to = p.to + i
+		}
+		if n := len(all); n > 0 && from <= all[n-1].to {
+			from, all = all[n-1].from, all[:n-1]
+		}
+		all = append(all, place{from, to, "hidden", s[from:to]})
+	}
+	return all
 }
 
 // once is one look for the places. Some numbers can belong to one address or to the next one, as in 2-198-51-100-7. Then
