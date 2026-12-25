@@ -624,6 +624,11 @@ func TestConnectSparesTheCode(t *testing.T) {
 		"lab: the credential must begin":   broken(`"credential":"[^"]*"`, `"credential":"abcdef0123456789"`),
 		"the server with the keys: the cr": broken(`^{`, `{"openbao":{"url":"https://192.0.2.1","role_id":"a","credential":"vault:b"},`),
 		"with the keys: the credential":    broken(`^{`, `{"infisical":{"url":"https://192.0.2.1","client_id":"a","project_id":"b","environment":"c","credential":"vault:b"},`),
+		"switches sw1: the credential":     broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth_credential":"env:A","priv_credential":"abcdef0123456789"}],`),
+		"(setting priv_credential)":        broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth_credential":"env:A","priv_credential":"vault:b"}],`),
+		"switch sw1: the sign-in must be":  broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth":"md5","auth_credential":"env:A","priv_credential":"env:B"}],`),
+		"active_directory ad: the cred":    broken(`^{`, `{"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"abcdef0123456789"}],`),
+		"no-such-domain.pem":               broken(`^{`, `{"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"env:A","ca_file":"no-such-domain.pem"}],`),
 	} {
 		if err := os.WriteFile(s.cfg, content, 0o600); err != nil {
 			t.Fatal(err)
