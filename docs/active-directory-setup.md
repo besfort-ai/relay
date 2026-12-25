@@ -3,6 +3,9 @@
 The relay signs in to a domain controller with an ordinary account and reads over LDAPS.
 It needs no admin rights and no software on the server.
 
+No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, write
+`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`.
+
 ## 1. The account
 
 On a domain controller, or a computer with the Active Directory module for PowerShell:
@@ -14,6 +17,8 @@ New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort
 ```
 
 - Use a long random password that is used nowhere else.
+- Did PowerShell refuse the password? Then the account can be there already, but switched off. Give it another one with
+  `Set-ADAccountPassword besfort -Reset`, and switch it on with `Enable-ADAccount besfort`.
 - Leave the account in `Domain Users` only. **Never add it to an admin group.** An ordinary
   account can read users, groups and computers, unless somebody took that right away in your domain.
 - Before the password expires, set a new one and store it as in step 3.
@@ -42,8 +47,13 @@ There are two ways to say which certificate is the right one:
   Export-Certificate -Cert (Get-Item Cert:\LocalMachine\Root\THUMBPRINT) -FilePath company-ca.cer
   certutil -encode company-ca.cer company-ca.pem
   ```
+
+  Copy `company-ca.pem` to the relay's computer, into the folder of the config. `besfort init` in step 3 names it. For a
+  service on Linux, that is `/etc/besfort/relay`, and the service has to be able to read the file:
+  `sudo chmod 644 /etc/besfort/relay/company-ca.pem`.
 - **`pin_sha256`**: the fingerprint of this one certificate. Get it with
-  `besfort fingerprint ldaps://dc1.example.lan`, and compare it with the server itself:
+  `besfort fingerprint ldaps://dc1.example.lan`, and compare it with the server itself. In PowerShell on the domain
+  controller, as Administrator:
 
   ```powershell
   Get-ChildItem Cert:\LocalMachine\My | ForEach-Object {
@@ -52,13 +62,15 @@ There are two ways to say which certificate is the right one:
   }
   ```
 
-  The "Thumbprint" that Windows shows is a different, shorter value. After a renewal the relay
-  refuses to connect until you change the pin.
+  Windows shows it without colons, which makes no difference. The "Thumbprint" that Windows shows is a different,
+  shorter value. In the config, `"pin_sha256": "..."` takes the place of the line with `ca_file`. After a renewal the
+  relay refuses to connect until you change the pin.
 
 ## 3. The relay
 
 `besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
-have none, take the whole `fortigate` part out. Put the domain next to it, or without it:
+have none, take the whole `fortigate` part out, and skip the next steps that `init` prints, because they are for a
+FortiGate. Put the domain next to it, or without it:
 
 ```json
 {
@@ -74,7 +86,9 @@ have none, take the whole `fortigate` part out. Put the domain next to it, or wi
 }
 ```
 
-Store the password on the relay machine, then check:
+`dpapi:` is for Windows. On macOS, write `"credential": "keychain:ad-office"`. For Linux, see below.
+
+Store the password on the relay machine, with the same words as in the config, then check:
 
 ```sh
 besfort secret set dpapi:ad-office      # Windows, see below for the right terminal
@@ -84,7 +98,21 @@ besfort check
 
 **On Windows the terminal decides who can read the password.** When Claude Desktop or another program of yours starts
 the relay, use a normal one. When the relay runs as a [service](connect.md), use one opened with "Run as administrator".
-The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details, also for Linux with systemd.
+The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details.
+
+**On Linux,** systemd keeps the password, and only a service can read it. So root makes the config there, too, in
+`/etc/besfort/relay`. Write `"credential": "systemd:ad-office"` into it, and store the password:
+
+```sh
+sudo /usr/local/bin/besfort init
+sudo /usr/local/bin/besfort secret set systemd:ad-office
+```
+
+`besfort check` on its own can't read the password then. One of these pages has the right command, so go on there:
+
+- [Connect the relay to a server](connect.md#linux): write `ad-office` where the page has `LoadCredentialEncrypted=NAME`.
+- [Use it from an AI client on the same computer](linux-ai-client.md), which then can't read the password: write `ad-office`
+  where the page says `fortigate-fw1`.
 
 **Only to try it in a terminal on Linux,** without root, write `"credential": "env:AD_PASSWORD"` and type the password there:
 
@@ -114,7 +142,8 @@ the old password once or twice. With several clients that can be enough to lock 
 
 ## 4. Ask
 
-Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). Is the password in `AD_PASSWORD`? Then write
+that name where the guide says `FGT_KEY`. If the relay is connected to a Besfort
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
 Start with these:
 
@@ -132,8 +161,9 @@ You can also have the review without any AI:
 besfort review --device office > review.md
 ```
 
-It starts with what it could not check, and why, and then ends with exit code 3. [All checks](checks.md) are on a page of their own. The report names
-accounts and their weak points, so treat it like a password list: keep it where only administrators can read it.
+If it could not check something, the report starts with that, and the command ends with exit code 3.
+[All checks](checks.md) are on a page of their own. The report names accounts and their weak points, so treat it like a
+password list: keep it where only administrators can read it.
 
 ## What the relay reads
 
