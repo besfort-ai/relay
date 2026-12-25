@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -300,16 +301,12 @@ func Hash(e Event) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("audit: %w", err)
 	}
-	// Drop the empty hash member so the hashed form never contains it.
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(b, &m); err != nil {
-		return "", fmt.Errorf("audit: %w", err)
+	// Drop the empty hash member, which is the last one, so the hashed form never contains it.
+	b, found := bytes.CutSuffix(b, []byte(`,"hash":""}`))
+	if !found {
+		return "", errors.New("audit: the hash is not the last part of an event")
 	}
-	delete(m, "hash")
-	b, err = json.Marshal(m)
-	if err != nil {
-		return "", fmt.Errorf("audit: %w", err)
-	}
+	b = append(b, '}')
 	if err := exactNumbers(b); err != nil {
 		return "", fmt.Errorf("audit: %w", err)
 	}
@@ -321,12 +318,14 @@ func Hash(e Event) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+var noSigns = strings.NewReplacer("-", "", ".", "")
+
 // exactNumbers refuses a number with more digits than canonical JSON keeps. The hash would be the
 // same for the numbers next to it.
 func exactNumbers(b []byte) error {
 	digits := func(number string) string {
 		number, _, _ = strings.Cut(strings.ToLower(number), "e")
-		return strings.Trim(strings.NewReplacer("-", "", ".", "").Replace(number), "0")
+		return strings.Trim(noSigns.Replace(number), "0")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
@@ -433,38 +432,88 @@ func holdsOnly(line string, e Event) bool {
 }
 
 // verify checks lines that follow event number n, which has the hash prev, and hands each good one to see.
+// Reading a line and computing its hash takes nearly all the time and needs no other line, so with a long
+// file all processors do that at once. Whether each line follows the one before is checked here, in order.
 func verify(r io.Reader, n int64, prev string, see func(Event)) (int64, string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	line := n
-	for sc.Scan() {
-		line++
-		text := strings.TrimSpace(sc.Text())
-		if text == "" {
-			continue
+	follow := func(part []checked) error {
+		for _, c := range part {
+			line++
+			switch {
+			case c.empty:
+				continue
+			case c.unread != nil:
+				return fmt.Errorf("line %d: not an audit event: %w", line, c.unread)
+			case c.event.Seq != n+1:
+				return fmt.Errorf("line %d: sequence %d, expected %d (a line is missing)", line, c.event.Seq, n+1)
+			case c.event.PrevHash != prev:
+				return fmt.Errorf("line %d: prev_hash does not match the line before", line)
+			case c.wrong != nil:
+				return fmt.Errorf("line %d: %w", line, c.wrong)
+			}
+			n, prev = c.event.Seq, c.event.Hash
+			see(c.event)
 		}
-		var e Event
-		if err := json.Unmarshal([]byte(text), &e); err != nil {
-			return n, prev, fmt.Errorf("line %d: not an audit event: %w", line, err)
+		return nil
+	}
+	var waiting []chan []checked // the parts that are being read, oldest first
+	for more := true; more; {
+		var part []string
+		for size := 0; size < 256<<10; {
+			if more = sc.Scan(); !more {
+				break
+			}
+			part = append(part, sc.Text())
+			size += len(part[len(part)-1]) + 100
 		}
-		if e.Seq != n+1 {
-			return n, prev, fmt.Errorf("line %d: sequence %d, expected %d (a line is missing)", line, e.Seq, n+1)
+		if !more && len(waiting) == 0 { // a short file, or the few lines that others wrote since the last call
+			if err := follow(checkLines(part)); err != nil {
+				return n, prev, err
+			}
+			break
 		}
-		if e.PrevHash != prev {
-			return n, prev, fmt.Errorf("line %d: prev_hash does not match the line before", line)
+		done := make(chan []checked, 1) // so that nobody waits when an earlier line is wrong
+		go func() { done <- checkLines(part) }()
+		waiting = append(waiting, done)
+		for len(waiting) > 0 && (!more || len(waiting) > runtime.GOMAXPROCS(0)) {
+			if err := follow(<-waiting[0]); err != nil {
+				return n, prev, err
+			}
+			waiting = waiting[1:]
 		}
-		h, err := Hash(e)
-		if err != nil {
-			return n, prev, fmt.Errorf("line %d: %w", line, err)
-		}
-		if h != e.Hash {
-			return n, prev, fmt.Errorf("line %d: hash does not match its content (the line was changed)", line)
-		}
-		if !holdsOnly(text, e) {
-			return n, prev, fmt.Errorf("line %d: holds something that is not part of the event (the line was changed)", line)
-		}
-		n, prev = e.Seq, e.Hash
-		see(e)
 	}
 	return n, prev, sc.Err()
+}
+
+// checked is what a line says by itself.
+type checked struct {
+	event  Event
+	empty  bool
+	unread error // it is no event
+	wrong  error // the event isn't the one that was written
+}
+
+func checkLines(lines []string) []checked {
+	all := make([]checked, len(lines))
+	for i, text := range lines {
+		c := &all[i]
+		if text = strings.TrimSpace(text); text == "" {
+			c.empty = true
+			continue
+		}
+		if c.unread = json.Unmarshal([]byte(text), &c.event); c.unread != nil {
+			continue
+		}
+		switch h, err := Hash(c.event); {
+		case err != nil:
+			c.wrong = err
+		case h != c.event.Hash:
+			c.wrong = errors.New("hash does not match its content (the line was changed)")
+		case !holdsOnly(text, c.event):
+			c.wrong = errors.New("holds something that is not part of the event (the line was changed)")
+		}
+	}
+	return all
 }
