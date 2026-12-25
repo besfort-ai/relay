@@ -144,6 +144,9 @@ func (c *Client) rules(ctx context.Context) ([]Rule, error) {
 	return all, nil
 }
 
+// but reports whether these are left out. OPNsense pays no attention to "not" in front of any.
+func but[F ~bool](not F, these []string) bool { return bool(not) && !slices.Contains(these, "any") }
+
 func (r *row) rule(place int) Rule {
 	out := Rule{
 		Place: place, ID: string(r.UUID), Description: string(r.Description), Enabled: bool(*r.Enabled),
@@ -152,10 +155,11 @@ func (r *row) rule(place int) Rule {
 		Action: word(r.Action, "pass", "block", "reject"), Quick: r.quick(),
 		Interfaces: split(r.InterfaceNames), AllBut: bool(r.InterfaceNot),
 		Direction: word(r.Direction, "in", "out", "any"), IPVersion: "4 and 6", Protocol: orAny(r.Protocol),
-		Sources: orAnywhere(r.SourceNet), NotSources: bool(r.SourceNot), SourcePort: string(r.SourcePort),
-		Destinations: orAnywhere(r.DestinationNet), NotDestinations: bool(r.DestinationNot), DestinationPort: string(r.DestinationPort),
+		Sources: orAnywhere(r.SourceNet), SourcePort: string(r.SourcePort),
+		Destinations: orAnywhere(r.DestinationNet), DestinationPort: string(r.DestinationPort),
 		Gateway: string(r.Gateway), DivertTo: string(r.DivertTo), Schedule: string(r.Schedule), Log: bool(r.Log), Packets: r.Packets, Bytes: r.Bytes,
 	}
+	out.NotSources, out.NotDestinations = but(r.SourceNot, out.Sources), but(r.DestinationNot, out.Destinations)
 	if out.Interfaces == nil {
 		out.Interfaces = split(r.Interface) // the old form has the names there
 	}

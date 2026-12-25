@@ -145,7 +145,10 @@ const OldRules = "Rules in the old form that are switched off are missing here, 
 	"OPNsense does not say when a rule in the old form is only for one VLAN priority."
 
 // Forwards is a way in that no rule shows.
-const Forwards = "The relay does not read port forwards. One that is set to Pass lets traffic in without a rule, so it is missing here. Look in OPNsense under Firewall, NAT, Destination NAT."
+const Forwards = "A port forward that is set to Pass lets traffic in without a rule, so it is missing here. list_nat_rules has the port forwards."
+
+// OnlyForwards is what the list of port forwards leaves out.
+const OnlyForwards = "Only port forwards are in this list (in OPNsense: Firewall, NAT, Destination NAT). One-to-one NAT, the translation of traffic that goes out, and ports that programs open over UPnP are not read. With NAT reflection, a port forward also works from inside, which this list does not show."
 
 const forOPNsense = "Works for OPNsense. "
 
@@ -165,7 +168,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 			}),
 		sdk.MustTool("list_firewall_rules", "List firewall rules",
 			forOPNsense+"Rules in the order in which the firewall looks at them: for all or several interfaces first, then for groups, then for one interface. "+
-				"A rule with quick decides at once. Without quick, the last rule that fits decides, and only when no rule with quick fits. Traffic that no rule allows is blocked, except through a port forward set to Pass, which is not in this list. "+
+				"A rule with quick decides at once. Without quick, the last rule that fits decides, and only when no rule with quick fits. Traffic that no rule allows is blocked, except through a port forward that is set to Pass: see list_nat_rules. "+
 				"In sources and destinations, a name such as lan or opt1 is the network of the interface with this id, and lanip its address: list_interfaces has the ids. "+
 				"packets can be 5 minutes old. It counts since the rules were last loaded, or longer when OPNsense is set to keep the counters; when it is missing, it is not known. "+
 				"Rules in the new form are the saved ones, also with changes that nobody has applied yet. Those in the old form and OPNsense's own can be as they were when the rules were last loaded.",
@@ -192,6 +195,23 @@ func (c *Connector) Tools() []*sdk.Tool {
 						notes = append(notes, fmt.Sprintf("%d rules that OPNsense makes itself are left out, also those for port forwards. Pass with_automatic to see them.", n))
 					}
 					return kept, notes, nil
+				})
+			}),
+		sdk.MustTool("list_nat_rules", "List address translation",
+			forOPNsense+"Port forwards: which traffic from outside goes to which computer inside, in the order in which the firewall looks at them. The first that fits decides. "+
+				"lets_in says what else is needed. by itself: the traffic gets in, and no firewall rule shows it. with its own rule: OPNsense made a firewall rule for it, which list_firewall_rules shows with with_automatic. "+
+				"only with a rule: a firewall rule has to allow it, for the address and the port inside. not known: OPNsense does not say it for those it makes itself. "+
+				"sources says who can use it, any means everybody. With all_sources_but_these, everybody but those in sources can. outside is the address that it is for, and all_outside_but_these turns it round in the same way. "+
+				"Without outside_ports, every port is forwarded. Without inside_ports, the port stays the same; when outside_ports is a range, inside_ports is the first one, and of an alias only the first port counts, except when outside_ports is the same alias. Without ip_version, the address inside decides. "+
+				"kind exception: this traffic is not forwarded, also when a later entry fits. not_applied: OPNsense leaves the entry out, because its interface doesn't exist any more or it has no address inside. "+
+				"An exception or an entry without an address inside can still have its own rule. That one opens outside_ports on the outside address, and before OPNsense 26.7.6 it can open them for every address. "+
+				"tagged: only traffic that a rule marked with this word. "+
+				"sources, outside, inside and ports can be names of aliases, see list_address_objects. A name such as wan is the network of the interface with this id, and wanip its address: list_interfaces has the ids. "+
+				"Those that somebody made are the saved ones, also with changes that nobody has applied yet. Those that OPNsense makes itself are as they were when the rules were last loaded. Whether anything answers inside, this list doesn't say.",
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				return page(ctx, c, a, func(cl *Client) ([]NATRule, []string, error) {
+					all, err := cl.forwards(ctx)
+					return all, natNotes(all), err
 				})
 			}),
 		sdk.MustTool("list_address_objects", "List address objects",
