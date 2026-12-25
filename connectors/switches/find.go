@@ -319,6 +319,7 @@ func (r *reading) neighborsOf(s *seen, byPort map[portKey]*FoundPort) error {
 	named := map[*FoundPort]map[string]bool{}
 	for _, n := range neighbors {
 		if n.index == 0 { // a name that two ports have says nothing
+			r.lacks("the ports of some neighbors")
 			continue
 		}
 		on := portKey{index: cmp.Or(groups[n.index], n.index)}

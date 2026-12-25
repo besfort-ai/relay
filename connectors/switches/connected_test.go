@@ -6,6 +6,7 @@ package switches_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,12 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(localPort+"4.7", "text", description)
 		}
 	}
+	typed := func(on, text string, more func(mock.Values)) func(mock.Values) { // somebody typed this description
+		return func(v mock.Values) {
+			more(v)
+			v.Set("1.3.6.1.2.1.31.1.1.1.18."+on, "text", text)
+		}
+	}
 	const hiddenPort = `{"port":"password=Ahorn77xQ"}`
 	hiddenName := func(v mock.Values) { v.Set(names+"102", "text", "password=Ahorn77xQ") }
 	for name, c := range map[string]struct {
@@ -51,6 +58,30 @@ func TestPartsMissing(t *testing.T) {
 		"an id like another interface": {local(7, "312f312f31", "1/1/2"), "list_neighbors", `{}`, `"items":[{"port":"1/1/2","name":"phone-20"`},
 		"only the id is an interface":  {local(7, "312f312f32", "Desk"), "list_neighbors", `{}`, `"items":[{"port":"1/1/2","name":"phone-20"`},
 		"a name of an interface":       {local(5, "312f312f32", "1/1/1"), "list_neighbors", `{}`, `"items":[{"port":"1/1/2","name":"phone-20"`},
+		// Somebody typed the name of port 1/1/3 as the description of port 1/1/2, where the phone is.
+		"a typed name of another port":     {typed("102", "1/1/3", local(7, "312f312f32", "1/1/3")), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","name":"phone-20"`},
+		"the same with an address as id":   {typed("102", "1/1/3", local(3, "001b21000002", "1/1/3")), "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		"and a question about this port":   {typed("102", "1/1/3", local(3, "001b21000002", "1/1/3")), "list_neighbors", `{"port":"1/1/3"}`, portMissing + `neighbors"]`},
+		"typed at a port, not at this one": {typed("101", "1/1/3", local(7, "312f312f33", "1/1/3")), "list_neighbors", `{}`, `"items":[{"port":"1/1/3","name":"phone-20"`},
+		"a port with its own name as text": {typed("102", "1/1/2", local(3, "001b21000002", "1/1/2")), "list_neighbors", onPort2, `"items":[{"port":"1/1/2","name":"phone-20"`},
+		// An id of kind 1 is by definition what somebody typed. So it can't decide.
+		"the typed text as id, too":     {typed("102", "1/1/3", local(1, "312f312f33", "1/1/3")), "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		"the typed text only as id":     {typed("102", "1/1/3", local(1, "312f312f33", "Desk 7")), "list_neighbors", `{}`, `"items":[{"port":"Desk 7","name":"phone-20"`},
+		"the id is the name of a third": {typed("102", "1/1/3", local(7, "312f312f31", "1/1/3")), "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		"typed at two ports":            {typed("101", "1/1/3", typed("102", "1/1/3", local(7, "312f312f31", "1/1/3"))), "list_neighbors", `{}`, `"items":[{"port":"1/1/1","name":"phone-20"`},
+		"letters of any size, and a blank": {func(v mock.Values) {
+			v.Set(names+"103", "text", "Ge3")
+			typed("102", " GE3", local(3, "001b21000002", "gE3 "))(v)
+		}, "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		// LLDP calls port 1/1/2 by its name, so it doesn't send the text that somebody typed there.
+		"the switch sends real names": {func(v mock.Values) {
+			typed("102", "1/1/3", local(3, "001b21000002", "1/1/3"))(v)
+			v.Set(localPort+"4.8", "text", "1/1/2")
+		}, "list_neighbors", `{}`, `"items":[{"port":"1/1/3","name":"phone-20"`},
+		"two ports with the name of the other": {func(v mock.Values) {
+			typed("103", "1/1/2", typed("102", "1/1/3", local(3, "001b21000002", "1/1/3")))(v)
+			v.Set(localPort+"4.8", "text", "1/1/2")
+		}, "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
 		"two interfaces with the name": {func(v mock.Values) {
 			v.Set(names+"101", "text", "1/1/2")
 			local(7, "312f312f33", "1/1/2")(v)
@@ -146,6 +177,23 @@ func TestPartsMissing(t *testing.T) {
 		if got := ask(t, v.Handler())(c.tool, c.args); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %s %s\n got %s\nwant %s", name, c.tool, c.args, got, c.want)
 		}
+	}
+}
+
+// When the switch doesn't answer the question about the typed texts, nobody knows whether a port is right.
+func TestTypedTextsNotRead(t *testing.T) {
+	v := mock.Switch()
+	v.Set("1.0.8802.1.1.2.1.3.7.1.4.7", "text", "1/1/3")
+	h := v.Handler()
+	got := ask(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "1.3.6.1.2.1.31.1.1.1.18") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))("list_neighbors", `{}`)
+	if !strings.HasPrefix(got, "error: ") {
+		t.Errorf("got %s", got)
 	}
 }
 
