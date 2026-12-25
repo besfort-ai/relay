@@ -1,0 +1,12 @@
+# The Besfort relay with Docker Compose, see docs/container.md.
+services:
+  besfort:
+    image: besfort-relay
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /srv/besfort/config:/etc/besfort/relay:ro
+      - /srv/besfort/keys:/run/secrets:ro
+      - /srv/besfort/record:/var/lib/besfort
