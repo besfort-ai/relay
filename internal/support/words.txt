@@ -276,6 +276,7 @@ entry
 env
 environment
 error
+ethernet
 even
 evenly
 event
@@ -477,6 +478,7 @@ looks
 lower
 lowercase
 mac
+machines
 macos
 made
 make
@@ -493,6 +495,7 @@ max_result_kb
 may
 maybe
 mb
+mbit/s
 mcp
 mcpserver
 mean
@@ -525,11 +528,14 @@ name
 named
 names
 namespace
+naming
 necessary
 need
 needed
 needs
 negative
+neighbor
+neighbors
 neither
 network
 never
@@ -611,6 +617,7 @@ place
 places
 please
 podman
+point
 policies
 policy
 policyid
@@ -674,6 +681,7 @@ reported
 request
 requests
 required
+reset
 restart
 restarts
 result
@@ -701,6 +709,7 @@ said
 same
 save
 saved
+saw
 say
 says
 schedule
@@ -757,6 +766,7 @@ source_ip
 sources
 speak
 special
+speed
 ssh
 stand
 stands
@@ -797,6 +807,7 @@ systems
 t
 tab
 table
+tagged
 take
 takes
 tell
@@ -879,6 +890,7 @@ verify
 version
 version_note
 virtual
+vlan
 wait
 waits
 wan

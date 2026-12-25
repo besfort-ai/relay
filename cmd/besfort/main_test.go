@@ -369,7 +369,7 @@ func TestStoppedReview(t *testing.T) {
 
 // A person gets every finding, however many there are.
 func TestReviewOfManyRules(t *testing.T) {
-	const rules = 3000
+	const rules = 1000 // about 400 KB, more than an AI client gets
 	m, err := fortios.New("lab-token")
 	if err != nil {
 		t.Fatal(err)

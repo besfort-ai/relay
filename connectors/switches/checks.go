@@ -1,0 +1,41 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package switches
+
+import "github.com/besfort-ai/relay/internal/checks"
+
+// The checks of the switch review. An ID never gets another meaning.
+var (
+	checkErrors = &checks.Check{ID: "SW-001", Title: "Many broken packets on a port", Severity: checks.Medium, Unless: "low below 1 in 100",
+		Reason:  "What is broken is thrown away and has to be sent again. The device behind the port is slow, or its connection stops now and then. Often it is a bad cable, a dirty fiber, a failing port or something that disturbs the cable.",
+		Fix:     "Look whether the counter still grows: ask for this port twice, with some minutes in between. If it does, look whether both ends have the same speed and duplex. Then change the cable, then try another port of the switch, then the network card of the device.",
+		Example: "Of 200,000 packets that arrived on port 1/1/12 since the switch started, 5,000 were broken. A cable was crushed by a desk.",
+		Repair:  "At the cable and the two ports. After the repair, reset the counters of the port on the switch, so that new errors can be seen.",
+		Leave:   "When the counter no longer grows: it counts since the switch started or somebody reset it, so an old fault that is repaired still stands there."}
+	checkHalf = &checks.Check{ID: "SW-002", Title: "A port runs with half duplex", Severity: checks.Medium,
+		Reason:  "Then only one side can send at a time. With today's devices this mostly means that the two ends don't agree: one has a fixed speed, and the other looks for the best one. The connection works, but it is slow and loses packets under load.",
+		Fix:     "Set both ends to find speed and duplex by themselves. If one end can't do that, set the same speed and full duplex on both.",
+		Example: "A printer is set to 100 Mbit/s and full duplex, and its port on the switch is set to automatic. The port finds out the speed but not the duplex, and takes half.",
+		Repair:  "The settings of the port on the switch, and those of the network card of the device.",
+		Leave:   "For an old device that can only do half duplex, such as an old machine control or door system."}
+	checkReadable = &checks.Check{ID: "SW-003", Title: "The relay reads this switch without encryption", Severity: checks.Medium,
+		Reason:  "SNMPv2c sends the community, which works like a password, and every answer readable over the network. Whoever reads along can ask the switch the same questions, and change its settings if this community may write.",
+		Fix:     "Make an SNMPv3 user with sign-in and encryption for the relay, change the config of the relay, and remove the community from the switch if no other program needs it.",
+		Example: "The entry of the switch in the config of the relay has `allow_unencrypted_snmp_v2c`.",
+		Repair:  "The [switch guide](switch-setup.md) shows the user and the entry in the config.",
+		Leave:   "When the switch can't do SNMPv3. Then let the community only read, and only from the address of the relay, over a network for management."}
+)
+
+// Checks are all checks of the switch review.
+var Checks = checks.System{Name: "Network switch", Note: "**Not in v0.2.0.**", Checks: []*checks.Check{checkErrors, checkHalf, checkReadable}, NotLookedAt: []string{
+	"Ports with fewer than 100 broken packets, or fewer than 1 in 1,000.",
+	"Counters that are missing on a port that is down. The report names only those of the other ports.",
+	"Whether a counter still grows. The review reads each one once.",
+	"The settings of the switch: users, passwords, communities, time server, and what is protected against loops or strange devices. The standard tables don't have them.",
+	"Whether the software of the switch is current.",
+	"VLANs that are missing or too many on a port. `list_vlans` and `list_interfaces` show them.",
+	"Packets that were thrown away because a port was too busy. `list_interfaces` shows their number.",
+	"Error counters that started again at 0. They do that after about 4 billion errors, and the share is too low then.",
+	"Many devices behind a group of ports.",
+}}

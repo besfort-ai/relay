@@ -170,6 +170,7 @@ the questions below to see that.
 Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md), and start with these:
 
 - "Which ports of sw1 are down, and since when?"
+- "Review sw1. What should I look at first?" (not in v0.2.0)
 - "Which ports of sw1 have errors?"
 - "What is connected to sw1, and on which port?"
 - "Where is the device with the hardware address 00:1b:21:aa:bb:cc plugged in?" This asks all switches at once (not in v0.2.0).

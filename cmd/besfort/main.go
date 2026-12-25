@@ -59,7 +59,8 @@ Set up:
   check                check the config and connect to every device
 
 Use:
-  review               look for common mistakes in a firewall or an Active Directory
+  review               look for common mistakes in a firewall, a switch or
+                       an Active Directory
   mcp                  the connection for an AI client on this computer, which starts it
   extension            the same for the extension of Claude Desktop
   audit                show the last calls, and check the record of all calls
@@ -944,6 +945,16 @@ func (d devices) review(name string) (*review, error) {
 			return r, 0, err
 		}, &fortigate.Report{}})
 	}
+	for _, s := range d.switches.Devices() {
+		names = append(names, s.Name)
+		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
+			r, err := d.switches.Review(ctx, s.Name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return r, len(r.NotChecked), nil
+		}, &switches.Report{}})
+	}
 	for _, a := range d.directory.Devices() {
 		names = append(names, a.Name)
 		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
@@ -961,7 +972,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate and an Active Directory")
+		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, a switch and an Active Directory")
 	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
@@ -988,7 +999,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	if ev.Outcome == audit.Canceled {
 		return errStopped
 	}
-	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) {
+	if errors.Is(err, fortigate.ErrIncomplete) || errors.Is(err, activedirectory.ErrIncomplete) || errors.Is(err, snmp.ErrIncomplete) {
 		return incompleteError{errors.New(msg + ". There is no report, because it would have gaps")}
 	}
 	return errors.New(msg)

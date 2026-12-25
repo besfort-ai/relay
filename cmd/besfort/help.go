@@ -49,7 +49,7 @@ Example:
 	"review": `besfort review [--device NAME] [--json]
 besfort review --backup FILE [--json]
 
-Looks for common mistakes in a FortiGate or an Active Directory, and says how to repair them. It changes nothing.
+Looks for common mistakes in a FortiGate, a switch or an Active Directory, and says how to repair them. It changes nothing.
 
   --device NAME  the name in the config. Needed when the config has several of them
   --backup FILE  review a FortiGate from its backup file, without a connection and without a config
