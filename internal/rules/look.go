@@ -14,7 +14,7 @@ import (
 )
 
 // Checks are the checks of one kind of firewall that look at a single form of rule. One that is nil
-// doesn't exist there.
+// doesn't exist there. The lists in Result that name rules without a check, such as NoSide, are filled all the same.
 type Checks struct {
 	AllowsEverything, AllowsAllOutbound, OpensService, NoLogging, NeverApplies, NeverUsed, LongUnused, SwitchedOff *checks.Check
 }
@@ -311,7 +311,7 @@ func (l *look) hidden(ctx context.Context, all []Rule, mayHide []bool) (bool, er
 		}
 		severity := l.Checks.NeverApplies.Severity
 		detail := fmt.Sprintf("%s %s comes first and matches all traffic this %s would match, so this one never applies.%s", l.Words.title(), earlier.Label, l.Words.Rule, l.rule.Late)
-		if earlier.Action != l.rule.Action {
+		if earlier.Action != l.rule.Action && (!earlier.Stops || !l.rule.Stops) {
 			severity = checks.High
 			detail += fmt.Sprintf(" The earlier %s has the opposite action (%s instead of %s).", l.Words.Rule, earlier.does(), l.rule.does())
 		}

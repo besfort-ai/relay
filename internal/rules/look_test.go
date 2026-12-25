@@ -130,7 +130,7 @@ func TestGivenRules(t *testing.T) {
 	}
 }
 
-// Without a check, nothing of it is found or counted, whatever the rule is.
+// Without a check, there is no finding of it and no gap, whatever the rule is.
 func TestLookWithoutChecks(t *testing.T) {
 	everything, port := List{Names: []string{"any"}, All: true}, List{Names: []string{"wan"}}
 	open := Rule{Label: "1", On: Yes, Allows: Yes, FromInternet: Yes, ToInternet: No, FromInside: Yes, In: port, Out: port, Paths: []Path{{everything, everything}}, Services: everything, Logs: No, Hits: new(int64)}
@@ -190,6 +190,20 @@ func TestAGivenRuleNobodyKnowsMayHide(t *testing.T) {
 	}
 }
 
+// Two rules that both keep traffic out are no opposites.
+func TestTwoRulesThatStop(t *testing.T) {
+	all := List{Names: []string{"any"}, All: true}
+	first := Rule{Label: "1", On: Yes, Allows: No, Stops: true, Action: "block", In: all, Out: all, Services: all, Paths: []Path{{all, all}}}
+	for action, want := range map[string]checks.Severity{"block": checks.Medium, "reject": checks.Medium, "pass": checks.High} {
+		second := first
+		second.Label, second.Action, second.Stops = "2", action, action != "pass"
+		r, err := Look(t.Context(), []Rule{first, second}, Options{Words: Words{Rule: "rule"}, Checks: Checks{NeverApplies: &checks.Check{ID: "X-1", Severity: checks.Medium}}})
+		if err != nil || len(r.Findings) != 1 || r.Findings[0].Severity != want || strings.Contains(r.Findings[0].Detail, "opposite") != (want == checks.High) {
+			t.Errorf("block, then %s: %+v %v", action, r, err)
+		}
+	}
+}
+
 func TestAddressesAndPorts(t *testing.T) {
 	ranges := func(all ...string) (out []Range) {
 		for _, p := range all {
@@ -206,6 +220,7 @@ func TestAddressesAndPorts(t *testing.T) {
 		{ranges("128.0.0.0/1", "0.0.0.0/1"), true, 1 << 32},
 		{ranges("0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"), false, 1<<32 - 1<<29},
 		{ranges("10.0.0.0/8", "10.1.0.0/16"), false, 1 << 24},
+		{[]Range{{From: netip.MustParseAddr("0.0.0.0"), To: netip.MustParseAddr("127.255.255.254")}, ranges("128.0.0.0/1")[0]}, false, 1<<32 - 1},
 		{[]Range{{netip.MustParseAddr("0.0.0.1"), netip.MustParseAddr("255.255.255.255")}}, false, 1<<32 - 1},
 		{nil, false, 0},
 	} {

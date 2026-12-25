@@ -37,6 +37,15 @@ type Rule struct {
 	// Late is a sentence, with a space in front, that says why others can come before this rule, if
 	// its place in the maker's list doesn't show it.
 	Late string
+	// Skipped says that the firewall leaves the rule out at times, such as while a line is down. Later
+	// rules decide then.
+	Skipped bool
+	// Stops says that the rule keeps its traffic out. Two that both do so are no opposites, whatever the
+	// maker calls them.
+	Stops bool
+	// Midway says that the rule also takes TCP packets that don't begin a connection. An earlier one that
+	// allows traffic and doesn't say so leaves them to it.
+	Midway bool
 
 	On     Answer
 	Over   string // a sentence that says why the rule has ended by itself, if it has
@@ -319,7 +328,8 @@ func shown(l List) string {
 // Hides says whether rule a matches every packet that rule b matches, judged by the names of the
 // objects only. IPv4 and IPv6 have lists of their own, so each of the two has to be covered.
 func Hides(a, b *Rule) Answer {
-	if a.On == No {
+	unsure := a.On == CantTell || a.Unknown[WhetherOn] != ""
+	if a.On == No && !unsure {
 		return No
 	}
 	if a.Unknown[WhatComesFirst] != "" || b.Unknown[WhatComesFirst] != "" {
@@ -359,7 +369,7 @@ func Hides(a, b *Rule) Answer {
 	if !applies {
 		return No
 	}
-	if perhaps || a.On == CantTell || a.Limited || a.Ends {
+	if perhaps || unsure || a.Limited || a.Ends || a.Skipped || b.Midway && !a.Midway && a.Allows != No {
 		return min(result, CantTell)
 	}
 	return result
