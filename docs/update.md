@@ -178,6 +178,21 @@ curl -fsS https://raw.githubusercontent.com/besfort-ai/relay/main/service/besfor
 Your own lines are in `systemctl edit besfort` and not in this file. So when it changed, you can take the new one as in the
 [guide](connect.md#linux), and run `systemctl daemon-reload` and `systemctl restart besfort`.
 
+## What the numbers mean
+
+A version looks like `v0.3.0`: big, middle and small number. We follow [semantic versioning](https://semver.org).
+
+| What goes up | What it means for you |
+|---|---|
+| small number, `v0.3.0` to `v0.3.1` | Only repairs. Update, there is nothing else to do. |
+| middle number, `v0.3.1` to `v0.4.0` | Something new. Before `v1.0.0` it can also need a step from you. |
+| big number, from `v1.0.0` on | The update needs a step from you. From then on, only the big number means that. |
+
+From `v0.3.0` on, the notes of every release begin with **What you have to do**. It says "Nothing, just update", or names each step.
+
+A step is needed, for example, when a setting, a command or a tool gets another name or goes away, when the key on a
+device needs another right, or when an older system or device version no longer works.
+
 ## What was tried
 
 On Ubuntu 26.04 with systemd, on 25 December 2026: the commands of steps 2 and 5 for the service, from the released v0.1.0
