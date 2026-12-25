@@ -357,3 +357,16 @@ func FuzzReadPDU(f *testing.F) {
 		}
 	})
 }
+
+// A name that nobody knows is not a switch that says nothing.
+func TestUnknownName(t *testing.T) {
+	cfg := config()
+	cfg.Address = "sw1.invalid" // no name server knows a name that ends like this
+	c, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Open(t.Context()); err == nil || !strings.Contains(err.Error(), "sw1.invalid") || !strings.Contains(err.Error(), "or use the IP address") {
+		t.Error(err)
+	}
+}

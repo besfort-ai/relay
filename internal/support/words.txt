@@ -153,7 +153,6 @@ client
 client_id
 clients
 clock
-clocks
 close
 closed
 cluster

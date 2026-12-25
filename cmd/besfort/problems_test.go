@@ -44,6 +44,7 @@ func TestProblemsPageQuotesTheRelay(t *testing.T) {
 			continue
 		}
 		now, _, _ := strings.Cut(cells[0], ", in v0.1.0")
+		now, _, _ = strings.Cut(now, ". In v0.") // what an older version says instead
 		if strings.HasSuffix(cells[0], ", in v0.1.0") {
 			continue // the whole row is about the older version
 		}

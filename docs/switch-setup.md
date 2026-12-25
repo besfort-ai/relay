@@ -170,6 +170,8 @@ besfort check
 |---|---|
 | there is no secret under this name | the password of the setting in the brackets: store it under the name from the config. The other devices work without it. Start the relay again afterwards |
 | did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. With a community: it is wrong, or the switch only takes SNMPv3. When the text goes on with "It told its id before": the second password and `priv` |
+| the name ... is not known, or the name server could not say where it is. In v0.3.0: the address of the device can't be found or reached | the name in `address`, or the name server of this computer. The IP address works without one |
+| the relay can't reach ..., or the address in the settings can't be used | the network of this computer, and the address and the port in the config. In v0.3.0 it is the same text as in the row above |
 | nothing answers at this address and port | SNMP is off on the switch, or the address or the port in the config is wrong |
 | does not know this user | the user name |
 | refuses the sign-in | the first password and `auth` |

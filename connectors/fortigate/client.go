@@ -113,7 +113,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	tr := &http.Transport{
 		// The FortiGate is on the local network: never send its traffic through a proxy.
 		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		DialContext:           devicetls.Dial(timeout),
 		TLSClientConfig:       tlsCfg,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: timeout,
