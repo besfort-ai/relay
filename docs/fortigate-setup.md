@@ -81,7 +81,8 @@ read -rs FGT_KEY && export FGT_KEY
 ```
 
 Every program that you start from this terminal has the token then. While one of them runs, your other programs can read it
-too. Use a terminal of its own for it and close it afterwards.
+too. Use a terminal of its own for it and close it afterwards. For an AI client, give the relay
+[a user of its own](linux-ai-client.md).
 
 On Windows there are two places, and the terminal decides which one you use:
 
