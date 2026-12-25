@@ -177,6 +177,9 @@ func Fingerprint(ctx context.Context) func(values any) (string, error) {
 	return f
 }
 
+// Marked is a result that can hold fingerprints. When it is too large, the relay sends it without them.
+type Marked interface{ WithoutObjects() any }
+
 // WithFingerprint returns a context with which [Fingerprint] uses this secret.
 func WithFingerprint(ctx context.Context, secret []byte) context.Context {
 	return context.WithValue(ctx, fingerprintKey{}, func(values any) (string, error) {

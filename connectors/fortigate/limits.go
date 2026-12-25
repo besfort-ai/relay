@@ -83,13 +83,17 @@ func limits(all map[string]any, version string, out *Policy) {
 			return nil
 		}
 		for _, end := range []string{"-name", "-custom", "-group", "-custom-group", "-fortiguard"} {
-			names = append(names, values(all[kind+end])...)
+			more := values(all[kind+end])
+			names = append(names, more...)
+			out.ownServices = out.ownServices || len(more) > 0 && (strings.Contains(end, "custom") || end == "-group")
 		}
-		return append(names, values(all[strings.Replace(kind, "internet", "network", 1)+"-dynamic"])...)
+		more := values(all[strings.Replace(kind, "internet", "network", 1)+"-dynamic"])
+		out.ownServices = out.ownServices || len(more) > 0
+		return append(names, more...)
 	}
 	for kind, list := range map[string]*[]string{"internet-service": &out.InternetServices, "internet-service-src": &out.SourceServices} {
 		if *list = services(kind); on(kind) && len(*list) == 0 {
-			*list = []string{someService}
+			*list, out.unsaid = []string{someService}, true
 		}
 	}
 	for _, field := range otherLimits {
@@ -107,23 +111,26 @@ func limits(all map[string]any, version string, out *Policy) {
 				if (name == "from" || name == "to") && len(values(part[name])) > 0 {
 					v = append(v, name+" "+strings.Join(values(part[name]), ", "))
 				} else if filled(part[name]) {
-					v = append(v, name)
+					v, out.unsaid = append(v, name), true
 				}
 			}
 		case field == "sgt-check" && on(field):
 			v = values(all["sgt"])
+			out.unsaid = out.unsaid || len(v) == 0
 		case field == "tos-mask" && len(v) > 0: // the mask says which bits of tos count
-			tos, _ := all["tos"].(string)
-			v, negate = []string{tos, "mask " + v[0]}, "tos-negate"
+			tos, sent := all["tos"].(string)
+			v, negate, out.unsaid = []string{tos, "mask " + v[0]}, "tos-negate", out.unsaid || !sent || all["tos-negate"] == nil
 		case strings.HasPrefix(field, "reputation-minimum") && len(v) > 0: // of the source or of the destination
 			if s, _ := all[strings.Replace(field, "minimum", "direction", 1)].(string); s != "" {
 				v = append(v, s)
+			} else {
+				out.unsaid = true
 			}
 		case on(field):
 			v = services(field)
 			if list := map[string]*[]string{"internet-service6-src": &out.from6, "internet-service6": &out.to6}[field]; list != nil {
 				if *list = v; len(v) == 0 {
-					*list = []string{someService}
+					*list, out.unsaid = []string{someService}, true
 				}
 			}
 		}
@@ -134,17 +141,26 @@ func limits(all map[string]any, version string, out *Policy) {
 			}
 			out.OtherLimits = append(out.OtherLimits, field+": "+not+strings.Join(v, ", "))
 		} else if filled(all[field]) {
-			out.OtherLimits = append(out.OtherLimits, field)
+			out.OtherLimits, out.unsaid = append(out.OtherLimits, field), out.unsaid || !on(field)
 		}
 	}
 	if tags := len(values(all["ztna-ems-tag"])) + len(values(all["ztna-ems-tag-secondary"])) + len(values(all["ztna-ems-tag6"])); tags > 1 {
 		if s, _ := all["ztna-tags-match-logic"].(string); s != "" {
 			out.OtherLimits = append(out.OtherLimits, "ztna-tags-match-logic: "+s)
+		} else {
+			out.unsaid = true
+		}
+	}
+	part, _ := all["fabric-policy"].(map[string]any)
+	out.unsaid = out.unsaid || nameless(part["from"]) || nameless(part["to"])
+	for field, v := range all {
+		if (slices.Contains(otherLimits, field) || field == "sgt" || strings.HasPrefix(field, "internet-service") || strings.HasPrefix(field, "network-service")) && nameless(v) {
+			out.unsaid = true
 		}
 	}
 	for _, field := range slices.Sorted(maps.Keys(all)) {
 		if !KnownPolicyField(field) && filled(all[field]) {
-			out.OtherLimits = append(out.OtherLimits, field) // without the value, which could be a secret
+			out.OtherLimits, out.unsaid = append(out.OtherLimits, field), true // without the value, which could be a secret
 		}
 	}
 	since := map[string]string{"ztna-ems-tag-negate": "7.6.1", "ztna-ems-tag6-negate": "8.0.1"} // the other fields have no such switch
@@ -161,7 +177,7 @@ func limits(all map[string]any, version string, out *Policy) {
 				out.alsoNegated = append(out.alsoNegated, field)
 			}
 			if first := since[field+"-negate"]; first != "" && all[field+"-negate"] == nil && !before(version, first[:3], int(first[4]-'0')) {
-				out.alsoUnclear = append(out.alsoUnclear, field+"-negate")
+				out.alsoUnclear, out.unsaid = append(out.alsoUnclear, field+"-negate"), true
 			}
 		}
 	}
@@ -218,6 +234,12 @@ func values(v any) []string {
 		return []string{s}
 	}
 	return nil
+}
+
+// nameless reports whether a list has an entry that values leaves out.
+func nameless(v any) bool {
+	list, _ := v.([]any)
+	return len(values(v)) < len(list)
 }
 
 // filled reports whether a field has a value that says something.
