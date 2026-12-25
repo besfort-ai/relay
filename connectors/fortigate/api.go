@@ -427,8 +427,11 @@ type Policy struct {
 	from6, to6   []string
 	negatedLists []string // the fields behind negated
 
-	againstAttacks bool // IPS or a web application firewall is chosen
-	textLeftOut    bool // the FortiGate left out the name or the comment, which only a search needs
+	againstAttacks bool                // IPS or a web application firewall is chosen
+	alsoNames      map[string][]string // address objects in other fields than the lists, by the field
+	alsoNegated    []string            // those of these fields that mean everything but the objects
+	alsoUnclear    []string            // those of them that have an entry without a name, and their switches that the FortiGate left out
+	textLeftOut    bool                // the FortiGate left out the name or the comment, which only a search needs
 
 	// What the review found in the address objects, see lookInside.
 	inside       string

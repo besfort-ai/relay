@@ -116,7 +116,11 @@ func TestVersionNoteStandsOnTop(t *testing.T) {
 	conn := labConnector(t)
 	cs := connect(t, mcpserver.Options{Audit: &memAudit{}}, conn)
 	for _, tool := range conn.Tools() {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
+		args := map[string]any{}
+		if tool.Name == "find_object_uses" { // the only one that can't be asked without
+			args["name"] = "all"
+		}
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
 		if err != nil || !strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) {
 			t.Errorf("%s: %v, %v", tool.Name, res, err)
 		}
@@ -132,7 +136,7 @@ func TestListAndCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 10 {
+	if len(tools.Tools) != 11 {
 		t.Errorf("got %d tools", len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {

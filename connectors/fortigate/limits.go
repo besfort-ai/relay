@@ -21,6 +21,10 @@ var otherLimits = []string{
 	"tos-mask", "vlan-filter", "ztna-destination", "ztna-device-ownership", "ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-ems-tag6", "ztna-geo-tag",
 }
 
+// alsoAddresses are the fields of a policy that name address objects besides its lists of addresses.
+// From Fortinet's description of the policy for its Ansible collection.
+var alsoAddresses = []string{"ztna-ems-tag", "ztna-ems-tag-secondary", "ztna-geo-tag", "ztna-ems-tag6", "rtp-addr"}
+
 // LimitFields are the fields that a FortiGate with this version sends with every policy, and that
 // can make the policy apply to less. When one is missing, nobody knows how open the policy is.
 // Before 7.4 some of them may not exist, so none is expected there.
@@ -142,6 +146,27 @@ func limits(all map[string]any, version string, out *Policy) {
 		if !KnownPolicyField(field) && filled(all[field]) {
 			out.OtherLimits = append(out.OtherLimits, field) // without the value, which could be a secret
 		}
+	}
+	since := map[string]string{"ztna-ems-tag-negate": "7.6.1", "ztna-ems-tag6-negate": "8.0.1"} // the other fields have no such switch
+	for _, field := range alsoAddresses {
+		if (&entry[struct{}]{all: all}).nameless(field) {
+			out.alsoUnclear = append(out.alsoUnclear, field)
+		}
+		if v := values(all[field]); len(v) > 0 {
+			if out.alsoNames == nil {
+				out.alsoNames = map[string][]string{}
+			}
+			out.alsoNames[field] = v
+			if on(field + "-negate") {
+				out.alsoNegated = append(out.alsoNegated, field)
+			}
+			if first := since[field+"-negate"]; first != "" && all[field+"-negate"] == nil && !before(version, first[:3], int(first[4]-'0')) {
+				out.alsoUnclear = append(out.alsoUnclear, field+"-negate")
+			}
+		}
+	}
+	if on("rtp-nat") && out.alsoNames["rtp-addr"] == nil { // for calls to which addresses?
+		out.alsoUnclear = append(out.alsoUnclear, "rtp-addr")
 	}
 	for _, field := range []string{"srcaddr", "dstaddr", "service", "srcaddr6", "dstaddr6", "internet-service", "internet-service-src", "internet-service6", "internet-service6-src"} {
 		if on(field + "-negate") {

@@ -223,7 +223,7 @@ func TestFieldsThatLimitNothing(t *testing.T) {
 
 func answer(t *testing.T, conn *fortigate.Connector, tool string) string {
 	t.Helper()
-	out, err := toolByName(t, conn, tool).Call(t.Context(), nil)
+	out, err := toolByName(t, conn, tool).Call(t.Context(), argsOf(tool))
 	if err != nil {
 		t.Fatal(tool, err)
 	}
