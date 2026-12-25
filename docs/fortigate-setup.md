@@ -92,7 +92,7 @@ On Windows there are two places, and the terminal decides which one you use:
 | the [service](connect.md) | a terminal opened with "Run as administrator". Only Administrators and the service can read it |
 
 If you use both, store it in both. The reference in the config stays the same.
-Older versions stored tokens so that other people on the same computer could read them. Yours was
+On Windows, older versions stored tokens so that other people on the same computer could read them. Yours was
 older if `besfort secret set` said nothing after you entered the token. Now it says "Stored for ..."
 and for whom. In that case make a new token on the device, store it and delete the old one there. If
 an old copy is still on the computer, the relay says where, and that an Administrator has to delete it.
