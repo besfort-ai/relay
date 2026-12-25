@@ -83,9 +83,14 @@ func (c *Client) review(ctx context.Context) (*Report, error) {
 	aliases, noAliases := c.aliases(ctx)
 	r := &Report{Device: c.name, Version: st.Version, Note: st.Note, GeneratedAt: time.Now().UTC(), Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []checks.Gap{}, Findings: []checks.Finding{}, Notes: []string{}}
 	if noAliases != nil {
-		r.gap("The aliases could not be read, so nobody knows here which addresses and ports are in them: "+noAliases.Error(), checkEverything, checkOpens, checkHidden)
+		r.gap("The aliases could not be read, so nobody knows here which addresses and ports are in them: "+noAliases.Error(), checkEverything, checkOpens, checkHidden, checkForward)
 	}
 	if err := r.look(ctx, all, networks, aliases); err != nil {
+		return nil, err
+	}
+	if forwards, err := c.forwards(ctx); err != nil {
+		r.gap("The port forwards could not be read: "+err.Error(), checkForward)
+	} else if err := r.forwards(ctx, forwards, all, networks, aliases); err != nil {
 		return nil, err
 	}
 	r.notes(all)
@@ -166,13 +171,13 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 	}
 
 	if !slices.ContainsFunc(networks, func(n Network) bool { return n.DefaultWay && !n.NotAssigned }) {
-		r.gap("Not judged: no interface has a default route now, for example because the line is down. So the relay can't tell which one leads to the internet, and a rule that lets it in can be missing here.", checkOpens, checkNoLog)
+		r.gap("Not judged: no interface has a default route now, for example because the line is down. So the relay can't tell which one leads to the internet, and a rule that lets it in can be missing here. The same goes for port forwards.", checkOpens, checkNoLog, checkForward)
 	}
 	if len(actions) > 0 {
 		r.gap("Not judged: "+these(actions)+". The relay doesn't know what this action does, so it can't tell either whether other rules still apply.", checkEverything, checkOpens, checkNoLog, checkHidden)
 	}
 	var limited [2][]string // what is open there depends on more than is known: everything, and a risky service
-	var mayHide, side, silent []string
+	var mayHide []string
 	out := map[string]bool{}
 	for k := range common {
 		out[common[k].Label] = all[from[k]].Direction == "out"
@@ -188,25 +193,14 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 		}
 	}
 	if len(result.Unresolved) > 0 {
-		r.gap("Not judged: which ports are open to the internet in "+these(result.Unresolved)+". The relay can't tell which ports these names stand for.", checkOpens)
+		r.gap("Not judged: which ports are open to the internet in "+these(result.Unresolved)+noPorts, checkOpens)
 	}
-	for k := range common {
-		rule := &common[k]
-		if !result.Active[k] || rule.Allows != rules.Yes || rule.FromInternet != rules.CantTell || stopped[k] {
-			continue
-		}
-		if rule.Logs == rules.No {
-			silent = append(silent, rule.Label)
-		}
-		if open, _, _ := rule.LetsIn(slices.Concat(rule.Risky, rule.Unresolved)); open != rules.No {
-			side = append(side, rule.Label)
-		}
-	}
+	side, silent := maybeInternet(common, result, stopped)
 	if len(side) > 0 {
-		r.gap("Not judged: "+these(side)+". As far as the relay knows, everybody may come in there. But it can't tell whether the interface leads to the internet: "+noSide, checkOpens)
+		r.gap("Not judged: "+these(side)+noSide, checkOpens)
 	}
 	if len(silent) > 0 {
-		r.gap("Not judged: "+these(silent)+". There is no log, but the relay can't tell whether the interface leads to the internet: "+noSide, checkNoLog)
+		r.gap("Not judged: "+these(silent)+". There is no log, but the relay can't tell whether the interface leads to the internet: "+why, checkNoLog)
 	}
 	for _, k := range result.MayHide {
 		if !common[k].Given {
@@ -222,7 +216,29 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 	return nil
 }
 
-const noSide = "it is a group, or it has a gateway, gets its address from outside or has none, as in a bridge, without being the way to the internet now."
+const (
+	why     = "it is a group, or it has a gateway, gets its address from outside or has none, as in a bridge, without being the way to the internet now."
+	noSide  = ". As far as the relay knows, everybody may come in there. But it can't tell whether the interface leads to the internet: " + why
+	noPorts = ". The relay can't tell which ports these names stand for."
+)
+
+// maybeInternet names the rules that let the internet in when their interface leads there: those that open
+// a risky service, and those without a log.
+func maybeInternet(common []rules.Rule, result *rules.Result, stopped map[int]bool) (open, silent []string) {
+	for k := range common {
+		rule := &common[k]
+		if !result.Active[k] || rule.Allows != rules.Yes || rule.FromInternet != rules.CantTell || stopped[k] {
+			continue
+		}
+		if rule.Logs == rules.No {
+			silent = append(silent, rule.Label)
+		}
+		if some, _, _ := rule.LetsIn(slices.Concat(rule.Risky, rule.Unresolved)); some != rules.No {
+			open = append(open, rule.Label)
+		}
+	}
+	return open, silent
+}
 
 func (r *Report) notes(all []Rule) {
 	var silent, unlogged []string
@@ -245,7 +261,7 @@ func (r *Report) notes(all []Rule) {
 		r.Notes = append(r.Notes, "Without a log: "+these(unlogged)+". Only those that surely let the internet in are findings.")
 	}
 	r.Notes = append(r.Notes, OldRules,
-		"Rules in the new form are the saved ones, also with changes that nobody has applied yet. Those in the old form can be as they were when the rules were last loaded. The review does not look at port forwards.",
+		"Rules in the new form are the saved ones, also with changes that nobody has applied yet. Those in the old form can be as they were when the rules were last loaded.",
 		"The relay only read what OPNsense says about itself. No finding does not mean that everything is fine.")
 }
 
@@ -259,10 +275,11 @@ func ruleLabel(r *Rule) string {
 }
 
 // these names the rules, and how many more there are.
-func these(labels []string) string {
-	what := "rule "
-	if len(labels) > 1 {
-		what = "rules "
+func these(labels []string) string { return several("rule", labels) }
+
+func several(what string, labels []string) string {
+	if what += " "; len(labels) > 1 {
+		what = strings.TrimSpace(what) + "s "
 	}
 	if n := len(labels) - shownRules; n > 0 {
 		return what + strings.Join(labels[:shownRules], ", ") + fmt.Sprintf(" and %d more", n)

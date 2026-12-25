@@ -240,7 +240,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 				})
 			}),
 		sdk.MustTool("review_firewall", "Review a firewall",
-			forOPNsense+"Reviews the rules: what is open to the internet, rules that allow everything, rules that never apply, and rules nobody needs. "+
+			forOPNsense+"Reviews the rules and port forwards: what is open to the internet, rules that allow everything, rules that never apply, and rules nobody needs. "+
 				"Findings come worst first; why each matters and how to fix it stands once for each check. not_checked names what could not be judged: tell the user.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				if a.Offset < 0 || a.Limit < 0 {

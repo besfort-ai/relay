@@ -299,7 +299,7 @@ func TestReviewWithoutAliases(t *testing.T) {
 	if len(r.NotChecked) < 3 || r.NotChecked[0].ID != "OPN-001" || !strings.HasPrefix(r.NotChecked[0].Reason, "The aliases could not be read") || !strings.Contains(r.NotChecked[0].Reason, "Firewall: Aliases") {
 		t.Errorf("%+v", r.NotChecked)
 	}
-	for _, id := range []string{"OPN-002", "OPN-004"} {
+	for _, id := range []string{"OPN-002", "OPN-004", "OPN-007"} {
 		if !slices.ContainsFunc(r.NotChecked, func(g checks.Gap) bool {
 			return g.ID == id && strings.HasPrefix(g.Reason, "The aliases could not be read")
 		}) {
@@ -319,16 +319,17 @@ func TestReviewWithoutAliases(t *testing.T) {
 func TestReviewWithoutAWayOut(t *testing.T) {
 	sim, c, _, _ := start(t, 0, nil)
 	sim.Answers[rulesAt] = []any{mock.Rule(1, "400000", object{"interface": "wan", "%interface": "WAN", "protocol": "TCP", "source_net": "any", "destination_net": "192.0.2.10", "destination_port": "3389"}), ownRule}
-	for routes, want := range map[string]int{"default": 0, "192.0.2.0/24": 2} {
+	sim.Answers[forwardsAt] = []any{mock.Forward(1, object{"destination.port": "3389", "target": "192.0.2.80", "pass": "pass"})}
+	for routes, want := range map[string]int{"default": 0, "192.0.2.0/24": 3} {
 		sim.Answers[networksAt] = []any{object{"identifier": "wan", "description": "WAN", "device": "igb0", "gateways": []any{}, "routes": []any{routes}}, object{"identifier": "", "description": "Unassigned Interface", "device": "igb7", "gateways": []any{}, "routes": []any{"default"}}}
 		r, _ := review(t, c, `{}`)
 		n := 0
 		for _, g := range r.NotChecked {
-			if strings.HasPrefix(g.Reason, "Not judged: no interface has a default route now") && (g.ID == "OPN-002" || g.ID == "OPN-003") {
+			if strings.HasPrefix(g.Reason, "Not judged: no interface has a default route now") && (g.ID == "OPN-002" || g.ID == "OPN-003" || g.ID == "OPN-007") {
 				n++
 			}
 		}
-		if n != want || (r.CountsByID["OPN-002"] == 1) != (want == 0) {
+		if n != want || (r.CountsByID["OPN-002"] == 1) != (want == 0) || (r.CountsByID["OPN-007"] == 1) != (want == 0) {
 			t.Errorf("with a route to %s: %+v %+v", routes, r.NotChecked, r.Findings)
 		}
 	}
@@ -339,14 +340,15 @@ func TestReviewWithOneLineDown(t *testing.T) {
 	sim, c, _, _ := start(t, 0, nil)
 	open := object{"interface": "wan", "%interface": "WAN", "protocol": "TCP", "source_net": "any", "destination_net": "192.0.2.10", "destination_port": "3389", "log": "0"}
 	sim.Answers[rulesAt] = []any{mock.Rule(1, "400000", open), ownRule}
+	sim.Answers[forwardsAt] = []any{mock.Forward(1, object{"destination.port": "3389", "target": "192.0.2.80", "pass": "pass"}), mock.Forward(2, object{"interface": "lan", "%interface": "LAN", "destination.port": "3389", "target": "192.0.2.80", "pass": "pass"})}
 	for link, unsure := range map[[2]string]bool{{"dhcp", "none"}: true, {"pppoe", "none"}: true, {"none", "dhcp6"}: true, {"static", "slaac"}: true, {"static", "none"}: false, {"none", "track6"}: false, {"static", "idassoc6"}: false, {"static", "linklocal"}: false} {
-		sim.Answers[networksAt] = []any{object{"identifier": "wan", "description": "WAN", "device": "igb0", "link_type": link[0], "link_typev6": link[1]}, object{"identifier": "opt2", "description": "LTE", "device": "igb2", "routes": []any{"default"}}, object{"device": "igb7"}}
+		sim.Answers[networksAt] = []any{object{"identifier": "wan", "description": "WAN", "device": "igb0", "link_type": link[0], "link_typev6": link[1]}, object{"identifier": "lan", "description": "LAN", "device": "igb1", "link_type": "static", "link_typev6": "track6"}, object{"identifier": "opt2", "description": "LTE", "device": "igb2", "routes": []any{"default"}}, object{"device": "igb7"}}
 		r, found := review(t, c, `{}`)
 		gaps := ""
 		for _, g := range r.NotChecked {
 			gaps += g.ID + " "
 		}
-		if len(found) != 0 || unsure != (gaps == "OPN-002 OPN-003 ") || !unsure && gaps != "" {
+		if len(found) != 0 || unsure != (gaps == "OPN-002 OPN-003 OPN-007 ") || !unsure && gaps != "" {
 			t.Errorf("%v: found %q, not checked %+v", link, found, r.NotChecked)
 		}
 	}
@@ -364,8 +366,9 @@ func TestReviewOfABridge(t *testing.T) {
 	}
 	sim.Answers[networksAt] = []any{side("wan", "igb0", nil), side("lan", "igb1", nil), side("opt1", "bridge0", nil),
 		side("opt2", "igb2", object{"link_type": "static", "addr4": "192.0.2.2/24", "routes": []any{"default"}}), side("opt3", "wg1", object{"addr4": "10.9.0.1/24"})}
-	for id, want := range map[string]string{"wan": "OPN-002 OPN-003 ", "opt1": "OPN-002 OPN-003 ", "opt3": ""} {
+	for id, want := range map[string]string{"wan": "OPN-002 OPN-003 OPN-007 ", "opt1": "OPN-002 OPN-003 OPN-007 ", "opt3": ""} {
 		sim.Answers[rulesAt] = []any{mock.Rule(1, "400000", object{"interface": id, "%interface": strings.ToUpper(id), "protocol": "TCP", "source_net": "any", "destination_net": "192.0.2.10", "destination_port": "3389", "log": "0"}), ownRule}
+		sim.Answers[forwardsAt] = []any{mock.Forward(1, object{"interface": id, "%interface": strings.ToUpper(id), "destination.port": "3389", "target": "192.0.2.80", "pass": "pass"})}
 		r, found := review(t, c, `{}`)
 		gaps := ""
 		for _, g := range r.NotChecked {
@@ -391,8 +394,13 @@ func TestReviewShowsNoContents(t *testing.T) {
 		return mock.Rule(place, "400000", r)
 	}
 	sim.Answers[rulesAt] = []any{rule(1, "Feed", "any", "3389", nil), rule(2, "any", "Hosts", "Ports", nil), rule(3, "any", "Hosts", "Ports", nil), rule(4, "any", "Feed", "3389", nil), rule(5, "Hosts", "Hosts", "Ports", object{"enabled": "0"}), ownRule}
+	sim.Answers[forwardsAt] = []any{mock.Forward(1, object{"destination.port": "3389", "target": "Hosts", "pass": "pass"}), mock.Forward(2, object{"destination.port": "Ports", "target": "Hosts", "pass": "pass"}),
+		mock.Forward(3, object{"source.network": "Feed", "destination.port": "3389", "target": "Feed", "local-port": "Ports", "pass": "rule"})}
 	got, err := call(t, c, "review_firewall", `{}`)
 	r, found := review(t, c, `{}`)
+	if r.CountsByID["OPN-007"] == 0 {
+		t.Errorf("no port forward in %q", found)
+	}
 	if err != nil || strings.Contains(got+r.Markdown(), inside) || len(found) < 4 || len(r.NotChecked) < 2 || !strings.Contains(got, "Feed") || !strings.Contains(got, "Hosts") {
 		t.Errorf("%v, %q, %s", err, found, got)
 	}

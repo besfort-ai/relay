@@ -45,12 +45,21 @@ var (
 		Example: "The interface for guests was removed, and its rules are still there.",
 		Repair:  "Firewall > Rules, edit the rule: Interface.",
 		Leave:   "While you change the interfaces and the rule gets its new one soon."}
+	checkForward = &checks.Check{ID: "OPN-007", Title: "A port forward opens a risky service to the whole internet", Severity: checks.High, Docs: "https://docs.opnsense.org/manual/nat.html",
+		Reason:  "RDP, SMB, SSH and Telnet are searched for and attacked all the time. It needs no rule that somebody made, so whoever reads only the rules doesn't see it.",
+		Fix:     "Put these services behind a VPN, or restrict the source to known addresses.",
+		Example: "A port forward on `WAN` with source any leads from port 33389 to port 3389 of a server, and its rule is set to Pass or Register rule. The port inside counts, for the same services as in OPN-002.",
+		Repair:  "Firewall > NAT > Destination NAT, edit the port forward: put an alias with the addresses of those who need it into Source. Or switch it off once they come in over the VPN.",
+		Leave:   "For a service that is meant for everybody and takes no passwords, such as a file server for customers over SSH that accepts only keys. Never for RDP, SMB or Telnet."}
 )
 
 // Checks are all checks of the OPNsense review.
-var Checks = checks.System{Name: "OPNsense", Note: "**Not in v0.2.0.**", Checks: []*checks.Check{checkEverything, checkOpens, checkNoLog, checkHidden, checkOff, checkGone}, NotLookedAt: []string{
+var Checks = checks.System{Name: "OPNsense", Note: "**Not in v0.2.0.**", Checks: []*checks.Check{checkEverything, checkOpens, checkNoLog, checkHidden, checkOff, checkGone, checkForward}, NotLookedAt: []string{
 	"Rules in the old form that are switched off. OPNsense doesn't send them.",
-	"Port forwards, and the rules that OPNsense makes for them. One can let traffic in from the internet, and this review doesn't see it.",
+	"One-to-one NAT, and ports that programs open over UPnP.",
+	"What an exception or another port forward above takes away from a port forward. OPN-007 can name one that gets no traffic because of that. An exception with a rule of its own is looked at, because that rule opens a port.",
+	"Port forwards that log nothing. OPN-003 looks only at rules.",
+	"Several rules that together stop what a port forward with Register rule lets in. OPN-007 leaves such a port forward out only when one rule stops all of it. No rule stops one that is set to Pass.",
 	"Rules that no longer fit any traffic. OPNsense starts its counters again each time the rules are loaded, and doesn't say when that was.",
 	"Rules only for traffic that leaves an interface, in OPN-001. OPNsense lets out everything that it let in.",
 	"A rule that is hidden by several others together. OPN-004 looks for one that is enough. In the same way, OPN-002 can name a rule although a rule before it blocks a part of the traffic. When one rule before it blocks all of it, only OPN-004 names it.",
