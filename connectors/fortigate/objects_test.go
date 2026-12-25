@@ -96,6 +96,155 @@ func TestObjectsOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// A Besfort server keeps the fingerprint of each finding that somebody accepted. When the relay makes another one for the
+// same settings, all of these findings are open again after an update. So a new wording or a new name for a field must
+// not change them. Is a change right all the same, because a check looks at more now? Then the notes of the release have to say so.
+func TestFingerprintsStayTheSame(t *testing.T) {
+	conn, m := lab(t, objectsDay)
+	list, by := table(t, "firewall_policy.json", "policyid")
+	id := 100
+	more := func(set map[string]any) {
+		p := maps.Clone(by["4"]) // it has no logs
+		p["policyid"], p["name"], p["service"], p["dstaddr"] = id, fmt.Sprint(id), refsTo("SSH"), refsTo("DMZ-Fileserver")
+		maps.Copy(p, set)
+		list, id = append(list, p), id+1
+	}
+	for _, set := range []map[string]any{ // one for each kind of limit, 100 to 119
+		{},
+		{"fabric-policy": map[string]any{"from": refsTo("edge"), "to": refsTo("core")}},
+		{"internet-service6": "enable", "internet-service6-name": refsTo("Google-DNS")},
+		{"internet-service6-src": "enable", "internet-service6-src-name": refsTo("Google-DNS"), "internet-service6-src-negate": "enable"},
+		{"match-vip-only": "enable"},
+		{"nat46": "enable"},
+		{"nat64": "enable"},
+		{"reputation-minimum": 3, "reputation-direction": "destination"},
+		{"reputation-minimum6": 3, "reputation-direction6": "source"},
+		{"sgt-check": "enable", "sgt": []map[string]any{{"id": 7}}},
+		{"src-vendor-mac": []map[string]any{{"id": 7}}},
+		{"tos-mask": "0xff", "tos": "0x10", "tos-negate": "enable"},
+		{"vlan-filter": "1-7"},
+		{"ztna-device-ownership": "enable"},
+		{"ztna-ems-tag": refsTo("DMZ-Fileserver"), "ztna-ems-tag-secondary": refsTo("RDP-Server"), "ztna-tags-match-logic": "and"},
+		{"internet-service": "enable", "internet-service-name": refsTo("Google-DNS"), "internet-service-negate": "enable"},
+		{"groups": refsTo("Branch"), "users": refsTo("anna")},
+		{"srcaddr-negate": "enable", "service-negate": "enable"},
+		{"schedule": "always", "policy-expiry": "enable", "policy-expiry-date-utc": "1803859200"},
+		{"ssl-ssh-profile": "certificate-inspection", "utm-status": "enable", "ips-sensor": "default"},
+		// Virtual IPs, from 120 on.
+		{"dstaddr": refsTo("RDP-Public")},
+		{"dstaddr": refsTo("Whole-Server")},
+		{"dstaddr": refsTo("Web-Farm")},
+		{"dstaddr": refsTo("Published")},
+		{"dstaddr6": refsTo("Web-6"), "srcaddr6": refsTo("all")},
+		// A server that is open to the internet, and a zone.
+		{"srcintf": refsTo("port1"), "srcaddr": refsTo("all"), "dstaddr": refsTo("Whole-Server"), "service": refsTo("HTTPS"), "logtraffic": "all"},
+		{"srcintf": refsTo("Inside")},
+		// Schedules that end on a day to come.
+		{"schedule": "next summer"},
+		{"schedule": "two summers"},
+	} {
+		more(set)
+	}
+	vips, vip := table(t, "firewall_vip.json", "name")
+	vip["Web-Farm"]["realservers"].([]any)[1].(map[string]any)["address"] = "RDP-Server" // the made-up firewall doesn't have the one in it
+	once, _ := table(t, "firewall.schedule_onetime.json", "name")
+	once = append(once, map[string]any{"name": "next summer", "start-utc": "1811808000", "end-utc": "1819670400"}, map[string]any{"name": "the one after", "start-utc": "1843430400", "end-utc": "1851292800"})
+	groups := []map[string]any{{"name": "two summers", "member": refsTo("next summer", "the one after")}}
+	ports, port := table(t, "system_interface.json", "name")
+	second := maps.Clone(port["port1"])
+	second["name"], second["ip"], second["secondary-IP"] = "port9", "198.51.100.9 255.255.255.0", "enable"
+	second["secondaryip"] = []map[string]any{{"id": 1, "ip": "198.51.100.10 255.255.255.0", "allowaccess": "https ssh"}, {"id": 2, "ip": "198.51.100.11 255.255.255.0", "allowaccess": "ping"}}
+	if err := errors.Join(m.SetResults(fortigate.PathSchedules, once), m.SetResults(fortigate.PathScheduleGroups, groups), m.SetResults(fortigate.PathInterfaces, append(ports, second)),
+		m.SetResults(fortigate.PathPolicies, list), m.SetResults(fortigate.PathVIPs, vips), m.SetResults(fortigate.PathAdminRules, json.RawMessage(`{"status":"disable"}`))); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for object, mark := range marks(t, conn, "one") {
+		if mark == "none" {
+			t.Errorf("%s: a finding has no fingerprint", object)
+		}
+		got = append(got, object+" "+mark)
+	}
+	slices.Sort(got)
+	if text := strings.Join(got, "\n"); text != strings.TrimSpace(firstFingerprints) {
+		t.Errorf("other fingerprints:\n%s", text)
+	}
+}
+
+// firstFingerprints are the ones of the first version that made them.
+const firstFingerprints = `
+FGT-001 root/policy 9 42bb852120906d17bbe2ea0022179851
+FGT-002 root/policy 1 021f17eb537f7f9dbffa41a2450c9c80
+FGT-003 root/policy 3 af57e5489fe2f611f586da0e62099af5
+FGT-004 root/policy 100 abdb9451935e93af945f8210e6975dea
+FGT-004 root/policy 101 70a6508b8d994d4047969a4dd40d28c2
+FGT-004 root/policy 102 ba2bbf5d4ea473dd4ef7919a031430b7
+FGT-004 root/policy 103 4b097914d0762002ddd06187cddf4fe8
+FGT-004 root/policy 104 511b5d0e2d92165b41ce09d42e89c8bb
+FGT-004 root/policy 105 30b84102fec09fd310233c020c2aed4c
+FGT-004 root/policy 106 049ed82cb90b506b5d20bcc4dbdc32a3
+FGT-004 root/policy 107 f22624c82d5b59c4d757f4b9f9b4ec4c
+FGT-004 root/policy 108 17948bd5cef813d061b01a94aaf12fd1
+FGT-004 root/policy 109 9f17f0d7a5d57556ab0beb1420075460
+FGT-004 root/policy 110 6cf7d80fa5d61b91bc6db4ca35cb1e1b
+FGT-004 root/policy 111 38623da9337c00911c6b2eaf8f096d30
+FGT-004 root/policy 112 3a27429aff5649022c08fee0cae6e513
+FGT-004 root/policy 113 5747124b2cd839c291a542face64e816
+FGT-004 root/policy 114 265c939007d301ebe57bccaadb16f972
+FGT-004 root/policy 115 821d4a16426ef23147439a7d741b604c
+FGT-004 root/policy 116 3269a4bfb0cd9b69e4484e9b0c9556b4
+FGT-004 root/policy 117 4bd2d444e3e8592783f49c7ed7ee4d7d
+FGT-004 root/policy 118 a83a338639af0050c349ca02a8b8e633
+FGT-004 root/policy 120 29afcb63a4a2e7f482b05582ac9f3832
+FGT-004 root/policy 121 365f0f3ac5fc1e1b43ae63c7dea1c543
+FGT-004 root/policy 122 db95a8dec071eabead6436f999839190
+FGT-004 root/policy 123 2df57c3207eb464c357118e973969d57
+FGT-004 root/policy 124 2fcf12213527f25db3fd6eec8b83c3c4
+FGT-004 root/policy 126 948aba6fb3dac6d7432272294299e675
+FGT-004 root/policy 127 1ff2aaeb2b21e19e7f7df9d2b8666bf8
+FGT-004 root/policy 128 83a23b5848ce3416108a43e9f74acb5b
+FGT-004 root/policy 2 61f2461c6fbdc87dd6a71a29d0d1a9da
+FGT-004 root/policy 4 8db960bbd1ad20cd98e5117b391db5d8
+FGT-004 root/policy 9 1052efab24dc6b0169da39c56e20e9be
+FGT-005 root/policy 2 0263bbcb151945cb3b58de0f484819fb
+FGT-005 root/policy 5 9ebde64bd4e414c2db71f1c829d9764e
+FGT-006 root/policy 100 723863e03bde4728e5d47d1d6d54de1f
+FGT-006 root/policy 101 9e1be893d7459d7a8d4b419fbe0baeb8
+FGT-006 root/policy 102 01bf7c432c4d92d3663bfdd627e2733a
+FGT-006 root/policy 103 727ed798ce93f0dcd739f067a6e13792
+FGT-006 root/policy 104 7e24dd7ff512a1398cb6eabad41a4d85
+FGT-006 root/policy 105 6d03f9ead6ae20e6ed597ac0e76c7a6a
+FGT-006 root/policy 106 8fe2a0f5941d25bee98ee39f98528c93
+FGT-006 root/policy 107 cc46b78c1fccde647e761c85dc723e47
+FGT-006 root/policy 108 142707cb23f1b64955b0a3e2fe0e79de
+FGT-006 root/policy 109 21ee160f170249d27bf95c0e0529f80d
+FGT-006 root/policy 110 e60383c735e476e3915f0f81df4ba01a
+FGT-006 root/policy 111 a224d39c4db8979770a1ffd0864cb7d1
+FGT-006 root/policy 112 d1769d1cc4c521b8cd3e2117c4d4d605
+FGT-006 root/policy 113 f57ef675f70a9f0dd51b28b56e0f4fdf
+FGT-006 root/policy 114 bd31747a4acd48f23b4f72681a8f0b70
+FGT-006 root/policy 115 fbcd4245fdb6e8b28d8c0eb703ecb136
+FGT-006 root/policy 116 6767e33ce0db66de0ab8bc7c7a3eeb1c
+FGT-006 root/policy 117 bd1c2e92eeb14e89a8f7321676ca4c2d
+FGT-006 root/policy 118 b86cb8eb54c9554cd70fe2d275e5f552
+FGT-006 root/policy 119 f7cfbf7fa3cc78542cb897ee706f4e8e
+FGT-006 root/policy 120 2ff84b1c948a98f31b816f9841f61317
+FGT-006 root/policy 121 95be090d0d4821c238b1a7e5ee45c14f
+FGT-006 root/policy 122 353cc1ea22f23acdcd8c38a60e05a6a3
+FGT-006 root/policy 123 83032fbd313c3f7e8284ec1cac8e4064
+FGT-006 root/policy 127 8d18c5099f2e83a27a471792f01766e4
+FGT-006 root/policy 128 fbe216ffa6733ea404ea62bef30da850
+FGT-006 root/policy 5 36e06ae331471970563ad60f0f12bf11
+FGT-006 root/policy 6 79387dfd4776fb4e4f078a9bfce09f8a
+FGT-007 root/policy 4 c55c3867b04ef188c863d39a612a6d54
+FGT-008 root/policy 7 d15ec36f2d94d26556b8257a0f3060ba
+FGT-009 root/policy 8 f2a009cdbfb55718cc86aafd36f28d9d
+FGT-010 root/interface port1 c0794afee6b2d4d8e388f3e3bd5ecc71
+FGT-010 root/interface port9 1e450e4d1f296e90683e96abce3fd20f
+FGT-011 root/policy 125 dad48a60677883ea71572f105b6ee9ef
+FGT-012 setting password policy 3582669b74ba29c0650ce6c6ec1d50e1
+`
+
 // A change opens exactly the findings whose check looked at it. Every other fingerprint stays.
 func TestObjectsFollowTheChange(t *testing.T) {
 	const (
