@@ -109,6 +109,21 @@ doesn't start, because the record would no longer prove anything.
 
 An [older version of the relay](connect.md#3-look-move-disconnect) can say the same about a file of a newer one.
 
+### When the record gets long
+
+The relay checks the whole record each time it starts, and answers nothing before that. `besfort audit verify` takes about
+as long. This is what we measured with four processors:
+
+| Calls in the file | Size | Time | Time with v0.1.0 |
+|---|---|---|---|
+| 100,000 | 65 MB | 2 seconds | 8 seconds |
+| 1,000,000 | 650 MB | 17 seconds | 80 seconds |
+
+A million calls are 2,700 on each day of a year. Does the start take too long for you, or does your AI client give up
+before the relay is ready? Then put the file aside with the three steps above. Nothing gets lost: `besfort audit` and
+`besfort audit verify` read the old file as before, when you name it. Keep the number of events and the last hash that
+`verify` shows on another computer. Then somebody can't cut off the end of the old file without you noticing.
+
 ## The connection to a server
 
 **Not in v0.1.0:** the messages that name a proxy or `HTTPS_PROXY`, `something on the way

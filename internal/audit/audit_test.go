@@ -6,10 +6,12 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -534,4 +536,62 @@ func TestRecordOfTheFirstRelease(t *testing.T) {
 		}
 	}
 	names(reflect.TypeFor[Event](), first)
+}
+
+// With a long file several processors read the lines. The answer is the same as line by line: the first
+// wrong line is named, and nobody gets an event from behind it.
+func TestLongFile(t *testing.T) {
+	const events = 400 // each with 10 kB, so more parts than any computer reads at once with a few processors
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	filler := strings.Repeat("x", 10_000)
+	event := func(line int, tool, prev string) (text, hash string) {
+		e := Event{Seq: int64(line), Time: time.Unix(int64(line), 0).UTC(), Tool: tool, Args: json.RawMessage(`{"device":"` + filler + `"}`), PrevHash: prev}
+		var err error
+		if e.Hash, err = Hash(e); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b), e.Hash
+	}
+	lines, prev, before := make([]string, events), Genesis, make([]string, events)
+	for i := range lines {
+		before[i] = prev
+		lines[i], prev = event(i+1, "get_device_status", prev)
+	}
+	changed := func(line int) string { return strings.Replace(lines[line-1], "xx", "xy", 1) }
+	try := func(what string, file []string, good int, want string) {
+		t.Helper()
+		seen := 0
+		err := Read(strings.NewReader(strings.Join(file, "\n")), func(e Event) {
+			if seen++; e.Seq != int64(seen) {
+				t.Errorf("%s: event %d came at place %d", what, e.Seq, seen)
+			}
+		})
+		if seen != good || want == "" && err != nil || want != "" && (err == nil || !strings.HasPrefix(err.Error(), want)) {
+			t.Errorf("%s: %d events and %v, want %d and %q", what, seen, err, good, want)
+		}
+	}
+	try("a good file", lines, events, "")
+	try("empty lines", slices.Insert(slices.Clone(lines), 200, "", " "), events, "")
+	for _, line := range []int{1, 27, 200, events} {
+		file := slices.Clone(lines)
+		file[line-1] = changed(line)
+		if line < events {
+			file[events-1] = "not an event" // only the first mistake counts
+		}
+		try("a changed line", file, line-1, fmt.Sprintf("line %d: hash does not match", line))
+		file[line-1] = strings.Replace(lines[line-1], "{", `{"more":1,`, 1)
+		try("a line with more in it", file, line-1, fmt.Sprintf("line %d: holds something", line))
+		if line < events {
+			file[line-1], _ = event(line, "list_interfaces", before[line-1]) // right by itself
+			try("another event in its place", file, line, fmt.Sprintf("line %d: prev_hash does not match", line+1))
+			try("a missing line", slices.Delete(slices.Clone(lines), line-1, line), line-1, fmt.Sprintf("line %d: sequence %d, expected %d", line, line+1, line))
+		}
+	}
+	try("a mistake behind empty lines", slices.Insert(append(slices.Clone(lines[:299]), changed(300)), 200, "", ""), 299, "line 302: hash does not match")
+	try("a line that is too long", append(slices.Clone(lines), strings.Repeat("x", 5<<20)), events, "bufio.Scanner: token too long")
+	try("a mistake before a line that is too long", append(append(slices.Clone(lines[:398]), changed(399)), strings.Repeat("x", 5<<20)), 398, "line 399: hash does not match")
 }
