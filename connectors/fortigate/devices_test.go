@@ -6,6 +6,7 @@ package fortigate_test
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -64,18 +65,40 @@ func TestDevicesThatAnswerAndNot(t *testing.T) {
 		}
 		clients = append(clients, c)
 	}
-	c, err := fortigate.New(clients...)
+	why := errors.New("it is not set up")
+	c, err := fortigate.New(append(clients, fortigate.Unusable(fortigate.DeviceConfig{Name: "d", URL: "https://fw.example:8443/"}, why))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := c.Devices()
-	if len(got) != 3 || "https://"+got[1].Address != off.URL {
+	if len(got) != 4 || "https://"+got[1].Address != off.URL {
 		t.Fatalf("%+v", got)
 	}
 	for i, answers := range []bool{true, false, false} {
 		if version, err := got[i].Check(t.Context()); (err == nil) != answers || (version != "") != answers {
 			t.Errorf("%s: %q %v", got[i].Name, version, err)
 		}
+	}
+	if got[3].URL != "https://fw.example:8443" || got[3].Address != "fw.example:8443" {
+		t.Errorf("the address of a device that is not set up: %+v", got[3])
+	}
+	for _, wrong := range []string{
+		"https://admin:hunter22@fw.example", "https://admin:4815/x@fw.example", "https://admin:4815?x@fw.example", "https://admin:4815#x@fw.example",
+		"https://Hunter2/x@fw.example", "https://fw.example/ui", "https://fw.example?key=hunter22", "http://fw.example", "fw.example", "https://admin:hunter%zz@fw.example", "",
+	} {
+		c, err := fortigate.New(fortigate.Unusable(fortigate.DeviceConfig{Name: "d", URL: wrong}, why))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := c.Devices(); len(d) != 1 || d[0].Name != "d" || d[0].URL != "" || d[0].Address != "" {
+			t.Errorf("%q is not a right address, and the list shows %+v", wrong, d)
+		}
+	}
+	if _, err := fortigate.NewClient(fortigate.DeviceConfig{Name: "e", URL: "https://admin:hunter%zz@fw.example"}); err == nil || err.Error() != "fortigate e: the url can't be read; it must be just https://host[:port]" {
+		t.Errorf("a url that can't be read: %v", err)
+	}
+	if version, err := got[3].Check(t.Context()); version != "" || !errors.Is(err, why) {
+		t.Errorf("d: %q %v", version, err)
 	}
 }
 

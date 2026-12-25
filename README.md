@@ -106,6 +106,7 @@ Should your colleagues ask too, but without a key to your devices on every compu
 | Device | What it reads | Tested |
 |---|---|---|
 | FortiGate firewall | rules and their use, addresses, services, interfaces, VPN tunnels, status, and the review | made for FortiOS 7.4, [tested on 7.4.14](docs/real-device-tests.md), other versions are untested |
+| Network switch of any brand, over SNMP | ports, VLANs, neighbors, hardware addresses and power over Ethernet | [with simulated switches only](docs/switch-setup.md), not in v0.1.0 |
 
 Yours is another device? [Tell us which one](https://github.com/besfort-ai/relay/issues), or
 [add it yourself](docs/add-a-device.md).

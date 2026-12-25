@@ -171,7 +171,7 @@ func TestWhatGoesWrongWithInfisical(t *testing.T) {
 	}{
 		"no such secret":            {ref: "infisical:fw2", want: "there is no secret under this name: look at project_id, environment and path"},
 		"another environment":       {config: func(c *config.Infisical) { c.Environment = "dev" }, want: "there is no secret under this name"},
-		"a wrong client secret":     {own: "wrong-" + clientSecret, want: "Stop the relay, correct it, and wait"},
+		"a wrong client secret":     {own: "wrong-" + clientSecret, want: "Correct that before the relay starts again, and wait"},
 		"a wrong client id":         {config: func(c *config.Infisical) { c.ClientID = "other" }, want: "it refused client_id"},
 		"no client secret":          {own: "-", want: "the relay's own credential in env: there is no secret"},
 		"a client id it can't read": {where: login, change: answer(422, deviceKey), want: "it refused client_id"},
@@ -232,6 +232,52 @@ func TestWhatGoesWrongWithInfisical(t *testing.T) {
 				t.Errorf("signed in %d times", logins.Load())
 			}
 		})
+	}
+}
+
+// Infisical locks the sign-in after three wrong tries, and the relay asks for each device. A new start
+// tries again.
+func TestOneSignInForAllDevices(t *testing.T) {
+	c, logins := server(t, "", nil)
+	t.Setenv("OWN", "wrong-"+clientSecret)
+	res, err := infisical.Add(secrets.NewResolver(), &config.Config{Infisical: &c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"infisical:fw1", "infisical:sw1", "infisical:fw1", "infisical:sw2"} {
+		if _, err := res.Resolve(t.Context(), ref); err == nil || !strings.Contains(err.Error(), "it refused client_id") {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	if logins.Load() != 1 {
+		t.Errorf("%d sign-ins", logins.Load())
+	}
+	t.Setenv("OWN", clientSecret)
+	if _, err := resolve(t, t.Context(), c, "infisical:fw1"); err != nil {
+		t.Error(err)
+	}
+	// Away after the sign-in: the next device doesn't wait for it again.
+	var asked atomic.Int64
+	c, _ = server(t, secret, func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	})
+	if res, err = infisical.Add(secrets.NewResolver(), &config.Config{Infisical: &c}); err != nil {
+		t.Fatal(err)
+	}
+	var first int64 // more than one, when Go tries a connection again that it had already used
+	for i := range 3 {
+		if _, err := res.Resolve(t.Context(), "infisical:fw1"); err == nil {
+			t.Error("a key from nowhere")
+		}
+		if i == 0 {
+			first = asked.Load()
+		}
+	}
+	if first == 0 || asked.Load() != first {
+		t.Errorf("asked %d times for the first key, %d times for all", first, asked.Load())
 	}
 }
 

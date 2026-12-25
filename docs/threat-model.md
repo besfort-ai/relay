@@ -1,18 +1,20 @@
 # Threat model
 
-This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, the container, and a
-server that lets an AI client read only some of the devices.
+This page is about the relay as it is in the repository today. **Not in v0.1.0:** OpenBao and Infisical, network
+switches, the container, and a server that lets an AI client read only some of the devices.
 
-Scope: the relay with its read-only FortiGate tools, as a local MCP server, and `besfort review` with
-a connected FortiGate or a [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
-[connection to a server](#connection-to-a-besfort-server) have sections of their own. The repository also
-holds code for switches and Active Directory. No config can turn it on yet, so it isn't part of this page.
+Scope: the relay with its read-only tools for FortiGate firewalls and network switches, as a local MCP
+server, and `besfort review` with a connected FortiGate or a [backup file](#a-backup-file).
+[Its files](#the-relays-own-files) and the [connection to a server](#connection-to-a-besfort-server) have
+sections of their own. The repository also holds code for Active Directory. No config can turn it on yet,
+so it isn't part of this page.
 
 ## What we protect
 
 | Asset | Why it matters |
 |---|---|
 | FortiGate API token | Read access to the whole firewall config |
+| Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -23,6 +25,7 @@ holds code for switches and Active Directory. No config can turn it on yet, so i
 flowchart LR
   M[Model and AI client<br/>untrusted input] -->|tool calls| R[Relay]
   R -->|GET only| F[FortiGate<br/>output treated as untrusted]
+  R -->|SNMP, reads only| W[Switch<br/>output treated as untrusted]
   R --- S[(OS credential store)]
   R -->|only at the start, reads| O[(OpenBao or Infisical, if used)]
   R --> A[(Audit file)]
@@ -40,7 +43,10 @@ not trusted either: a comment field can carry text written for the model.
 | Secrets in device output reach the model | Guard removes the values of fields named like a secret (password, PSK, API key, token, SNMP community), however the name is written, from results. From any text in results and errors it removes `ENC` values, PEM private keys, bearer tokens, signed tokens (JWT), keys of AWS, GitHub, GitLab, Slack and `sk-` keys, addresses with a password in them, and what stands behind a name, such as `password=...`, also from the names of fields. It removes invisible characters first, checks exactly what goes out, and nothing changes it afterwards | `TestStripsSecrets`, `TestSharedSecrets`, `TestText`, `TestOutputStaysTheSame`, `TestChecksFieldNames`, `TestOddDeviceText`, `TestBrokenHTTP`, `TestUnexpectedJSON`, `TestRefusedCertificate`, `TestFailedReviewIsChecked` |
 | Prompt injection through device text (comments, names) | Guard removes instruction-like text and tells the model it did. When only a name in a sentence of the relay is the reason, it removes the name and says so in the same way | `TestRemovesInstructions`, `TestChecksFieldNames`, `TestErrorsPassTheGuard`, `TestUncheckableResult`, `TestListAndCall`, `TestReviewSaysWhatItLeftOut` |
 | Man in the middle between relay and FortiGate | Certificate pinned by SHA-256 or own CA, with neither of them checked with the authorities the computer trusts; no skip-verify option; no proxy; no redirects | `TestPinMismatch`, `TestNoPinNoCA` |
-| The keys of the FortiGates are in OpenBao or Infisical, and somebody in between or a wrong setting gets at them | Only `https://`, with the same rules for the certificate as for a FortiGate; no proxy; no redirects; a name can't lead out of its folder; the relay keeps the keys in memory only; no error quotes an answer; the secret that opens it can't be set for a FortiGate too. What the relay may read there is up to the policy or role there | `TestWhatGoesWrongWithOpenBao`, `TestNoProxy`, `TestNameStaysInItsFolder`, `TestOpenBao`, `TestWhatGoesWrongWithInfisical`, `TestInfisical` |
+| The keys of the devices are in OpenBao or Infisical, and somebody in between or a wrong setting gets at them | Only `https://`, with the same rules for the certificate as for a FortiGate; no proxy; no redirects; a name can't lead out of its folder; the relay keeps the keys in memory only; no error quotes an answer; the secret that opens it can't be set for a device too. What the relay may read there is up to the policy or role there | `TestWhatGoesWrongWithOpenBao`, `TestNoProxy`, `TestNameStaysInItsFolder`, `TestOpenBao`, `TestWhatGoesWrongWithInfisical`, `TestInfisical` |
+| Model or injected text makes the relay change a switch | The relay's own SNMP code builds only Get, GetNext and GetBulk; a read-only user on the switch | `TestOnlyRequestsThatRead` |
+| Somebody between relay and switch reads or changes the answers | SNMPv3 with sign-in (SHA-2) and encryption (AES). Wrongly signed, old and foreign answers are not used. SNMPv2c only with a setting for each switch, and `check` and the status say that it is readable. A config with a field twice is refused, because one switch could get the settings of another | `TestForgedAnswers`, `TestSwitches`, `TestCheckOfSwitches`, `TestAFieldThatIsThereTwice` |
+| A switch sends endless, huge or broken answers | At most 500,000 rows and 64 MB for one call, a time limit, no table read in circles. What is not complete is an error, never a shorter list | `TestBrokenDevices`, `TestTheSameRowsForEveryTime`, `FuzzReadPDU`, `FuzzReadV3` |
 | Model floods the device with calls | Rate limit (60 a minute), paging with a cap of 500 items, a cap for one answer of 32 MB, 50,000 entries, 300,000 objects and 1,500,000 values, no name of more than 1,000 bytes in a finding, result cap 256 KB, error messages cut at 2,000 bytes, a minute to look for secrets in one answer | `TestRateLimit`, `TestToolsLargeConfigPaging`, `TestIncompleteAnswer`, `TestTooMany`, `TestError`, `TestTheCheckHasALimit`, `TestVeryLongNames` |
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
@@ -171,6 +177,11 @@ can read and change what goes through, if the relay trusts that authority.
   see it while the command runs. It works once and only for a few minutes.
 - With a server at `http://localhost`, nothing proves to the relay that it is the server. Another user
   of the same computer could take its place while it is down, and call the read-only tools.
+- SNMPv3 has no certificate. The relay knows a switch only by the two passwords, and takes its id and
+  clock from its first answer. Who records the traffic can try out passwords on it afterwards, so
+  they have to be long and random. The same passwords on several switches make one of them speak for
+  all.
+- With SNMPv2c, everybody on the way can read the community and all answers, and can fake them.
 - Shadow detection compares object names, not IP ranges.
 - The stdio path trusts the local user who starts the relay; there is no sign-in.
   That is the same trust as the AI client running as that user.

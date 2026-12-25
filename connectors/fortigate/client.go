@@ -69,6 +69,8 @@ type Client struct {
 	backup map[string][]byte // the answers of a backup file, in place of a device
 	unread map[string]error  // what the backup file doesn't tell
 
+	unusable error // why nothing can be asked
+
 	mu       sync.Mutex
 	version  string // of FortiOS, from the last answer
 	key      keyState
@@ -93,15 +95,9 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Name == "" {
 		return nil, errors.New("fortigate: device needs a name")
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil { // the error of Go says it in words that only developers know
-		return nil, fmt.Errorf("fortigate %s: the url can't be read; it must be just https://host[:port]", cfg.Name)
-	}
-	if u.Scheme != "https" {
-		return nil, fmt.Errorf("fortigate %s: url must start with https://", cfg.Name)
-	}
-	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port]", cfg.Name)
+	u, err := cfg.address()
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Token == "" {
 		return nil, fmt.Errorf("fortigate %s: no API token", cfg.Name)
@@ -127,7 +123,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	}
 	return &Client{
 		name:  cfg.Name,
-		base:  &url.URL{Scheme: u.Scheme, Host: u.Host},
+		base:  u,
 		vdom:  cfg.VDOM,
 		token: cfg.Token,
 		now:   time.Now,
@@ -142,6 +138,31 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 
 // Name is the device's name in the relay.
 func (c *Client) Name() string { return c.name }
+
+// Unusable is a FortiGate that can't be asked, for example because its token is missing. It stays
+// in the list of devices, and every question to it ends with this error.
+func Unusable(cfg DeviceConfig, why error) *Client {
+	base, err := cfg.address()
+	if err != nil {
+		base = &url.URL{} // the list shows no address that is not a right one
+	}
+	return &Client{name: cfg.Name, base: base, vdom: cfg.VDOM, unusable: why}
+}
+
+// address reads the URL. It takes nothing else than https://host[:port].
+func (cfg DeviceConfig) address() (*url.URL, error) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil { // the error of Go says it in words that only developers know
+		return nil, fmt.Errorf("fortigate %s: the url can't be read; it must be just https://host[:port]", cfg.Name)
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("fortigate %s: url must start with https://", cfg.Name)
+	}
+	if u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("fortigate %s: url must be just https://host[:port]", cfg.Name)
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
 
 // envelope is the common wrapper of FortiOS REST API answers.
 type envelope struct {

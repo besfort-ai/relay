@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -126,4 +127,35 @@ func (s *Server) Ask(ctx context.Context, method, path string, query url.Values,
 		return 0, s.NotIt()
 	}
 	return res.StatusCode, nil
+}
+
+// Start remembers how one start of the relay went with a server. A device without its key doesn't stop
+// the others, so without this each of them would try a wrong secret again, until the server locks the
+// sign-in, or wait for a server that is away.
+type Start struct {
+	mu    sync.Mutex
+	token string
+	away  error // why this start gets no key
+}
+
+// Token returns what the sign-in gave. It calls signIn once.
+func (s *Start) Token(signIn func() (string, error)) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == "" && s.away == nil {
+		s.token, s.away = signIn()
+	}
+	return s.token, s.away
+}
+
+// Failed notes that the question for a key failed, and returns err. Only a server that is away counts
+// for the other keys too.
+func (s *Start) Failed(err error) error {
+	var gone unreachable
+	if errors.As(err, &gone) {
+		s.mu.Lock()
+		s.token, s.away = "", err
+		s.mu.Unlock()
+	}
+	return err
 }
