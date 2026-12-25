@@ -7,10 +7,11 @@ import "github.com/besfort-ai/relay/internal/checks"
 
 // Where Fortinet describes these things.
 const (
-	docsPolicy   = "https://docs.fortinet.com/document/fortigate/7.4.8/administration-guide/656084/firewall-policy"
-	docsProfiles = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/889496/security-profiles"
-	docsAdmin    = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening"
-	docsServer   = "https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/55107/protecting-an-ssl-server"
+	docsPolicy     = "https://docs.fortinet.com/document/fortigate/7.4.8/administration-guide/656084/firewall-policy"
+	docsProfiles   = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/889496/security-profiles"
+	docsAdmin      = "https://docs.fortinet.com/document/fortigate/7.4.0/best-practices/555436/hardening"
+	docsAdminRules = "https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/364729/password-policy"
+	docsServer     = "https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/55107/protecting-an-ssl-server"
 )
 
 var (
@@ -90,12 +91,22 @@ var (
 		Example: "A policy from `wan1` to `Web-Server` with source `all` and service `HTTPS`, without IPS and without a web application firewall. Antivirus or a web filter alone doesn't count.",
 		Repair:  "Policy & Objects > Firewall Policy, edit the policy: Security Profiles, IPS. For HTTPS also SSL Inspection: a profile that is set to `Protecting SSL Server` and has the certificate of your server. Do it at a quiet hour, and then try whether the server still answers.",
 		Leave:   "When the policy leads to something that protects the server itself, such as a web proxy of your own. A protection service on the internet is no reason: whoever knows the address of your server goes past it. Allow only the addresses of that service as the source, then this finding goes away too."}
+	noPasswordRules = &checks.Check{ID: "FGT-012", Title: "No rules for the passwords of the admins", Severity: checks.Low,
+		Reason:  "Then it is up to each admin how long the password is and how easy it is to guess. The review has not looked at any password.",
+		Fix:     "Switch the password policy on for the admins, with at least 12 characters. A second factor for each admin helps even more.",
+		Docs:    docsAdminRules,
+		Example: "The password policy is off. Or it is on, but only for the pre-shared keys of IPsec.",
+		Repair:  "System > Settings, in FortiOS 8.0 under Access: set `Password scope` to `Admin` or `Both`, and set the minimum length. An admin whose password doesn't fit has to choose a new one at the next sign-in, so tell the others first.",
+		Leave:   "When all admins sign in through another system that has rules of its own, such as your directory. The password of the local admin for emergencies still has to be a good one."}
 )
+
+// ofDevice are the checks that don't look at the policies.
+var ofDevice = []*checks.Check{adminFromInternet, noPasswordRules}
 
 // Checks are all checks of the firewall review.
 var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	allowsEverything, allowsAllOutbound, opensService, noLogging, notInspected,
-	neverApplies, neverUsed, longUnused, switchedOff, adminFromInternet, unprotected,
+	neverApplies, neverUsed, longUnused, switchedOff, adminFromInternet, unprotected, noPasswordRules,
 }, NotLookedAt: []string{
 	"Policies that allow every service to certain destinations only, and those between your own networks that are for certain sources only. FGT-001 needs `all` as the source and as the destination, and FGT-002 as the destination.",
 	"Services that open every port of TCP or of UDP, but not of both. FGT-001 and FGT-002 also pass over a service of your own that the relay can't read completely, or that is limited to certain destinations, applications or source ports. They don't say when somebody limited the service `ALL` itself.",
@@ -107,7 +118,7 @@ var Checks = checks.System{Name: "FortiGate", Checks: []*checks.Check{
 	"To which computer and port a virtual IP leads.",
 	"IPS for ping and for the parts of an IPsec VPN that are open to the internet, and in a policy that FGT-001 or FGT-003 names already. FGT-011 passes over these.",
 	"The local-in policies, which can limit or open the access to the FortiGate itself.",
-	"The admins: who they are, their trusted hosts, their passwords, and whether they need a second factor.",
+	"The admins: who they are, their trusted hosts, how good their passwords are, and whether they need a second factor. FGT-012 only says whether there are rules for passwords, not whether these are strict enough.",
 	"What is set in a security profile, in a profile group, and in an SSL inspection profile of your own.",
 	"Address objects that overlap or lie inside each other. For hidden policies the review compares the names, and sees only whether objects hold every address.",
 	"Policies of other kinds, such as those for the web proxy, for multicast and against floods of traffic (DoS).",
@@ -132,4 +143,5 @@ var ruleNames = map[string]string{
 	"FGT-009": "disabled_policy",
 	"FGT-010": "admin_access_on_wan",
 	"FGT-011": "server_without_ips",
+	"FGT-012": "no_rules_for_admins",
 }

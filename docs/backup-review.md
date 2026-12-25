@@ -61,3 +61,8 @@ FortiOS leaves out of a backup what has its default value. For those settings
 the relay takes the defaults of FortiOS 7.4. Only for "match VIP" it knows that
 the default was another one before 7.2.4. With another version the report says
 that it is untested.
+
+**Not in v0.1.0:** FGT-012, no rules for the passwords of the admins. For it, the relay also reads from the
+file whether the password policy is on and for whom it counts. It takes no password. FortiOS has this policy on
+by default since 7.6.5, and off before, and the relay knows that. The rules belong to the whole FortiGate, so
+with the backup of a single VDOM this check stands under "not checked".

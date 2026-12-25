@@ -31,7 +31,7 @@ func noRight(err error) bool {
 // area is the name of the right for a path, as the FortiGate shows it in an admin profile.
 func area(path string) string {
 	switch {
-	case path == PathSystemStatus:
+	case path == PathSystemStatus, path == PathAdminRules:
 		return "System"
 	case strings.Contains(path, "/firewall"):
 		return "Firewall"

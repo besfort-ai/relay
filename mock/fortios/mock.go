@@ -33,6 +33,7 @@ var fixtureFiles = map[string]string{
 	"/api/v2/cmdb/system/interface":          "system_interface.json",
 	"/api/v2/cmdb/system/zone":               "system_zone.json",
 	"/api/v2/cmdb/system/sdwan":              "system_sdwan.json",
+	"/api/v2/cmdb/system/password-policy":    "system_password-policy.json",
 	"/api/v2/cmdb/firewall/policy":           "firewall_policy.json",
 	"/api/v2/cmdb/firewall/address":          "firewall_address.json",
 	"/api/v2/cmdb/firewall/addrgrp":          "firewall_addrgrp.json",

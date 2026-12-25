@@ -108,6 +108,12 @@ func TestEveryCheck(t *testing.T) {
 		}
 	}
 	access := func(a ...string) change { return func(r *fortigate.ReviewInput) { r.Interfaces[1].AdminAccess = a } }
+	rules := func(status string) change {
+		whom := "admin-password"
+		return func(r *fortigate.ReviewInput) {
+			r.PasswordPolicy = &fortigate.PasswordPolicy{Status: &status, ApplyTo: &whom}
+		}
+	}
 	all := []string{"all"}
 	cases := map[string]struct {
 		bad, close change
@@ -131,6 +137,7 @@ func TestEveryCheck(t *testing.T) {
 		"FGT-010": {access("ping", "ssh"), access("ping"), "medium"},
 		"FGT-011": {policy(func(p *fortigate.Policy) { p.From, p.To, p.Sources = []string{out}, []string{in}, all }),
 			policy(func(p *fortigate.Policy) { p.From, p.To = []string{out}, []string{in} }), "low"},
+		"FGT-012": {rules("disable"), rules("enable"), "low"},
 	}
 	report := func(c change) *fortigate.Report {
 		r := fortigate.ReviewInput{Now: now, Policies: []fortigate.Policy{fine}, Interfaces: []fortigate.Interface{{Name: in}, {Name: out, Role: "wan"}}}
@@ -150,7 +157,7 @@ func TestEveryCheck(t *testing.T) {
 			continue
 		}
 		if f := review(test.bad); len(f) != 1 || f[0].ID != c.ID || f[0].Severity != test.severity || f[0].Rule == "" || f[0].Recommendation != c.Fix ||
-			(f[0].Object != "policy 7 (web)" && f[0].Object != "policy 8 (web)" && f[0].Object != "interface wan1") {
+			(f[0].Object != "policy 7 (web)" && f[0].Object != "policy 8 (web)" && f[0].Object != "interface wan1" && f[0].Object != "password policy") {
 			t.Errorf("%s: %+v", c.ID, f)
 		}
 		if rep := report(test.bad); len(rep.Checks) != 1 || rep.Checks[0].ID != c.ID || !strings.Contains(rep.Markdown(), "("+c.ID+")\n") || !strings.Contains(rep.Markdown(), "Why it matters: "+c.Reason) {

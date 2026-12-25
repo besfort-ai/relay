@@ -1018,9 +1018,13 @@ func TestAnswerForAnotherVDOM(t *testing.T) {
 		right  bool
 	}{{`"vdom":"root",`, true}, {`"vdom":"other",`, false}, {`"vdom":"",`, false}, {``, false}} {
 		m, _, _ := newLab(t)
-		for _, path := range []string{fortigate.PathPolicies, fortigate.PathPolicyHits, fortigate.PathInterfaces} {
+		for _, path := range []string{fortigate.PathPolicies, fortigate.PathPolicyHits, fortigate.PathInterfaces, fortigate.PathAdminRules} {
 			d := deviceWith(t, m, path, func(w http.ResponseWriter) {
-				_, _ = w.Write([]byte(`{"status":"success",` + c.answer + `"version":"v7.4.14","results":[]}`))
+				results := "[]"
+				if path == fortigate.PathAdminRules {
+					results = "{}"
+				}
+				_, _ = w.Write([]byte(`{"status":"success",` + c.answer + `"version":"v7.4.14","results":` + results + `}`))
 			})
 			var err error
 			switch path {
@@ -1028,8 +1032,11 @@ func TestAnswerForAnotherVDOM(t *testing.T) {
 				_, err = d.Policies(t.Context())
 			case fortigate.PathPolicyHits:
 				_, err = d.PolicyHits(t.Context())
-			default: // the interfaces belong to the whole device
-				if _, err = d.Interfaces(t.Context()); err != nil {
+			default: // these belong to the whole device
+				if _, err = d.Interfaces(t.Context()); path == fortigate.PathAdminRules {
+					_, err = d.PasswordPolicy(t.Context())
+				}
+				if err != nil {
 					t.Errorf("%s, answer with %q: %v", path, c.answer, err)
 				}
 				continue
@@ -1065,10 +1072,10 @@ func TestReviewWithoutPolicies(t *testing.T) {
 	if err != nil || !strings.Contains(strings.Join(rep.Notes, " "), "sent no policies at all") {
 		t.Fatalf("report = %+v, %v", rep, err)
 	}
-	if n := len(rep.NotChecked); n != len(fortigate.Checks.Checks)-1 { // the interfaces were checked
+	if n := len(rep.NotChecked); n != len(fortigate.Checks.Checks)-2 { // the interfaces and the password policy were checked
 		t.Errorf("%d not checked: %v", n, rep.NotChecked)
 	}
-	m.Hidden[fortigate.PathPolicyHits], m.Hidden[fortigate.PathInterfaces] = true, true
+	m.Hidden[fortigate.PathPolicyHits], m.Hidden[fortigate.PathInterfaces], m.Hidden[fortigate.PathAdminRules] = true, true, true
 	rep, err = conn.Review(context.Background(), d)
 	if err != nil {
 		t.Fatal(err)
@@ -1176,17 +1183,17 @@ func TestReviewSaysWhyItCouldNotRead(t *testing.T) {
 		want   counts
 	}{
 		// The relay asks a FortiGate that blocks it nothing more, so the services, the address
-		// objects and the counters are missing too.
-		"zones blocked":        {map[string]int{zones: 429}, counts{blocked: 4}},
-		"SD-WAN blocked":       {map[string]int{sdwan: 429}, counts{blocked: 4}},
-		"counters blocked":     {map[string]int{hits: 429}, counts{blocked: 3}},
+		// objects, the counters and the password policy are missing too.
+		"zones blocked":        {map[string]int{zones: 429}, counts{blocked: 5}},
+		"SD-WAN blocked":       {map[string]int{sdwan: 429}, counts{blocked: 5}},
+		"counters blocked":     {map[string]int{hits: 429}, counts{blocked: 4}},
 		"zones, no right":      {map[string]int{zones: 403}, counts{right: 1}},
 		"SD-WAN, no right":     {map[string]int{sdwan: 403}, counts{right: 1}},
 		"counters, no right":   {map[string]int{hits: 403}, counts{right: 1}},
 		"the same twice":       {map[string]int{zones: 403, sdwan: 403}, counts{right: 1}},
 		"SD-WAN empty":         {map[string]int{sdwan: 0}, counts{network: 1}},
 		"two reasons":          {map[string]int{zones: 500, sdwan: 0}, counts{own: 1, network: 1}},
-		"two reasons, refused": {map[string]int{zones: 403, sdwan: 429}, counts{right: 1, blocked: 4}},
+		"two reasons, refused": {map[string]int{zones: 403, sdwan: 429}, counts{right: 1, blocked: 5}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _, _ := newLab(t)
