@@ -135,6 +135,17 @@ func TestCrashBesideTheCheck(t *testing.T) {
 	}
 }
 
+// A connector can leave the check out. That is no crash: on some computers, Windows ends a Go program that calls
+// a function which isn't there, before the program can catch it.
+func TestDeviceWithoutACheck(t *testing.T) {
+	var log strings.Builder
+	c, tools := newChecked(t, &log)
+	c.set("fw", nil)
+	if got := tools.Devices(t.Context()); len(got) != 1 || got[0].Reachable || got[0].Problem != "the relay has no check for this device" || log.Len() != 0 {
+		t.Errorf("%+v, log: %s", got, log.String())
+	}
+}
+
 // Many devices that hang do not make a healthy one look away, wherever it waits.
 func TestDevicesThatHang(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

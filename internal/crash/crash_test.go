@@ -13,6 +13,18 @@ import (
 	"github.com/besfort-ai/relay/internal/crash"
 )
 
+// roomy makes the stack large. Windows puts what it knows about a memory error onto the stack of the goroutine,
+// and on a new one there isn't room for that on every computer. Go then ends the whole program.
+//
+//go:noinline
+func roomy() byte {
+	var room [64 << 10]byte
+	for i := range room {
+		room[i] = byte(i)
+	}
+	return room[len(room)/2]
+}
+
 func TestWhere(t *testing.T) {
 	var none []int
 	var nobody *struct{ name string }
@@ -20,7 +32,7 @@ func TestWhere(t *testing.T) {
 		`^string at crash/crash_test\.go:\d+$`:                func() { panic("password=hunter2hunter2") },
 		`^\*errors\.errorString at crash/crash_test\.go:\d+$`: func() { panic(errors.New("hunter2hunter2")) },
 		`^runtime\.\w+ at crash/crash_test\.go:\d+$`:          func() { none[len(none)]++ },
-		`^runtime\.\w+ at crash/crash_test\.go:\d+ *$`:        func() { nobody.name = "" },
+		`^runtime\.\w+ at crash/crash_test\.go:\d+ *$`:        func() { roomy(); nobody.name = "" },
 		// It crashes deep in Go's own code, and what matters is who of us called it.
 		`^string at big/natdiv\.go:\d+, called at crash/crash_test\.go:\d+$`: func() { new(big.Int).Div(big.NewInt(1), new(big.Int)) },
 		// Our own function crashes, and Go's code called it.

@@ -175,6 +175,7 @@ type Device struct {
 	// relay has. An error means that the device does not answer. Its text says why, and goes to a
 	// Besfort server too, so it must hold nothing secret. The relay limits the time
 	// and runs checks of many devices at the same time, so it has to stop when ctx ends.
+	// Without a check, the device counts as one that does not answer.
 	Check func(ctx context.Context) (version string, err error)
 	// Note says what a person should know about that version, or nothing. It may be nil.
 	Note func(version string) string
