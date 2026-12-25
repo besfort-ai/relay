@@ -24,6 +24,9 @@ var (
 	Departments = []string{"Sales", "Finance", "Production", "Logistics", "Service", "IT"}
 )
 
+// GroupDN is where a group of the company stands.
+func GroupDN(name string) string { return "CN=" + name + ",OU=Groups," + Base }
+
 // UserDN is where person number i stands, counted from 0.
 func UserDN(i int) string {
 	return fmt.Sprintf("CN=%s %d,OU=%s,%s", personName(i), i, Departments[i%len(Departments)], Base)
@@ -48,6 +51,17 @@ func (s *Server) add(dn string, rid uint32, class, category, account, name strin
 	}
 }
 
+func (s *Server) group(dn string, rid uint32, kind int, description string) {
+	s.add(dn, rid, "group", "group", "268435456", strings.TrimPrefix(strings.Split(dn, ",")[0], "CN="))
+	s.Set(dn, "groupType", fmt.Sprint(kind))
+	s.Set(dn, "description", description)
+}
+
+const (
+	global      = -2147483646
+	domainLocal = -2147483644
+)
+
 func (s *Server) fill(people int) {
 	s.Set("", "objectClass", "top")
 	s.Set("", "defaultNamingContext", Base)
@@ -61,6 +75,7 @@ func (s *Server) fill(people int) {
 	}
 
 	// Person number i is disabled, never signed in and so on, depending on the number.
+	department := map[string][]string{}
 	for i := range people {
 		dn := UserDN(i)
 		s.add(dn, 5000+uint32(i), "person organizationalPerson user", "person", "805306368", fmt.Sprintf("user%d", i))
@@ -88,6 +103,68 @@ func (s *Server) fill(people int) {
 		if i%20 != 19 {
 			s.Set(dn, "lastLogonTimestamp", s.days(last))
 		}
+		name := Departments[i%len(Departments)]
+		department[name] = append(department[name], dn)
+	}
+
+	users := "CN=Users," + Base
+	builtin := "CN=Builtin," + Base
+	s.group("CN=Domain Admins,"+users, 512, global, "Manages the domain")
+	s.group("CN=Domain Users,"+users, 513, global, "All people")
+	s.group("CN=Schema Admins,"+users, 518, global, "")
+	s.group("CN=Enterprise Admins,"+users, 519, global, "")
+	s.group("CN=Administrators,"+builtin, 544, domainLocal, "")
+	s.group("CN=Account Operators,"+builtin, 548, domainLocal, "")
+	s.group("CN=Backup Operators,"+builtin, 551, domainLocal, "")
+	for i, name := range Departments {
+		s.group(GroupDN(name), 2000+uint32(i), global, "Everybody in "+name)
+		s.Set(GroupDN(name), "member", department[name]...)
+	}
+	// Three levels, and two groups that contain each other.
+	s.group(GroupDN("Office"), 2101, global, "")
+	s.Set(GroupDN("Office"), "member", GroupDN("Sales"), GroupDN("Finance"))
+	s.group(GroupDN("Files Read"), 2102, domainLocal, "")
+	s.Set(GroupDN("Files Read"), "member", GroupDN("Office"), GroupDN("Logistics"))
+	s.group(GroupDN("Project North"), 2103, global, "")
+	s.group(GroupDN("Project South"), 2104, global, "")
+	s.Set(GroupDN("Project North"), "member", GroupDN("Project South"), UserDN(0))
+	s.Set(GroupDN("Project South"), "member", GroupDN("Project North"), UserDN(1))
+	// Who manages the domain: one person directly, two through a group, one as primary group.
+	s.group(GroupDN("Server Team"), 2105, global, "")
+	s.Set(GroupDN("Server Team"), "member", UserDN(5), UserDN(11))
+	s.Set("CN=Domain Admins,"+users, "member", UserDN(2), GroupDN("Server Team"))
+	s.Set(UserDN(14), "primaryGroupID", "512")
+	s.Set("CN=Administrators,"+builtin, "member", "CN=Domain Admins,"+users, "CN=Enterprise Admins,"+users)
+	s.Set("CN=Backup Operators,"+builtin, "member", UserDN(8), "CN=Eve Other,OU=Staff,DC=other,DC=example")
+
+	// Members from outside: everybody who can sign in, and somebody of another domain.
+	s.group("CN=Remote Desktop Users,"+builtin, 555, domainLocal, "")
+	var outside []string
+	for _, sid := range []string{"S-1-5-11", "S-1-5-21-1-2-3-1104"} {
+		dn := "CN=" + sid + ",CN=ForeignSecurityPrincipals," + Base
+		s.Set(dn, "objectClass", "top", "foreignSecurityPrincipal")
+		s.Set(dn, "objectCategory", "foreignSecurityPrincipal")
+		outside = append(outside, dn)
+	}
+	s.Set("CN=Remote Desktop Users,"+builtin, "member", outside...)
+
+	systems := []string{"Windows 11 Enterprise", "Windows 11 Pro", "Windows Server 2022 Standard", "Windows 11 Pro", "Windows 7 Professional"}
+	for i := range 25 {
+		name := fmt.Sprintf("PC%02d", i)
+		dn, flags, primary := "CN="+name+",CN=Computers,"+Base, "4096", "515"
+		system := systems[i%len(systems)]
+		if i == 0 {
+			dn, name, flags, primary, system = "CN=DC1,OU=Domain Controllers,"+Base, "DC1", "532480", "516", "Windows Server 2025 Standard"
+		}
+		s.add(dn, 3000+uint32(i), "person organizationalPerson user computer", "computer", "805306369", name+"$")
+		s.Set(dn, "dNSHostName", strings.ToLower(name)+".birkholm.example")
+		s.Set(dn, "operatingSystem", system)
+		s.Set(dn, "operatingSystemVersion", "10.0 (26100)")
+		s.Set(dn, "userAccountControl", flags)
+		s.Set(dn, "primaryGroupID", primary)
+		s.Set(dn, "pwdLastSet", s.days(i))
+		s.Set(dn, "lastLogon", "0")
+		s.Set(dn, "lastLogonTimestamp", s.days(i*5))
 	}
 }
 

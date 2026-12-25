@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, s string) string {
@@ -20,13 +21,17 @@ func write(t *testing.T, s string) string {
 }
 
 func TestLoad(t *testing.T) {
-	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"}]}`)
+	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"}],
+		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}]}`)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.AuditFile != filepath.Join(filepath.Dir(p), "audit.jsonl") || c.FortiGate[0].CAFile != filepath.Join(filepath.Dir(p), "ca.pem") {
 		t.Errorf("paths = %q %q", c.AuditFile, c.FortiGate[0].CAFile)
+	}
+	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
+		t.Errorf("active directory = %+v", ad)
 	}
 	if c.MaxResultBytes() != 256<<10 || c.Rate() != 60 {
 		t.Error("defaults wrong")
@@ -35,13 +40,18 @@ func TestLoad(t *testing.T) {
 
 func TestRejects(t *testing.T) {
 	cases := map[string]string{
-		"token in config": `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","token":"abc"}]}`,
-		"bad name":        `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
-		"duplicate":       `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
-		"no credential":   `{"fortigate":[{"name":"a","url":"https://1"}]}`,
-		"relay's own key": `{"fortigate":[{"name":"a","url":"https://1","credential":"dpapi:besfort-relay"}]}`,
-		"pin and ca":      `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
-		"rate":            `{"calls_per_minute":100000,"fortigate":[]}`,
+		"token in config":                      `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","token":"abc"}]}`,
+		"bad name":                             `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
+		"duplicate":                            `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
+		"no credential":                        `{"fortigate":[{"name":"a","url":"https://1"}]}`,
+		"relay's own key":                      `{"fortigate":[{"name":"a","url":"https://1","credential":"dpapi:besfort-relay"}]}`,
+		"relay's own key for a domain":         `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"dpapi:besfort-relay"}]}`,
+		"pin and ca":                           `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
+		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X","password":"abc"}]}`,
+		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
+		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b","credential":"env:X"}]}`,
+		"one account for two domains":          `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"},{"name":"d","url":"ldaps://2","user":"B@c","credential":"env:X"}]}`,
+		"rate":                                 `{"calls_per_minute":100000,"fortigate":[]}`,
 	}
 	for name, s := range cases {
 		if _, err := Load(write(t, s)); err == nil {
@@ -137,6 +147,11 @@ func TestOpenBao(t *testing.T) {
 	}
 	if _, err := Load(write(t, `{`+sw+`}`)); err == nil || strings.Count(err.Error(), `no part "openbao"`) != 3 {
 		t.Errorf("switches without the part: %v", err)
+	}
+	// Nor to a domain controller.
+	const domain = `"active_directory":[{"name":"ad1","url":"ldaps://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
+	if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+domain+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
+		t.Errorf("a domain with the credential of OpenBao: %v", err)
 	}
 	if _, err := Load(write(t, `{`+device+`}`)); err == nil || !strings.Contains(err.Error(), `no part "openbao"`) {
 		t.Errorf("without the part: %v", err)

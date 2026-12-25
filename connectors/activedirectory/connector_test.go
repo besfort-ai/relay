@@ -26,9 +26,17 @@ func TestConnector(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return activedirectory.New(c)
+			conn, err := activedirectory.New(c)
+			if err == nil {
+				activedirectory.SetNowForTest(conn, directory.Now)
+			}
+			return conn, err
 		},
 		ReadPaths: []string{"/bind", "/search"},
 		Query:     []string{"base", "scope", "filter", "attribute", "size", "cookie", "seconds"},
+		Args: map[string][]string{
+			"list_directory_users":        {`{}`, `{"search":"anna","inactive_days":30}`},
+			"get_directory_group_members": {`{"group":"Files Read"}`},
+		},
 	})
 }

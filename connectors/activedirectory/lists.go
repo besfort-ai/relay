@@ -1,0 +1,188 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package activedirectory
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// PageArgs are the arguments every list has.
+type PageArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the domain, as list_devices gives it. Leave out when there is only one."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 200."`
+}
+
+// UserArgs filter the users. All filters apply together.
+type UserArgs struct {
+	PageArgs
+	Search       string `json:"search,omitempty" jsonschema:"Only users with this text in the account name, display name or sign-in name."`
+	Disabled     *bool  `json:"disabled,omitempty" jsonschema:"true: only disabled users. false: only enabled ones."`
+	Locked       bool   `json:"locked,omitempty" jsonschema:"Only users that are locked out right now."`
+	NeverSigned  bool   `json:"never_signed_in,omitempty" jsonschema:"Only users that never signed in, as far as the relay may see."`
+	InactiveDays int    `json:"inactive_days,omitempty" jsonschema:"Only users that have not signed in for this many days. At most 36500. A user who never signed in counts from the day the account was made."`
+	NeverExpires bool   `json:"pwd_never_expires,omitempty" jsonschema:"Only users whose password never expires."`
+}
+
+// GroupArgs filter the groups.
+type GroupArgs struct {
+	PageArgs
+	Search string `json:"search,omitempty" jsonschema:"Only groups with this text in the name."`
+}
+
+// MemberArgs name one group.
+type MemberArgs struct {
+	PageArgs
+	Group string `json:"group" jsonschema:"Name or DN of the group."`
+}
+
+// Page is a part of a longer list.
+type Page[T any] struct {
+	Device string   `json:"device"`
+	Total  int      `json:"total"`
+	Offset int      `json:"offset"`
+	Items  []T      `json:"items"`
+	More   bool     `json:"more"`
+	Notes  []string `json:"notes,omitempty"`
+}
+
+const (
+	noteSignIn = "last_sign_in can be up to 14 days too old, because domain controllers rarely tell each other. A user or computer without it never signed in, unless sign_in_unknown is there. Groups, built-in identities and accounts of other domains never have it."
+	maxDays    = 36500
+)
+
+// tooManyDays is an error for a number of days that makes no sense.
+func tooManyDays(days int) error {
+	if days < 0 || days > maxDays {
+		return &sdk.ArgError{Err: fmt.Errorf("inactive_days must be from 0 to %d", maxDays)}
+	}
+	return nil
+}
+
+// unreadable are the notes about accounts that hide something from the relay.
+func unreadable(all []Account) (notes []string) {
+	count := func(is func(Account) bool) (n int) {
+		for _, a := range all {
+			if is(a) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(func(a Account) bool { return a.StateUnknown }); n > 0 {
+		notes = append(notes, fmt.Sprintf("The relay's account may not read the state of %d of these accounts. They have state_unknown, and filters on the state leave them out.", n))
+	}
+	if n := count(func(a Account) bool { return a.SignInUnknown }); n > 0 {
+		notes = append(notes, fmt.Sprintf("Nobody knows here when %d of these accounts last signed in: the relay's account may not read it, or this domain controller doesn't know. They have sign_in_unknown, and never_signed_in and inactive_days leave them out. Don't take them for unused.", n))
+	}
+	return notes
+}
+
+func page[T any](device string, all []T, a PageArgs, notes ...string) (*Page[T], error) {
+	if a.Offset < 0 || a.Limit < 0 {
+		return nil, &sdk.ArgError{Err: fmt.Errorf("offset and limit must not be negative")}
+	}
+	if a.Limit == 0 {
+		a.Limit = 100
+	}
+	from := min(a.Offset, len(all))
+	to := min(from+min(a.Limit, 200), len(all))
+	return &Page[T]{Device: device, Total: len(all), Offset: a.Offset, Items: append([]T{}, all[from:to]...), More: to < len(all), Notes: notes}, nil
+}
+
+// containing is a search filter for a text in one of the attributes. It escapes the text.
+func containing(text string, attributes ...string) string {
+	if text == "" {
+		return ""
+	}
+	f := "(|"
+	for _, a := range attributes {
+		f += "(" + a + "=*" + ldap.EscapeFilter(text) + "*)"
+	}
+	return f + ")"
+}
+
+// inactive reports whether somebody has surely not signed in for this many days.
+func (a Account) inactive(days int, now time.Time) bool {
+	if a.SignInUnknown {
+		return false
+	}
+	last := a.LastSignIn
+	if last == nil {
+		last = a.Created
+	}
+	return last == nil || now.Sub(*last) > time.Duration(days)*24*time.Hour
+}
+
+// lists are the tools that answer with a list.
+func (c *Connector) lists() []*sdk.Tool {
+	return []*sdk.Tool{
+		sdk.MustTool("list_directory_users", "List Active Directory users",
+			forDirectories+"Lists users with their state, last sign-in and password age, sorted by name, in pages: total counts all matches and more says whether another page follows. Filters: text, disabled, locked, never signed in, inactive for some days, password never expires.",
+			sdk.Read, func(ctx context.Context, a UserArgs) (any, error) {
+				if err := tooManyDays(a.InactiveDays); err != nil {
+					return nil, err
+				}
+				return with(ctx, c, a.Device, func(s *session) (any, error) {
+					all, err := s.accounts("(&(sAMAccountType=805306368)" + containing(a.Search, "sAMAccountName", "displayName", "userPrincipalName") + ")")
+					if err != nil {
+						return nil, err
+					}
+					notes := append([]string{noteSignIn}, unreadable(all)...)
+					all = slices.DeleteFunc(all, func(u Account) bool {
+						return a.Disabled != nil && (u.Disabled == nil || *u.Disabled != *a.Disabled) || a.Locked && !u.Locked || a.NeverSigned && (u.LastSignIn != nil || u.SignInUnknown) ||
+							a.InactiveDays > 0 && !u.inactive(a.InactiveDays, c.now()) || a.NeverExpires && !u.NeverExpires
+					})
+					return page(s.c.Name(), all, a.PageArgs, notes...)
+				})
+			}),
+		sdk.MustTool("list_directory_groups", "List Active Directory groups",
+			forDirectories+"Lists groups with scope and description, sorted by name, in pages. Use get_directory_group_members to see who is in one.",
+			sdk.Read, func(ctx context.Context, a GroupArgs) (any, error) {
+				return with(ctx, c, a.Device, func(s *session) (any, error) {
+					all, err := s.groups("(&(objectCategory=group)" + containing(a.Search, "sAMAccountName", "cn") + ")")
+					if err != nil {
+						return nil, err
+					}
+					return page(s.c.Name(), all, a.PageArgs)
+				})
+			}),
+		sdk.MustTool("get_directory_group_members", "Members of an Active Directory group",
+			forDirectories+"Lists everybody in a group, also through other groups. through names the groups in between; without it the member is in the group itself. Each member appears once. Answers in pages.",
+			sdk.Read, func(ctx context.Context, a MemberArgs) (any, error) {
+				if strings.TrimSpace(a.Group) == "" {
+					return nil, &sdk.ArgError{Err: fmt.Errorf("group must not be empty")}
+				}
+				return with(ctx, c, a.Device, func(s *session) (any, error) {
+					name := ldap.EscapeFilter(a.Group)
+					found, err := s.accounts(fmt.Sprintf("(&(objectCategory=group)(|(sAMAccountName=%s)(cn=%s)(distinguishedName=%s)))", name, name, name))
+					if err != nil {
+						return nil, err
+					}
+					if len(found) != 1 {
+						return nil, fmt.Errorf("%d groups have this name; look it up with list_directory_groups and pass its dn", len(found))
+					}
+					members, err := s.walk(found[0])
+					if err != nil {
+						return nil, err
+					}
+					each := make([]Account, len(members))
+					for i, m := range members {
+						each[i] = m.Account
+					}
+					return page(s.c.Name(), members, a.PageArgs, append([]string{noteSignIn}, unreadable(each)...)...)
+				})
+			}),
+		c.listAdmins(),
+		c.listComputers(),
+	}
+}

@@ -1,0 +1,125 @@
+# Active Directory setup: read-only account
+
+**Not in v0.1.0.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
+
+The relay signs in to a domain controller with an ordinary account and reads over LDAPS.
+It needs no admin rights and no software on the server.
+
+## 1. The account
+
+On a domain controller, or a computer with the Active Directory module for PowerShell:
+
+```powershell
+New-ADUser -Name "besfort" -SamAccountName "besfort" -UserPrincipalName "besfort@example.lan" `
+  -Description "Reads the directory for Besfort" -CannotChangePassword $true `
+  -AccountPassword (Read-Host -AsSecureString "Password") -Enabled $true
+```
+
+- Use a long random password that is used nowhere else.
+- Leave the account in `Domain Users` only. **Never add it to an admin group.** An ordinary
+  account can read users, groups and computers, unless somebody took that right away in your domain.
+- Before the password expires, set a new one and store it as in step 3.
+
+## 2. The certificate
+
+LDAPS works as soon as the domain controller has a certificate for its name, for example
+from Active Directory Certificate Services. The relay never connects without encryption
+and never skips the check. There are two ways to say which certificate is the right one:
+
+- **`ca_file`**, better for most: a PEM file with your own certificate authority. Use the
+  full name of the domain controller in `url`, because the relay checks the name too. It
+  keeps working when the certificate is renewed. Whoever can change this file decides which server
+  the relay trusts, so put it next to the config. On Windows, copy it in a terminal opened with
+  "Run as administrator" if the relay runs as a service. [Why](connect.md#3-look-move-disconnect).
+
+  Every computer in the domain knows your authority. In PowerShell on one of them, find its line, put its
+  thumbprint into the second command, and save the certificate in the form that the relay reads (Base-64):
+
+  ```powershell
+  Get-ChildItem Cert:\LocalMachine\Root | Format-Table Thumbprint, NotAfter, Subject
+  Export-Certificate -Cert (Get-Item Cert:\LocalMachine\Root\THUMBPRINT) -FilePath company-ca.cer
+  certutil -encode company-ca.cer company-ca.pem
+  ```
+- **`pin_sha256`**: the fingerprint of this one certificate. Get it with
+  `besfort fingerprint ldaps://dc1.example.lan`, and compare it with the server itself:
+
+  ```powershell
+  Get-ChildItem Cert:\LocalMachine\My | ForEach-Object {
+    Export-Certificate -Cert $_ -FilePath "$env:TEMP\dc.cer" | Out-Null
+    $_.Subject; (Get-FileHash "$env:TEMP\dc.cer" -Algorithm SHA256).Hash
+  }
+  ```
+
+  The "Thumbprint" that Windows shows is a different, shorter value. After a renewal the relay
+  refuses to connect until you change the pin.
+
+## 3. The relay
+
+`besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
+have none, take the whole `fortigate` part out. Put the domain next to it, or without it:
+
+```json
+{
+  "active_directory": [
+    {
+      "name": "office",
+      "url": "ldaps://dc1.example.lan",
+      "user": "besfort@example.lan",
+      "credential": "dpapi:ad-office",
+      "ca_file": "company-ca.pem"
+    }
+  ]
+}
+```
+
+Store the password on the relay machine, then check:
+
+```sh
+besfort secret set dpapi:ad-office      # Windows, see below for the right terminal
+besfort secret set keychain:ad-office   # macOS
+besfort check
+```
+
+**On Windows the terminal decides who can read the password.** When Claude Desktop or another program of yours starts
+the relay, use a normal one. When the relay runs as a [service](connect.md), use one opened with "Run as administrator".
+The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details, also for Linux with systemd.
+If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read the
+password from there.
+
+When the domain controller refuses the account, `besfort check` says why and what to do, for example that
+its name or password is wrong, that the password has expired or that it is locked.
+**Correct that before you run it again.** Each `besfort check` and each start of the relay is one more try, and a
+domain locks an account after some wrong ones. A relay that already runs tries a refused account only once more.
+
+## What the relay reads
+
+Names, descriptions, account state, sign-in and password dates, groups with their members,
+computers with their system, and the password rules of the domain. The list of attributes is
+fixed in the code. Passwords, their hashes, BitLocker recovery keys and the passwords of local
+administrators are not on it, so the relay doesn't ask for them, even if the account may read them.
+
+It sends only sign-in, search and sign-out. Everything else is refused on the connection
+itself, before it leaves the relay.
+
+## Good to know
+
+- `last_sign_in` can be up to 14 days too old. That is how Active Directory passes it on.
+- The relay says "never signed in" only when the domain controller says so. Some domains hide sign-in dates from
+  ordinary accounts, and a domain controller doesn't always know about sign-ins at another one. Then the answer has
+  `sign_in_unknown` and says for how many accounts. Such an account may be in use every day.
+- Lists hold what the relay's account may see. What the domain hides from it completely is missing without a word.
+- `support_ended` is for Windows up to 10, Windows Server, and versions with long-term support (LTSB, LTSC). For
+  Windows 11 and other systems the relay can't tell, and the answer says so. For Windows 10 it is always the date of
+  its last version. Older versions of Windows 10 ended earlier.
+- The list of accounts with rights over the domain looks at eleven groups of Windows, and the answer names them.
+  Other groups can have far-reaching rights, too, such as DnsAdmins. When nobody is found in Domain Admins or
+  Administrators, a note says that the relay may not see the members.
+- Password rules for single groups (fine-grained password policies) are not read.
+- A description that may hold a password is left out. The relay can miss one, so don't write passwords there. Every
+  account of the domain can read them.
+- Service accounts that Windows manages itself (gMSA) are in no list of users or computers, only among the members
+  of a group.
+- One domain for each entry, and one entry for each account: a wrong password would count once
+  for every entry, and the domain could lock the account. Members from other
+  domains appear with their name or only with their id, and the relay doesn't look into groups from there.
+- Tested with a simulated directory and with one real domain on Windows Server 2025.

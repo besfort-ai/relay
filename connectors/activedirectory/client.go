@@ -8,6 +8,7 @@ package activedirectory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,11 +71,15 @@ type DeviceConfig struct {
 
 // Client reads one domain.
 type Client struct {
-	cfg   DeviceConfig
-	host  string
-	tls   *tls.Config
-	limit int // bytes the relay reads for one tool call
-	now   func() time.Time
+	cfg     DeviceConfig
+	host    string
+	tls     *tls.Config
+	limit   int // bytes the relay reads for one tool call
+	objects int // the same for objects
+	groups  int // groups inside a group that the relay follows
+	now     func() time.Time
+
+	unusable error // why nothing can be asked
 
 	// Only one sign-in at a time: who holds the turn may use what stands below.
 	turn    chan struct{}
@@ -93,11 +99,11 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	fail := func(what string) (*Client, error) {
 		return nil, fmt.Errorf("active directory %s: %s", cfg.Name, what)
 	}
-	u, err := url.Parse(cfg.URL)
+	name, host := cfg.address()
 	switch {
 	case cfg.Name == "":
 		return nil, errors.New("active directory: a domain needs a name")
-	case err != nil || u.Scheme != "ldaps" || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "":
+	case host == "":
 		return fail("url must be just ldaps://host[:port]; LDAP without encryption is not possible")
 	case cfg.User == "" || cfg.Password == "":
 		return fail("user or password is missing") // a domain controller lets a sign-in without a password through as a guest
@@ -106,19 +112,32 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("active directory %s: %w", cfg.Name, err)
 	}
-	t.ServerName = u.Hostname()
-	port := u.Port()
-	if port == "" {
-		port = "636"
-	}
+	t.ServerName = name
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
-	return &Client{cfg: cfg, host: net.JoinHostPort(u.Hostname(), port), tls: t, limit: maxAnswerBytes, now: time.Now, turn: make(chan struct{}, 1)}, nil
+	return &Client{cfg: cfg, host: host, tls: t, limit: maxAnswerBytes, objects: maxObjects, groups: maxGroups, now: time.Now, turn: make(chan struct{}, 1)}, nil
 }
 
 // Name is the domain's name in the relay.
 func (c *Client) Name() string { return c.cfg.Name }
+
+// Unusable is a domain that can't be asked, for example because its password is missing. It stays
+// in the list of devices, and every question to it ends with this error.
+func Unusable(cfg DeviceConfig, why error) *Client {
+	_, host := cfg.address()
+	return &Client{cfg: DeviceConfig{Name: cfg.Name}, host: host, unusable: why}
+}
+
+// address reads the URL: the name of the server, and the same with the port. It takes nothing else
+// than ldaps://host[:port]. Both are empty for everything else.
+func (cfg DeviceConfig) address() (name, host string) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Scheme != "ldaps" || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || strings.ContainsAny(cfg.URL, "?#") {
+		return "", ""
+	}
+	return u.Hostname(), net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "636"))
+}
 
 // allowed reports whether p is exactly one LDAP message that reads and nothing else.
 func allowed(p []byte) bool {
@@ -194,6 +213,9 @@ type session struct {
 	ldap *ldap.Conn
 	root *ldap.Entry
 	base string // the domain, such as DC=example,DC=lan
+
+	members map[string][]Account // what direct found, by group
+	objects int                  // found so far
 }
 
 // open connects and signs in. The caller calls close.
@@ -206,7 +228,7 @@ func (c *Client) open(ctx context.Context) (s *session, close func(), err error)
 		return nil, nil, fmt.Errorf("active directory %s: %w", c.cfg.Name, devicetls.Error(err))
 	}
 	g := &gate{Conn: conn, limit: c.limit}
-	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true)}
+	s = &session{c: c, ctx: ctx, gate: g, ldap: ldap.NewConn(g, true), members: map[string][]Account{}}
 	s.ldap.SetTimeout(c.cfg.Timeout)
 	s.ldap.Start()
 	if err := s.signIn(); err != nil {
@@ -296,7 +318,7 @@ func (s *session) answer(err error) error {
 		c.held, c.refused = nil, false
 		return nil
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; check its name and password, and whether it is locked or expired, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name)
+		c.held = fmt.Errorf("active directory %s: sign in: the domain controller refuses the account; %s, then restart the relay; by itself it tries a refused account at most once more, after 5 minutes, because the domain could lock it", c.cfg.Name, whyRefused(err))
 		c.refused, c.stopped = true, c.refused
 		return c.held
 	case errors.As(err, &code) && code.ResultCode < ldap.ErrorNetwork: // an answer, but not about the account
@@ -310,6 +332,29 @@ func (s *session) answer(err error) error {
 	}
 	c.held = fmt.Errorf("active directory %s: sign in: %w; the domain may count that as a wrong password, so the relay signs in again after 5 minutes at the earliest", c.cfg.Name, s.reason(err))
 	return c.held
+}
+
+// refusals are the numbers of Windows for a sign-in that did not work, as a domain controller
+// writes them into its answer: "..., comment: AcceptSecurityContext error, data 775, v4563".
+var refusals = map[string]string{
+	"52e": "its name or password is wrong: check both",
+	"530": "it may not sign in at this time of day: change its logon hours",
+	"531": "the list of computers in the account does not allow this sign-in: change it",
+	"532": "its password has expired: set a new one and store it for the relay",
+	"533": "it is disabled: enable it",
+	"701": "it has expired: change its end date",
+	"773": "its password has to be changed first: set a new one and store it for the relay",
+	"775": "it is locked: find out what signs in with a wrong password, and unlock it",
+}
+
+var refusal = regexp.MustCompile(`AcceptSecurityContext error, data ([0-9a-f]{3}),`)
+
+// whyRefused uses only the number from the server's words.
+func whyRefused(err error) string {
+	if m := refusal.FindStringSubmatch(err.Error()); m != nil && refusals[m[1]] != "" {
+		return refusals[m[1]]
+	}
+	return "check its name and password, and whether it is locked or expired"
 }
 
 // failed says what went wrong. The library's own errors can quote the server, so only the
@@ -352,6 +397,9 @@ func (s *session) search(base string, scope int, filter string, attributes []str
 		found, err := s.ldap.Search(r)
 		if err != nil {
 			return s.failed("search", err)
+		}
+		if s.objects += len(found.Entries); s.objects > s.c.objects {
+			return fmt.Errorf("active directory %s: search: %w", s.c.cfg.Name, errTooManyThings)
 		}
 		for _, e := range found.Entries {
 			if err := each(e); err != nil {

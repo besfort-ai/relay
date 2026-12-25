@@ -40,16 +40,18 @@ import (
 const password = "right-7Kq2mW9x" // made up for the simulated directory
 
 type lab struct {
-	t    *testing.T
-	dir  *directory.Server
-	conn *activedirectory.Connector
-	pin  string
-	cert []byte
-	url  string
-	slow atomic.Bool  // searches take five seconds
-	full atomic.Bool  // searches end with "too many", and with words of the server
-	open atomic.Int32 // connections
+	t     *testing.T
+	dir   *directory.Server
+	conn  *activedirectory.Connector
+	pin   string
+	cert  []byte
+	url   string
+	slow  atomic.Bool  // searches take five seconds
+	again atomic.Bool  // a long list begins at its start each time
+	full  atomic.Bool  // searches end with "too many", and with words of the server
+	open  atomic.Int32 // connections
 
+	words   atomic.Value // of the server, with answer
 	signIns atomic.Int32 // that reached the server
 	answer  atomic.Int32 // to a sign-in, as an HTTP status, if not the usual one
 	hold    sync.RWMutex // while it is locked, sign-ins get no answer
@@ -99,6 +101,15 @@ func newLab(t *testing.T, people int) *lab {
 		if b.slow.Load() && r.URL.Path == "/search" {
 			time.Sleep(5 * time.Second)
 		}
+		if b.again.Load() && strings.Contains(r.URL.RawQuery, "member") {
+			q := r.URL.Query()
+			for i, a := range q["attribute"] {
+				if strings.HasPrefix(a, "member;range=") {
+					q["attribute"][i] = "member;range=0-*"
+				}
+			}
+			r.URL.RawQuery = q.Encode()
+		}
 		if b.full.Load() && r.URL.Path == "/search" {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte("words of the server"))
@@ -115,6 +126,9 @@ func newLab(t *testing.T, people int) *lab {
 			}
 			if code := b.answer.Load(); code != 0 {
 				w.WriteHeader(int(code))
+				if words, ok := b.words.Load().(string); ok {
+					_, _ = w.Write([]byte(words))
+				}
 				return
 			}
 		}
@@ -139,6 +153,7 @@ func (l *lab) connect(pin, password string) *activedirectory.Connector {
 	if err != nil {
 		l.t.Fatal(err)
 	}
+	activedirectory.SetNowForTest(conn, directory.Now)
 	return conn
 }
 
@@ -308,6 +323,11 @@ func TestNoPartOfAnAnswerIsUsed(t *testing.T) {
 	if err := c.Try(t.Context(), nothing); !errors.Is(err, activedirectory.ErrIncomplete) {
 		t.Errorf("more than the relay reads: %v", err)
 	}
+	few := l.client(l.pin, password)
+	few.LimitObjects(1) // the domain itself is one
+	if _, err := call[accounts](l, must(activedirectory.New(few)), "list_directory_users", `{}`); !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "objects, the most the relay reads") {
+		t.Errorf("more objects than the relay reads: %v", err)
+	}
 	l.full.Store(true)
 	if err := l.client(l.pin, password).Try(t.Context(), nothing); !errors.Is(err, activedirectory.ErrIncomplete) || strings.Contains(err.Error(), "words") {
 		t.Errorf("cut by the server: %v", err)
@@ -334,6 +354,11 @@ func TestConnection(t *testing.T) {
 	cfg.Timeout = 900 * time.Millisecond
 	if err := must(activedirectory.NewClient(cfg)).Try(t.Context(), func(*ldap.Conn) error { return nil }); err != nil || !strings.Contains(l.dir.Requests()[len(l.dir.Requests())-1], "seconds=1") {
 		t.Errorf("a short time limit: %v, %q", err, l.dir.Requests())
+	}
+	if ds := l.conn.Devices(); len(ds) != 1 || ds[0].Type != "Active Directory" || ds[0].URL != "ldaps://"+ds[0].Address || ds[0].Address == "" {
+		t.Errorf("what a server hears of it: %+v", ds)
+	} else if v, err := ds[0].Check(t.Context()); err != nil || !strings.HasPrefix(v, "functional level Windows Server ") {
+		t.Errorf("the check says %q, %v", v, err)
 	}
 	for _, c := range []activedirectory.DeviceConfig{
 		{Name: "a", URL: "ldap://dc1.example", User: "u", Password: "p"}, {Name: "a", URL: "ldaps://dc1.example/x", User: "u", Password: "p"},
@@ -401,6 +426,35 @@ func (s *signer) ask(what string, calls int, want string, signIns int32) {
 }
 
 const refused, silent = "refuses the account", "did not answer in time; the domain may count that"
+
+// A domain controller says why it refuses an account, in a number.
+func TestWhyAnAccountIsRefused(t *testing.T) {
+	for words, want := range map[string]string{
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 52e, v4563":  "its name or password is wrong",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 530, v4563":  "this time of day",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 531, v4563":  "list of computers",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 532, v4563":  "its password has expired",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 533, v4563":  "it is disabled",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 701, v4563":  "it has expired",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 773, v4563":  "changed first",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 775, v4563":  "it is locked",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 999, v4563":  "check its name and password, and whether",
+		"80090308: LdapErr: DSID-0C090569, comment: AcceptSecurityContext error, data 775words, x": "check its name and password, and whether",
+		"data 775, words": "check its name and password, and whether",
+	} {
+		s := newSigner(t, 20*time.Second)
+		s.words.Store(words)
+		s.answer.Store(http.StatusUnauthorized)
+		for range 2 { // the second call hears the same without another sign-in
+			if err := s.try(t.Context()); err == nil || !strings.Contains(err.Error(), refused+"; ") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "LdapErr") || strings.Contains(err.Error(), "words") {
+				t.Errorf("%s: %v", words, err)
+			}
+		}
+		if n := s.signIns.Load(); n != 1 {
+			t.Errorf("%s: %d sign-ins", words, n)
+		}
+	}
+}
 
 // A domain counts the wrong passwords and locks the account, for everybody who uses it.
 func TestARefusedAccountIsNotTriedAgain(t *testing.T) {
@@ -627,7 +681,7 @@ func TestLargeObjects(t *testing.T) {
 		}
 		return n, err
 	}
-	for range 50 {
+	for range 10 {
 		if _, err := io.ReadFull(g, b); err != nil || !bytes.Equal(b, object) {
 			t.Fatalf("a changed object, or %v", err)
 		}
@@ -636,8 +690,36 @@ func TestLargeObjects(t *testing.T) {
 	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
 		t.Fatal(err)
 	}
-	if n, err := page(); n != 106 || err == nil || !strings.Contains(err.Error(), "one page of it has more than 2000000 values") {
+	if n, err := page(); n != 16 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it has more than 300000 values") {
 		t.Errorf("%d objects in one page: %v", n, err)
+	}
+	// So are a few very large ones.
+	large := append([]byte{0x30, 0x83, 0x30, 0, 4, 4, 0x83, 0x2f, 0xff, 0xff}, make([]byte, 0x2fffff)...)
+	from, to := net.Pipe()
+	defer to.Close()
+	go func() {
+		for {
+			if _, err := to.Write(large); err != nil {
+				return
+			}
+		}
+	}()
+	g, b = activedirectory.SignedIn(from, 1<<30), make([]byte, len(large))
+	for range 10 {
+		if _, err := io.ReadFull(g, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, to) }()
+	if _, err := g.Write([]byte{0x30, 5, 2, 1, 1, 0x42, 0}); err != nil { // a new request
+		t.Fatal(err)
+	}
+	if n, err := page(); n != 11 || !errors.Is(err, activedirectory.ErrIncomplete) || !strings.Contains(err.Error(), "one page of it is larger than 32 MB") {
+		t.Errorf("%d large objects in one page: %v", n, err)
+	}
+	l := newLab(t, 3)
+	if bytes, objects := l.client(l.pin, password).Limits(); bytes != 512<<20 || objects != 300_000 {
+		t.Errorf("a new client reads up to %d bytes and %d objects for one call", bytes, objects)
 	}
 }
 
@@ -658,5 +740,31 @@ func TestWhichDomain(t *testing.T) {
 	}
 	if n := l.signIns.Load(); n != 1 {
 		t.Errorf("%d sign-ins for one good question", n)
+	}
+}
+
+// The list of devices shows an address only when it is a right one.
+func TestAddressInTheList(t *testing.T) {
+	for url, want := range map[string]string{
+		"ldaps://dc1.example": "dc1.example:636", "ldaps://dc1.example:3269/": "dc1.example:3269", "ldaps://[2001:db8::1]": "[2001:db8::1]:636",
+		"ldaps://besfort:hunter22@dc1.example": "", "ldaps://besfort:4815/x@dc1.example": "", "ldaps://besfort:4815?x@dc1.example": "", "ldaps://besfort:4815#x@dc1.example": "",
+		"ldaps://Hunter2?x@dc1.example": "", "ldaps://Hunter2#x@dc1.example": "", "ldaps://Hunter2#": "", "ldaps://Hunter2?": "",
+		"ldaps://Hunter2/x@dc1.example": "", "ldap://dc1.example": "", "dc1.example": "", "ldaps://besfort:hunter%zz@dc1.example": "", "": "",
+	} {
+		cfg := activedirectory.DeviceConfig{Name: "a", URL: url, User: "u", Password: "p", PinSHA256: strings.Repeat("ab", 32)}
+		if _, err := activedirectory.NewClient(cfg); (err == nil) != (want != "") || err != nil && strings.Contains(err.Error(), "hunter") {
+			t.Errorf("%q: %v", url, err)
+		}
+		c, err := activedirectory.New(activedirectory.Unusable(cfg, errors.New("it is not set up")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := ""
+		if want != "" {
+			link = "ldaps://" + want
+		}
+		if d := c.Devices(); len(d) != 1 || d[0].Name != "a" || d[0].Address != want || d[0].URL != link {
+			t.Errorf("%q: the list shows %+v", url, d)
+		}
 	}
 }
