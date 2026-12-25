@@ -43,6 +43,9 @@ type Harness struct {
 	// Args lists the arguments to call a tool with. Without an entry the tool
 	// is called once, with no arguments.
 	Args map[string][]string
+	// NoReason lists the paths of [Harness.ReadPaths] whose answer every tool can go on without, and none says why it
+	// is missing. The check of large answers can't see there whether the connector counts, so it needs a test of its own.
+	NoReason []string
 }
 
 // Simulation is a simulated device.
@@ -76,6 +79,7 @@ const (
 	CheckReadOnly = "read-only"
 	CheckSecrets  = "secrets"
 	CheckAudit    = "audit"
+	CheckLarge    = "large"
 )
 
 // Problem is one broken promise.
@@ -98,6 +102,7 @@ var checks = []struct {
 }{
 	{CheckSecrets, (*suite).checkSecrets},
 	{CheckAudit, (*suite).checkAudit},
+	{CheckLarge, (*suite).checkLarge},
 	{CheckReadOnly, (*suite).checkReadOnly}, // last, it looks at the requests of all checks
 }
 

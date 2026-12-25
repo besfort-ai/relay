@@ -6,12 +6,14 @@ package connectortest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -50,26 +52,34 @@ func (s *suite) lab(o labOptions) *lab {
 	return l
 }
 
-// try calls a tool while the device spoils its answers for one address, and
+// reach calls a tool while the device spoils its answers for one address, and
 // returns the result and the audit line. A connector may remember an answer or
 // that it signed in. Then a new one is tried, so that the spoiled answer arrives.
-func (s *suite) try(l *lab, c *call, address string, spoil answerFunc) (*lab, result, string) {
+func (s *suite) reach(l *lab, c *call, address string, spoil answerFunc) (*lab, result, string, bool) {
 	for range 2 {
 		l.log.take()
 		l.device.spoil(address, spoil)
 		res := l.call(c)
 		if l.device.reached() {
-			return l, res, l.log.take()
+			return l, res, l.log.take(), true
 		}
 		fresh := s.lab(labOptions{})
 		if fresh == nil {
-			return l, result{}, ""
+			return l, result{}, "", false
 		}
 		l.close()
 		l = fresh
 	}
-	s.failf(c.tool, "does not always read %s, so nothing could be planted there", address)
-	return l, result{}, ""
+	return l, result{}, "", false
+}
+
+// try is reach, and a call that doesn't read the address is a problem.
+func (s *suite) try(l *lab, c *call, address string, spoil answerFunc) (*lab, result, string) {
+	l, res, line, ok := s.reach(l, c, address, spoil)
+	if !ok {
+		s.failf(c.tool, "does not always read %s, so nothing could be planted there", address)
+	}
+	return l, res, line
 }
 
 // checkSecrets: secrets in the device's answers and the connector's own
@@ -221,6 +231,48 @@ func holds(s, planted string) bool {
 		}
 	}
 	return false
+}
+
+// checkLarge: an answer with too many entries is refused before anything is made of it. A tool may go on without an
+// answer and not say why, so it is enough that one call says it for each address. A device with a protocol of its own
+// needs a test of its own.
+func (s *suite) checkLarge() {
+	l := s.lab(labOptions{})
+	if l == nil {
+		return
+	}
+	defer func() { l.close() }()
+	if !l.device.speaksHTTP {
+		return
+	}
+	for _, entry := range []string{"0", "{}"} {
+		full := []byte(`{"rows":[` + entry + strings.Repeat(","+entry, devicejson.MostEntries) + `]}`)
+		spoil := func(w http.ResponseWriter, _ *http.Request, real answer) {
+			answer{real.code, real.header, full}.write(w)
+		}
+		says, tool := map[string]bool{}, map[string]string{}
+		for _, c := range s.calls {
+			for _, address := range c.addresses {
+				if says[address] {
+					continue
+				}
+				var res result
+				var reached bool // checkSecrets reports it when not
+				if l, res, _, reached = s.reach(l, c, address, spoil); reached {
+					says[address], tool[address] = strings.Contains(res.text, devicejson.TheMost), c.tool
+				}
+			}
+		}
+		for _, address := range slices.Sorted(maps.Keys(says)) {
+			path, _, _ := strings.Cut(address, "?")
+			switch silent := slices.Contains(s.h.NoReason, path); {
+			case silent && says[address]:
+				s.failf(tool[address], "%s is listed in NoReason, but the tool says why its answer is missing", path)
+			case !silent && !says[address]:
+				s.failf(tool[address], "doesn't say that an answer with too many entries from %s is more than the relay reads. Use devicejson.Read", address)
+			}
+		}
+	}
 }
 
 // checkReadOnly: the device only ever receives GET requests to known addresses,

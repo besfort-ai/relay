@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/devicejson"
 )
 
 // A backup with more than this is refused, so that no file can keep the relay busy for ever.
@@ -324,7 +326,7 @@ func (b *backup) read(text []byte) error {
 					return badBackup("it holds an entry twice, at line %d", line)
 				}
 				top.names[words[1]] = true
-				if part := backupParts[top.name]; part.optional && len(top.names) > mostEntries {
+				if part := backupParts[top.name]; part.optional && len(top.names) > devicejson.MostEntries {
 					b.leaveOut(open)
 					top.name, next.name = "", ""
 				} else if !part.optional && len(top.names) > maxEntries {

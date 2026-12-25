@@ -50,6 +50,7 @@ func TestBadConnectors(t *testing.T) {
 		{"asks the device before any call", connectortest.CheckAudit},
 		{"asks the device again after a call", connectortest.CheckAudit},
 		{"does not say which device it asks", connectortest.CheckAudit},
+		{"makes something of each entry before it counts", connectortest.CheckLarge},
 		{"sends a POST", connectortest.CheckReadOnly},
 		{"sends a POST when it is refused", connectortest.CheckReadOnly},
 		{"sends a POST after a later broken answer", connectortest.CheckReadOnly},
@@ -157,6 +158,24 @@ func TestGoodConnector(t *testing.T) {
 	for _, good := range []string{"", "remembers an answer", "remembers the version in Check", waitsWithTwo} {
 		for _, p := range connectortest.Problems(toyHarness(good), t.TempDir()) {
 			t.Errorf("%q: %s", good, p)
+		}
+	}
+}
+
+// An address whose missing answer no tool explains can be listed, but not one where a tool does.
+func TestNoReason(t *testing.T) {
+	t.Parallel()
+	for bad, wants := range map[string]bool{"": true, "makes something of each entry before it counts": false} {
+		h := toyHarness(bad)
+		h.NoReason = h.ReadPaths
+		problems := connectortest.Problems(h, t.TempDir())
+		if len(problems) > 0 != wants {
+			t.Errorf("%q: %d problems", bad, len(problems))
+		}
+		for _, p := range problems {
+			if p.Check != connectortest.CheckLarge || !strings.Contains(p.String(), "is listed in NoReason") {
+				t.Errorf("%q: %s", bad, p)
+			}
 		}
 	}
 }

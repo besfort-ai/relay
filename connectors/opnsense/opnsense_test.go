@@ -389,7 +389,11 @@ func TestStrangeAnswers(t *testing.T) {
 	if _, err := call(t, c, "list_interfaces", `{}`); err == nil || !strings.Contains(err.Error(), "HTTP 302") || asked != 1 {
 		t.Errorf("a redirect: %v, asked %d times", err, asked)
 	}
-	_, c, _, _ = start(t, 0, func(w http.ResponseWriter, _ *http.Request) {
+	_, c, _, _ = start(t, 0, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/system_information") { // it has a limit of its own
+			_, _ = io.WriteString(w, `{"name":"edge","versions":["OPNsense 26.7.11-amd64"]}`)
+			return
+		}
 		part := []byte(strings.Repeat(" ", 1<<20))
 		for range 33 {
 			_, _ = w.Write(part)
@@ -398,6 +402,52 @@ func TestStrangeAnswers(t *testing.T) {
 	})
 	if _, err := call(t, c, "list_interfaces", `{}`); !errors.Is(err, opnsense.ErrIncomplete) || !strings.Contains(err.Error(), "larger than 32 MB") {
 		t.Errorf("a very long answer: %v", err)
+	}
+}
+
+// What is in an answer is counted before anything is made of it.
+func TestAnswersFullOfEntries(t *testing.T) {
+	version := `{"name":"edge","versions":["OPNsense 26.7.11-amd64"]}`
+	for name, x := range map[string]struct{ tool, version, body, want string }{
+		"entries":             {"list_firewall_rules", version, `{"total":1,"rows":[0` + strings.Repeat(",0", 50_000) + `]}`, "more than 50000 entries"},
+		"entries, forwards":   {"list_nat_rules", version, `{"total":1,"rows":[0` + strings.Repeat(",0", 50_000) + `]}`, "more than 50000 entries"},
+		"objects":             {"list_address_objects", version, `{"total":1,"rows":[{"a":[{}` + strings.Repeat(",{}", 300_000) + `]}]}`, "more than 300000 objects"},
+		"values":              {"list_interfaces", version, `{"total":1,"rows":[{"a":[0` + strings.Repeat(",0", 1_500_000) + `]}]}`, "more than 1500000 values"},
+		"entries, version":    {"get_device_status", `{"versions":[0` + strings.Repeat(",0", 50_000) + `]}`, "", "more than 50000 entries"},
+		"a very long version": {"get_device_status", `{"versions":["` + strings.Repeat("a", 1<<20) + `"]}`, "", "larger than 1 MB"},
+	} {
+		_, c, _, _ := start(t, 0, func(w http.ResponseWriter, r *http.Request) {
+			answer := x.body
+			if strings.HasSuffix(r.URL.Path, "/system_information") {
+				answer = x.version
+			}
+			_, _ = io.WriteString(w, answer)
+		})
+		if _, err := call(t, c, x.tool, `{}`); !errors.Is(err, opnsense.ErrIncomplete) || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: %v, want %q", name, err, x.want)
+		}
+	}
+}
+
+// A large answer waits for its turn before the relay reads it, a small one doesn't.
+func TestRoomBeforeALargeAnswer(t *testing.T) {
+	for more, want := range map[int]int{0: 0, 2000: 1} {
+		_, c, _, _ := start(t, more, nil)
+		var tool *sdk.Tool
+		for _, x := range c.Tools() {
+			if x.Name == "list_firewall_rules" {
+				tool = x
+			}
+		}
+		waited, full := 0, error(nil)
+		ctx := sdk.OnRoom(t.Context(), func() error { waited++; return full })
+		if _, err := tool.Call(ctx, json.RawMessage(`{}`)); err != nil || waited != want {
+			t.Errorf("%d more rules: waited %d times, want %d: %v", more, waited, want, err)
+		}
+		full = context.DeadlineExceeded
+		if _, err := tool.Call(ctx, json.RawMessage(`{}`)); want > 0 && (!errors.Is(err, full) || !strings.Contains(err.Error(), "busy with other large answers")) {
+			t.Errorf("no room: %v", err)
+		}
 	}
 }
 

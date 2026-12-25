@@ -126,6 +126,9 @@ const (
 // together is how many switches are asked at the same time.
 const together = 8
 
+// largeTogether is how many of them can have a large table at the same time. The relay counts only calls.
+const largeTogether = 2
+
 // Find asks all switches where they saw this address.
 func (c *Connector) Find(ctx context.Context, address string) (*Found, error) {
 	want, err := wantedMAC(address)
@@ -137,7 +140,7 @@ func (c *Connector) Find(ctx context.Context, address string) (*Found, error) {
 		return nil, err
 	}
 	all := make([]*seen, len(c.order))
-	turn := make(chan struct{}, together)
+	turn, large := make(chan struct{}, together), make(chan struct{}, largeTogether)
 	// The answer comes also when some switches are slow: each gets half of the time, and all together a bit
 	// less than there is.
 	total := readTime
@@ -165,6 +168,24 @@ func (c *Connector) Find(ctx context.Context, address string) (*Found, error) {
 			}
 			one, stop := context.WithTimeout(asking, total/2)
 			defer stop()
+			has := false
+			defer func() {
+				if has {
+					<-large
+				}
+			}()
+			outer := one
+			one = sdk.OnRoom(one, func() error {
+				if !has {
+					select {
+					case large <- struct{}{}:
+						has = true
+					case <-outer.Done():
+						return outer.Err()
+					}
+				}
+				return sdk.Room(outer)
+			})
 			// When the time is over, some errors say something else, such as that nobody is there.
 			if all[i] = c.devices[name].find(one, want); all[i].err != nil && one.Err() != nil {
 				all[i].err = fmt.Errorf("switch %s: it did not give the whole answer in time", name)

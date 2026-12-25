@@ -4,6 +4,8 @@
 package checks_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -26,5 +28,20 @@ func TestLongestName(t *testing.T) {
 		if text := string(res.JSON); !strings.Contains(text, want) || (len(res.Warnings) == 0) != shown {
 			t.Errorf("%d bytes: %s, %v", n, text, res.Warnings)
 		}
+	}
+}
+
+// A call that is over ends the work on a long review at once.
+func TestSentencesAfterTheEnd(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	findings, gaps, notes := []checks.Finding{{Object: checks.Name("a")}}, []checks.Gap{{Reason: checks.Name("a")}}, []string{checks.Name("a")}
+	for _, err := range []error{checks.Sentences(ctx, findings, nil, nil), checks.Sentences(ctx, nil, gaps, nil), checks.Sentences(ctx, nil, nil, notes)} {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("%v", err)
+		}
+	}
+	if findings[0].Object != checks.Name("a") || gaps[0].Reason != checks.Name("a") || notes[0] != checks.Name("a") {
+		t.Errorf("it went on: %q %q %q", findings, gaps, notes)
 	}
 }

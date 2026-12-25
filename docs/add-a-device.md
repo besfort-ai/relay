@@ -54,6 +54,7 @@ at what the AI client, the audit file and the device see:
 |---|---|
 | `secrets` | leave out passwords and keys, and never quote the device or its own credential in an error, also in `Check` of `Devices` |
 | `audit` | ask the device for a tool only during its call, so that every request belongs to an audit line, and name the device with `sdk.Asks` before the first request |
+| `large` | refuse an answer with more than 50,000 entries before it makes anything of them. `devicejson.Read` does that |
 | `read-only` | send only `GET` requests, only to the addresses in `ReadPaths`, with nothing after the `?` that isn't in `Query` |
 
 They can't check everything. These points need tests of your own, and the example has one for each:
@@ -69,8 +70,10 @@ They can't check everything. These points need tests of your own, and the exampl
 - **What an answer means:** a missing or cut list is an error and never an empty list. "No rules" and
   "the rules didn't arrive" are not the same. A missing value is unknown, not "off" or 0.
 
-Can an answer of your device be large, such as thousands of rules? Then call `sdk.Room` when it is there and before you decode
-it. The relay lets only four calls at a time do that work, so that many devices at once need less memory. A waiting call still keeps the text of its answer.
+Can an answer of your device be large, such as thousands of rules? `devicejson.Read` lets it wait for its turn
+before it is decoded. The relay does that work for only two calls at a time, so that many devices at once need
+less memory. A waiting call still keeps the text of its answer. When your device doesn't send JSON, call
+`sdk.Room` yourself, when the answer is there and before you decode it.
 
 The example has one device. One connector holds all devices of its kind, so when there can be
 several, a tool takes the argument `device`. The
@@ -79,7 +82,8 @@ device, and a `Connector` that finds the right one. `Devices` lists all of them 
 The shared checks know only one device. So test with two that a call reaches the one it names and
 not the other, and that a wrong name is an error.
 
-When your device doesn't speak HTTP, `Serve` in the simulation translates, as in the
+When your device doesn't speak HTTP, the check `large` doesn't look at it: count what arrives in your own code, and
+test it. `Serve` in the simulation translates, as in the
 [test of the Active Directory connector](../connectors/activedirectory/connector_test.go).
 When it isn't read with `GET` requests, the `read-only` check needs a test of its own, too. Say so in
 an issue before you start.

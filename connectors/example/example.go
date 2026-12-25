@@ -7,8 +7,6 @@ package example
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -136,8 +135,8 @@ func (c *Connector) get(ctx context.Context, path string, into any) error {
 	if len(body) > maxAnswer {
 		return fmt.Errorf("%s: the answer is too large", c.name)
 	}
-	if json.Unmarshal(body, into) != nil {
-		return errors.New(c.name + ": the device sent a broken answer") // without the answer itself
+	if err := devicejson.Read(ctx, body, into); err != nil { // not json.Unmarshal: this one has the limits of the relay
+		return fmt.Errorf("%s: %w", c.name, err)
 	}
 	return nil
 }

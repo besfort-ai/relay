@@ -325,7 +325,11 @@ func (s *session) walk(group Account) ([]Member, error) {
 			seen[key] = true
 			all = append(all, Member{Account: m, Through: at.through})
 			if m.Kind == kindGroup {
-				next = append(next, step{m, append(slices.Clone(at.through), m.Name)})
+				through := append(slices.Clone(at.through), m.Name)
+				if len(strings.Join(through, "")) > maxPath {
+					return nil, fmt.Errorf("active directory %s: %w", s.c.cfg.Name, errLongPath)
+				}
+				next = append(next, step{m, through})
 			}
 		}
 	}
@@ -363,6 +367,9 @@ func (s *session) direct(group Account) ([]Account, error) {
 				for _, dn := range a.Values {
 					if !seen[strings.ToLower(dn)] {
 						seen[strings.ToLower(dn)] = true
+						if s.unseen++; s.unseen > s.c.unseen {
+							return errTooManyUnseen
+						}
 						members = append(members, Account{Name: firstName(dn), Kind: "not readable, or in another domain", DN: dn, StateUnknown: true, SignInUnknown: true})
 					}
 				}

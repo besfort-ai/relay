@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 var (
@@ -46,8 +48,10 @@ const (
 	attempts       = 3
 	minPassword    = 8 // RFC 3414, section 11.2
 	defaultTimeout = 10 * time.Second
-	maxRows        = 500_000  // in one session
-	maxBytes       = 64 << 20 // in one session
+	maxRows        = 250_000  // in one session. A row with a long name counts as several
+	maxBytes       = 32 << 20 // in one session
+	longName       = 32       // numbers in the name of a row. Those the relay reads mostly have fewer
+	manyRows       = 10_000   // from here on, only a few sessions go on at the same time
 	repetitions    = 25       // rows in one answer
 	maxMessage     = 65507    // the most a UDP datagram holds
 )
@@ -57,6 +61,7 @@ type Client struct {
 	cfg      Config
 	maxRows  int
 	maxBytes int
+	manyRows int
 
 	mu     sync.Mutex
 	engine *engine // nil until the device was asked for it
@@ -97,7 +102,9 @@ func NewClient(cfg Config) (*Client, error) {
 	return newClient(cfg), nil
 }
 
-func newClient(cfg Config) *Client { return &Client{cfg: cfg, maxRows: maxRows, maxBytes: maxBytes} }
+func newClient(cfg Config) *Client {
+	return &Client{cfg: cfg, maxRows: maxRows, maxBytes: maxBytes, manyRows: manyRows}
+}
 
 // Session is one run of questions to a device. It must not be used by several goroutines at once.
 type Session struct {
@@ -204,8 +211,13 @@ func (s *Session) walk(open []*cursor, each func(table int, index OID, v Value) 
 			if slices.Compare(r.OID, c.from) <= 0 {
 				return fmt.Errorf("%w: the device repeats itself", ErrIncomplete)
 			}
-			if s.rows++; s.rows > s.c.maxRows {
+			if s.rows += 1 + len(r.OID)/longName; s.rows > s.c.maxRows {
 				return fmt.Errorf("%w: it has more than %d rows, the most the relay reads at once", ErrIncomplete, s.c.maxRows)
+			}
+			if s.rows > s.c.manyRows { // the rows count, not the bytes of the answer
+				if err := sdk.Room(s.ctx); err != nil {
+					return err
+				}
 			}
 			err := each(c.number, r.OID[len(c.table):], r.Value)
 			if err != nil && !errors.Is(err, Stop) {

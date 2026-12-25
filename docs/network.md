@@ -75,7 +75,7 @@ request after the other:
 | Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
 
 **With a large network** the answers grow more than the number of requests. The review of a FortiGate with 3,000 rules still
-takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 people takes 34 searches, and reads about 3 MB.
+takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 people takes 39 searches, and reads about 3 MB.
 
 **With a Besfort server,** the relay also looks about once a minute whether each device answers, day and
 night. That is 1 request to a FortiGate or an OPNsense, 2 to a switch, and 1 sign-in with 2 searches to a domain

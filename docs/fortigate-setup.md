@@ -235,9 +235,10 @@ is the most that the relay had in use:
 | review of 10 at the same time | 4 seconds, 65 MB | 70 seconds, 500 MB |
 | rules of 50 at the same time | 9 seconds, 160 MB | 45 seconds, 1.3 GB |
 
-The time of a real FortiGate comes on top. Of all calls, four work on a large answer at the same time, and the others wait for
-their turn. A waiting call keeps the text of its answer, so with more FortiGates at the same time the memory still grows, only
-more slowly. A call ends after two minutes at the latest: with many large FortiGates, ask for the reviews one after the other.
+The time of a real FortiGate comes on top. The numbers are from v0.2.0, where four calls worked on a large answer at the same
+time. Newer versions let two do that, so several at once need less memory. The others wait for their turn. A waiting call
+keeps the text of its answer, so with more FortiGates at the same time the memory still grows, only more slowly. A call ends
+after two minutes at the latest: with many large FortiGates, ask for the reviews one after the other.
 
 ### Certificate changed
 

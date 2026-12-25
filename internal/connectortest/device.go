@@ -56,6 +56,7 @@ type answerFunc func(w http.ResponseWriter, r *http.Request, real answer)
 type device struct {
 	url         string
 	certificate []byte
+	speaksHTTP  bool
 	stop        func()
 
 	mu       sync.Mutex
@@ -120,6 +121,7 @@ func startDevice(sim Simulation) (*device, error) {
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.TLS = config
 	srv.StartTLS()
+	d.speaksHTTP = true
 	d.url, d.stop = srv.URL, func() { srv.CloseClientConnections(); srv.Close() }
 	return d, nil
 }

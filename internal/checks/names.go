@@ -119,13 +119,22 @@ func Sentence(ctx context.Context, s string) string {
 // is over, because sentences are missing then.
 func Sentences(ctx context.Context, findings []Finding, gaps []Gap, notes []string) error {
 	for i := range findings {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		f := &findings[i]
 		f.Object, f.Title, f.Detail = Sentence(ctx, f.Object), Sentence(ctx, f.Title), Sentence(ctx, f.Detail)
 	}
 	for i := range gaps {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		gaps[i].Reason = Sentence(ctx, gaps[i].Reason)
 	}
 	for i := range notes {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		notes[i] = Sentence(ctx, notes[i])
 	}
 	return ctx.Err()
