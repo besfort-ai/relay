@@ -389,7 +389,21 @@ var (
 	curlTogether = regexp.MustCompile(`[\s,\[(](?:"` + one + `[ \t]*[^":\n]*:((?:[^"\\\n]|\\[^\n])+)|\\+"` + one + `[ \t]*[^":\n]*:(` + escaped + `)|\\*'` + one + `[ \t]*[^':\n]*:([^'\n]+))`)
 	// The same, with more of the password behind the second quote.
 	curlBehind = regexp.MustCompile(`[\s,\[(]["']` + one + `[ \t]*[^\s:"']*:(` + inWord + `+)`)
+	// The program and its arguments can stand apart: in two fields, or with other lines of a list between them.
+	// Another program with an option "-u" between them means that the arguments are its own.
+	curlName = regexp.MustCompile(`(?i)\bcurl\b`)
+	// Its name in an address, such as hub.docker.com, is no program.
+	otherProgram = regexp.MustCompile(`(?i)\b(?:docker|podman|ps|sudo)(?:\.exe)?(?:$|[^\pL\pN_.]|\.(?:\s|$))`)
+	// Each argument in a line of its own, as in YAML.
+	curlItems = regexp.MustCompile(`\n[ \t]*-[ \t]+["']?(?:-` + letters + `|` + long + `)["']?[ \t]*\r?\n[ \t]*-[ \t]+` + signIn)
+	// Where a field with all arguments begins. A field that begins with a word is about another program.
+	curlField = regexp.MustCompile(`(?i:\b(?:args|arguments|command|cmd|params|parameters))\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:-|https?:)`)
+	// An option in such a field.
+	curlInField = regexp.MustCompile(`(?:^|[\s"'=:])` + one + `[ \t]*` + signIn)
 )
+
+// argumentsNear is how far behind the name of the program its password can begin, in bytes.
+const argumentsNear = 1000
 
 const (
 	// Another option at the start of a line, also in a mail that quotes it, or short ones alone in their line.
@@ -404,26 +418,60 @@ const (
 
 // curlUser finds each password in "curl --user name:password". In quotes it goes up to the last one.
 func curlUser(text string) (found [][2]int) {
-	look := func(command, option *regexp.Regexp) {
+	add := func(start int, m []int, ok func(at int) bool) {
+		for i := 2; i < len(m); i += 2 {
+			if m[i] < 0 || !ok(start+m[i]) {
+				continue
+			}
+			if _, is := valueAt(text, start+m[i], start+m[i+1]); is {
+				found = append(found, [2]int{start + m[i], start + m[i+1]})
+			}
+		}
+	}
+	look := func(command *regexp.Regexp, options ...*regexp.Regexp) {
 		for _, c := range command.FindAllStringIndex(text, -1) {
-			for _, m := range option.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
-				for i := 2; i < len(m); i += 2 {
-					if m[i] < 0 {
-						continue
-					}
-					if _, ok := valueAt(text, c[0]+m[i], c[0]+m[i+1]); ok {
-						found = append(found, [2]int{c[0] + m[i], c[0] + m[i+1]})
-					}
+			for _, option := range options {
+				for _, m := range option.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
+					add(c[0], m, func(int) bool { return true })
 				}
 			}
 		}
 	}
-	look(curl, curlSignIn)
-	look(curl, curlQuoted)
-	look(curl, curlTogether)
-	look(curl, curlBehind)
-	look(curlList, curlQuoted)
-	look(curlList, curlTogether)
+	look(curl, curlSignIn, curlQuoted, curlTogether, curlBehind)
+	look(curlList, curlQuoted, curlTogether)
+
+	names, others := curlName.FindAllStringIndex(text, -1), otherProgram.FindAllStringIndex(text, -1)
+	before := func(places [][]int, at int) int { // where the last one before a place ends, or -1
+		i, _ := slices.BinarySearchFunc(places, at, func(p []int, at int) int { return cmp.Compare(p[1], at) })
+		if i == 0 {
+			return -1
+		}
+		return places[i-1][1]
+	}
+	near := func(at int) bool {
+		name := before(names, at)
+		return at-name <= argumentsNear && before(others, at) < name
+	}
+	for _, option := range []*regexp.Regexp{curlQuoted, curlTogether, curlItems} {
+		for _, m := range option.FindAllStringSubmatchIndex(text, -1) {
+			add(0, m, near)
+		}
+	}
+	// Each line is looked at once, from its first field on. Its other fields stand in the rest of it.
+	for from := 0; from < len(text); {
+		m := curlField.FindStringIndex(text[from:])
+		if m == nil {
+			break
+		}
+		begin, end := from+m[1]-2, len(text) // one before the "-", because an option needs something in front of it
+		if i := strings.IndexByte(text[begin+1:], '\n'); i >= 0 {
+			end = begin + 1 + i
+		}
+		for _, m := range curlInField.FindAllStringSubmatchIndex(text[begin:end], -1) {
+			add(begin, m, near)
+		}
+		from = end
+	}
 	return found
 }
 
