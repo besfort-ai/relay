@@ -97,12 +97,19 @@ func TestWritableOnAFullDisk(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.jsonl")
 	for _, there := range []bool{false, true} {
+		folder := dir
 		if there {
 			if err := os.WriteFile(path, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			// Windows can have a short name for the folder, and here the error has the long one.
+			real, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder = real
 		}
-		if err := Writable(path); !errors.Is(err, ErrNoRoom) || !errors.Is(err, full) || !strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), ".besfort-") {
+		if err := Writable(path); !errors.Is(err, ErrNoRoom) || !errors.Is(err, full) || !strings.Contains(err.Error(), folder+":") || strings.Contains(err.Error(), ".besfort-") {
 			t.Errorf("a full disk, with the file there: %v: %v", there, err)
 		}
 	}
