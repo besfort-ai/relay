@@ -81,6 +81,9 @@ takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 peopl
 night. That is 1 request to a FortiGate or an OPNsense, 2 to a switch, and 1 sign-in with 2 searches to a domain
 controller. All together it is less than 3 MB a day for each device.
 
+When a domain controller refuses the account, the relay does not go on every minute. It tries the account only once more by
+itself, because a domain can lock it after some wrong tries.
+
 **An AI often asks more than one question** before it answers you. The relay lets 60 of them through in a minute, or more
 when it has many devices. Another number goes into [`calls_per_minute`](problems.md#the-answers-look-odd) in the config.
 
