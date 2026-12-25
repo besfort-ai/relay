@@ -194,6 +194,13 @@ func TestAdminsOfABackup(t *testing.T) {
 	if t.Failed() {
 		t.Log(text)
 	}
+	odd, err := reviewBackup(t, adminBackup(strings.Replace(manyAdmins, `edit "gus"`, `edit "_gus_<b>|"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(odd.Markdown(), `| &#95;gus&#95;&lt;b>\| | prof_admin | `) {
+		t.Errorf("a name is more than text:\n%s", odd.Markdown())
+	}
 	raw, err := json.Marshal(rep)
 	if err != nil {
 		t.Fatal(err)
