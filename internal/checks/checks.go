@@ -41,6 +41,9 @@ type Check struct {
 	Example string `json:"-"` // one case that sets it off
 	Repair  string `json:"-"` // where to do it on the device's own pages
 	Leave   string `json:"-"` // when it is fine to leave it
+
+	// LeavesTo are the IDs of checks that come first: what one of them names is no finding of this one any more.
+	LeavesTo []string `json:"-"`
 }
 
 // Finding is one case of a check. Why it matters and how to fix it are the same for all cases,

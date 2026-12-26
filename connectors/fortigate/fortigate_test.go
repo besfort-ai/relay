@@ -817,7 +817,7 @@ func TestReviewPages(t *testing.T) {
 	for args, most := range map[string]int{`{"offset":%d}`: 100, `{"offset":%d,"limit":7000}`: 200} {
 		var got []fortigate.Finding
 		for more := true; more; {
-			p, err := whole.Page(len(got), most)
+			p, err := whole.Page(len(got), most, "")
 			if err != nil {
 				t.Fatal(err)
 			}

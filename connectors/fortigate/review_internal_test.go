@@ -5,6 +5,8 @@ package fortigate
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,5 +248,26 @@ func TestSearchForAStandIn(t *testing.T) {
 	const name = "Office=anna@example.com"
 	if s, err := newSearch(name, h); err != nil || !s.hit(h.Text(name)) {
 		t.Errorf("%s as %s: %v", name, h.Text(name), err)
+	}
+}
+
+func TestFewerNumbers(t *testing.T) {
+	list := func(n int) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = strconv.Itoa(i + 1)
+		}
+		return strings.Join(all, ", ")
+	}
+	for text, want := range map[string]string{
+		"policies " + list(30) + " are":            "policies " + list(30) + " are",
+		"policies " + list(31) + " are":            "policies " + list(20) + " and 11 more are",
+		"services " + list(40) + ", 41x and more":  "services " + list(20) + " and 20 more, 41x and more",
+		list(31) + " and " + list(5) + ", " + "7a": list(20) + " and 11 more and " + list(5) + ", 7a",
+		"x" + list(31): "x1, " + strings.TrimPrefix(list(31), "1, "),
+	} {
+		if got := fewer(text); got != want {
+			t.Errorf("%s\n got %s\nwant %s", text, got, want)
+		}
 	}
 }

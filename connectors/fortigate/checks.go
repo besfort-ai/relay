@@ -25,7 +25,7 @@ var (
 		Example: "A policy from `lan` to `servers` with source `all`, destination `all`, service `ALL` and the action ACCEPT. An own address object that holds every address counts like `all`. Services of your own that open every TCP and UDP port together count like `ALL`.",
 		Repair:  "Policy & Objects > Firewall Policy, edit the policy: Source, Destination and Service. Look at the policy's logs first, so that you know what really uses it.",
 		Leave:   "Hardly ever. While two networks are being joined it can be right for some time. Then write into the comment why, and until when."}
-	allowsAllOutbound = &checks.Check{ID: "FGT-002", Title: "An outbound policy allows every service to the internet", Severity: checks.Medium,
+	allowsAllOutbound = &checks.Check{ID: "FGT-002", LeavesTo: []string{"FGT-001"}, Title: "An outbound policy allows every service to the internet", Severity: checks.Medium,
 		Reason:  "Malware can send data out and get orders over any port. This is common in small offices, and still worth tightening.",
 		Fix:     "Allow only the services people need (web, DNS, mail, VPN clients) and keep security profiles on.",
 		Docs:    docsPolicy,
@@ -61,13 +61,13 @@ var (
 		Example: "Policy 5 lets `Office-LAN` reach `all` with service `ALL`. Policy 8 stands below it, between the same interfaces, and lets `Office-LAN` reach `File-Server` with `SMB`.",
 		Repair:  "Policy & Objects > Firewall Policy: drag the policy above the earlier one. The view By Sequence shows the real order; not every version of 7.4 has it. Before you move a policy, look at what it will allow or block from then on.",
 		Leave:   "It does no harm as long as both have the same action, the same security profiles, the same logging and the same NAT. But whoever deletes the earlier policy later switches this one on without knowing."}
-	neverUsed = &checks.Check{ID: "FGT-007", Title: "A policy has no hits", Severity: checks.Low,
+	neverUsed = &checks.Check{ID: "FGT-007", LeavesTo: []string{"FGT-006"}, Title: "A policy has no hits", Severity: checks.Low,
 		Reason:  "If it allows something, it is an opening that may not be needed. And every extra policy makes the list harder to check.",
 		Fix:     "Check whether it is still needed; disable it for a while before deleting.",
 		Example: "A policy that is switched on, its hit counter is 0, no traffic was counted, and no session is open.",
 		Repair:  "Policy & Objects > Firewall Policy, switch the policy off. When nobody has missed it for a while, delete it.",
 		Leave:   "When the policy is new, when the counters started again not long ago, for example after a reboot, or when it is for something rare, such as a second internet line."}
-	longUnused = &checks.Check{ID: "FGT-008", Title: "A policy had no new connection for 90 days", Severity: checks.Low,
+	longUnused = &checks.Check{ID: "FGT-008", LeavesTo: []string{"FGT-006"}, Title: "A policy had no new connection for 90 days", Severity: checks.Low,
 		Reason:  "What it was made for may be gone. If it allows something, the opening is still there.",
 		Fix:     "Check whether it is still needed.",
 		Example: "A policy that is switched on, its last new connection was 120 days ago, and no session is open.",
@@ -87,7 +87,7 @@ var (
 		Example: "The interface `wan1` has the role WAN, and HTTPS is ticked under Administrative Access: for IPv4, for IPv6 or for a second address.",
 		Repair:  "Network > Interfaces, edit the interface: Administrative Access, IPv4 and IPv6, and each address under Secondary IP Address. First make sure that you reach the FortiGate from the LAN or over VPN, so that you don't lock yourself out. Trusted hosts: System > Administrators, edit each one, Restrict login to trusted hosts. They count from everywhere, so before you save, put in the addresses you work from yourself, also in the LAN, and those of your monitoring.",
 		Leave:   "For HTTPS, SSH and SNMP, when every admin has trusted hosts, for IPv6 too if the interface has it. The review doesn't judge them, so the finding stays. A connected FortiGate doesn't show them to the relay. The review of a backup file lists how many each admin has. Never for HTTP and Telnet: trusted hosts don't keep anybody from reading the password on its way."}
-	unprotected = &checks.Check{ID: "FGT-011", Title: "A server open to the internet has no protection against attacks", Severity: checks.Low,
+	unprotected = &checks.Check{ID: "FGT-011", LeavesTo: []string{"FGT-001", "FGT-003"}, Title: "A server open to the internet has no protection against attacks", Severity: checks.Low,
 		Reason:  "Everybody on the internet can reach this server, and the firewall looks only at addresses and ports. IPS looks inside the traffic for known attacks and can stop them. In encrypted traffic it sees little, as long as the FortiGate doesn't look into it.",
 		Fix:     "Choose an IPS profile in the policy, if the license includes it. Keep the server up to date in any case.",
 		Docs:    docsServer,
