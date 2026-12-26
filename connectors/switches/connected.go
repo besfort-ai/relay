@@ -238,6 +238,9 @@ type localPort struct {
 	itself string // how the switch calls it when it speaks to the neighbors
 }
 
+// someDescriptions is missing when a port got its name from a text that somebody can have typed at another one, too.
+const someDescriptions = "the descriptions of some interfaces"
+
 // localPorts names the ports of LLDP, which has its own numbers for them. The switch says for each one
 // what it is called, and that is compared with the names of its interfaces.
 func (r *reading) localPorts() (map[uint32]localPort, error) {
@@ -316,7 +319,7 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 				f = byID
 			}
 			if !whole && (kinds[number] == typedText || name != ids[number]) {
-				r.lacks("the descriptions of some interfaces") // so somebody can have typed this name at another one
+				r.lacks(someDescriptions) // so somebody can have typed this name at another one
 			}
 			p.name, p.index = f.Name, f.Index
 			break

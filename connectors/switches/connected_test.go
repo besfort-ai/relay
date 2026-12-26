@@ -15,12 +15,16 @@ import (
 	mock "github.com/besfort-ai/relay/mock/snmp"
 )
 
+const (
+	localPort = "1.0.8802.1.1.2.1.3.7.1."
+	typedAt   = "1.3.6.1.2.1.31.1.1.1.18." // the descriptions
+)
+
 // What a switch says only in part must not look like an answer to the whole question.
 func TestPartsMissing(t *testing.T) {
 	const (
 		vlanTable   = "1.3.6.1.2.1.17.7.1.4.2.1.3.0." // the address table of each VLAN
 		addresses   = "1.3.6.1.2.1.17.7.1.2.2.1."
-		localPort   = "1.0.8802.1.1.2.1.3.7.1."
 		neighborID  = "1.0.8802.1.1.2.1.4.1.1."
 		power       = "1.3.6.1.2.1.105."
 		onPort2     = `{"port":"1/1/2"}`
@@ -38,7 +42,6 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(localPort+"4.7", "text", description)
 		}
 	}
-	const typedAt = "1.3.6.1.2.1.31.1.1.1.18."
 	typed := func(on, text string, more func(mock.Values)) func(mock.Values) { // somebody typed this description
 		return func(v mock.Values) {
 			more(v)

@@ -57,6 +57,8 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | List Active Directory computers | | | yes | | | |
 | List backup jobs | | | | | yes | |
 | List backup runs | | | | | yes | |
+| List backed up machines | | | | | yes | |
+| List backup storage | | | | | yes | |
 | List network devices | | | | | | yes |
 | List connected clients | | | | | | yes |
 | List WiFi networks | | | | | | yes |

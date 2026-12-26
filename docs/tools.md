@@ -232,11 +232,13 @@ was read yet.
 | `get_device_status` | `/api/v1/serverTime` | Does the backup server answer, does it take the sign-in of the relay, and what does its clock say? Nothing about backups |
 | `list_backup_jobs` | `/api/v1/jobs/states` | Which backup jobs are there, how did the last run of each end, when was it, and when is the next one? Which are disabled? |
 | `list_backup_runs` | `/api/v1/taskSessions`, only the type "Backup" | Did last night's backups run? Each machine with its result, for 2 days or up to 14. Copies, backups of logs and other kinds of runs are counted on their own |
+| `list_backed_up_machines` | `/api/v1/backupObjects`, and `/api/v1/restorePoints` once for each machine in the answer | How old is the newest copy of each machine, is it a good one, and which machine has none? |
+| `list_backup_storage` | `/api/v1/backupInfrastructure/repositories/states` | How full are the places for backups, which of them is offline, and which is part of a larger one? Not external repositories, and not those for backups of applications |
 
-Before both lists, the relay reads the clock of the server from `/api/v1/serverTime`.
+Before each list but the last, the relay reads the clock of the server from `/api/v1/serverTime`.
 
-**A good result doesn't prove that a restore works,** and a machine that nobody added to a job is in neither list. "No run
-found" doesn't mean that there is no backup. What the relay can't read as a whole is an error and not a shorter list.
+**A good result doesn't prove that a restore works,** and a machine that nobody added to a job is in none of the lists. "No run
+found" doesn't mean that there is no backup. Space that Veeam doesn't name is "not known", which is neither full nor fine. What the relay can't read as a whole is an error and not a shorter list.
 [More about the answers](veeam-setup.md#what-the-answers-say)
 
 ## UniFi
@@ -264,7 +266,7 @@ found" doesn't mean that there is no backup. What the relay can't read as a whol
   can only read, so this list is what keeps the relay from changing anything.
   And for Veeam:
   The relay only reads. To sign in at Veeam it sends one request, everything else are GET requests.
-  The code allows only this one sign-in, with its address and its content, and only three addresses to read.
+  The code allows only this one sign-in, with its address and its content, and only six addresses to read.
   For UniFi the requests are GET only, and only for six kinds of addresses. The details of a WiFi, which have its password, are not among them.
 - **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
   Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The

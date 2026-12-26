@@ -438,7 +438,7 @@ func TestListsThatAreNotWhole(t *testing.T) {
 		"large together": {[]string{`{"data":[{"id":"1","name":"` + strings.Repeat("quoted", 3<<20) + `"}],"pagination":{"total":2}}`, `{"data":[{"id":"1"},{"id":"2","name":"` + strings.Repeat("quoted", 3<<20) + `"}],"pagination":{"total":2}}`}, 200,
 			"the list is larger than 32 MB, the most the relay reads"},
 	} {
-		for tool, path := range map[string]string{"list_backup_jobs": jobs, "list_backup_runs": runs} {
+		for tool, path := range map[string]string{"list_backup_jobs": jobs, "list_backup_runs": runs, machines: objects, storage: repositories} {
 			var asked atomic.Int32
 			_, c := atHalfPastEight(t, func(w http.ResponseWriter, r *http.Request) bool {
 				if r.URL.Path != path {
