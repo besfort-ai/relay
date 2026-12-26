@@ -80,7 +80,7 @@ Do this when the new relay has worked for a day or two.
 3. Now the button on the page is called "Connect a relay". Go through [step 1](#1-make-the-new-computer-ready) and
    [step 2](#2-change-over). Without the old `config.json`, write a new one as in the guide for
    your device: [FortiGate](fortigate-setup.md), [OPNsense](opnsense-setup.md), [switch](switch-setup.md),
-   [Veeam](veeam-setup.md) or [domain](active-directory-setup.md).
+   [Veeam](veeam-setup.md), [UniFi](unifi-setup.md) or [domain](active-directory-setup.md).
 
 ## What was tried
 

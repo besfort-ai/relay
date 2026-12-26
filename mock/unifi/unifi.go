@@ -81,6 +81,12 @@ func (s *Server) page(rows list, r *http.Request) object {
 	return object{"offset": offset, "limit": limit, "count": len(part), "totalCount": len(rows), "data": part}
 }
 
+// Client is one thing that is connected by cable.
+func Client(n int) any {
+	return object{"id": ID(1000 + n), "name": fmt.Sprintf("till-%d", n), "type": "WIRED", "ipAddress": fmt.Sprintf("10.20.%d.%d", n/250, n%250+1), "macAddress": fmt.Sprintf("00:53:00:01:%02x:%02x", n/256, n%256),
+		"connectedAt": "2026-12-01T08:00:00Z", "uplinkDeviceId": ID(12), "access": object{"type": "DEFAULT"}}
+}
+
 func answers() map[string]any {
 	device := func(n int, name, model, state, firmware string, newer bool, features ...any) object {
 		return object{"id": ID(n), "name": name, "model": model, "state": state, "ipAddress": fmt.Sprintf("192.0.2.%d", n), "macAddress": fmt.Sprintf("00:53:00:00:00:%02x", n), "firmwareVersion": firmware,
@@ -88,6 +94,14 @@ func answers() map[string]any {
 	}
 	network := func(n int, name string, vlan int, by string) object {
 		return object{"id": ID(n), "name": name, "vlanId": vlan, "enabled": true, "default": vlan == 1, "management": by, "metadata": object{"origin": "USER_DEFINED"}}
+	}
+	wifi := func(n int, name, protection string, more object) object {
+		o := object{"id": ID(n), "name": name, "type": "STANDARD", "enabled": true, "securityConfiguration": object{"type": protection}, "network": object{"type": "NATIVE"}, "broadcastingFrequenciesGHz": list{2.4, 5},
+			"metadata": object{"origin": "USER_DEFINED"}}
+		for k, v := range more {
+			o[k] = v
+		}
+		return o
 	}
 	office, shop := "sites/"+Office+"/", "sites/"+Shop+"/"
 	return map[string]any{
@@ -98,9 +112,18 @@ func answers() map[string]any {
 			device(12, "Switch cellar", "USW Pro 24", "ONLINE", "7.2.120", true, "switching"),
 			device(13, "AP meeting room", "U6 Pro", "CONNECTION_INTERRUPTED", "6.7.17", false, "accessPoint"),
 		},
-		shop + "devices":    list{device(14, "AP shop", "U7 Pro", "ONLINE", "8.0.26", false, "accessPoint")},
-		office + "networks": list{network(31, "Default", 1, "GATEWAY"), network(32, "Guests", 20, "GATEWAY"), network(33, "Cameras", 30, "UNMANAGED")},
-		shop + "networks":   list{network(34, "Default", 1, "SWITCH")},
+		shop + "devices": list{device(14, "AP shop", "U7 Pro", "ONLINE", "8.0.26", false, "accessPoint")},
+		office + "clients": list{
+			object{"id": ID(21), "name": "printer-1", "type": "WIRED", "ipAddress": "10.10.0.20", "macAddress": "00:53:00:00:02:01", "connectedAt": "2026-12-20T07:30:00Z", "uplinkDeviceId": ID(12), "access": object{"type": "DEFAULT"}},
+			object{"id": ID(22), "name": "Anna's phone", "type": "WIRELESS", "ipAddress": "10.10.0.21", "macAddress": "00:53:00:00:02:02", "connectedAt": "2026-12-25T09:00:00Z", "uplinkDeviceId": ID(13), "access": object{"type": "DEFAULT"}},
+			object{"id": ID(23), "name": "ben", "type": "VPN", "ipAddress": "10.99.0.2", "connectedAt": "2026-12-25T09:30:00Z", "access": object{"type": "DEFAULT"}},
+		},
+		shop + "clients":           list{Client(1)},
+		office + "networks":        list{network(31, "Default", 1, "GATEWAY"), network(32, "Guests", 20, "GATEWAY"), network(33, "Cameras", 30, "UNMANAGED")},
+		shop + "networks":          list{network(34, "Default", 1, "SWITCH")},
+		office + "wifi/broadcasts": list{wifi(41, "Office", "WPA2_WPA3_PERSONAL", nil), wifi(42, "Guests", "OPEN", object{"network": object{"type": "SPECIFIC", "networkId": ID(32)}, "hotspotConfiguration": object{"type": "CAPTIVE_PORTAL"}})},
+		shop + "wifi/broadcasts": list{wifi(43, "Shop", "WPA2_PERSONAL", object{"network": nil, "broadcastingDeviceFilter": object{"type": "DEVICES", "deviceIds": list{ID(14)}},
+			"securityConfiguration": object{"type": "WPA2_PERSONAL", "presharedKeyNetworkIds": list{object{"type": "SPECIFIC", "networkId": ID(34)}, object{"type": "NATIVE"}}}})},
 		// The console would send this too, with the password. Nobody may ask for it.
 		office + "wifi/broadcasts/" + ID(41): object{"id": ID(41), "name": "Office", "securityConfiguration": object{"type": "WPA2_WPA3_PERSONAL", "passphrase": "not-asked-for-1"}},
 	}

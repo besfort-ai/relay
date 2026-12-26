@@ -24,7 +24,8 @@ func TestLoad(t *testing.T) {
 	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"},{"name":"fw2","url":"https://10.0.0.2","credential":"env:X","hide_users_and_public_addresses":true}],
 		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}],
 		"veeam":[{"name":"backup","url":"https://backup.example.lan:9419","user":"urn:made-up:app","credential":"env:Z","ca_file":"veeam.pem"},
-			{"name":"backup2","url":"https://192.0.2.9:9419","user":"urn:made-up:app","credential":"env:Z","timeout_seconds":7,"hide_users_and_public_addresses":true}]}`)
+			{"name":"backup2","url":"https://192.0.2.9:9419","user":"urn:made-up:app","credential":"env:Z","timeout_seconds":7,"hide_users_and_public_addresses":true}],
+		"unifi":[{"name":"home","url":"https://192.0.2.1","credential":"env:U","ca_file":"unifi.pem"},{"name":"shop","url":"https://192.0.2.2","credential":"env:U","timeout_seconds":7}]}`)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +39,11 @@ func TestLoad(t *testing.T) {
 	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
 		t.Errorf("active directory = %+v", ad)
 	}
-	if v := c.Veeam[0]; v.CAFile != filepath.Join(filepath.Dir(p), "veeam.pem") || v.Timeout() != 20*time.Second || c.Veeam[1].Timeout() != 7*time.Second || c.Devices() != 5 {
+	if v := c.Veeam[0]; v.CAFile != filepath.Join(filepath.Dir(p), "veeam.pem") || v.Timeout() != 20*time.Second || c.Veeam[1].Timeout() != 7*time.Second || c.Devices() != 7 {
 		t.Errorf("veeam = %+v, %d devices", c.Veeam, c.Devices())
+	}
+	if u := c.UniFi[0]; u.CAFile != filepath.Join(filepath.Dir(p), "unifi.pem") || u.Timeout() != 20*time.Second || c.UniFi[1].Timeout() != 7*time.Second {
+		t.Errorf("the consoles: %+v", c.UniFi)
 	}
 	if c.Veeam[0].HideUsersAndPublicAddresses || !c.Veeam[1].HideUsersAndPublicAddresses {
 		t.Errorf("hidden = %+v", c.Veeam)
@@ -69,6 +73,7 @@ func TestRejects(t *testing.T) {
 		"pin and ca":                           `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
 		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X","password":"abc"}]}`,
 		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
+		"no key of a UniFi console":            `{"unifi":[{"name":"a","url":"https://1"}]}`,
 		"no key of an OPNsense":                `{"opnsense":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
 		"no ID for a Veeam":                    `{"veeam":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
 		"no secret for a Veeam":                `{"veeam":[{"name":"a","url":"https://1","user":"b"}]}`,
@@ -212,8 +217,12 @@ func TestOpenBao(t *testing.T) {
 		t.Errorf("switches without the part: %v", err)
 	}
 	// Nor to a domain controller, another firewall or a backup server.
-	for _, list := range []string{"active_directory", "opnsense", "veeam"} {
-		entry := `"` + list + `":[{"name":"a","url":"https://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
+	for _, list := range []string{"active_directory", "opnsense", "veeam", "unifi"} {
+		entry := `"` + list + `":[{"name":"a","url":"https://dc1.example.lan","credential":"systemd:openbao","ca_file":"ca.pem"`
+		if list != "unifi" { // it has a key and no user
+			entry += `,"user":"b@example.lan"`
+		}
+		entry += "}]"
 		if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+entry+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
 			t.Errorf("%s with the credential of OpenBao: %v", list, err)
 		}
@@ -298,7 +307,7 @@ func TestAFieldThatIsThereTwice(t *testing.T) {
 
 // A key that somebody pasted as the name of a device is in no message, whatever else is missing.
 func TestAKeyInPlaceOfTheName(t *testing.T) {
-	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense", "veeam"} {
+	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense", "veeam", "unifi"} {
 		_, err := Load(write(t, `{"`+kind+`":[{"name":"Hunter2 Secret\u001b[31m"}]}`))
 		if err == nil || !strings.Contains(err.Error(), "name must be") || strings.Contains(err.Error(), "Hunter2") || strings.Contains(err.Error(), "\x1b") {
 			t.Errorf("%s: %q", kind, err)

@@ -238,6 +238,7 @@ deleted
 deletes
 denied
 depends
+descriptions
 desktop
 destination_ip
 destinations
@@ -487,6 +488,7 @@ list_directory_groups
 list_firewall_rules
 list_interfaces
 list_nat_rules
+list_neighbors
 list_service_objects
 listens
 lists
@@ -804,6 +806,8 @@ signed
 signs
 since
 single
+site
+sites
 slash
 small
 smaller
@@ -915,6 +919,7 @@ underscore
 understand
 unencrypted
 unexpected
+unifi
 unit
 units
 unknown

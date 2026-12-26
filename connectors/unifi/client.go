@@ -33,9 +33,9 @@ const (
 	perPage = "200"
 )
 
-// The addresses the relay may read. No list of WiFis is here, and never the details of one: they have its password.
+// The addresses the relay may read. The details of a single WiFi are not here, because they have its password.
 var (
-	readable = regexp.MustCompile(`^(?:info|sites(?:/` + idForm + `/(?:devices|networks))?)$`)
+	readable = regexp.MustCompile(`^(?:info|sites(?:/` + idForm + `/(?:devices|clients|networks|wifi/broadcasts))?)$`)
 	pageForm = regexp.MustCompile(`^limit=` + perPage + `&offset=[0-9]{1,6}$`)
 	idOnly   = regexp.MustCompile(`^` + idForm + `$`)
 )

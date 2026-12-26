@@ -44,6 +44,8 @@ type Config struct {
 	OPNsense []OPNsense `json:"opnsense,omitempty"`
 	// Veeam lists the backup servers of Veeam Backup & Replication the relay may read.
 	Veeam []Veeam `json:"veeam,omitempty"`
+	// UniFi lists the UniFi consoles the relay may read.
+	UniFi []UniFi `json:"unifi,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -194,6 +196,20 @@ type Veeam struct {
 	HideUsersAndPublicAddresses bool `json:"hide_users_and_public_addresses,omitempty"`
 }
 
+// UniFi is one console in the own network. The credential is an API key.
+type UniFi struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Credential, PinSHA256, CAFile and TimeoutSeconds are the same as for a FortiGate.
+	Credential     string `json:"credential"`
+	PinSHA256      string `json:"pin_sha256,omitempty"`
+	CAFile         string `json:"ca_file,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+}
+
+// Timeout returns the time to wait for one answer.
+func (u UniFi) Timeout() time.Duration { return timeout(u.TimeoutSeconds) }
+
 func timeout(seconds int) time.Duration {
 	if seconds <= 0 {
 		return 20 * time.Second
@@ -327,6 +343,11 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	for i := range c.UniFi {
+		if err := caFile("unifi", c.UniFi[i].Name, i, &c.UniFi[i].CAFile); err != nil {
+			return nil, err
+		}
+	}
 	if c.OpenBao != nil && hasControl(c.OpenBao.CAFile) || c.Infisical != nil && hasControl(c.Infisical.CAFile) {
 		return nil, fmt.Errorf("config %s: ca_file of the server with the keys: %w", path, errControl)
 	}
@@ -448,6 +469,9 @@ func (c *Config) Validate() error {
 		withUser(where, "https://192.0.2.1:9419", v.ActiveDirectory)
 		hides(where, v.Name, v.HideUsersAndPublicAddresses)
 	}
+	for i, u := range c.UniFi {
+		check(which("unifi", u.Name, i), "https://192.0.2.1", u.Name, u.URL, u.Credential, u.PinSHA256, u.CAFile)
+	}
 	return errors.Join(errs...)
 }
 
@@ -475,7 +499,7 @@ func (c *Config) forDevice(ref string) error {
 
 // Devices returns how many devices the config has.
 func (c *Config) Devices() int {
-	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense) + len(c.Veeam)
+	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense) + len(c.Veeam) + len(c.UniFi)
 }
 
 // MaxResultBytes returns the result cap in bytes.

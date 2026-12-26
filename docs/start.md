@@ -2,7 +2,8 @@
 
 From the download to the first answer. You need a FortiGate, an admin who may create an API key on it,
 and a computer that reaches its admin page. For a [switch](switch-setup.md), an [OPNsense](opnsense-setup.md) or a
-[domain](active-directory-setup.md), do steps 1 and 2 here and go on with its own guide. A
+[domain](active-directory-setup.md), do steps 1 and 2 here and go on with its own guide. So it is with a
+[UniFi console](unifi-setup.md) (not in v0.3.1). A
 [Veeam backup server](veeam-setup.md) needs a newer relay than v0.3.1, and its guide says how to get it.
 
 ## 1. Download

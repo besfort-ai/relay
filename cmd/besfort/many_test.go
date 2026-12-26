@@ -96,9 +96,9 @@ func TestCheckOfManyDevices(t *testing.T) {
 	cfg := manyDevices(t)
 	addSwitches(t, cfg)
 	edit(t, cfg, "env:SW_COMMUNITY", "env:NOT_THERE")
-	edit(t, cfg, "}]}", `}],"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:NOT_THERE"}],"opnsense":[{"name":"edge","url":"https://fw.example.lan","user":"abc","credential":"env:NOT_THERE"}],"veeam":[{"name":"backup","url":"https://backup.example.lan:9419","user":"abc","credential":"env:NOT_THERE"}]}`)
+	edit(t, cfg, "}]}", `}],"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:NOT_THERE"}],"opnsense":[{"name":"edge","url":"https://fw.example.lan","user":"abc","credential":"env:NOT_THERE"}],"veeam":[{"name":"backup","url":"https://backup.example.lan:9419","user":"abc","credential":"env:NOT_THERE"}],"unifi":[{"name":"wifi","url":"https://unifi.example.lan","credential":"env:NOT_THERE"}]}`)
 	out, errOut, code := runCLI(t, "--config", cfg, "check")
-	if code != 1 || !strings.Contains(errOut, "8 of 55 devices failed: fw20, fw21, fw30, fw40, sw2, office, edge, backup\n") {
+	if code != 1 || !strings.Contains(errOut, "9 of 56 devices failed: fw20, fw21, fw30, fw40, sw2, office, edge, backup, wifi\n") {
 		t.Errorf("code %d, %s", code, errOut)
 	}
 	place := 0
@@ -115,8 +115,8 @@ func TestCheckOfManyDevices(t *testing.T) {
 	}
 	if last := out[place:]; !strings.Contains(last, "\n  sw1: ok, switch ") || strings.Index(last, "\n  sw2: FAILED") < strings.Index(last, "\n  sw1: ok") ||
 		strings.Index(last, "\n  office: FAILED") < strings.Index(last, "\n  sw2: FAILED") || strings.Index(last, "\n  edge: FAILED") < strings.Index(last, "\n  office: FAILED") ||
-		strings.Index(last, "\n  backup: FAILED") < strings.Index(last, "\n  edge: FAILED") {
-		t.Errorf("the switches, the domain, the OPNsense and the Veeam aren't at the end:\n%s", last)
+		strings.Index(last, "\n  backup: FAILED") < strings.Index(last, "\n  edge: FAILED") || strings.Index(last, "\n  wifi: FAILED") < strings.Index(last, "\n  backup: FAILED") {
+		t.Errorf("the switches, the domain, the OPNsense, the Veeam and the UniFi console aren't at the end:\n%s", last)
 	}
 }
 
