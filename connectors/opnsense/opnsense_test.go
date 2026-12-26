@@ -381,7 +381,7 @@ func TestMissingRight(t *testing.T) {
 	} {
 		sim, c, _, _ := start(t, 0, nil)
 		sim.Refused[path] = http.StatusForbidden
-		if _, err := call(t, c, q.tool, `{}`); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP 403: the user of the key needs the right %q", q.right)) {
+		if _, err := call(t, c, q.tool, `{}`); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP 403: the user of the key needs the right %q; if the user has that right, look whether Source Networks of its group leaves out the address of the relay", q.right)) {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
