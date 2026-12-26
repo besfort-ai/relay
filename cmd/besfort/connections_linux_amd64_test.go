@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -384,6 +385,10 @@ func TestNoOtherConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := s.next()
+	// The server knows of the connection a moment before the relay has written it down.
+	for end := time.Now().Add(20 * time.Second); cmdStatus(s.cfg, io.Discard) != nil && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
 	try(command{[]string{"--config", s.cfg, "status"}, nil, 0})
 	if res, err := ask(c, t.Context(), "get_device_status", `{"device":"sw1"}`); err != nil || res.Failed {
 		t.Errorf("a call: %v %+v", err, res)
