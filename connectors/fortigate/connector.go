@@ -88,6 +88,7 @@ type ReviewArgs struct {
 	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many findings. Default 0."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many findings. Default 100, at most 200."`
+	Check  string `json:"check,omitempty" jsonschema:"Only the findings of this check, by its id, such as FGT-006 on a FortiGate or OPN-004 on an OPNsense, both for rules that never apply. The error for an unknown id names all of them."`
 }
 
 // PolicyArgs filters list_firewall_rules.
@@ -293,17 +294,20 @@ func (c *Connector) Tools() []*sdk.Tool {
 				return notedPage(d, all, a.Offset, a.Limit)
 			}),
 		sdk.MustTool("review_firewall", "Review a firewall",
-			forFortiGates+"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. When a finding is about several policies, its field policies has the numbers of all of them. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
+			forFortiGates+"Runs the read-only firewall review: rules that allow everything, services open to the internet, admin access on WAN interfaces, policies without logging or inspection, unused and shadowed policies. Returns findings sorted by severity, in pages: total, counts and counts_by_rule are about all findings, also those on other pages, and more says whether another page follows. When there are many, ask for one check at a time with check: total, findings, checks and not_checked are only about that one then, and the counts still about all. checks says for each id once why it matters and how to fix it. not_checked names the checks that could not be done, or not completely, and why: tell the user, because no finding there does not mean that all is fine. When a finding is about several policies, its field policies has the numbers of all of them. Explain the findings to the user and suggest fixes, but do not claim anything was changed. If version_note is there, say it first.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				d, err := c.ask(ctx, a.Device)
 				if err != nil {
 					return nil, err
 				}
+				if _, err := Checks.Find(a.Check); a.Check != "" && err != nil {
+					return nil, err // before the device is asked
+				}
 				rep, err := c.Review(ctx, d)
 				if err != nil {
 					return nil, err
 				}
-				return rep.Page(a.Offset, a.Limit)
+				return rep.Page(a.Offset, a.Limit, a.Check)
 			}),
 	}
 }

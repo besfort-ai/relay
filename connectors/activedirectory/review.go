@@ -73,12 +73,20 @@ func (p *ReviewPage) WithoutObjects() any {
 }
 
 // Page returns some of the findings.
-func (r *Report) Page(ctx context.Context, a PageArgs) (*ReviewPage, error) {
-	p, err := page(r.Device, r.Findings, a)
+func (r *Report) Page(ctx context.Context, a ReviewArgs) (*ReviewPage, error) {
+	part := *r
+	if a.Check != "" {
+		one, err := Checks.Find(a.Check)
+		if err != nil {
+			return nil, err
+		}
+		part.Checks = []*checks.Check{one}
+		part.Findings, part.NotChecked, part.Notes = checks.Only(one, r.Findings, r.NotChecked, r.Notes, func(f checks.Finding) string { return f.ID }, func(g Gap) string { return g.ID })
+	}
+	p, err := page(r.Device, part.Findings, a.PageArgs)
 	if err != nil {
 		return nil, err
 	}
-	part := *r
 	part.Findings = p.Items
 	if r.mark != nil {
 		part.Findings = checks.WithObjects(ctx, r.Device, p.Items, r.mark)

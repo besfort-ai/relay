@@ -91,8 +91,9 @@ type PageArgs struct {
 // ReviewArgs says which findings of the review are in the answer.
 type ReviewArgs struct {
 	DeviceArg
-	Offset int `json:"offset,omitempty" jsonschema:"Skip this many findings. Default 0."`
-	Limit  int `json:"limit,omitempty" jsonschema:"Return at most this many findings. Default 100, at most 200."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many findings. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many findings. Default 100, at most 200."`
+	Check  string `json:"check,omitempty" jsonschema:"Only the findings of this check, by its id, such as FGT-006 on a FortiGate or OPN-004 on an OPNsense, both for rules that never apply. The error for an unknown id names all of them."`
 }
 
 // RuleArgs filter the rules. All filters apply together.
@@ -252,14 +253,22 @@ func (c *Connector) Tools() []*sdk.Tool {
 			}),
 		sdk.MustTool("review_firewall", "Review a firewall",
 			forOPNsense+"Reviews the rules and port forwards: what is open to the internet, rules that allow everything, rules that never apply, and rules nobody needs. "+
-				"Findings come worst first; why each matters and how to fix it stands once for each check. not_checked names what could not be judged: tell the user.",
+				"Findings come worst first; why each matters and how to fix it stands once for each check. When there are many, ask for one check at a time with check: total, findings, checks and not_checked are only about that one then, and the counts still about all. not_checked names what could not be judged: tell the user.",
 			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
 				if a.Offset < 0 || a.Limit < 0 {
 					return nil, errNegative
 				}
+				one, err := Checks.Find(a.Check)
+				if a.Check != "" && err != nil {
+					return nil, err // before the device is asked
+				}
 				r, err := c.Review(ctx, a.Device)
 				if err != nil {
 					return nil, err
+				}
+				if one != nil {
+					r.Findings, r.NotChecked, r.Notes = checks.Only(one, r.Findings, r.NotChecked, r.Notes, func(f checks.Finding) string { return f.ID }, func(g checks.Gap) string { return g.ID })
+					r.Checks, r.Total = []*checks.Check{one}, len(r.Findings)
 				}
 				from, to := part(a.Offset, a.Limit, 200, r.Total)
 				r.Findings, r.Offset, r.More = r.Findings[from:to], a.Offset, to < r.Total

@@ -17,7 +17,7 @@ Which question goes to which device, and with which versions it was tried: [devi
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
 | `find_object_uses` | `cmdb/firewall/policy`, and the names in `address`, `addrgrp`, `vip`, `vipgrp`, the same for IPv6, `cmdb/firewall.service/custom` and `group` | Which rules, groups and virtual IPs use this address object, service, virtual IP or group, also through other groups? It only reads and deletes nothing |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below) |
+| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below). With `check`: only one kind of finding, such as `FGT-006`. Without it, a long list of policies in `notes` or `not_checked` has the first 20 and how many more there are. **`check` and the shorter lists are not in v0.3.1** |
 
 **`find_deciding_rule` reads the rules, not the traffic.** It goes through the rules in the order of the FortiGate and names the
 first one that fits for sure. Rules above it that can fit too are in `may_come_first`, each with what the relay can't tell: a rule for users, a schedule,
@@ -177,7 +177,7 @@ about. Why it matters and what to do stand once for each check in the answer.
 
 | Tool | Answers |
 |---|---|
-| `review_directory` | Which common mistakes are there with accounts, administrators, computers and the domain? |
+| `review_directory` | Which common mistakes are there with accounts, administrators, computers and the domain? With `check`: only one kind, such as `AD-006`. **`check` is not in v0.3.1** |
 | `get_directory_domain` | What are the password and lockout rules? |
 | `list_directory_users` | Who is disabled, locked, never signed in, or hasn't for 90 days? Whose password never expires? |
 | `list_directory_groups` | Which groups are there? |
@@ -211,11 +211,11 @@ number, these checks have no answer. A description that may hold a password is n
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
-| `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md) |
+| `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md). With `check`: only one of them, such as `OPN-004`. **`check` is not in v0.3.1** |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
 If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first
-(in v0.3.1 in `note` or `notes`).
+(in v0.3.1 only in the review, and otherwise in `note` or `notes`).
 
 OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
 

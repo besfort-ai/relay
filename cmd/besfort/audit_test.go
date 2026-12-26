@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
 )
@@ -252,5 +254,33 @@ func TestAuditShowsNoControlsAndNoSecrets(t *testing.T) {
 	}
 	if n := strings.Count(out, "\n"); n > 1+3*3+1 {
 		t.Errorf("%d lines:\n%s", n, out)
+	}
+}
+
+// What somebody asks for by mistake can be a token. The audit file hides it in the arguments, so the error must not have
+// it either, in whatever letters.
+func TestAuditHidesWhatIsNoCheck(t *testing.T) {
+	cfg := labConfig(t)
+	cmd := exec.Command(os.Args[0], "--config", cfg, "mcp")
+	cmd.Env = append(os.Environ(), "BESFORT_RELAY_RUN_MAIN=1")
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: "1"}, nil).Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := "ghp_" + strings.Repeat("a1B2c3D4e5", 4)[:36]
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "review_firewall", Arguments: map[string]any{"check": made}})
+	if err != nil || !res.IsError || len(res.Content) == 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	_ = cs.Close()
+	answer := res.Content[0].(*mcp.TextContent).Text
+	line, err := os.ReadFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if err != nil || !strings.Contains(string(line), "has no check with this ID") || !strings.Contains(answer, "has no check with this ID") {
+		t.Fatalf("%s\n%s, %v", answer, line, err)
+	}
+	for where, text := range map[string]string{"the answer": answer, "the audit file": string(line)} {
+		if strings.Contains(strings.ToLower(text), strings.ToLower(made)) {
+			t.Errorf("%s has it: %s", where, text)
+		}
 	}
 }

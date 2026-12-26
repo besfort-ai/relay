@@ -23,6 +23,12 @@ type PageArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 200."`
 }
 
+// ReviewArgs ask for a page of the review.
+type ReviewArgs struct {
+	PageArgs
+	Check string `json:"check,omitempty" jsonschema:"Only the findings of this check, by its id, such as AD-006 for accounts that nobody uses. The error for an unknown id names all of them."`
+}
+
 // UserArgs filter the users. All filters apply together.
 type UserArgs struct {
 	PageArgs
@@ -196,8 +202,11 @@ func (a Account) inactive(days, tooOld int, now time.Time) bool {
 func (c *Connector) lists() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("review_directory", "Review an Active Directory domain",
-			forDirectories+"Checks a domain for common mistakes: passwords that never expire or are not needed, weak sign-in options, unused accounts and computers, descriptions that may hold a password, too many or old admin accounts, old Windows versions, delegation to every service, weak password rules, groups that contain each other. Returns findings sorted by severity, in pages: total, counts and counts_by_id are about all findings, also those on other pages, and more says whether another page follows. checks says for each id once why it matters and how to fix it. Always tell the user what stands in not_checked: these checks have no answer or one with gaps. Explain the findings and suggest fixes, but do not claim anything was changed.",
-			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+			forDirectories+"Checks a domain for common mistakes: passwords that never expire or are not needed, weak sign-in options, unused accounts and computers, descriptions that may hold a password, too many or old admin accounts, old Windows versions, delegation to every service, weak password rules, groups that contain each other. Returns findings sorted by severity, in pages: total, counts and counts_by_id are about all findings, also those on other pages, and more says whether another page follows. When there are many, ask for one check at a time with check: total, findings, checks and not_checked are only about that one then, and the counts still about all. checks says for each id once why it matters and how to fix it. Always tell the user what stands in not_checked: these checks have no answer or one with gaps. Explain the findings and suggest fixes, but do not claim anything was changed.",
+			sdk.Read, func(ctx context.Context, a ReviewArgs) (any, error) {
+				if _, err := Checks.Find(a.Check); a.Check != "" && err != nil {
+					return nil, err // before the domain is asked
+				}
 				r, err := c.Review(ctx, a.Device)
 				if err != nil {
 					return nil, err

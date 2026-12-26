@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,8 +94,8 @@ func (r *Report) alsoGap(reason string, c *checks.Check) {
 // forAdmins are the services for admins that should not be open to the internet.
 var forAdmins = []string{"http", "https", "snmp", "ssh", "telnet"}
 
-// ReviewPage is a part of a report. Findings holds only this page, everything
-// else, such as the counts, is about the whole report.
+// ReviewPage is a part of a report. Findings holds only this page. Everything else is about the whole report, but when
+// somebody asked for one check, only the counts are.
 type ReviewPage struct {
 	*Report
 	Total  int  `json:"total"`
@@ -103,12 +104,33 @@ type ReviewPage struct {
 }
 
 // Page returns some of the findings. Limit 0 means 100, and 200 is the most.
-func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
-	p, err := page(r.Device, r.Findings, offset, min(limit, 200))
+func (r *Report) Page(offset, limit int, check string) (*ReviewPage, error) {
+	part := *r
+	part.Notes = slices.Clone(r.Notes)
+	for i, n := range part.Notes {
+		if short := fewer(n); short != n {
+			part.Notes[i] = short + allNumbers + "."
+		}
+	}
+	if check == "" {
+		part.NotChecked = slices.Clone(r.NotChecked)
+		for i := range part.NotChecked {
+			if g := &part.NotChecked[i]; fewer(g.Reason) != g.Reason {
+				g.Reason = fewer(g.Reason) + allNumbers + ", and so does this review with check " + g.ID + "."
+			}
+		}
+	} else {
+		one, err := Checks.Find(check)
+		if err != nil {
+			return nil, err
+		}
+		part.Checks = []*checks.Check{one}
+		part.Findings, part.NotChecked, part.Notes = checks.Only(one, r.Findings, r.NotChecked, part.Notes, func(f Finding) string { return f.ID }, func(g Gap) string { return g.ID })
+	}
+	p, err := page(r.Device, part.Findings, offset, min(limit, 200))
 	if err != nil {
 		return nil, err
 	}
-	part := *r
 	part.Findings = p.Items
 	if r.objects != nil {
 		part.Findings = slices.Clone(p.Items)
@@ -117,6 +139,19 @@ func (r *Report) Page(offset, limit int) (*ReviewPage, error) {
 		}
 	}
 	return &ReviewPage{Report: &part, Total: p.Total, Offset: p.Offset, More: p.More}, nil
+}
+
+// manyNumbers is a long list of policies in a note or in the reason of a gap, see these.
+var manyNumbers = regexp.MustCompile(`\b(?:[0-9]+, ){30,}[0-9]+\b`)
+
+const allNumbers = " The command besfort review names all of them"
+
+// fewer leaves only the first numbers of each long list. With thousands of policies, the numbers would fill every page.
+func fewer(text string) string {
+	return manyNumbers.ReplaceAllStringFunc(text, func(list string) string {
+		numbers := strings.Split(list, ", ")
+		return fmt.Sprintf("%s and %d more", strings.Join(numbers[:20], ", "), len(numbers)-20)
+	})
 }
 
 // ReviewInput is everything the review looks at.
