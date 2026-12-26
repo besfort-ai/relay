@@ -338,7 +338,7 @@ func readState(cfg *config.Config, c connection) (s state, err error) {
 		return s, err
 	}
 	// The file is replaced in one step, so a broken one means the same as none.
-	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written) > 3*beat {
+	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Written).Abs() > 3*beat {
 		if note := serviceOnly(); note != "" {
 			return s, errors.New(note)
 		}

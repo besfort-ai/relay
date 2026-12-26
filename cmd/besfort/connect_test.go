@@ -322,6 +322,15 @@ func TestConnectRunDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.cli(1, "not running", "status")
+	// A note from the future is left from a relay that ended while the clock was wrong.
+	later := time.Now().Add(time.Hour)
+	if err := os.MkdirAll(filepath.Dir(s.state()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(s.state(), state{Connected: true, Since: later, Written: later}); err != nil {
+		t.Fatal(err)
+	}
+	s.cli(1, "not running", "status")
 	// A person who can't see the service hears that, and not that it isn't running.
 	serviceOnly = func() string { return "only the service" }
 	s.cli(1, "only the service", "status")

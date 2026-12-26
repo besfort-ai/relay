@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -50,7 +49,7 @@ func New(name, part, address, pinSHA256, caFile string, timeout time.Duration) (
 	return &Server{Name: name, Part: part, url: u, timeout: timeout, http: &http.Client{
 		Transport: &http.Transport{
 			Proxy:               nil, // like a device, it is in the customer's own network
-			DialContext:         (&net.Dialer{Timeout: timeout}).DialContext,
+			DialContext:         devicetls.Dial(timeout),
 			TLSClientConfig:     t,
 			TLSHandshakeTimeout: timeout,
 			ForceAttemptHTTP2:   true,

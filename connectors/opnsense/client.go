@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -131,7 +130,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 			Timeout: cfg.Timeout,
 			Transport: gate{host: host, next: &http.Transport{
 				Proxy:               nil, // the key goes to the firewall and to nobody else
-				DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+				DialContext:         devicetls.Dial(cfg.Timeout),
 				TLSClientConfig:     tlsCfg,
 				TLSHandshakeTimeout: 10 * time.Second,
 				MaxIdleConns:        4,

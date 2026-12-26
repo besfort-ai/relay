@@ -110,7 +110,7 @@ func TestAProxyInTheWay(t *testing.T) {
 		"certificate for another name": {opens(selfSigned(t, x509.Certificate{DNSNames: []string{proxyText + ".example.com"}}), nil),
 			"the certificate is made for another name than 127.0.0.1", ""},
 		"an old certificate": {opens(selfSigned(t, x509.Certificate{IPAddresses: here, NotAfter: time.Now().Add(-time.Hour), Subject: pkix.Name{CommonName: proxyText}}), nil),
-			"the certificate has expired or is not valid yet", ""},
+			"the server cannot be reached: its certificate expired on ", ""},
 		"its own authority": {opens(selfSigned(t, x509.Certificate{IPAddresses: here, Subject: pkix.Name{CommonName: "Company\n\x1b[31m\u202e" + long}}), nil),
 			`certificate signed by unknown authority. The certificate names "CN=Company\n\x1b[31m\u202e` + long[:maxName-len("CN=Company\n\x1b[31m.")] + `" as its authority`, ""},
 	} {
@@ -262,14 +262,14 @@ func TestTheAddressOfTheProxy(t *testing.T) {
 func TestReasons(t *testing.T) {
 	n := Network{Proxy: &url.URL{Scheme: "http", Host: "proxy.example.com"}}
 	for want, err := range map[string]error{
-		"the server cannot be reached: its name is not known in this network (DNS)":                                            &net.OpError{Op: "dial", Err: &net.DNSError{Name: proxyText, IsNotFound: true}},
-		"the server cannot be reached: the name server of this computer gives no answer (DNS)":                                 &net.OpError{Op: "dial", Err: &net.DNSError{Name: proxyText, IsTemporary: true}},
-		"the server cannot be reached: the other end refused the encrypted connection":                                         &net.OpError{Op: "remote error", Err: errors.New(proxyText)},
-		"the server cannot be reached: the certificate is not valid":                                                           &tls.CertificateVerificationError{Err: errors.New(proxyText)},
-		"the server cannot be reached: no connection to the proxy in HTTPS_PROXY: its name is not known in this network (DNS)": &net.OpError{Op: "proxyconnect", Err: &net.DNSError{Name: proxyText, IsNotFound: true}},
-		"the server cannot be reached: no connection to the proxy in HTTPS_PROXY: it did not answer in time":                   &net.OpError{Op: "proxyconnect", Err: context.DeadlineExceeded},
-		"the server cannot be reached: the answer is not one of a Besfort server":                                              errors.New(proxyText),
-		"the server cannot be reached: neither the server nor the proxy in HTTPS_PROXY answered in time":                       &url.Error{URL: proxyText, Err: context.DeadlineExceeded},
+		"the server cannot be reached: its name is not known in this network (DNS)":                                              &net.OpError{Op: "dial", Err: &net.DNSError{Name: proxyText, IsNotFound: true}},
+		"the server cannot be reached: this computer could not look up its name (DNS). Look at the name server that is set here": &net.OpError{Op: "dial", Err: &net.DNSError{Name: proxyText, IsTemporary: true}},
+		"the server cannot be reached: the other end refused the encrypted connection":                                           &net.OpError{Op: "remote error", Err: errors.New(proxyText)},
+		"the server cannot be reached: the certificate is not valid":                                                             &tls.CertificateVerificationError{Err: errors.New(proxyText)},
+		"the server cannot be reached: no connection to the proxy in HTTPS_PROXY: its name is not known in this network (DNS)":   &net.OpError{Op: "proxyconnect", Err: &net.DNSError{Name: proxyText, IsNotFound: true}},
+		"the server cannot be reached: no connection to the proxy in HTTPS_PROXY: it did not answer in time":                     &net.OpError{Op: "proxyconnect", Err: context.DeadlineExceeded},
+		"the server cannot be reached: the answer is not one of a Besfort server":                                                errors.New(proxyText),
+		"the server cannot be reached: neither the server nor the proxy in HTTPS_PROXY answered in time":                         &url.Error{URL: proxyText, Err: context.DeadlineExceeded},
 	} {
 		if got := n.notReached("https://besfort.example.com", err).Error(); got != want {
 			t.Errorf("%v: %s, want %s", err, got, want)

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/besfort-ai/relay/internal/devicetls"
 )
 
 // Network says how a relay reaches the server.
@@ -31,6 +33,7 @@ func (n Network) client() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:               n.proxy,
+			DialContext:         devicetls.Dial(normal.first),
 			TLSClientConfig:     &tls.Config{RootCAs: n.RootCAs, MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout: 10 * time.Second,
 			DisableKeepAlives:   true,
@@ -145,19 +148,19 @@ func reason(err error) string {
 	var lookup *net.DNSError
 	var network *net.OpError
 	var system syscall.Errno
-	switch {
+	switch old, _ := devicetls.OutOfDate(err, time.Now()); {
 	case errors.As(err, &unknown):
 		return "certificate signed by unknown authority" + issuer(unknown.Cert)
 	case errors.As(err, &other):
 		return "the certificate is made for another name than " + other.Host
-	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
-		return "the certificate has expired or is not valid yet. Look at the clock of this computer, too"
+	case old != "":
+		return "its certificate " + old
 	case errors.As(err, &certificate), errors.As(err, &invalid):
 		return "the certificate is not valid"
 	case errors.As(err, &lookup) && lookup.IsNotFound:
 		return "its name is not known in this network (DNS)"
 	case errors.As(err, &lookup):
-		return "the name server of this computer gives no answer (DNS)"
+		return "this computer could not look up its name (DNS). Look at the name server that is set here"
 	case slow(err):
 		return "it did not answer in time"
 	case errors.As(err, &network) && network.Op == "remote error":

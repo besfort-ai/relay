@@ -437,11 +437,11 @@ func TestRefusedCertificate(t *testing.T) {
 		trusted  bool // the certificate is in ca_file
 		spoil    bool // Go can't read the certificate
 	}{
-		{"not signed by an authority", x509.Certificate{IPAddresses: here, NotAfter: later}, false, false},
-		{"not made for 127.0.0.1", x509.Certificate{DNSNames: []string{planted}, NotAfter: later}, true, false},
-		{"expired or not valid yet", x509.Certificate{IPAddresses: here, NotAfter: time.Now().Add(-time.Hour)}, true, false},
-		{"refused; check it on the device", x509.Certificate{IPAddresses: here, NotAfter: later, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, true, false},
-		{"broken and can't be read", x509.Certificate{NotAfter: later}, false, true},
+		{"is not signed by an authority", x509.Certificate{IPAddresses: here, NotAfter: later}, false, false},
+		{"is not made for 127.0.0.1", x509.Certificate{DNSNames: []string{planted}, NotAfter: later}, true, false},
+		{"expired on 20", x509.Certificate{IPAddresses: here, NotAfter: time.Now().Add(-time.Hour)}, true, false},
+		{"is refused; check it on the device", x509.Certificate{IPAddresses: here, NotAfter: later, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, true, false},
+		{"is broken and can't be read", x509.Certificate{NotAfter: later}, false, true},
 	} {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -474,7 +474,7 @@ func TestRefusedCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = client.SystemStatus(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "the device's certificate is "+c.want) || strings.Contains(err.Error(), planted) {
+		if err == nil || !strings.Contains(err.Error(), "the device's certificate "+c.want) || strings.Contains(err.Error(), planted) {
 			t.Errorf("err = %v, want %q", err, c.want)
 		}
 		if _, _, err := devicetls.FetchPin(context.Background(), ts.URL); c.spoil && (err == nil || err.Error() != "the device's certificate is broken and can't be read; install a new one on the device") {

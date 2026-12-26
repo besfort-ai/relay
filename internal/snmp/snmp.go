@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
@@ -121,7 +122,7 @@ type Session struct {
 func (c *Client) Open(ctx context.Context) (*Session, error) {
 	conn, err := (&net.Dialer{Timeout: c.cfg.Timeout}).DialContext(ctx, "udp", c.cfg.Address)
 	if err != nil {
-		return nil, errors.New("the address of the device can't be found or reached")
+		return nil, devicetls.Error(err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	return &Session{c: c, ctx: ctx, conn: conn, stop: stop, in: make([]byte, maxMessage+1)}, nil

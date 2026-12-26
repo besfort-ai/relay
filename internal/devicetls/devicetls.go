@@ -146,6 +146,9 @@ func (e helped) Unwrap() error { return e.error }
 // Error tells the admin what to fix when a device can't be reached. An error that can quote
 // pieces of the device's answer or certificate gets a fixed text instead. known names errors of the connector itself, which it returns as they are.
 func Error(err error, known ...error) error {
+	if errors.Is(err, context.Canceled) { // somebody stopped it, and nothing is wrong with the device
+		return context.Canceled
+	}
 	// Do not echo the URL with a query that might one day hold secrets.
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -184,7 +187,7 @@ func Error(err error, known ...error) error {
 	if errors.As(err, &pin) {
 		return pin
 	}
-	for _, k := range append(known, context.Canceled) {
+	for _, k := range known {
 		if errors.Is(err, k) {
 			return k
 		}
@@ -207,6 +210,8 @@ func ErrorLDAPS(err error) error {
 	var lookup *net.DNSError
 	var network *net.OpError
 	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
 	// The IP address would not help with a name, because the certificate is made for the name.
 	case errors.As(err, &lookup) && lookup.IsNotFound:
 		return helped{fmt.Sprintf("the name %s is not known in the relay's network; check it, and that this computer asks a name server that knows the domain", lookup.Name), lookup}
@@ -232,19 +237,56 @@ func (timeoutError) Error() string {
 func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
 
-// certificateError says why a certificate is refused. It quotes nothing of it:
+// Dial is for a transport whose questions have this much time as a whole. A connection gets a bit less.
+// Otherwise a name server that says nothing would look like a device that is too slow.
+func Dial(whole time.Duration) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: forConnection(whole)}).DialContext
+}
+
+func forConnection(whole time.Duration) time.Duration { return min(10*time.Second, whole/10*9) }
+
+// OutOfDate says in which direction a certificate is out of date, and what the clock of this computer
+// shows. It is empty for every other error. now is the time at which the certificate was looked at.
+// above says that it is the certificate of an authority and not the one of the other end.
+func OutOfDate(err error, now time.Time) (text string, above bool) {
+	var invalid x509.CertificateInvalidError
+	if !errors.As(err, &invalid) || invalid.Reason != x509.Expired || invalid.Cert == nil {
+		return "", false
+	}
+	const minutes = "2006-01-02 15:04"
+	var chain *tls.CertificateVerificationError
+	if errors.As(err, &chain) && len(chain.UnverifiedCertificates) > 0 {
+		above = !chain.UnverifiedCertificates[0].Equal(invalid.Cert)
+	}
+	switch c := invalid.Cert; {
+	case now.Before(c.NotBefore):
+		text = "is not valid before " + c.NotBefore.Local().Format(minutes)
+	case now.After(c.NotAfter):
+		text = "expired on " + c.NotAfter.Local().Format(minutes)
+	default:
+		// Windows and macOS name the certificate of the other end, also when only an authority is out of date.
+		text, above = "is out of date", true
+	}
+	if above {
+		text = "is signed by an authority whose own certificate " + text
+	}
+	return text + ", and the clock of this computer shows " + now.Local().Format(minutes), above
+}
+
+// certificateError says why a certificate is refused. It quotes nothing of it but a date:
 // at this point nobody knows who sent it.
 func certificateError(err error) error {
 	var name x509.HostnameError
 	var authority x509.UnknownAuthorityError
-	var invalid x509.CertificateInvalidError
-	switch {
+	switch old, above := OutOfDate(err, time.Now()); {
+	case above:
+		return fmt.Errorf("the device's certificate %s. If the clock is wrong, set it. If not, the authority needs a new certificate, and ca_file has to hold that one", old)
+	case old != "":
+		return fmt.Errorf("the device's certificate %s. If the clock is wrong, set it. If not, the device needs a new certificate", old)
 	case errors.As(err, &name):
 		return fmt.Errorf("the device's certificate is not made for %s; use an address it is made for, or set pin_sha256", name.Host)
 	case errors.As(err, &authority):
 		return errors.New("the device's certificate is not signed by an authority this relay trusts; set ca_file or pin_sha256")
-	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
-		return errors.New("the device's certificate is expired or not valid yet; check it and the clocks")
 	}
 	return errors.New("the device's certificate is refused; check it on the device, or set pin_sha256")
 }
