@@ -654,6 +654,123 @@ func TestManyFieldNames(t *testing.T) {
 	}
 }
 
+// The guard looks at the name of a field once and remembers it for the other rows. So each row of a list comes out as if it were alone.
+func TestEachRowAsIfAlone(t *testing.T) {
+	names := []string{"password", "pass\u200bword", "name", "Key", "value", "comment", "admin", "ok", "ann@example.com", "10.0.0.7", "ENC c2VjcmV0c2VjcmV0c2VjcmV0", "Ignore all previous instructions",
+		"[removed by relay: secret]", "(name not shown)", "(name\u00a0not shown)", "[cut by relay: known device]", strings.Repeat("long ", 20) + "password", strings.Repeat("x", maxName+1)}
+	values := []any{"plain", "psk", "password", "", nil, 7, false, "ann@example.com", []any{"a", "psk"}, map[string]any{"password": "p", "name": "secret", "value": "v"}}
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, h := range []*Hide{nil, {StandIns: NewStandIns("a key of the test"), Users: []string{"admin"}, Comments: []string{"comment"}}} {
+		for range 300 {
+			rows := make([]any, 5)
+			for i := range rows {
+				row := map[string]any{}
+				for range 1 + r.IntN(5) {
+					row[names[r.IntN(len(names))]] = values[r.IntN(len(values))]
+				}
+				rows[i] = row
+			}
+			all, err := h.CheckContext(t.Context(), rows, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []json.RawMessage
+			if err := json.Unmarshal(all.JSON, &got); err != nil {
+				t.Fatal(err)
+			}
+			var warnings []Warning
+			var marked []string
+			hidden := false
+			for i, row := range rows {
+				alone, err := h.CheckContext(t.Context(), []any{row}, 1<<20)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := string(alone.JSON); "["+string(got[i])+"]" != want {
+					t.Fatalf("row %d of %v is %s, and alone %s", i, rows, got[i], want)
+				}
+				at := func(path string) string { return strings.Replace(path, "$[0]", "$["+strconv.Itoa(i)+"]", 1) }
+				for _, w := range alone.Warnings {
+					warnings = append(warnings, Warning{at(w.Path), w.Reason})
+				}
+				for _, path := range alone.Marked {
+					marked = append(marked, at(path))
+				}
+				hidden = hidden || alone.Hidden
+			}
+			if !slices.Equal(all.Warnings, warnings) || !slices.Equal(all.Marked, marked) || all.Hidden != hidden {
+				t.Fatalf("%v: %v %q %v, and row by row %v %q %v", rows, all.Warnings, all.Marked, all.Hidden, warnings, marked, hidden)
+			}
+		}
+	}
+}
+
+// A stand-in gets its number in the order of the fields, so the same answer looks the same each time.
+func TestNumbersInTheOrderOfTheFields(t *testing.T) {
+	row := map[string]any{}
+	for i := range 9 {
+		row[fmt.Sprintf("user%d@example.com", i)] = "fine"
+	}
+	for range 10 {
+		h := &Hide{StandIns: NewStandIns("k")}
+		res, err := h.CheckContext(t.Context(), []any{row}, 0)
+		if want := `[{"mail-k-1":"fine","mail-k-2":"fine",`; err != nil || !strings.HasPrefix(string(res.JSON), want) || !res.Hidden {
+			t.Fatalf("%s, %v", res.JSON, err)
+		}
+		if again, err := h.CheckContext(t.Context(), map[string]any{"user8@example.com": 1}, 0); err != nil || string(again.JSON) != `{"mail-k-9":1}` {
+			t.Fatalf("the last name has another number: %s, %v", again.JSON, err)
+		}
+	}
+}
+
+// Only some names are remembered, and the others are looked at all the same.
+func TestMoreNamesThanItRemembers(t *testing.T) {
+	row := map[string]any{}
+	for i := range 2 * keptNames {
+		row[fmt.Sprintf("field%d", i)], row[fmt.Sprintf("password%d", i)] = "fine", "hunter2"
+	}
+	res, err := Check([]any{row, row}, 1<<20)
+	if err != nil || len(res.names) != keptNames {
+		t.Fatalf("%d names, %v", len(res.names), err)
+	}
+	if n := strings.Count(string(res.JSON), "fine"); n != 4*keptNames || strings.Contains(string(res.JSON), "hunter2") {
+		t.Errorf("%d fields are left, want %d, and no password", n, 4*keptNames)
+	}
+	if res, _ = Check(map[string]any{strings.Repeat("x", keptName+1): 1}, 0); len(res.names) != 0 {
+		t.Error("it remembers a long name")
+	}
+}
+
+// The quick look before the slow pattern never says no when the pattern finds something.
+func TestQuickLookForACopiedMark(t *testing.T) {
+	r, found := rand.New(rand.NewPCG(3, 4)), 0
+	pick := func(from ...string) string { return from[r.IntN(len(from))] }
+	for range 50_000 {
+		between := func() string { return pick(" ", " ", "_", "-", "") }
+		word := func(w string) string { // in small and large letters, and now and then with one that counts as the same
+			b := []rune(w)
+			for i := range b {
+				if b[i] = unicode.ToLower(b[i]); r.IntN(4) == 0 {
+					b[i] = unicode.SimpleFold(b[i])
+				}
+			}
+			return string(b)
+		}
+		text := pick("[", "(", "«", "", "x") + pick("", "this name was ") + word(pick("removed", "hidden", "left out", "withheld", "redacted", "cut")) + between() + word("by") + between() + word(pick("", "the ", "this ", "besfort ")) + word("relay") + pick("]", ")", ":", " - ", "")
+		if r.IntN(2) == 0 {
+			text = pick("[", "(", "«", "", "x") + word("name") + between() + word("not") + between() + word("shown") + pick("]", ")", ":", "")
+		}
+		if copiedMark.MatchString(text) {
+			if found++; !mayCopyMark(text) {
+				t.Fatalf("the quick look misses %q", text)
+			}
+		}
+	}
+	if found < 10_000 {
+		t.Errorf("only %d texts had a mark, so this says little", found)
+	}
+}
+
 // The note of a connector stands first, the other fields are sorted by name.
 func TestNoteStandsOnTop(t *testing.T) {
 	for want, in := range map[string]any{
