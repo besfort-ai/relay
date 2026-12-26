@@ -2,13 +2,13 @@
 
 This page is about the relay as it is in the repository today.
 
-**Not in v0.3.1:** that a server can ask what a finding of a domain, an OPNsense or a switch is about, and which rule of a FortiGate
-decides.
+**Not in v0.3.1:** that a server can ask what a finding of a domain, an OPNsense or a switch is about, all about Veeam, and
+which rule of a FortiGate decides.
 
 <!-- Is something here newer than the newest release? It belongs into the list above, in the order of the alphabet. Nothing newer? Take the list out. -->
 
-Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
-OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
+Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory,
+OPNsense and Veeam, as a local MCP server, and `besfort review` with a connected FortiGate or a
 [backup file](#a-backup-file). [Its files](#the-relays-own-files) and the
 [connection to a server](#connection-to-a-besfort-server) have sections of their own.
 
@@ -20,6 +20,7 @@ OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate
 | Passwords of the SNMP user of a switch | Read access to what the switch tells |
 | Password of the Active Directory account | Sign-in to the domain as an ordinary user |
 | OPNsense API key | Read access to rules, port forwards, gateways, VPNs, aliases with the sign-in of a web page that fills one, and every setting of the interfaces, which can be a secret for the internet line. It can also make the firewall load its saved rules, routes and interfaces again and end VPN connections, because OPNsense has no key that can only read |
+| Secret of the application in Veeam, and the token it gives | With the role Backup Viewer: read access to jobs and backups. By Veeam's guide, an application can also set itself a new secret, and then the relay's own no longer works |
 | Device config and state | Network layout, rules, VPN peers: useful to an attacker |
 | The audit file | Proof of what the AI read, for the customer and auditors |
 | The firewall itself | Must never change because of the relay |
@@ -33,6 +34,7 @@ flowchart LR
   R -->|SNMP, reads only| W[Switch<br/>output treated as untrusted]
   R -->|sign-in and search only| D[Domain controller<br/>output treated as untrusted]
   R -->|GET only| P[OPNsense<br/>output treated as untrusted]
+  R -->|one POST to sign in, otherwise GET only| V[Veeam<br/>output treated as untrusted]
   R --- S[(OS credential store)]
   R -->|only at the start, reads| O[(OpenBao or Infisical, if used)]
   R --> A[(Audit file)]
@@ -48,6 +50,8 @@ not trusted either: a comment field can carry text written for the model.
 | Model or injected text makes the relay change the firewall | Write tools refused at startup; HTTP transport allows only GET; read-only API profile on the device | `TestWritesFailClosed`, `TestOnlyGET` |
 | The same for Active Directory | A gate on the connection lets only sign-in, search and sign-out through; an ordinary account without admin rights | `TestGate`, `TestConnector` |
 | The same for OPNsense, where the key itself could do more | The HTTP transport allows only GET without a body, and only nine addresses with a fixed query. The right "System: Deny config write" makes OPNsense refuse changes to its settings | `TestGate`, `TestConnector` |
+| The same for Veeam, where nobody can sign in with GET | The relay only reads. To sign in at Veeam it sends one request, everything else are GET requests. The HTTP transport allows a POST only to the address of the sign-in and only with its one line of content, and otherwise only GET without a body for one address. The role Backup Viewer can only look | `TestOnlyTheSignInAndGET`, `TestConnector` |
+| The token from Veeam leaks, or goes to somebody else | It is in memory only, in no file, log or error. The guard knows it, and the one before, and removes a text that holds one. It goes only to the server in the config: the certificate is pinned, from your own CA or trusted by the computer, with no proxy and no redirects | `TestNothingOfTheSignInIsShown`, `TestOwnToken`, `TestRedirects`, `TestCertificate`, `TestOnlyTheSignInAndGET`, `TestVeeamOnly` |
 | Passwords, hashes or recovery keys are read from Active Directory | Only attributes from a fixed list are asked for, the gate refuses others; descriptions that may hold a password are removed, but the relay can miss some | `TestGate`, `TestConnector`, `TestDescriptions` |
 | A name typed by a person or the model changes the search in Active Directory | Text goes into a search only in escaped form | `TestSearchTricks` |
 | Token leaks to the model or logs | Token in the OS store, or in an environment variable for a try in a terminal; config rejects unknown fields; errors never include the token; no token in URLs | `TestBadToken`, config tests |
@@ -64,6 +68,7 @@ not trusted either: a comment field can carry text written for the model.
 | Audit lines edited, extended or deleted afterwards | Hash chain over RFC 8785 JSON; a line may hold nothing besides its event; relay refuses to append to a broken chain; `audit verify`. See the known gaps for what it cannot show | `TestTamper` |
 | An answer comes from another FortiGate than the one that was meant | With more than one in the config, a tool asks for the name and never guesses. Each has its own address, token and pin or CA. The answer and the audit line name it | `TestNoToolGuessesTheDevice`, `TestTheRecordNamesTheDevice` |
 | A refused token, asked again and again, makes the FortiGate block the relay's address | The relay tries a refused token at most once more by itself, after 5 minutes | `TestRefusedKeyIsNotAskedAgain`, `TestTwoQuestionsWithARefusedKey`, `TestAStoppedQuestionGoesOn`, `TestStoppedQuestionsThatEnd` |
+| Veeam refuses the sign-in, or doesn't take the token it gave | The relay tries a refused sign-in only once more by itself, after 5 minutes, and then not until it is started again. When a token is no longer taken, it signs in once more for this question, and then stops | `TestRefusedSignIn`, `TestRepairedInVeeam`, `TestTokenThatIsNeverTaken` |
 | Call runs without an audit line | Result withheld if the audit write fails | `TestNoAuditNoResult` |
 | Malicious dependency | Few dependencies, all permissive licences, licence check and govulncheck in CI | CI |
 | Text from a device or its certificate steers the terminal of the person who runs `besfort` | `check`, `fingerprint` and `review` pass device text through the guard. No command that prints for people prints control characters; `mcp` speaks JSON to the AI client | `TestCheckOutputIsChecked`, `TestFingerprintOutputIsChecked`, `TestReviewOutputHasNoControls` |

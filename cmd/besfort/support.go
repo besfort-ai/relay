@@ -23,6 +23,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
+	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/secrets"
@@ -220,6 +221,14 @@ func deviceNames(clean *support.Cleaner, cfg *config.Config) map[string]string {
 		clean.Call(fmt.Sprintf("[file %d]", n), d.CAFile)
 		callFolders(clean, "[a folder]", d.CAFile)
 	}
+	for i, d := range cfg.Veeam {
+		n := len(cfg.FortiGate) + len(cfg.Switches) + len(cfg.ActiveDirectory) + len(cfg.OPNsense) + i + 1
+		name[d.Name] = fmt.Sprintf("device %d", n)
+		clean.Call(name[d.Name], d.Name)
+		clean.Call(fmt.Sprintf("[address %d]", n), addresses(d.URL)...)
+		clean.Call(fmt.Sprintf("[file %d]", n), d.CAFile)
+		callFolders(clean, "[a folder]", d.CAFile)
+	}
 	clean.Call("[the audit file]", cfg.AuditFile)
 	callFolders(clean, "[a folder]", cfg.AuditFile)
 	if v := cfg.OpenBao; v != nil {
@@ -369,6 +378,23 @@ func deviceList(cfg *config.Config, res *secrets.Resolver) []device {
 			return more, nil
 		}})
 	}
+	for _, d := range cfg.Veeam {
+		list = append(list, device{d.Name, fmt.Sprintf("Veeam, secret in %s, %s, time limit %d s", keptIn(d.Credential), certificate(d.PinSHA256, d.CAFile), int(d.Timeout().Seconds())), func(ctx context.Context) (string, error) {
+			secret, err := res.Resolve(ctx, d.Credential)
+			if err != nil {
+				return "", err
+			}
+			client, err := veeam.NewClient(backupServer(d, secret))
+			if err != nil {
+				return "", err
+			}
+			conn, err := veeam.New(client)
+			if err == nil {
+				_, err = conn.Status(ctx, d.Name)
+			}
+			return "", err
+		}})
+	}
 	return list
 }
 
@@ -493,10 +519,11 @@ func ownTools() map[string]bool {
 	sw, err2 := switches.New()
 	domains, err3 := activedirectory.New()
 	others, err4 := opnsense.New()
-	if errors.Join(err, err2, err3, err4) != nil {
+	backups, err5 := veeam.New()
+	if errors.Join(err, err2, err3, err4, err5) != nil {
 		return names
 	}
-	for _, t := range slices.Concat(firewalls.Tools(), sw.Tools(), domains.Tools(), others.Tools()) {
+	for _, t := range slices.Concat(firewalls.Tools(), sw.Tools(), domains.Tools(), others.Tools(), backups.Tools()) {
 		names[t.Name] = true
 	}
 	return names

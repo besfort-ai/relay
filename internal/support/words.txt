@@ -50,6 +50,7 @@ allows
 almost
 already
 also
+although
 always
 an
 analysis
@@ -103,6 +104,7 @@ below
 besfort
 beside
 between
+blanks
 block
 blocked
 blocks
@@ -362,6 +364,7 @@ group
 groups
 guests
 guide
+had
 hand
 hands
 happened
@@ -670,6 +673,7 @@ reached
 read
 read-only
 readable
+reading
 reads
 ready
 real
@@ -690,12 +694,14 @@ renamed
 repair
 repeats
 replaced
+replication
 report
 reported
 request
 requests
 required
 reset
+rest
 restart
 restarts
 result
@@ -747,6 +753,7 @@ sends
 sent
 sequence
 server
+servers
 service
 services
 session
@@ -906,6 +913,7 @@ values
 variable
 variables
 vdom
+veeam
 verify
 version
 version_note

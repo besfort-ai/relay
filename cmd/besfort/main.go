@@ -1,8 +1,8 @@
 // Copyright 2026 The Besfort Relay Authors
 // SPDX-License-Identifier: MIT
 
-// Command besfort runs the Besfort relay: read-only tools for firewalls, network switches
-// and Active Directory, for AI clients, as a local MCP server (stdio) or over a connection to a Besfort
+// Command besfort runs the Besfort relay: read-only tools for firewalls, network switches,
+// Active Directory and backup servers, for AI clients, as a local MCP server (stdio) or over a connection to a Besfort
 // server, plus a review on the command line.
 package main
 
@@ -34,6 +34,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
+	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
 	"github.com/besfort-ai/relay/internal/devicetls"
@@ -362,11 +363,12 @@ type devices struct {
 	switches  *switches.Connector
 	directory *activedirectory.Connector
 	opnsense  *opnsense.Connector
+	veeam     *veeam.Connector
 	broken    []notSetUp
 }
 
 func (d devices) all() []sdk.Connector {
-	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense}
+	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense, d.veeam}
 }
 
 // loadDevices reads the config and builds the connectors.
@@ -392,7 +394,11 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, 
 	if err != nil {
 		return nil, devices{}, err
 	}
-	return cfg, devices{firewalls, sw, domains, others, broken}, nil
+	backups, err := loadVeeam(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, domains, others, backups, broken}, nil
 }
 
 // notSetUp is a device that the relay can't ask, for example because its password is missing. The
@@ -557,6 +563,31 @@ func opnSense(d config.OPNsense, secret string) opnsense.DeviceConfig {
 	}
 }
 
+func loadVeeam(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*veeam.Connector, error) {
+	var clients []*veeam.Client
+	for _, d := range cfg.Veeam {
+		var cl *veeam.Client
+		secret, err := res.Resolve(ctx, d.Credential)
+		device := backupServer(d, secret)
+		if err == nil {
+			cl, err = veeam.NewClient(device)
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = veeam.Unusable(device, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return veeam.New(clients...)
+}
+
+func backupServer(d config.Veeam, secret string) veeam.DeviceConfig {
+	return veeam.DeviceConfig{
+		Name: d.Name, URL: d.URL, ID: d.User, Secret: secret,
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+	}
+}
+
 // loadConfig reads the config, and says where the keys of its devices are.
 func loadConfig(cfgPath string) (*config.Config, *secrets.Resolver, error) {
 	cfg, err := config.Load(cfgPath)
@@ -614,6 +645,15 @@ func checkConfig(cfgPath string) error {
 			return fmt.Errorf("config %s: opnsense %s: %w", cfgPath, d.Name, err)
 		}
 		if _, err := opnsense.NewClient(opnSense(d, secret)); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+	}
+	for _, d := range cfg.Veeam {
+		secret, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: veeam %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := veeam.NewClient(backupServer(d, secret)); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 	}
@@ -733,6 +773,14 @@ func checkOPNsense(ctx context.Context, conn *opnsense.Connector, name string) c
 	return checked{what: shown(st.Name) + ", OPNsense " + shown(st.Version), note: strings.TrimSpace(st.VersionNote + " " + st.Note)}
 }
 
+func checkVeeam(ctx context.Context, conn *veeam.Connector, name string) checked {
+	st, err := conn.Status(ctx, name)
+	if err != nil {
+		return checked{err: err}
+	}
+	return checked{what: "Veeam backup server, its clock says " + shown(st.ServerTime)}
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -777,6 +825,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	for _, d := range cfg.OPNsense {
 		questions = append(questions, func() checked { return checkOPNsense(ctx, conn.opnsense, d.Name) })
 	}
+	for _, d := range cfg.Veeam {
+		questions = append(questions, func() checked { return checkVeeam(ctx, conn.veeam, d.Name) })
+	}
 	next := askAll(questions)
 	var failed []string
 	report := func(name, key string) {
@@ -804,6 +855,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	}
 	for _, d := range cfg.OPNsense {
 		report(d.Name, age("on the device", [2]string{"API key", d.Credential}))
+	}
+	for _, d := range cfg.Veeam {
+		report(d.Name, age("in Veeam", [2]string{"Secret", d.Credential}))
 	}
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))
@@ -1003,6 +1057,9 @@ func (d devices) review(name string) (*review, error) {
 	}
 	if len(all) == 0 {
 		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, an OPNsense, a switch and an Active Directory")
+	}
+	if slices.ContainsFunc(d.veeam.Devices(), func(v sdk.Device) bool { return v.Name == name }) {
+		return nil, fmt.Errorf("there is no review for the Veeam backup server %s; these can be reviewed: %s", name, strings.Join(names, ", "))
 	}
 	if name != "" {
 		return nil, fmt.Errorf("unknown device %q; these can be reviewed: %s", name, strings.Join(names, ", "))

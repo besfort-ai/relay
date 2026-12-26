@@ -12,14 +12,15 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
+	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/tried"
 )
 
 // The page about devices and versions is made from the connectors that the relay really has.
 func TestDevicesPage(t *testing.T) {
 	const path = "../../docs/devices.md"
-	d := devices{fortigate: new(fortigate.Connector), switches: new(switches.Connector), directory: new(activedirectory.Connector), opnsense: new(opnsense.Connector)}
-	about := map[string]tried.Kind{"fortigate": fortigate.Tried, "switches": switches.Tried, "activedirectory": activedirectory.Tried, "opnsense": opnsense.Tried}
+	d := devices{fortigate: new(fortigate.Connector), switches: new(switches.Connector), directory: new(activedirectory.Connector), opnsense: new(opnsense.Connector), veeam: new(veeam.Connector)}
+	about := map[string]tried.Kind{"fortigate": fortigate.Tried, "switches": switches.Tried, "activedirectory": activedirectory.Tried, "opnsense": opnsense.Tried, "veeam": veeam.Tried}
 	var kinds []tried.Kind
 	for _, c := range d.all() {
 		k, ok := about[c.Name()]

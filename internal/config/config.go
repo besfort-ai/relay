@@ -42,6 +42,8 @@ type Config struct {
 	ActiveDirectory []ActiveDirectory `json:"active_directory,omitempty"`
 	// OPNsense lists the OPNsense firewalls the relay may read.
 	OPNsense []OPNsense `json:"opnsense,omitempty"`
+	// Veeam lists the backup servers of Veeam Backup & Replication the relay may read.
+	Veeam []Veeam `json:"veeam,omitempty"`
 }
 
 // OpenBao says how the relay reads keys from the customer's own OpenBao.
@@ -185,6 +187,12 @@ type OPNsense ActiveDirectory
 // Timeout returns the time to wait for one answer.
 func (o OPNsense) Timeout() time.Duration { return timeout(o.TimeoutSeconds) }
 
+// Veeam is one backup server. The user is the client ID of the application made for the relay, and the credential its secret.
+type Veeam ActiveDirectory
+
+// Timeout returns the time to wait for one answer.
+func (v Veeam) Timeout() time.Duration { return timeout(v.TimeoutSeconds) }
+
 func timeout(seconds int) time.Duration {
 	if seconds <= 0 {
 		return 20 * time.Second
@@ -313,6 +321,11 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	for i := range c.Veeam {
+		if err := caFile("veeam", c.Veeam[i].Name, i, &c.Veeam[i].CAFile); err != nil {
+			return nil, err
+		}
+	}
 	if c.OpenBao != nil && hasControl(c.OpenBao.CAFile) || c.Infisical != nil && hasControl(c.Infisical.CAFile) {
 		return nil, fmt.Errorf("config %s: ca_file of the server with the keys: %w", path, errControl)
 	}
@@ -426,6 +439,9 @@ func (c *Config) Validate() error {
 	for i, o := range c.OPNsense {
 		withUser(which("opnsense", o.Name, i), "https://192.0.2.1", ActiveDirectory(o))
 	}
+	for i, v := range c.Veeam {
+		withUser(which("veeam", v.Name, i), "https://192.0.2.1:9419", ActiveDirectory(v))
+	}
 	return errors.Join(errs...)
 }
 
@@ -453,7 +469,7 @@ func (c *Config) forDevice(ref string) error {
 
 // Devices returns how many devices the config has.
 func (c *Config) Devices() int {
-	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense)
+	return len(c.FortiGate) + len(c.Switches) + len(c.ActiveDirectory) + len(c.OPNsense) + len(c.Veeam)
 }
 
 // MaxResultBytes returns the result cap in bytes.

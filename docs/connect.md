@@ -22,7 +22,8 @@ install -m 755 /home/YOU/go/bin/besfort /usr/local/bin/besfort
 ```
 
 Set up your devices first: a [FortiGate](fortigate-setup.md), an [OPNsense](opnsense-setup.md), a
-[switch](switch-setup.md) or a [domain](active-directory-setup.md). On Windows and macOS, `besfort check` must work;
+[switch](switch-setup.md), a [Veeam backup server](veeam-setup.md) (not in v0.3.1) or a [domain](active-directory-setup.md).
+On Windows and macOS, `besfort check` must work;
 on Linux you run it in step 2. On Windows, do everything on this page in a terminal opened with
 "Run as administrator", also `besfort init` and storing the device tokens: the service has its own config in
 `%ProgramData%\Besfort\relay`, closed for everybody else.
