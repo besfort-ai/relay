@@ -5,6 +5,7 @@ package main
 
 import (
 	"cmp"
+	"regexp"
 	"runtime/debug"
 )
 
@@ -13,6 +14,16 @@ var number string
 
 // version is what the relay says about itself, also to the server and in the audit file.
 var version = cmp.Or(number, builtFrom(debug.ReadBuildInfo()))
+
+var releaseRE = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// shownVersion is a version for a person. It says so when the program is no release.
+func shownVersion(version string) string {
+	if releaseRE.MatchString(version) {
+		return version
+	}
+	return version + ", not a release"
+}
 
 // builtFrom names the source of a program without a number, as far as Go wrote it down.
 func builtFrom(info *debug.BuildInfo, ok bool) string {

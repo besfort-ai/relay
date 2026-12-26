@@ -115,6 +115,7 @@ func TestSupportKeepsTheNetworkOut(t *testing.T) {
 	got := supportFile(t, cfg)
 	holdsNone(t, got, "zebra", "office", "accounts", "10.99", "127.0.0.1", "8443", "FGT-LAB", dir, "lab-token", good.URL, "abab", "lab_token")
 	for _, want := range []string{
+		"Version:  " + shownVersion(version) + ", go1.",
 		"device 1: FortiGate, key in env, fingerprint set, VDOM set, time limit 20 s",
 		"device 2: ", "FortiOS 7.", "device 3: ", "device 4: FortiGate, key in env, own certificate authority",
 		"credential in env: there is no secret under this name",

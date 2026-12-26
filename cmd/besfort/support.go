@@ -74,7 +74,7 @@ func supportReport(ctx context.Context, cfgPath string, now time.Time) string {
 	say("Read it before you send it. %s stands for a word that the relay left out, because it", support.Left)
 	say("isn't sure that the word says nothing about your network. All times are UTC.\n")
 	say("Written:  %s", now.UTC().Format(time.DateTime))
-	say("Version:  %s, %s", version, runtime.Version())
+	say("Version:  %s, %s", shownVersion(version), runtime.Version())
 	say("System:   %s/%s %s", runtime.GOOS, runtime.GOARCH, systemVersion())
 	say("User:     %s", person())
 
