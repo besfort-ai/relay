@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,12 +246,11 @@ func (p place) get(key string) (string, error) {
 	} else if !ok {
 		return "", errOthers
 	}
-	blob := make([]byte, 64<<10)
-	n, err := f.Read(blob)
-	if err != nil {
+	blob, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil || len(blob) == 0 {
 		return "", errors.New("dpapi: the file of the secret is empty or can't be read")
 	}
-	text, err := p.crypt(blob[:n], false)
+	text, err := p.crypt(blob, false)
 	return string(text), err
 }
 

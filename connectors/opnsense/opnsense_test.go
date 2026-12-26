@@ -20,6 +20,7 @@ import (
 
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/internal/connectortest"
+	"github.com/besfort-ai/relay/internal/guard"
 	mock "github.com/besfort-ai/relay/mock/opnsense"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -65,6 +66,14 @@ func start(t *testing.T, more int, spoil http.HandlerFunc) (*mock.Server, *opnse
 		t.Fatal(err)
 	}
 	return sim, c, cl, srv.URL
+}
+
+// The key is no secret by itself, but half of what somebody needs to sign in.
+func TestKeyStaysInTheRelay(t *testing.T) {
+	start(t, 0, nil)
+	if text, reason := guard.Text(t.Context(), "made for "+mock.Key); reason != "secret" || strings.Contains(text, mock.Key) {
+		t.Errorf("%q, %q", text, reason)
+	}
 }
 
 func call(t *testing.T, c *opnsense.Connector, tool, args string) (string, error) {

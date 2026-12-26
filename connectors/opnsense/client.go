@@ -18,6 +18,7 @@ import (
 
 	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/internal/devicetls"
+	"github.com/besfort-ai/relay/internal/guard"
 )
 
 const (
@@ -123,6 +124,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 20 * time.Second
 	}
+	guard.Own(cfg.Key) // half of what somebody needs to sign in. The secret is known to the guard from where it is stored
 	return &Client{
 		name: cfg.Name, host: host, key: cfg.Key, secret: cfg.Secret,
 		http: &http.Client{
