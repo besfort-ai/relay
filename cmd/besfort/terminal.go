@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/besfort-ai/relay/internal/guard"
 )
@@ -25,10 +26,18 @@ func shownError(err error) error {
 
 // plainWriter leaves out characters that a terminal obeys or does not show. A
 // device's text is already without them, so nothing changes it after its check.
-// This is for everything else, such as a file name in an error.
-type plainWriter struct{ out io.Writer }
+// This is for everything else, such as a file name in an error. One writes at a time: a command, and Go's network
+// code, which writes to its log whenever it wants.
+type plainWriter struct {
+	out  io.Writer
+	turn *sync.Mutex
+}
+
+func newPlainWriter(out io.Writer) plainWriter { return plainWriter{out, new(sync.Mutex)} }
 
 func (p plainWriter) Write(b []byte) (int, error) {
+	p.turn.Lock()
+	defer p.turn.Unlock()
 	if _, err := io.WriteString(p.out, guard.Visible(string(b))); err != nil {
 		return 0, err
 	}
