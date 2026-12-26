@@ -1,6 +1,6 @@
 # UniFi setup: an API key for the relay
 
-**Not in v0.3.1.** To use this page now, [build the relay yourself](start.md#newer-than-the-release).
+**Your relay has to be v0.4.0 or newer.** An older one doesn't start with this in its config. [Update it first](update.md).
 
 The relay reads the UniFi Network application of a console in your own network, from version 10.1 on. It uses the
 [API that Ubiquiti describes](https://developer.ui.com/network/v10.1.84/openapi.json).

@@ -1,6 +1,6 @@
 # Veeam setup: an application that can only look
 
-**Not in v0.3.1,** so [build the relay yourself](start.md#newer-than-the-release) for it.
+**Your relay has to be v0.4.0 or newer.** An older one doesn't start with this in its config. [Update it first](update.md).
 
 The relay reads the jobs of a backup server of Veeam Backup & Replication and what they did in the last days, how old the
 newest copy of each machine is, how full the storage is, and which of your computers have no backup there. So your AI can

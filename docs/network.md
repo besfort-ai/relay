@@ -24,8 +24,8 @@ is in the [threat model](threat-model.md).
 |---|---|---|
 | Each FortiGate in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the key for this FortiGate |
 | Each OPNsense firewall in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the API key for this firewall |
-| Each Veeam backup server in the config. **Not in v0.3.1** | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS: one request to sign in, with the ID and the secret of the relay's application, and otherwise requests that only read, with the token from the sign-in |
-| Each UniFi console in the config, **not in v0.3.1** | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the API key for this console. Nothing goes through Ubiquiti's cloud |
+| Each Veeam backup server in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS: one request to sign in, with the ID and the secret of the relay's application, and otherwise requests that only read, with the token from the sign-in |
+| Each UniFi console in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the API key for this console. Nothing goes through Ubiquiti's cloud |
 | Each switch in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | SNMP requests that only read. With SNMPv3 they are signed and encrypted, but the first question, for the device's id, and the user name can be read on the way. With SNMPv2c, which you have to allow for each switch, others on the way can read the community and every answer |
 | The domain controller of each Active Directory in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | LDAPS: the sign-in of the account you made for the relay, and searches |
 | An address that you name | `fingerprint` | The start of an encrypted connection, HTTPS or LDAPS, to read the certificate. No key |
@@ -71,10 +71,10 @@ request after the other:
 
 | Device | Requests for one question |
 |---|---|
-| FortiGate | Status, rules, hits of the rules, VPN: 1 each. Addresses, services: 2 each. Interfaces: 3. Address translation: 6. Which rule decides (**not in v0.3.1**), where an object is used, and the whole review: 11 each |
+| FortiGate | Status, rules, hits of the rules, VPN: 1 each. Addresses, services: 2 each. Interfaces: 3. Address translation: 6. Which rule decides, where an object is used, and the whole review: 11 each |
 | OPNsense | Status, rules, interfaces, addresses, port forwards: 2 each. VPN: 4 |
-| Veeam (not in v0.3.1) | Status: 1. Jobs, runs: 2 each, and 1 more for about every further 200 jobs or runs. Machines with their newest copy: 2, 1 more for about every further 200 machines, and 1 for each machine in the answer, which are 50 or up to 200. Storage: 1, and 1 more for about every further 200 places. Which computers have no backup: 1, and 1 more for about every further 200 machines. For all of them 1 more to sign in, at first and then every 14 minutes |
-| UniFi console, **not in v0.3.1** | Status, devices, networks: 3 each. Clients, WiFi: 4 each. That is for one site. Each further one adds 1, and 2 for clients and WiFi. A list with more than 200 entries takes 1 more for about every further 200 |
+| Veeam | Status: 1. Jobs, runs: 2 each, and 1 more for about every further 200 jobs or runs. Machines with their newest copy: 2, 1 more for about every further 200 machines, and 1 for each machine in the answer, which are 50 or up to 200. Storage: 1, and 1 more for about every further 200 places. Which computers have no backup: 1, and 1 more for about every further 200 machines. For all of them 1 more to sign in, at first and then every 14 minutes |
+| UniFi console | Status, devices, networks: 3 each. Clients, WiFi: 4 each. That is for one site. Each further one adds 1, and 2 for clients and WiFi. A list with more than 200 entries takes 1 more for about every further 200 |
 | Switch, SNMP | Power, status: 5 each. VLANs, hardware addresses: 11 each. Neighbors: 19. Where a device is plugged in: 26. Interfaces: 38. The whole review: 67. That is a switch with 25 ports. One with more needs more. An address that the switch learns in the meantime adds 1. v0.3.1 asks less often, but gets no list of ports from a MikroTik |
 | Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
 
@@ -83,7 +83,7 @@ takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 peopl
 
 **With a Besfort server,** the relay also looks about once a minute whether each device answers, day and
 night. That is 1 request to a FortiGate, an OPNsense, a UniFi console or a Veeam backup server, 3 to a switch, and 1 sign-in with 2 searches
-to a domain controller. At Veeam (not in v0.3.1), the relay also signs in about every 14 minutes.
+to a domain controller. At Veeam, the relay also signs in about every 14 minutes.
 All together it is about 3 MB a day or less for each device.
 
 When a domain controller refuses the account, the relay does not go on every minute. It tries the account only once more by
@@ -110,7 +110,6 @@ You host the server yourself, so this goes to a computer of yours.
 - When the server asks what a finding is about, in the review of a firewall, a switch or a domain: its name, such as
   `policy 3` or `user anna`, and a fingerprint of what the check looked at. With too many people in Domain Admins or groups
   in a circle, these are the names of all of them. The relay mixes in a secret of its own, so nobody can try out values.
-  **Not in v0.3.1:** this for an OPNsense, a switch and a domain.
 
 ## What stays on the computer
 

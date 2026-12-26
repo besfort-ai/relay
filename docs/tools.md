@@ -11,13 +11,13 @@ Which question goes to which device, and with which versions it was tried: [devi
 | `list_interfaces` | `cmdb/system/interface`, `zone`, `sdwan` | Topology, roles, the zones an interface is in, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies. With filters: which rules are for traffic from or to this address or interface |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
-| `find_deciding_rule` | the policies, interfaces, zones, addresses, services and virtual IPs of the other tools here, and `cmdb/system/settings` | Which rule decides about traffic from this address to that one, to this port? **Not in v0.3.1** |
+| `find_deciding_rule` | the policies, interfaces, zones, addresses, services and virtual IPs of the other tools here, and `cmdb/system/settings` | Which rule decides about traffic from this address to that one, to this port? |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again. With `search`: which object is this computer or this IP address |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows, and whether it is only for certain destinations or applications |
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
 | `find_object_uses` | `cmdb/firewall/policy`, and the names in `address`, `addrgrp`, `vip`, `vipgrp`, the same for IPv6, `cmdb/firewall.service/custom` and `group` | Which rules, groups and virtual IPs use this address object, service, virtual IP or group, also through other groups? It only reads and deletes nothing |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
-| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below). With `check`: only one kind of finding, such as `FGT-006`. Without it, a long list of policies in `notes` or `not_checked` has the first 20 and how many more there are. **`check` and the shorter lists are not in v0.3.1** |
+| `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below). With `check`: only one kind of finding, such as `FGT-006`. Without it, a long list of policies in `notes` or `not_checked` has the first 20 and how many more there are. |
 
 **`find_deciding_rule` reads the rules, not the traffic.** It goes through the rules in the order of the FortiGate and names the
 first one that fits for sure. Rules above it that can fit too are in `may_come_first`, each with what the relay can't tell: a rule for users, a schedule,
@@ -169,13 +169,13 @@ A policy can apply under a further condition, such as a group of users, a tag or
 without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.
 A policy with an end date can still be a finding, because until then it is open.
 What a policy with another action than accept and deny lets through, such as `ipsec` into a VPN, isn't judged either. `not_checked`
-names it (**not in v0.3.1**: there it was left out without a word).
+names it.
 
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.
 [All checks](checks.md).
 
-**Not in v0.3.1:** a finding about a server that is open to the internet without protection (`FGT-011`) also says which address the server's
+A finding about a server that is open to the internet without protection (`FGT-011`) also says which address the server's
 address object has. The review doesn't read virtual IPs, so for one of these the finding says where its address inside is.
 
 ## Active Directory
@@ -184,7 +184,7 @@ address object has. The review doesn't read virtual IPs, so for one of these the
 
 | Tool | Answers |
 |---|---|
-| `review_directory` | Which common mistakes are there with accounts, administrators, computers and the domain? With `check`: only one kind, such as `AD-006`. **`check` is not in v0.3.1** |
+| `review_directory` | Which common mistakes are there with accounts, administrators, computers and the domain? With `check`: only one kind, such as `AD-006`. |
 | `get_directory_domain` | What are the password and lockout rules? |
 | `list_directory_users` | Who is disabled, locked, never signed in, or hasn't for 90 days? Whose password never expires? |
 | `list_directory_groups` | Which groups are there? |
@@ -218,11 +218,10 @@ number, these checks have no answer. A description that may hold a password is n
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
-| `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md). With `check`: only one of them, such as `OPN-004`. **`check` is not in v0.3.1** |
+| `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md). With `check`: only one of them, such as `OPN-004`. |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
-If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first
-(in v0.3.1 only in the review, and otherwise in `note` or `notes`).
+If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first.
 
 OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
 
@@ -231,7 +230,7 @@ alias whose addresses come from the internet, the report starts with it, and the
 
 ## Veeam Backup & Replication
 
-**Not in v0.3.1.** [Set up the application](veeam-setup.md) first. **Tested with a simulated server only.** No real Veeam server
+[Set up the application](veeam-setup.md) first. **Tested with a simulated server only.** No real Veeam server
 was read yet.
 
 | Tool | Reads | Answers |
@@ -250,8 +249,6 @@ found" doesn't mean that there is no backup. Space that Veeam doesn't name is "n
 [More about the answers](veeam-setup.md#what-the-answers-say)
 
 ## UniFi
-
-**Not in v0.3.1.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
 
 [Set up the API key](unifi-setup.md) first. Tested with a simulated console only.
 
