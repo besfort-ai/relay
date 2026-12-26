@@ -347,6 +347,7 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 	}
 
 	lacks, limited := look.Lacks, look.Limited
+	var otherAction []string               // policies that neither allow nor block
 	var serverOnly, unread []string        // policies whose encrypted traffic is not decrypted, and those where the profile isn't read
 	groups := map[*checks.Check][]string{} // policies with a profile group, which the relay doesn't look into
 	carries := map[bool]map[string]answer{true: {}, false: {}}
@@ -357,6 +358,9 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			for _, c := range []*checks.Check{notInspected, unprotected} {
 				lacks(c, "status of policy", label)
 			}
+		}
+		if look.Active[i] && rule.Allows == no && p.Action != "deny" {
+			otherAction = append(otherAction, label)
 		}
 		// A policy that blocks can't be one of these findings, whatever is missing.
 		if !look.Active[i] || rule.Allows == no {
@@ -662,6 +666,11 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 			if !slices.Contains(ofDevice, c) {
 				r.alsoGap("Not judged: "+these("policy", look.TimesUnread)+". The relay could not read the schedule, so nobody can tell whether it is over.", c)
 			}
+		}
+	}
+	if len(otherAction) > 0 {
+		for _, c := range []*checks.Check{allowsEverything, allowsAllOutbound, opensService, noLogging, notInspected, unprotected} {
+			r.alsoGap("Not judged: "+these("policy", otherAction)+" with another action than accept and deny, such as ipsec, which sends traffic into a VPN.", c)
 		}
 	}
 	if len(oneWayUnused) > 0 {
