@@ -56,3 +56,4 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | List backup jobs | | | | | yes |
 | List backup runs | | | | | yes |
 | List backed up machines | | | | | yes |
+| List backup storage | | | | | yes |

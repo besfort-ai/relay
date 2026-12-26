@@ -32,13 +32,14 @@ import (
 )
 
 const (
-	signIn  = "/api/oauth2/token"
-	body    = "grant_type=client_credentials"
-	clock   = "/api/v1/serverTime"
-	jobs    = "/api/v1/jobs/states"
-	runs    = "/api/v1/taskSessions"
-	objects = "/api/v1/backupObjects"
-	copies  = "/api/v1/restorePoints"
+	signIn       = "/api/oauth2/token"
+	body         = "grant_type=client_credentials"
+	clock        = "/api/v1/serverTime"
+	jobs         = "/api/v1/jobs/states"
+	runs         = "/api/v1/taskSessions"
+	objects      = "/api/v1/backupObjects"
+	copies       = "/api/v1/restorePoints"
+	repositories = "/api/v1/backupInfrastructure/repositories/states"
 )
 
 // These are the only things that may stand behind the ? there.
@@ -61,7 +62,7 @@ func TestConnector(t *testing.T) {
 			return veeam.New(c)
 		},
 		SignIn:    connectortest.SignIn{Path: signIn, Body: body},
-		ReadPaths: []string{clock, jobs, runs, objects, copies},
+		ReadPaths: []string{clock, jobs, runs, objects, copies, repositories},
 		Query:     []string{"limit", "skip", "orderColumn", "orderAsc", "typeFilter", "createdAfterFilter", "backupObjectIdFilter", "isCorruptedFilter", "isIncompleteFilter"},
 	})
 }
@@ -158,6 +159,7 @@ func TestOnlyTheSignInAndGET(t *testing.T) {
 		objects, objects + "?" + runsQuery, objects + "/1?" + jobsQuery, objects + "?" + jobsQuery + "&nameFilter=a",
 		copies, copies + "?" + jobsQuery, copies + "/1/disks?" + copiesQuery, copies + "?" + copiesQuery + "&x=1", copies + "?" + strings.Replace(copiesQuery, "CorruptedFilter=false", "CorruptedFilter=true", 1),
 		copies + "?" + strings.Replace(copiesQuery, "00000000-0000-4000-8000-000000004001", "1%26x", 1), copies + "?" + strings.Replace(copiesQuery, "isIncompleteFilter=false&", "", 1),
+		repositories, repositories + "?" + runsQuery, repositories + "?" + jobsQuery + "&nameFilter=a", repositories + "?x=1&" + jobsQuery, repositories + "/1?" + jobsQuery, strings.TrimSuffix(repositories, "/states") + "?" + jobsQuery,
 	} {
 		refused("GET", path, "", nil)
 	}
@@ -183,12 +185,12 @@ func TestOnlyTheSignInAndGET(t *testing.T) {
 	if _, err := status(t, c); err != nil {
 		t.Error(err)
 	}
-	for _, path := range []string{jobs + "?" + jobsQuery, runs + "?" + runsQuery, objects + "?" + jobsQuery, copies + "?" + copiesQuery} { // the same ones as above, but not changed
+	for _, path := range []string{jobs + "?" + jobsQuery, runs + "?" + runsQuery, objects + "?" + jobsQuery, copies + "?" + copiesQuery, repositories + "?" + jobsQuery} { // the same ones as above, but not changed
 		if err := cl.SendForTest("GET", url+path, nil, nil); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
-	if n := sim.SignIns(); n != 1 || asked.Load() != 6 || len(sim.Others()) != 0 {
+	if n := sim.SignIns(); n != 1 || asked.Load() != 7 || len(sim.Others()) != 0 {
 		t.Errorf("%d sign-ins, %d requests, %q", n, asked.Load(), sim.Others())
 	}
 }
@@ -274,7 +276,7 @@ func TestHeaders(t *testing.T) {
 		seen = append(seen, fmt.Sprint(r.Method, " ", kind, " ", names))
 		return false
 	})
-	for _, tool := range []string{"get_device_status", "list_backup_jobs", "list_backup_runs", "list_backed_up_machines"} {
+	for _, tool := range []string{"get_device_status", "list_backup_jobs", "list_backup_runs", "list_backed_up_machines", "list_backup_storage"} {
 		if _, err := call(t.Context(), c, tool, `{}`); err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +284,7 @@ func TestHeaders(t *testing.T) {
 	if want := []string{
 		"POST Basic [Accept Accept-Encoding Authorization Content-Length Content-Type User-Agent X-Api-Version]",
 		"GET Bearer [Accept Accept-Encoding Authorization User-Agent X-Api-Version]",
-	}; len(seen) != 13 || !slices.Equal(slices.Compact(seen), want) {
+	}; len(seen) != 14 || !slices.Equal(slices.Compact(seen), want) {
 		t.Errorf("got  %q\nwant %q", seen, want)
 	}
 }

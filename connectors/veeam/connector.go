@@ -94,6 +94,14 @@ type MachineArgs struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 50, at most 200. Each one is a question to the server."`
 }
 
+// StorageArgs say which places for backups to look for.
+type StorageArgs struct {
+	DeviceArg
+	Search string `json:"search,omitempty" jsonschema:"Only storage with this text in the name, upper or lower case. A name that the relay hides can't be found."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
 var (
 	errNegative = &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
 	errDays     = &sdk.ArgError{Err: fmt.Errorf("days must be from 1 to %d", mostDays)}
@@ -109,7 +117,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
 			forVeeam+"Whether the backup server answers and takes the sign-in of the relay, and its clock. "+
-				"It says nothing about backups: the tools list_backup_jobs, list_backup_runs and list_backed_up_machines do. Veeam tells its version only to its administrators, so it is missing, too.",
+				"It says nothing about backups: the tools list_backup_jobs, list_backup_runs, list_backed_up_machines and list_backup_storage do. Veeam tells its version only to its administrators, so it is missing, too.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Status(ctx, a.Device) }),
 		sdk.MustTool("list_backup_jobs", "List backup jobs",
 			forVeeam+"Its jobs with status, last result, last run and next run. results counts all jobs. A job that runs now has the last result \"still running\", which is no failure and no success. "+
@@ -154,6 +162,22 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return nil, err
 				}
 				return cl.machines(ctx, a.Search, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_backup_storage", "List backup storage",
+			forVeeam+"How full the places for backups are that Veeam calls repositories: capacity, free and used space in GB, how many percent of the capacity are free, and whether Veeam says that the place is online. "+
+				"Offline ones come first, then those where something is not known, then those with the least free space. states counts all that were found. \"not known\" is neither full nor fine, so name it. "+
+				"The relay doesn't say from when on a place is nearly full. used_gb is what Veeam says, and with free_gb it doesn't have to make up the capacity. out_of_date is about the parts of Veeam there, not about the numbers. "+
+				"part_of names a larger place (scale-out repository) that this one is a part of, and part what it is used for there. The relay doesn't know whether a part is in maintenance or sealed, and then its free space is no use. "+
+				"Don't add the places up: the larger one can be in the list, too. External repositories in a cloud and those for backups of applications are other lists of Veeam that the relay doesn't read, so say that they are missing. Free space doesn't prove that the backups there are good.",
+			sdk.Read, func(ctx context.Context, a StorageArgs) (any, error) {
+				if a.Offset < 0 || a.Limit < 0 {
+					return nil, errNegative
+				}
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.storage(ctx, a.Search, a.Offset, a.Limit)
 			}),
 	}
 }
