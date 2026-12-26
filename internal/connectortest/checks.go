@@ -283,7 +283,7 @@ func (s *suite) checkLarge() {
 // connector does when the device refuses it or fails.
 func (s *suite) checkReadOnly() {
 	for _, r := range s.requests {
-		if in := s.h.SignIn; in.Path != "" && r.method == http.MethodPost && r.address == in.Path && r.body == in.Body && !r.override {
+		if s.h.SignIn.is(r) {
 			continue
 		}
 		switch {

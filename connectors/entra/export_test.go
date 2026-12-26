@@ -49,6 +49,15 @@ func (c *Client) GetForTest(ctx context.Context, path string, query url.Values, 
 	return err
 }
 
+// NoteForTest reads an address and returns what the answer has to say about the rights.
+func (c *Client) NoteForTest(ctx context.Context, path string) (string, error) {
+	_, s, err := c.get(ctx, path, nil, maxAnswer, &struct{}{})
+	if err != nil {
+		return "", err
+	}
+	return c.about(s).RightsNote, nil
+}
+
 // SignInForTest signs in when that is necessary.
 func (c *Client) SignInForTest(ctx context.Context) error { _, err := c.signedIn(ctx, nil); return err }
 
