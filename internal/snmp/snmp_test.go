@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,8 +151,8 @@ func TestBrokenDevices(t *testing.T) {
 		"nothing":             rows(),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if names, err := walk(open(t, start(t, agent(), h, config())), "1.3.6.1.2.1.2"); !errors.Is(err, ErrIncomplete) {
-				t.Errorf("got %v and %v, want ErrIncomplete", names, err)
+			if names, err := walk(open(t, start(t, agent(), h, config())), "1.3.6.1.2.1.2"); !errors.Is(err, ErrIncomplete) || len(names) > 2 { // and at once
+				t.Errorf("got %d rows and %v, want ErrIncomplete", len(names), err)
 			}
 		})
 	}
@@ -215,8 +216,10 @@ func TestErrorInsteadOfFewerRows(t *testing.T) {
 		return walk(open(t, start(t, agent(), h, config())), "1.3.6.1.2.1.2")
 	}
 	for _, status := range []int{http.StatusRequestEntityTooLarge, http.StatusInternalServerError} {
-		if names, err := read(6, status); err != nil || len(names) != 300 {
-			t.Errorf("%d: read %d of 300 rows, %v", status, len(names), err)
+		for _, most := range []int{6, 1} {
+			if names, err := read(most, status); err != nil || len(names) != 300 {
+				t.Errorf("%d: read %d of 300 rows, %v", status, len(names), err)
+			}
 		}
 		if names, err := read(0, status); err == nil {
 			t.Errorf("%d: the device only answers with errors, but that looks like a table with %d rows", status, len(names))
@@ -244,6 +247,48 @@ func TestErrorForManyColumns(t *testing.T) {
 	}
 	if rows[0] != 300 || rows[1] == 0 || rows[2] != 300 {
 		t.Errorf("rows of each table: %v", rows)
+	}
+}
+
+// Each request is for one table, because some devices say nothing when another one in it is missing. The relay asks for as
+// many rows as the tables before had, so this costs little.
+func TestTablesOneAfterTheOther(t *testing.T) {
+	v, tables := mock.Values{}, []OID{}
+	want := []int{0, 28, 28, 0, 28, 60, 3}
+	for i, rows := range want {
+		table := fmt.Sprintf("1.3.6.1.2.1.2.%d", i+1)
+		tables = append(tables, MustOID(table))
+		for row := range rows {
+			v.Set(fmt.Sprint(table, ".", row+1), "int", row)
+		}
+	}
+	v.Set("1.3.6.1.2.1.3.1", "int", 1)
+	all, asked := v.Handler(), []string{}
+	var mu sync.Mutex
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n := len(r.URL.Query()["oid"]); n != 1 {
+			t.Errorf("%d tables in one request", n)
+		}
+		mu.Lock()
+		asked = append(asked, r.URL.Query().Get("rows"))
+		mu.Unlock()
+		all.ServeHTTP(w, r)
+	})
+	got := make([]int, len(want))
+	if err := open(t, start(t, agent(), h, config())).WalkAll(tables, func(table int, _ OID, _ Value) error {
+		got[table]++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows of each table: %v, want %v", got, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// 28 rows and the one behind them are 25 and 4. The second table and the one with 60 rows have more than the others before.
+	if s := strings.Join(asked, " "); s != "25 1 25 25 25 4 25 25 4 25 4 25 25 25" {
+		t.Errorf("rows in each request: %s", s)
 	}
 }
 

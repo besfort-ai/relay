@@ -96,12 +96,9 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 		st.Connection = readableNote
 	}
 	missing, err := c.read(ctx, func(r *reading) error {
-		rows, err := r.Get(sysDescr, sysName, sysLocation, sysUpTime)
+		rows, err := r.system()
 		if err != nil {
 			return err
-		}
-		if !rows[0].Value.Exists() && !rows[1].Value.Exists() {
-			return errors.New("it answers, but it does not even tell its name: the user or community may read nothing, or only a part")
 		}
 		for i, f := range []struct {
 			to   **string
@@ -125,8 +122,48 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 	return st, err
 }
 
+// system reads what each switch says about itself.
+func (r *reading) system() ([]snmp.Row, error) {
+	rows, err := r.Get(sysDescr, sysName, sysLocation, sysUpTime)
+	if err != nil {
+		return nil, err
+	}
+	if !rows[0].Value.Exists() && !rows[1].Value.Exists() {
+		return nil, errors.New("it answers, but it does not even tell its name: the user or community may read nothing, or only a part")
+	}
+	return rows, nil
+}
+
+const wholeSwitch = 3 // the class of a unit
+
+// software is the version of the first unit, as Status has it, and empty when the switch doesn't tell it. With a Besfort
+// server the relay asks for it once a minute, so it reads no more than it needs.
+func (c *Client) software(ctx context.Context) (version string, err error) {
+	_, err = c.read(ctx, func(r *reading) error {
+		if _, err := r.system(); err != nil {
+			return err
+		}
+		var first snmp.OID
+		if err := r.Walk(entClass, func(i snmp.OID, v snmp.Value) error {
+			if n, ok := number(v); ok && n == wholeSwitch {
+				first = i
+				return snmp.Stop
+			}
+			return nil
+		}); err != nil || first == nil {
+			return err
+		}
+		rows, err := r.Get(append(slices.Clone(entSoftware), first...))
+		if err == nil && rows[0].Value.Kind == snmp.Octets {
+			version = *textOf(rows[0].Value.Bytes)
+		}
+		return err
+	})
+	return version, err
+}
+
 func (r *reading) units(st *Status) error {
-	const chassis, most = 3, 1000
+	const most = 1000
 	var order []uint32
 	units := map[uint32]*Unit{}
 	set := func(to func(*Unit) **string) func(snmp.OID, []byte) {
@@ -138,7 +175,7 @@ func (r *reading) units(st *Status) error {
 	}
 	err := r.columns(
 		column{oid: entClass, number: func(i snmp.OID, class uint64) {
-			if n := one(i); class == chassis {
+			if n := one(i); class == wholeSwitch {
 				units[n] = &Unit{}
 				order = append(order, n)
 			}
@@ -214,7 +251,7 @@ var (
 	states   = []string{1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant", 6: "not present", 7: "lower layer down"}
 	duplexes = []string{1: "unknown", 2: "half", 3: "full"}
 	// Ethernet has old numbers, too (RFC 3635).
-	interfaces = map[uint64]string{6: "ethernet", 7: "ethernet", 11: "ethernet", 62: "ethernet", 69: "ethernet", 117: "ethernet", 24: "loopback", 53: "virtual", 131: "tunnel", 135: "vlan", 136: "vlan", 161: "port group"}
+	interfaces = map[uint64]string{6: "ethernet", 7: "ethernet", 11: "ethernet", 62: "ethernet", 69: "ethernet", 117: "ethernet", 24: "loopback", 53: "virtual", 131: "tunnel", 135: "vlan", 136: "vlan", 161: "port group", 209: "bridge"}
 )
 
 func nameOf(names []string, n uint64) string {
@@ -344,7 +381,11 @@ func (r *reading) interfaces(withPackets bool) ([]*Interface, error) {
 	})
 	add(ifAdminStatus, func(f *Interface, n uint64) { on := n == 1; f.Enabled = &on })
 	add(ifLastChange, func(f *Interface, n uint64) { f.changed = &n })
-	add(ifHighSpeed, func(f *Interface, n uint64) { f.SpeedMbps = &n })
+	add(ifHighSpeed, func(f *Interface, n uint64) {
+		if n > 0 { // 0 is for one that has no speed to name (RFC 2863), such as a port of a virtual switch
+			f.SpeedMbps = &n
+		}
+	})
 	add(duplexStatus, func(f *Interface, n uint64) { f.Duplex = nameOf(duplexes, n) })
 	add(ifInOctets, func(f *Interface, n uint64) { f.InBytes = &n })
 	add(ifOutOctets, func(f *Interface, n uint64) { f.OutBytes = &n })

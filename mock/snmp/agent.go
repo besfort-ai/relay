@@ -247,12 +247,44 @@ func octets(s string) *ber.Packet {
 
 // oid also takes a text that is no name, and sends it as it is.
 func oid(s string) *ber.Packet {
-	if strings.Trim(s, "0123456789.") == "" && strings.Contains(s, ".") && len(s) < 1000 {
-		return ber.NewOID(ber.ClassUniversal, ber.TypePrimitive, ber.TagObjectIdentifier, s, "")
-	}
 	p := ber.Encode(ber.ClassUniversal, ber.TypePrimitive, ber.TagObjectIdentifier, nil, "")
-	p.Data.WriteString(s)
+	if name := encoded(s); name != nil {
+		p.Data.Write(name)
+	} else {
+		p.Data.WriteString(s)
+	}
 	return p
+}
+
+// encoded is a name as it goes over the network, and nil when s is none. The tests send millions of them, and the
+// function of the library is slow.
+func encoded(s string) []byte {
+	if len(s) >= 1000 {
+		return nil
+	}
+	out, first, at := make([]byte, 0, len(s)), uint64(0), 0
+	for part := range strings.SplitSeq(s, ".") {
+		n, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil
+		}
+		if at++; at == 1 {
+			first = n
+			continue
+		} else if at == 2 { // the first two share one number
+			n += 40 * first
+		}
+		for shift := 28; shift > 0; shift -= 7 {
+			if n>>shift > 0 {
+				out = append(out, byte(n>>shift)|0x80)
+			}
+		}
+		out = append(out, byte(n&0x7f))
+	}
+	if at < 2 {
+		return nil
+	}
+	return out
 }
 
 func application(tag ber.Tag, value []byte) *ber.Packet {

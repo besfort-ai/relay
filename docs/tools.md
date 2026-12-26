@@ -50,7 +50,7 @@ that sends the traffic into a VPN. In all other cases, the result is `not known`
 | `list_power_ports` | POWER-ETHERNET-MIB | Which ports give power over Ethernet? |
 
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
-have it, or the relay's user may not read it. **Tested with simulated switches only**, see the
+have it, or the relay's user may not read it. **Tested with simulated switches and one virtual MikroTik**, see the
 [switch guide](switch-setup.md).
 
 **`find_device_port` leaves a port out only when the port leads to another switch of the relay.** Both

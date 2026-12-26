@@ -424,9 +424,12 @@ func (r *reading) addresses() ([]*Address, error) {
 	var all []*Address
 	byKey := map[string]*Address{}
 	withoutPort := false
+	const most = 200 // so many that one by one takes too long
 	// Rows are named by the number of the table and the address, or only by the address.
 	read := func(ports, kinds snmp.OID, tables int) error {
-		return r.columns(column{oid: ports, number: func(i snmp.OID, n uint64) {
+		learned := map[string]uint64{} // the kinds of those without a port
+		var names []snmp.OID
+		port := func(i snmp.OID, n uint64) {
 			if len(i) != 6+tables || n >= 1<<32 {
 				return
 			}
@@ -437,13 +440,36 @@ func (r *reading) addresses() ([]*Address, error) {
 				byKey[i.String()] = a
 				all = append(all, a)
 			}
-		}}, column{oid: kinds, number: func(i snmp.OID, n uint64) {
+		}
+		if err := r.columns(column{oid: ports, number: port}, column{oid: kinds, number: func(i snmp.OID, n uint64) {
 			if a := byKey[i.String()]; a != nil {
 				a.Kind = nameOf(addressKinds, n)
 			} else {
-				withoutPort = true
+				learned[i.String()], names = n, append(names, i)
 			}
-		}})
+		}}); err != nil {
+			return err
+		}
+		// A switch goes on learning addresses while the relay reads. One from after the first column has a port, too.
+		withoutPort = withoutPort || len(names) > most
+		for _, i := range names {
+			if withoutPort {
+				break
+			}
+			rows, err := r.Get(append(slices.Clone(ports), i...))
+			if err != nil {
+				return err
+			}
+			if n, ok := number(rows[0].Value); ok {
+				port(i, n)
+			}
+			if a := byKey[i.String()]; a != nil {
+				a.Kind = nameOf(addressKinds, learned[i.String()])
+			} else {
+				withoutPort = true // the switch doesn't show it
+			}
+		}
+		return nil
 	}
 	if err := read(vlanAddressPort, vlanAddressStatus, 1); err != nil {
 		return nil, err

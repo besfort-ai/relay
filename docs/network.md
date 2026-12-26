@@ -75,16 +75,16 @@ request after the other:
 | OPNsense | Status, rules, interfaces, addresses, port forwards: 2 each. VPN: 4 |
 | Veeam (not in v0.3.1) | Status: 1. Jobs, runs: 2 each, and 1 more for about every further 200 jobs or runs. Machines with their newest copy: 2, 1 more for about every further 200 machines, and 1 for each machine in the answer, which are 50 or up to 200. Storage: 1, and 1 more for about every further 200 places. Which computers have no backup: 1, and 1 more for about every further 200 machines. For all of them 1 more to sign in, at first and then every 14 minutes |
 | UniFi console, **not in v0.3.1** | Status, devices, networks: 3 each. Clients, WiFi: 4 each. That is for one site. Each further one adds 1, and 2 for clients and WiFi. A list with more than 200 entries takes 1 more for about every further 200 |
-| Switch, SNMP | Power: 1. Status: 2. VLANs: 3. Hardware addresses, neighbors: 4 each. Interfaces: 8. Where a device is plugged in: 10. The whole review: 15. That is a switch with 25 ports. One with more needs more |
+| Switch, SNMP | Power, status: 5 each. VLANs, hardware addresses: 11 each. Neighbors: 19. Where a device is plugged in: 26. Interfaces: 38. The whole review: 67. That is a switch with 25 ports. One with more needs more. An address that the switch learns in the meantime adds 1. v0.3.1 asks less often, but gets no list of ports from a MikroTik |
 | Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
 
 **With a large network** the answers grow more than the number of requests. The review of a FortiGate with 3,000 rules still
 takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 people takes 39 searches, and reads about 3 MB.
 
 **With a Besfort server,** the relay also looks about once a minute whether each device answers, day and
-night. That is 1 request to a FortiGate, an OPNsense, a UniFi console or a Veeam backup server, 2 to a switch, and 1 sign-in with 2 searches
+night. That is 1 request to a FortiGate, an OPNsense, a UniFi console or a Veeam backup server, 3 to a switch, and 1 sign-in with 2 searches
 to a domain controller. At Veeam (not in v0.3.1), the relay also signs in about every 14 minutes.
-All together it is less than 3 MB a day for each device.
+All together it is about 3 MB a day or less for each device.
 
 When a domain controller refuses the account, the relay does not go on every minute. It tries the account only once more by
 itself, because a domain can lock it after some wrong tries. At a Veeam backup server

@@ -61,6 +61,9 @@ func TestSaysWhatIsWrong(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("got %v, want %q", err, want)
 			}
+			if quiet && cfg.PrivPassword != configV3().PrivPassword && !strings.Contains(err.Error(), "and the addresses that the device lets in") {
+				t.Errorf("a wrong address looks the same: %v", err)
+			}
 		}
 	}
 	// After a signed answer the error names the passwords no more.

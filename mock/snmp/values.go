@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Values are all values of a simulated device, by name. As a handler they answer what an Agent
@@ -39,9 +40,15 @@ func (v Values) Handler() http.Handler {
 	}
 	compare := func(a entry, name []uint64) int { return slices.Compare(a.name, name) }
 	slices.SortFunc(all, func(a, b entry) int { return slices.Compare(a.name, b.name) })
+	var known sync.Map // the values stay as they are now, and so do the answers
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body, ok := known.Load(r.URL.String()); ok {
+			_, _ = w.Write(body.([]byte))
 			return
 		}
 		count := 1
@@ -67,7 +74,10 @@ func (v Values) Handler() http.Handler {
 				}
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(answer)
+		body, _ := json.Marshal(answer)
+		if len(all) < 10_000 { // a large table is mostly read once
+			known.Store(r.URL.String(), body)
+		}
+		_, _ = w.Write(body)
 	})
 }
