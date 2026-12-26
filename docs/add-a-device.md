@@ -55,7 +55,7 @@ at what the AI client, the audit file and the device see:
 | `secrets` | leave out passwords and keys, and never quote the device or its own credential in an error, also in `Check` of `Devices` |
 | `audit` | ask the device for a tool only during its call, so that every request belongs to an audit line, and name the device with `sdk.Asks` before the first request |
 | `large` | refuse an answer with more than 50,000 entries before it makes anything of them. `devicejson.Read` does that |
-| `read-only` | send only `GET` requests, only to the addresses in `ReadPaths`, with nothing after the `?` that isn't in `Query` |
+| `read-only` | send only `GET` requests, only to the addresses in `ReadPaths`, with nothing after the `?` that isn't in `Query`. The one exception is the sign-in that you name in `SignIn` |
 
 They can't check everything. These points need tests of your own, and the example has one for each:
 
@@ -74,6 +74,12 @@ Can an answer of your device be large, such as thousands of rules? `devicejson.R
 before it is decoded. The relay does that work for only two calls at a time, so that many devices at once need
 less memory. A waiting call still keeps the text of its answer. When your device doesn't send JSON, call
 `sdk.Room` yourself, when the answer is there and before you decode it.
+
+Does your device give out its access only for a `POST`? Then name that one request in `SignIn`, with its address and its exact
+content: `SignIn: connectortest.SignIn{Path: "/api/login", Body: "..."}`. The check then allows this `POST` and no other
+one. Is the password a part of the content? Then say so in an issue before you start, because `SignIn` doesn't fit there.
+Let your HTTP transport refuse everything else, too, and test that. Give each token to `guard.OwnToken` before you use it,
+so that no answer shows it. The [connector for Veeam](../connectors/veeam/client.go) does all of this.
 
 The example has one device. One connector holds all devices of its kind, so when there can be
 several, a tool takes the argument `device`. The

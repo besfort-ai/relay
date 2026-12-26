@@ -23,7 +23,7 @@ func forgetOwn(t *testing.T) {
 	forget := func() {
 		own.mu.Lock()
 		defer own.mu.Unlock()
-		own.pieces, own.lengths = nil, nil
+		own.pieces, own.lengths, own.tokens = nil, nil, nil
 	}
 	forget()
 	t.Cleanup(forget)
@@ -152,5 +152,49 @@ func TestVeryLongKey(t *testing.T) {
 	Own(long)
 	if !holdsOwn(t.Context(), long[:100]) || len(own.pieces) > 8*longestKey {
 		t.Errorf("%d pieces", len(own.pieces))
+	}
+}
+
+// Of the tokens that a device gives out one after the other, the last two are looked for. The others are gone, so that a
+// relay that runs for months doesn't collect them.
+func TestOwnToken(t *testing.T) {
+	forgetOwn(t)
+	token := func(device string, n int) string {
+		return fmt.Sprintf("Garden%sWindow%dTable", device, 1_000_000_000*n)
+	}
+	Own(ownKey)
+	most := 0
+	for n := 1; n <= 9; n++ {
+		OwnToken("a", token("a", n))
+		OwnToken("b", token("b", n))
+		for _, device := range []string{"a", "b"} {
+			for m := 1; m <= n; m++ {
+				shown, reason := Text(t.Context(), "The server says "+token(device, m)+".")
+				if hidden := m > n-2; hidden != (shown == removedSecret) || hidden != (reason != "") {
+					t.Errorf("token %d of %s after %d: %q", m, device, n, shown)
+				}
+			}
+		}
+		if n == 3 {
+			most = len(own.pieces)
+		}
+	}
+	if len(own.pieces) > most {
+		t.Errorf("%d pieces after 9 tokens, %d after 3", len(own.pieces), most)
+	}
+	// A key that is also a token stays, however many tokens come after it.
+	OwnToken("c", ownKey)
+	for n := range 3 {
+		OwnToken("c", token("c", n+1))
+	}
+	if !holdsOwn(t.Context(), ownKey) {
+		t.Error("the key of the relay is gone with the token")
+	}
+	// The same token again takes the place of the one before, and is still looked for.
+	for range 3 {
+		OwnToken("a", token("a", 1))
+	}
+	if !holdsOwn(t.Context(), token("a", 1)) {
+		t.Error("a token that the server gave twice is gone")
 	}
 }

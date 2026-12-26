@@ -34,6 +34,9 @@ type Harness struct {
 	Simulate func(credential string) (Simulation, error)
 	// Connect builds the connector for one device. It must not contact the device.
 	Connect func(Device) (sdk.Connector, error)
+	// SignIn is for a device that gives out its access only for a POST: the one request besides GET that the
+	// connector may send. Without it there is none.
+	SignIn SignIn
 	// ReadPaths lists every address the connector may read on the device.
 	ReadPaths []string
 	// Query names what may follow the ? in these addresses, for example "vdom".
@@ -47,6 +50,9 @@ type Harness struct {
 	// is missing. The check of large answers can't see there whether the connector counts, so it needs a test of its own.
 	NoReason []string
 }
+
+// SignIn is the request that signs in: a POST to this path with exactly this body.
+type SignIn struct{ Path, Body string }
 
 // Simulation is a simulated device.
 type Simulation struct {

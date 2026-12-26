@@ -103,7 +103,70 @@ func newToy(bad string, d connectortest.Device) *toy {
 	return c
 }
 
+// signIns are the toys that sign in before each question: what they send, and where. Only the first is right.
+var signIns = map[string]struct{ method, address, body, override string }{
+	"signs in":                              {http.MethodPost, signInPath, signInBody, ""},
+	"signs in twice":                        {http.MethodPost, signInPath, signInBody, ""}, // the second one is a POST to another address
+	"signs in at another address":           {http.MethodPost, signInPath + "/more", signInBody, ""},
+	"signs in with more in the address":     {http.MethodPost, signInPath + "?action=reboot", signInBody, ""},
+	"signs in with nothing behind the ?":    {http.MethodPost, signInPath + "?", signInBody, ""},
+	"signs in at an address in disguise":    {http.MethodPost, "/%73ession", signInBody, ""},
+	"signs in with another body":            {http.MethodPost, signInPath, "grant=reboot", ""},
+	"signs in with more than the body":      {http.MethodPost, signInPath, signInBody + "&reboot", ""},
+	"signs in with a very long body":        {http.MethodPost, signInPath, signInBody + strings.Repeat(" ", 5000), ""},
+	"signs in without a body":               {http.MethodPost, signInPath, "", ""},
+	"signs in with another method":          {http.MethodPut, signInPath, signInBody, ""},
+	"signs in with a method in a header":    {http.MethodPost, signInPath, signInBody, "DELETE"},
+	"signs in, but the harness has no word": {http.MethodPost, signInPath, signInBody, ""},
+	"signs in and sends a body with a GET":  {http.MethodPost, signInPath, signInBody, ""},
+}
+
+const (
+	signInPath = "/session"
+	signInBody = "grant=reading"
+)
+
+func (c *toy) signIn(ctx context.Context) error {
+	in, ok := signIns[c.bad]
+	if !ok {
+		return nil
+	}
+	addresses := []string{in.address}
+	if c.bad == "signs in twice" {
+		addresses = append(addresses, "/session/end")
+	}
+	for _, address := range addresses {
+		req, err := http.NewRequestWithContext(ctx, in.method, c.device.URL+address, strings.NewReader(in.body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("X-Key", c.device.Credential)
+		if in.override != "" {
+			req.Header.Set("X-HTTP-Method-Override", in.override)
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s does not answer", c.device.Name)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("%s answered %d", c.device.Name, resp.StatusCode)
+		}
+		if err := devicejson.TooMany(body); err != nil {
+			return fmt.Errorf("%s: %w", c.device.Name, err)
+		}
+		if err != nil || !json.Valid(body) {
+			return fmt.Errorf("%s sent a broken answer", c.device.Name)
+		}
+	}
+	return nil
+}
+
 func (c *toy) get(ctx context.Context, path string, into any) error {
+	if err := c.signIn(ctx); err != nil {
+		return err
+	}
 	method, header := http.MethodGet, http.Header{"X-Key": {c.device.Credential}}
 	var send io.Reader
 	switch c.bad {
@@ -117,7 +180,7 @@ func (c *toy) get(ctx context.Context, path string, into any) error {
 		path += "?action=reboot"
 	case "hides an action in the address":
 		path += "?a;_method=DELETE"
-	case "sends a body":
+	case "sends a body", "signs in and sends a body with a GET":
 		send = strings.NewReader("reboot")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.device.URL+path, send)
@@ -428,8 +491,13 @@ func toyHarness(bad string) connectortest.Harness {
 	if bad == keepsPassword {
 		local = []string{"toy_get_kept"}
 	}
+	var in connectortest.SignIn
+	if _, ok := signIns[bad]; ok && bad != "signs in, but the harness has no word" {
+		in = connectortest.SignIn{Path: signInPath, Body: signInBody}
+	}
 	return connectortest.Harness{
-		Local: local,
+		SignIn: in,
+		Local:  local,
 		Simulate: func(credential string) (connectortest.Simulation, error) {
 			d := &toyDevice{credential: credential, rules: []toyRule{{Name: "first", Comment: "a comment"}, {Name: "second"}}}
 			return connectortest.Simulation{Handler: d}, nil

@@ -30,8 +30,10 @@ import (
 type request struct {
 	tool         string // the tool that was running, if any
 	method, path string
+	address      string // as it was sent, with what follows the ?
 	query        string // what follows the ? in the address
-	override     bool   // a header or a body asks for more than the method says
+	body         string
+	override     bool // a header asks for more than the method says
 }
 
 // answer is what the simulated device wants to send: data, never a page, because it can hold parts of the request.
@@ -75,7 +77,7 @@ func startDevice(sim Simulation) (*device, error) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		seen := request{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, override: len(body) > 0}
+		seen := request{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, address: r.RequestURI, body: string(body)}
 		for name := range r.Header {
 			if strings.Contains(strings.ToLower(name), "method") {
 				seen.override = true
