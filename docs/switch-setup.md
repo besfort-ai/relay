@@ -113,6 +113,10 @@ and its [communities](https://manual.mikrotik.com/docs/cli-reference/snmp/commun
 tried this on a device yet. In RouterOS, an SNMPv3 user is called a community. Put the IPv4 address of the computer that
 runs the relay in place of `RELAY-ADDRESS`.
 
+**This needs RouterOS 7.25 or newer.** SHA-256 for SNMPv3 is there [since that version](https://forum.mikrotik.com/t/7-25-stable-is-released/273987).
+The long-term version 7.24 [has only MD5 and SHA-1](https://manual.mikrotik.com/docs/7.24/cli-reference/snmp/community/), so it
+doesn't work with the relay. `/system/resource/print` shows your version.
+
 **Keep the order.** SNMP is off at first, and there is a community `public` that everybody may read. The first line lets
 only the device itself use it, before the last line switches SNMP on. If another program reads with `public`, it stops
 working.
