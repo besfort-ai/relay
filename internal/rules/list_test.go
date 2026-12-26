@@ -209,7 +209,8 @@ func TestLongLists(t *testing.T) {
 	if open, _, _ := r.LetsIn(services(many - 1)); open != Yes {
 		t.Errorf("one such service: %d", open)
 	}
-	if took := time.Since(began); took > 20*time.Second {
+	// Looking for each name in the whole list would take minutes. With the race detector on a busy computer, this took 21 s.
+	if took := time.Since(began); took > 40*time.Second {
 		t.Errorf("it took %s", took)
 	}
 }
