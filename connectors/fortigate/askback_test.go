@@ -17,6 +17,7 @@ import (
 
 // What an answer shows of a user, an address or a name can stand in the next question.
 func TestAskWithAStandIn(t *testing.T) {
+	t.Parallel()
 	hidden, _ := peopledTools(t, true)
 	open, _ := peopledTools(t, false)
 	raw := func(tools *mcpserver.Tools, tool string, args map[string]any) (string, bool) {

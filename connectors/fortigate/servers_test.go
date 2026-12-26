@@ -46,6 +46,7 @@ func serverLab(t *testing.T, more string) (*fortigate.Connector, *fortios.Server
 }
 
 func TestServerOpenToTheInternet(t *testing.T) {
+	t.Parallel()
 	const on = `"utm-status":"enable",`
 	for name, x := range map[string]struct {
 		more     string
@@ -142,6 +143,7 @@ func TestServerOpenToTheInternet(t *testing.T) {
 
 // Each reason why nobody can tell stands in the report, whatever other reasons there are.
 func TestServerWithSeveralReasons(t *testing.T) {
+	t.Parallel()
 	const open, group = "Not judged: policy 7 (Web). How open it is", "policy 7 (Web) with office"
 	reasons := []struct{ more, leaveOut, gap string }{
 		{more: `"profile-type":"group","profile-group":"office"`, gap: group},

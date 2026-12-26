@@ -22,6 +22,7 @@ import (
 // An address object can hold the whole internet under any name, alone, in a group or together with
 // others. A policy that uses it is as open as one with "all".
 func TestAddressObjectsThatHoldEverything(t *testing.T) {
+	t.Parallel()
 	subnet := func(name, value string) string {
 		return fmt.Sprintf(`{"name":%q,"type":"ipmask","subnet":%q}`, name, value)
 	}

@@ -441,6 +441,7 @@ func TestRuleFilterNote(t *testing.T) {
 
 // Many made-up rules, against a slow and simple calculation of its own. In doubt a rule stays.
 func TestRuleFiltersAtRandom(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(1, 2))
 	for round := range 40 {
 		conn, m := lab(t, time.Now())

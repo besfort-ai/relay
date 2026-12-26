@@ -19,6 +19,7 @@ import (
 // A service can be only for certain destinations or applications. Then it opens its ports for sure only
 // when the policy leads everywhere. A FortiGate and its backup say the same.
 func TestServicesWithLimits(t *testing.T) {
+	t.Parallel()
 	const everywhere, server = `"dstaddr":[{"name":"all"}]`, `"dstaddr":[{"name":"server"}]`
 	limits := map[string][2]string{ // as the FortiGate sends it, and as it stands in the backup
 		"none":        {`"iprange":"0.0.0.0","fqdn":"","app-service-type":"disable"`, ""},
@@ -126,6 +127,7 @@ end
 
 // Beside a service without a limit, only what is really limited is called so.
 func TestLimitedBesideOpenServices(t *testing.T) {
+	t.Parallel()
 	const everywhere, server = `"dstaddr":[{"name":"all"}]`, `"dstaddr":[{"name":"server"}]`
 	service := func(name, ports, more string) string {
 		return `{"name":"` + name + `","protocol":"TCP/UDP/SCTP",` + ports + more + `}`

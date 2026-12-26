@@ -382,6 +382,7 @@ func TestWhichRuleDecidesWithManyInDoubt(t *testing.T) {
 
 // Random rules, against a calculation that knows only what these names hold.
 func TestWhichRuleDecidesAtRandom(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(1, 26))
 	holds := map[string][]string{"all": {"10.0.10.5", "10.0.10.6", "10.0.40.11", "10.0.40.12"}, "PC": {"10.0.10.5"}, "Printer": {"10.0.40.11"}}
 	carries := map[string][]string{"ALL": {"tcp80", "tcp9100", "udp161"}, "Print": {"tcp9100", "udp161"}, "Web": {"tcp80"}, "Office": {"tcp80", "tcp9100", "udp161"}, "UDP": {"udp161"}}

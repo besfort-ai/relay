@@ -367,6 +367,7 @@ func TestSingleSignOnOfABackup(t *testing.T) {
 
 // A line that lost its end goes on with the next one. Nothing of that one may get into the report.
 func TestDamagedAdmins(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{
 		`set two-factor email set email-to "hunter2@example.com"`,
 		`set two-factor sms set sms-phone "hunter2"`,

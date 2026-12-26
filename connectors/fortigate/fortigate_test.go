@@ -755,6 +755,7 @@ func TestReviewWithoutMonitorAccess(t *testing.T) {
 }
 
 func TestToolsLargeConfigPaging(t *testing.T) {
+	t.Parallel()
 	conn, m := lab(t, time.Now())
 	if err := m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(2000)); err != nil {
 		t.Fatal(err)
@@ -865,6 +866,7 @@ func deviceWith(t *testing.T, m http.Handler, path string, answer func(http.Resp
 
 // When a part of an answer is missing, there is no review of the rest.
 func TestIncompleteAnswer(t *testing.T) {
+	t.Parallel()
 	start := `{"status":"success","results":[{"policyid":1}`
 	for name, answer := range map[string]func(http.ResponseWriter){
 		"cut": func(w http.ResponseWriter) {
