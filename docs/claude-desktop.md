@@ -19,7 +19,9 @@ commands on your computer runs them as you, and can get at the key.
 For one FortiGate, on macOS and Windows, there is [an extension](claude-desktop-extension.md): you enter the address
 and the key in a window. The way below is for everything else.
 
-Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
+Settings > Developer > Edit Config opens the settings file `claude_desktop_config.json`. Its
+[place](https://modelcontextprotocol.io/docs/develop/connect-local-servers) is `~/Library/Application Support/Claude/` on macOS and
+`%APPDATA%\Claude\` on Windows. If the file is empty, this goes in, on macOS:
 
 ```json
 {
@@ -32,18 +34,48 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add:
 }
 ```
 
-Use the absolute path to the binary. Claude Desktop does not read your shell
-profile, so a bare `besfort` is not found. With the [start guide](start.md) it is in `/usr/local/bin`, and
-on Windows it is `"C:\\Program Files\\Besfort\\besfort.exe"`. Built with Go, it is in `$(go env GOPATH)/bin`,
-commonly `~/go/bin`.
+And on Windows, with two backslashes each time:
 
-Add `"--config", "/path/to/config.json"` before `"mcp"` if the config is not in
-the default place. The config file is at `~/Library/Application Support/Claude/claude_desktop_config.json`
-on macOS.
+```json
+{
+  "mcpServers": {
+    "besfort": {
+      "command": "C:\\Program Files\\Besfort\\besfort.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
-Claude Desktop reads the config only when the app starts. Quit it completely
-(Cmd+Q, not just close the window) and open it again. The tools appear under
-the plug icon.
+**If the file has text already,** look for `"mcpServers"` in it:
+
+- **It is there:** add only the part `"besfort": { ... }` inside its `{ }`, with a comma between it and the servers that are there.
+- **It isn't there:** keep what is there, and add the whole part `"mcpServers": { ... }` inside the outermost `{ }`, with a comma in
+  between. With another setting in the file, here `"other"`, it looks like this:
+
+  ```json
+  {
+    "other": true,
+    "mcpServers": {
+      "besfort": {
+        "command": "/usr/local/bin/besfort",
+        "args": ["mcp"]
+      }
+    }
+  }
+  ```
+
+- **The file has only `{}`:** replace that with the example for your system above.
+
+These are the places from the [start guide](start.md). Claude Desktop needs the whole path, a bare `besfort` is not found. Built with Go, the
+program is in `$(go env GOPATH)/bin`, commonly `~/go/bin`. Add `"--config", "/path/to/config.json"` before `"mcp"` if the config of the
+relay is not in the default place.
+
+Claude Desktop reads this file only when it starts. So quit it completely and open it again. Closing the window isn't enough. On a Mac, press
+Cmd+Q. On Windows, look for its icon next to the clock and quit it there, or restart the computer. We haven't tried that on Windows.
+
+By that same page, the tools stand behind the "+" at the bottom left of the box where you type, under Connectors > Manage connectors,
+and Claude asks you before it uses one.
 
 Claude Desktop starts the relay with a minimal environment: `PATH` is
 `/usr/bin:/bin:/usr/sbin:/sbin`, there is no shell profile and the working
