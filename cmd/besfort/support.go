@@ -34,14 +34,15 @@ import (
 // cmdSupport writes a file that a person can show to others who help. It holds fixed fields, and errors
 // that went through a support.Cleaner. It works with a broken config too, because then people need help.
 func cmdSupport(ctx context.Context, cfgPath string, stdout io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	now := time.Now()
 	f, err := newSupportFile(now)
 	if err != nil {
 		return fmt.Errorf("the file belongs into the folder where you are, and it can't be made there: %w", err)
 	}
 	report := supportReport(ctx, cfgPath, now)
+	if ctx.Err() != nil { // the devices that it didn't reach any more would look broken
+		return errors.Join(errors.New("stopped, so it wrote no file"), f.Close(), os.Remove(f.Name()))
+	}
 	_, err = io.WriteString(f, report)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
@@ -94,7 +95,9 @@ func supportReport(ctx context.Context, cfgPath string, now time.Time) string {
 
 	list := deviceList(cfg, res)
 	say("\nDevices, asked now: %d", len(list))
-	answers := askEach(ctx, list, &clean)
+	asked, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	answers := askEach(asked, list, &clean)
 	for i, d := range list {
 		say("  %s: %s", name[d.name], d.settings)
 		say("    %s", answers[i])
@@ -107,7 +110,7 @@ func supportReport(ctx context.Context, cfgPath string, now time.Time) string {
 	}
 
 	say("\nBesfort server: %s", serverState(cfg, cfgPath, &clean))
-	recordOfCalls(say, &clean, cfg, name)
+	recordOfCalls(ctx, say, &clean, cfg, name)
 	return out.String()
 }
 
@@ -471,8 +474,21 @@ func serverState(cfg *config.Config, cfgPath string, clean *support.Cleaner) str
 	return fmt.Sprintf("not connected for %d minutes: %s", int(time.Since(s.Since).Minutes()), clean.Clean(s.Problem))
 }
 
+// untilStopped ends a long read when somebody stops the command.
+type untilStopped struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (u untilStopped) Read(p []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.r.Read(p)
+}
+
 // recordOfCalls says whether the record is whole, and shows the last 20 calls that brought no answer.
-func recordOfCalls(say func(string, ...any), clean *support.Cleaner, cfg *config.Config, name map[string]string) {
+func recordOfCalls(ctx context.Context, say func(string, ...any), clean *support.Cleaner, cfg *config.Config, name map[string]string) {
 	switch err := audit.Writable(cfg.AuditFile); {
 	case errors.Is(err, audit.ErrRoomUnknown):
 		say("\nThe record of calls: %v", err)
@@ -496,7 +512,7 @@ func recordOfCalls(say func(string, ...any), clean *support.Cleaner, cfg *config
 	}
 	var bad []audit.Event
 	lines := 0
-	broken := audit.Read(r, func(e audit.Event) {
+	broken := audit.Read(untilStopped{ctx, r}, func(e audit.Event) {
 		lines++
 		if e.Tool == "" && e.LeftOut > 0 || outcome(e) == audit.OK {
 			return

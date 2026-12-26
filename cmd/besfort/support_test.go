@@ -539,7 +539,7 @@ func TestSupportShowsTheLastCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	recordOfCalls(func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }, new(support.Cleaner), &config.Config{AuditFile: file}, nil)
+	recordOfCalls(t.Context(), func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }, new(support.Cleaner), &config.Config{AuditFile: file}, nil)
 	if got := out.String(); strings.Count(got, "list_interfaces") != 20 || strings.Contains(got, "104 ms") || !strings.Contains(got, "124 ms") {
 		t.Error(got)
 	}
@@ -573,6 +573,56 @@ func TestSupportDoesNotWaitForever(t *testing.T) {
 	cancel(errors.New("over"))
 	cfg := writeConfig(t, httptest.NewTLSServer(nil), "a", "b")
 	if got := supportReport(ctx, cfg, time.Now()); strings.Count(got, "FAILED after") != 2 {
+		t.Error(got)
+	}
+}
+
+// Ctrl+C ends the command, and no file stays that looks like an answer.
+func TestSupportStopped(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		stop()
+		<-r.Context().Done()
+	}))
+	cfg := writeConfig(t, srv, "a")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mine := "besfort-support-" + time.Now().Format(time.DateOnly) + ".txt" // from an earlier time, and not to be touched
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	begin := time.Now()
+	if err := cmdSupport(ctx, cfg, &out); err == nil || err.Error() != "stopped, so it wrote no file" || out.Len() != 0 {
+		t.Errorf("%v %s", err, out.String())
+	}
+	if took := time.Since(begin); took > 15*time.Second { // the time limit of the device is 20 seconds
+		t.Errorf("it ended after %s", took)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != mine {
+		t.Errorf("%v %v", files, err)
+	}
+	if b, err := os.ReadFile(mine); err != nil || string(b) != "mine" {
+		t.Errorf("%s %v", b, err)
+	}
+}
+
+// A long record doesn't hold up the stop.
+func TestSupportStoppedInTheRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = log.Append(audit.Event{Time: time.Now(), Tool: "list_vlans", Decision: audit.Allowed, Outcome: audit.OK})
+	if err = errors.Join(err, log.Close()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	var out strings.Builder
+	recordOfCalls(ctx, func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }, new(support.Cleaner), &config.Config{AuditFile: path}, nil)
+	if got := out.String(); !strings.Contains(got, "Record of calls: 0 lines, then FAILED: ") {
 		t.Error(got)
 	}
 }
