@@ -1334,6 +1334,9 @@ func argsOf(tool string, more ...string) json.RawMessage {
 	if tool == "find_object_uses" {
 		more = append(more, `"name":"all"`)
 	}
+	if tool == "find_deciding_rule" {
+		more = append(more, `"source_ip":"10.0.10.5","destination_ip":"10.0.20.5","port":443,"from_interface":"port1","to_interface":"port2"`)
+	}
 	if len(more) == 0 {
 		return nil
 	}

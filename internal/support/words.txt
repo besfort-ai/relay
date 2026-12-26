@@ -16,6 +16,7 @@
 /api/v2/cmdb/system/interface
 /api/v2/cmdb/system/password-policy
 /api/v2/cmdb/system/sdwan
+/api/v2/cmdb/system/settings
 /api/v2/cmdb/system/zone
 /api/v2/monitor/firewall/policy
 /api/v2/monitor/system/status
@@ -215,6 +216,7 @@ date
 dates
 day
 days
+decides
 decrypt
 default
 defaults
@@ -324,6 +326,7 @@ firewall
 firewalls
 first
 fit
+fits
 five
 fixes
 folder
@@ -340,6 +343,7 @@ found
 free
 from
 front
+further
 future
 gaps
 gateways
@@ -348,6 +352,7 @@ generated
 get
 gets
 give
+given
 gives
 go
 goes
@@ -358,6 +363,7 @@ groups
 guests
 guide
 hand
+hands
 happened
 happens
 has
@@ -405,6 +411,7 @@ investigated
 invisible
 ip
 ips
+ipsec
 is
 isn
 issue
@@ -497,6 +504,7 @@ matter
 matters
 max_result_kb
 may
+may_come_first
 maybe
 mb
 mbit/s
@@ -542,6 +550,7 @@ neighbor
 neighbors
 neither
 network
+networks
 never
 new
 newer
@@ -611,6 +620,7 @@ paste
 path
 pem
 people
+percent
 perhaps
 permission
 person
@@ -645,6 +655,7 @@ promises
 prompt
 proof
 protects
+protocol
 proxy
 public
 put
@@ -700,6 +711,8 @@ role_id
 roles
 room
 root
+route
+routes
 rows
 rule
 rule_id
@@ -745,6 +758,7 @@ shorter
 show
 shown
 shows
+side
 sign
 sign-in
 sign-ins
@@ -799,6 +813,7 @@ sudo
 support
 support_unknown
 supported
+sure
 swapped
 switch
 switched
@@ -814,6 +829,7 @@ table
 tagged
 take
 takes
+tcp
 tell
 terminal
 tested
@@ -854,6 +870,7 @@ trying
 twice
 two
 type
+udp
 under
 underscore
 understand
@@ -894,6 +911,7 @@ version
 version_note
 virtual
 vlan
+vpn
 wait
 waits
 wan

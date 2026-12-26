@@ -1,0 +1,5 @@
+{
+  "opmode": "nat",
+  "ngfw-mode": "profile-based",
+  "central-nat": "disable"
+}

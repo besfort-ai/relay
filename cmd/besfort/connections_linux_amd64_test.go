@@ -337,6 +337,8 @@ func TestNoOtherConnection(t *testing.T) {
 				args["group"] = "Administrators"
 			case "find_object_uses":
 				args["name"] = "all"
+			case "find_deciding_rule":
+				args = map[string]any{"device": device, "source_ip": "10.0.10.5", "destination_ip": "10.0.20.5", "port": 443, "from_interface": "port1", "to_interface": "port2"}
 			case "find_device_port": // asks every switch at once
 				args = map[string]any{"mac": "00:1b:21:aa:bb:cc"}
 			}

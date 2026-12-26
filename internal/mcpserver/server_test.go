@@ -114,15 +114,18 @@ func text(r *mcp.CallToolResult) string {
 // What a person has to know about the version stands before everything else in what the AI gets.
 func TestVersionNoteStandsOnTop(t *testing.T) {
 	conn := labConnector(t)
-	cs := connect(t, mcpserver.Options{Audit: &memAudit{}}, conn)
+	cs := connect(t, mcpserver.Options{Audit: &memAudit{}, CallsPerMinute: 120}, conn)
 	for _, tool := range conn.Tools() {
 		args := map[string]any{}
-		if tool.Name == "find_object_uses" { // the only one that can't be asked without
+		switch tool.Name { // these can't be asked without
+		case "find_object_uses":
 			args["name"] = "all"
+		case "find_deciding_rule":
+			args = map[string]any{"source_ip": "10.0.10.5", "destination_ip": "10.0.20.5", "port": 443, "from_interface": "port1", "to_interface": "port2"}
 		}
 		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
 		if err != nil || !strings.HasPrefix(text(res), `{"version_note":"This relay is made for FortiOS 7.4`) {
-			t.Errorf("%s: %v, %v", tool.Name, res, err)
+			t.Errorf("%s: %s, %v", tool.Name, text(res), err)
 		}
 	}
 }
@@ -136,7 +139,7 @@ func TestListAndCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 11 {
+	if len(tools.Tools) != 12 {
 		t.Errorf("got %d tools", len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {

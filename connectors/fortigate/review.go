@@ -1063,5 +1063,8 @@ func actionName(action string) string {
 	if slices.Contains([]string{"accept", "deny", "ipsec"}, action) {
 		return action
 	}
-	return "another one"
+	return unknownAction
 }
+
+// unknownAction stands for an action that the relay does not know.
+const unknownAction = "another one"

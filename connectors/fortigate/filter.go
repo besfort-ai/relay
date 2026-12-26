@@ -72,10 +72,42 @@ func oneAddress(field, text string, h *guard.Hide) (netip.Addr, error) {
 	return ip.Unmap(), nil
 }
 
+// question asks one thing about a rule, such as whether it is for a certain source.
+type question struct {
+	name string
+	fits func(*Policy) answer
+}
+
 // filter leaves out the rules that don't fit for sure. A rule in doubt stays and says why, because a
 // missing one would mean that nothing allows or blocks the traffic. notes are for somebody who reads
 // the answer.
 func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []Policy, notes []string, err error) {
+	ask, notes, err := c.questions(ctx, all, a, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range all {
+		p, keep := all[i], true
+		for _, q := range ask {
+			switch q.fits(&p) {
+			case no:
+				keep = false
+			case cantTell:
+				p.Unsure = append(p.Unsure, q.name)
+			}
+		}
+		if keep {
+			fit = append(fit, p)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	return fit, notes, nil
+}
+
+// questions are the filters that somebody sets. in are the interfaces and zones, or nil to read them when they are needed.
+func (c *Client) questions(ctx context.Context, all []Policy, a PolicyArgs, in *network) (ask []question, notes []string, err error) {
 	var why []string // what could not be read
 	unread := func(what string, err error) error {
 		if err != nil && !slices.Contains(why, what) {
@@ -83,18 +115,17 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 		}
 		return ctx.Err()
 	}
-	type question struct {
-		name string
-		fits func(*Policy) answer
-	}
-	var ask []question
 	h := c.shown(ctx)
 
 	if certain(a.From) || certain(a.To) {
-		n, err := c.network(ctx, unread)
-		if err != nil {
-			return nil, nil, err
+		if in == nil {
+			read, err := c.network(ctx, unread)
+			if err != nil {
+				return nil, nil, err
+			}
+			in = &read
 		}
+		n := *in
 		n.partly = n.partly || len(why) > 0
 		named := map[string]bool{}
 		for _, p := range all {
@@ -220,28 +251,11 @@ func (c *Client) filter(ctx context.Context, all []Policy, a PolicyArgs) (fit []
 		}})
 	}
 
-	for i := range all {
-		p, keep := all[i], true
-		for _, q := range ask {
-			switch q.fits(&p) {
-			case no:
-				keep = false
-			case cantTell:
-				p.Unsure = append(p.Unsure, q.name)
-			}
-		}
-		if keep {
-			fit = append(fit, p)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
 	if why != nil {
 		slices.Sort(why)
 		notes = append(notes, "The relay could not read "+strings.Join(why, " and ")+", so more rules than usual can be unsure.")
 	}
-	return fit, notes, nil
+	return ask, notes, nil
 }
 
 // network says which interfaces there are, and which of them are in which zone.
@@ -356,7 +370,7 @@ func (i Interface) mayHaveParts() bool {
 
 // has says whether a name holds this address.
 func (b *addressBook) has(ctx context.Context, name string, ip netip.Addr) answer {
-	if name == "all" {
+	if _, there := b.objects[name]; name == "all" && !there {
 		return yes
 	}
 	h := b.collect(ctx, []string{name})

@@ -118,7 +118,8 @@ func TestEveryFieldOfAPolicy(t *testing.T) {
 				p.who = []string{"groups: x"}
 			case "negatedLists":
 				p.negatedLists = []string{"srcaddr"}
-			case "from6", "to6", "againstAttacks", "textLeftOut", "inside", "unclearLists", "ends", "alsoNames", "alsoNegated", "alsoUnclear", "ID":
+			case "from6", "to6", "againstAttacks", "textLeftOut", "inside", "unclearLists", "ends", "alsoNames", "alsoNegated", "alsoUnclear", "ID",
+				"toProxy", "inbound", "outbound": // only find_deciding_rule looks at these three
 				continue
 			default:
 				change(t, reflect.ValueOf(p).Elem().Field(i))
