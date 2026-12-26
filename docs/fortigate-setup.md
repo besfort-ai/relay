@@ -136,7 +136,7 @@ Take a second admin for it. Then both keys work for a while, and you see that th
 
      ```powershell
      Stop-ScheduledTask -TaskName "Besfort relay"
-     Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+     for ($i = 0; $i -lt 40 -and (Get-Process besfort -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
      Start-ScheduledTask -TaskName "Besfort relay"
      ```
 

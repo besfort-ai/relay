@@ -278,7 +278,7 @@ cd "C:\Program Files\Besfort"
 .\besfort.exe disconnect
 Stop-ScheduledTask -TaskName "Besfort relay"
 Unregister-ScheduledTask -TaskName "Besfort relay" -Confirm:$false
-Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 40 -and (Get-Process besfort -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
 cd \
 ```
 
