@@ -150,8 +150,27 @@ func TestVeryLongKey(t *testing.T) {
 	}
 	long := b.String()
 	Own(long)
-	if !holdsOwn(t.Context(), long[:100]) || len(own.pieces) > 8*longestKey {
+	if !holdsOwn(t.Context(), long[:100]) || len(own.pieces) > 8*LongestKey {
 		t.Errorf("%d pieces", len(own.pieces))
+	}
+}
+
+// Every part of the longest token is looked for, also its end, and in base64 too.
+func TestLongestToken(t *testing.T) {
+	forgetOwn(t)
+	var b strings.Builder
+	for n := 1_000; b.Len() < LongestKey; n++ { // words, so that nothing but this list can find them
+		fmt.Fprintf(&b, "Garden%dWindow", n)
+	}
+	token := b.String()[:LongestKey]
+	OwnToken("a", token)
+	for at := 0; at+40 <= len(token); at += 20 {
+		part := token[at : at+40]
+		for _, text := range []string{part, base64.StdEncoding.EncodeToString([]byte(part)), hex.EncodeToString([]byte(part))} {
+			if shown, reason := Text(t.Context(), "The server says "+text+"."); shown != removedSecret || reason == "" {
+				t.Fatalf("a part from place %d passed: %q", at, shown)
+			}
+		}
 	}
 }
 

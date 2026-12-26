@@ -605,6 +605,37 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// The longest token that the relay takes is hidden to its last letter. One letter more, and it isn't taken.
+func TestLongestToken(t *testing.T) {
+	var words strings.Builder // nothing but the list of the relay's own keys can find them
+	for n := 1_000; words.Len() < guard.LongestKey; n++ {
+		fmt.Fprintf(&words, "Garden%dWindow", n)
+	}
+	longest := words.String()[:guard.LongestKey]
+	for token, want := range map[string]string{longest: "", longest + "a": "it has no token"} {
+		_, conn, _, _ := start(t, func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.URL.Path == signIn:
+				_, _ = io.WriteString(w, `{"access_token":"`+token+`","expires_in":900}`)
+			case r.Header.Get("Authorization") == "Bearer "+token:
+				_, _ = io.WriteString(w, `{"serverTime":"2026-12-25T08:30:15+01:00"}`)
+			default:
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+			return true
+		})
+		_, err := status(t, conn)
+		if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("a token of %d letters: %v", len(token), err)
+		}
+		if end := token[len(token)-40:]; want == "" {
+			if text, _ := guard.Error(errors.New("made up " + end)); strings.Contains(text, end) {
+				t.Errorf("the end of the token passes: %s", text)
+			}
+		}
+	}
+}
+
 // Of an answer without an end, the relay reads only the start.
 func TestEndlessAnswer(t *testing.T) {
 	for _, path := range []string{signIn, clock} {
