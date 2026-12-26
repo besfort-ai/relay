@@ -65,7 +65,7 @@ func TestOPNsenseOnly(t *testing.T) {
 		t.Errorf("interfaces: %s", got)
 	}
 	out, errOut, code := runCLI(t, "--config", cfg, "review")
-	if code != 3 || !strings.HasPrefix(out, "# Firewall review: edge\n") || !strings.Contains(out, "(OPN-006)") || !strings.Contains(errOut, "some checks have no answer") {
+	if code != 3 || !strings.HasPrefix(out, "# Firewall review: edge\n") || !strings.Contains(out, "(OPN-006)") || !strings.HasPrefix(errOut, "note: the report is there, but some checks have no answer") {
 		t.Errorf("review: %d %s %s", code, out, errOut)
 	}
 	if got := call(t, overStdio(t, cfg), "review_firewall", "edge"); !strings.Contains(got, "OPN-006") {

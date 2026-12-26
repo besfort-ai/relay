@@ -107,8 +107,8 @@ func TestNoAnswer(t *testing.T) {
 	name := MustOID("1.3.6.1.2.1.1.5.0")
 	cfg := config()
 	cfg.Community = "wrong"
-	if _, err := open(t, start(t, agent(), values().Handler(), cfg)).Get(name); !errors.Is(err, ErrNoAnswer) {
-		t.Errorf("got %v, want ErrNoAnswer", err)
+	if _, err := open(t, start(t, agent(), values().Handler(), cfg)).Get(name); !errors.Is(err, ErrNoAnswer) || !strings.Contains(err.Error(), "wrong community") {
+		t.Errorf("got %v, want ErrNoAnswer and the community", err)
 	}
 	c, err := NewClient(Config{Address: "127.0.0.1:9", Community: "x", Timeout: time.Second})
 	if err != nil {
