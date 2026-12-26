@@ -60,7 +60,8 @@ Ask:
 - "Which policies have no hits?"
 - "Which VPN tunnels are down?"
 
-With a [switch](switch-setup.md#4-ask): "Which ports are down, and since when?"
+With a [switch](switch-setup.md#4-ask): "Which ports are down, and since when?" With a
+[domain](active-directory-setup.md#4-ask): "Which accounts have not been used for 90 days?"
 
 Then run `besfort audit verify`. Each call is in the audit file, and
 calls from Claude Desktop show the client as `claude-ai` with its version.
@@ -166,7 +167,7 @@ the relay, and without the key it doesn't start. Pass it on by its name, so that
 | Cline in the editor, Cursor | `"env": {"FGT_KEY": "${env:FGT_KEY}"}` |
 | Codex | `env_vars = ["FGT_KEY"]` |
 
-For a switch, do the same with both names from your config, `SW1_AUTH` and `SW1_PRIV`.
+For a switch, do the same with both names from your config, `SW1_AUTH` and `SW1_PRIV`. For a domain, it is `AD_PASSWORD`.
 
 The client itself, and every command it runs, can read the key as well. Never write the key itself into the settings.
 

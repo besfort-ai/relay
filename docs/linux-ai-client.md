@@ -11,6 +11,11 @@ This page shows a FortiGate with the key `fortigate-fw1`. **For a [switch](switc
 guide and leave out the fingerprint. Write each line with `fortigate-fw1` twice, with `sw1-auth` and with `sw1-priv`. In the
 check of step 2, only `-p LoadCredentialEncrypted=fortigate-fw1` is there twice.
 
+**For a [domain](active-directory-setup.md),** take the config from its guide, with `"credential": "systemd:ad-office"`. The
+line with `audit_file` goes above `"active_directory"`. Write `ad-office` wherever this page says `fortigate-fw1`, and skip
+`besfort fingerprint` when you have a `ca_file`. After `besfort init`, copy that file, in the folder where it is:
+`sudo install -m 644 company-ca.pem /etc/besfort/relay/`.
+
 **Can you become root without a password?** Then every program that runs as you can too, also a command of the client, and
 this page protects nothing. That is so when `sudo` asks for no password, and also when you are in the group `docker`, `lxd`
 or `incus-admin`: whoever may start containers can read every file. `id` shows your groups. Change that first, or run the relay

@@ -55,6 +55,9 @@ Most of the table above goes for a domain, too, but a browser can't open `ldaps:
 
 | What you see | Why | What to do |
 |---|---|---|
+| `url must be just ldaps://host[:port]` | `url` has `ldap://`, nothing in front of the name, or something behind it | Write `ldaps://dc1.example.lan` |
+| `certificate does not match the pinned SHA-256` | The certificate was renewed, or something else answers at this address | Compare the new fingerprint with the server, as in [step 2 of the guide](active-directory-setup.md#2-the-certificate). Only when it is the same, change `pin_sha256` |
+| `the device's certificate is not signed by an authority this relay trusts` | `ca_file` is missing in the config, or the file is not from the authority that made the certificate, or something else answers at this address | Look for the right authority in [step 2](active-directory-setup.md#2-the-certificate) |
 | `the connection broke off before it was encrypted` | The port in `url` is not the one for LDAPS, or the domain controller has no certificate for LDAPS yet | Use port 636, or leave the port out. If it is right, see [step 2 of the guide](active-directory-setup.md#2-the-certificate) |
 | `the name server of the relay's computer could not say where ... is` | The name server doesn't answer, or answers with an error | Check it. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
 | `the name ... is not known in the relay's network; check it, and that this computer asks a name server that knows the domain` | The computer asks a name server outside of your network, or the name is misspelled | Compare the name. The IP address doesn't help with a `ca_file`, because the certificate is made for the name |
