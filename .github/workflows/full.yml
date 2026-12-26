@@ -31,6 +31,7 @@ jobs:
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race -count=1 -timeout 30m ./...
+      - run: go run ./scripts/try-upgrade # from the newest release, and back
       - name: Fuzz parsers (short)
         run: |
           go test -run=NONE -fuzz=FuzzCheck -fuzztime=20s ./internal/guard
@@ -88,3 +89,4 @@ jobs:
           go-version-file: go.mod
       - run: go run ./scripts/show-processor
       - run: go test -count=1 ./...
+      - run: go run ./scripts/try-upgrade # from the newest release, and back
