@@ -424,7 +424,7 @@ func TestReviewOfManyRules(t *testing.T) {
 		t.Errorf("review --json: %d policies, %d findings, %v", rep.PoliciesReviewed, len(rep.Findings), rep.CountsByRule)
 	}
 	out, errOut, code = runCLI(t, "--config", cfg, "review")
-	if n := strings.Count(out, "What to do: "); code != 0 || n != len(rep.Findings) || !strings.Contains(out, "## Notes") {
+	if n := strings.Count(out, "What to do: "); code != 0 || n != len(rep.Findings) || !strings.Contains(out, "## Notes") || !strings.HasSuffix(out, "\n\nWritten by besfort "+shownVersion(version)+".\n") {
 		t.Errorf("review: %d %s, %d findings, want %d", code, errOut, n, len(rep.Findings))
 	}
 }
@@ -675,7 +675,7 @@ func TestUsage(t *testing.T) {
 		}
 	}
 	for _, arg := range []string{"version", "--version"} {
-		if out, _, code := runCLI(t, arg); code != 0 || !strings.HasPrefix(out, "besfort "+version+" (go") {
+		if out, _, code := runCLI(t, arg); code != 0 || !strings.HasPrefix(out, "besfort "+shownVersion(version)+" (go") {
 			t.Errorf("%s: %q, exit code %d", arg, out, code)
 		}
 	}

@@ -9,6 +9,8 @@ to the assistant and keeps the credentials to itself. There is no tool in it tha
 - "Can somebody reach our admin pages from the internet?"
 - "What should we fix first?"
 
+The newest release is [v0.3.1](https://github.com/besfort-ai/relay/releases/tag/v0.3.1) of 26 December 2026. `besfort --version` shows yours.
+
 This is an early version. [Which devices it reads today](#what-works-today)
 
 ## See what to fix

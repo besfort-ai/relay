@@ -419,7 +419,7 @@ func TestConnectRunDisconnect(t *testing.T) {
 	s.cli(0, "Disconnected from "+s.url, "disconnect")
 	s.wantEnd(last, 1, "was disconnected")
 	messages, err := os.ReadFile(filepath.Join(filepath.Dir(s.cfg), "relay.log"))
-	for _, want := range []string{"connected to the server", "the relay ended", "was disconnected"} {
+	for _, want := range []string{"connected to the server", `"msg":"besfort started","version":"` + version + `"`, "the relay ended", "was disconnected"} {
 		if err != nil || !bytes.Contains(messages, []byte(want)) {
 			t.Errorf("relay.log without %q: %v %s", want, err, messages)
 		}

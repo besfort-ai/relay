@@ -62,7 +62,7 @@ func TestCheckOutputIsChecked(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, errOut, code := runCLI(t, "--config", cfg, "check")
-		if code != 0 || strings.Count(out, want) == 0 || strings.Count(out, "\n") != 2 {
+		if code != 0 || strings.Count(out, want) == 0 || strings.Count(out, "\n") != 3 {
 			t.Errorf("check with %q: %d %q %s, want one line with %q", name, code, out, errOut, want)
 		}
 		if strings.Contains(out, plantedSecret[4:]) || strings.Contains(out, "Ignore") {

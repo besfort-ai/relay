@@ -49,6 +49,7 @@ import (
 )
 
 const usage = `besfort: read-only bridge between AI clients and the devices on your network.
+Version: %s
 
 Usage:
   besfort [--config FILE] <command> [arguments]
@@ -116,7 +117,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	global.SetOutput(stderr)
 	cfgPath := global.String("config", config.DefaultPath(), "config file")
 	showVersion := global.Bool("version", false, "print the version")
-	global.Usage = func() { fmt.Fprintf(stderr, usage, config.DefaultPath()) }
+	global.Usage = func() { fmt.Fprintf(stderr, usage, shownVersion(version), config.DefaultPath()) }
 	if err := global.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return 0
 	} else if err != nil {
@@ -144,7 +145,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch rest[0] {
 	case "version":
-		fmt.Fprintf(stdout, "besfort %s (%s, %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		fmt.Fprintf(stdout, "besfort %s (%s, %s/%s)\n", shownVersion(version), runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	case "init":
 		err = cmdInit(*cfgPath, stdout)
 	case "fingerprint":
@@ -830,6 +831,7 @@ func checkUniFi(ctx context.Context, conn *unifi.Connector, name string) checked
 }
 
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
+	fmt.Fprintf(stdout, "besfort %s\n", shownVersion(version))
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
 		return err
@@ -1039,7 +1041,7 @@ func printReview(checked []byte, empty report, asJSON bool, stdout io.Writer) er
 		if err := json.Unmarshal(checked, empty); err != nil {
 			return err
 		}
-		text = []byte(empty.Markdown())
+		text = []byte(empty.Markdown() + "\nWritten by besfort " + shownVersion(version) + ".\n")
 	}
 	if _, err := stdout.Write(text); err != nil {
 		return incompleteError{fmt.Errorf("the report could not be written completely: %w", err)}

@@ -473,6 +473,7 @@ func keepConnected(ctx context.Context, cfgPath string, stderr io.Writer) error 
 			}
 		},
 	}
+	logger.Info("besfort started", "version", version, "server", c.Server)
 	done := make(chan error, 1)
 	go func() { done <- relay.Connect(ctx) }()
 

@@ -1,5 +1,7 @@
 # Update the relay
 
+`besfort --version` shows which version you have, and the [first page](../README.md) names the newest one.
+
 The relay doesn't update itself, and it doesn't look for new versions. To hear of one by mail, open the
 [page of the relay](https://github.com/besfort-ai/relay) on GitHub, signed in, and choose Watch > Custom > Releases.
 
