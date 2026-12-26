@@ -72,7 +72,7 @@ request after the other:
 |---|---|
 | FortiGate | Status, rules, hits of the rules, VPN: 1 each. Addresses, services: 2 each. Interfaces: 3. Address translation: 6. Which rule decides (**not in v0.3.1**), where an object is used, and the whole review: 11 each |
 | OPNsense | Status, rules, interfaces, addresses, port forwards: 2 each. VPN: 4 |
-| Veeam (not in v0.3.1) | Status: 1. Jobs, runs: 2 each, and 1 more for about every further 200 jobs or runs. For all of them 1 more to sign in, at first and then every 14 minutes |
+| Veeam (not in v0.3.1) | Status: 1. Jobs, runs: 2 each, and 1 more for about every further 200 jobs or runs. Machines with their newest copy: 2, 1 more for about every further 200 machines, and 1 for each machine in the answer, which are 50 or up to 200. For all of them 1 more to sign in, at first and then every 14 minutes |
 | Switch, SNMP | Power: 1. Status: 2. VLANs: 3. Hardware addresses, neighbors: 4 each. Interfaces: 8. Where a device is plugged in: 10. The whole review: 15. That is a switch with 25 ports. One with more needs more |
 | Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
 

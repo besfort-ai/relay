@@ -86,6 +86,14 @@ type RunArgs struct {
 	Days int `json:"days,omitempty" jsonschema:"Only runs that started in this many days before now. Default 2, at most 14."`
 }
 
+// MachineArgs say which machines to look for.
+type MachineArgs struct {
+	DeviceArg
+	Search string `json:"search,omitempty" jsonschema:"Only machines with this text in the name, upper or lower case. A name that the relay hides can't be found."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 50, at most 200. Each one is a question to the server."`
+}
+
 var (
 	errNegative = &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
 	errDays     = &sdk.ArgError{Err: fmt.Errorf("days must be from 1 to %d", mostDays)}
@@ -101,7 +109,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
 			forVeeam+"Whether the backup server answers and takes the sign-in of the relay, and its clock. "+
-				"It says nothing about backups: list_backup_jobs and list_backup_runs do. Veeam tells its version only to its administrators, so it is missing, too.",
+				"It says nothing about backups: the tools list_backup_jobs, list_backup_runs and list_backed_up_machines do. Veeam tells its version only to its administrators, so it is missing, too.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Status(ctx, a.Device) }),
 		sdk.MustTool("list_backup_jobs", "List backup jobs",
 			forVeeam+"Its jobs with status, last result, last run and next run. results counts all jobs. A job that runs now has the last result \"still running\", which is no failure and no success. "+
@@ -131,6 +139,21 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return nil, err
 				}
 				return cl.runs(ctx, cmp.Or(a.Days, usualDays), a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_backed_up_machines", "List backed up machines",
+			forVeeam+"The machines and shares that Veeam has in its backups, each with its newest copy, how old it is, and Veeam's mark because of malware. Only the state good copy means a good one: a backup by its type, neither corrupted nor incomplete, and marked as clean, as far as Veeam says. "+
+				"Every other state says what is wrong or not known, and then newest_copy is no good copy. Machines without any copy come first, then those whose last run failed. states counts only this part of the list. "+
+				"kind and platform say what Veeam calls it. Not everything is a machine or a share, and a whole computer can be there as Directory. A machine is there once for each backup it is in, so look for the same name before you say that it has no copy. "+
+				"A good copy doesn't prove that a restore works, and it can hold only a part of the machine, such as some disks: the relay can't see that. A machine that nobody added to a job is missing here. So never say that everything is backed up.",
+			sdk.Read, func(ctx context.Context, a MachineArgs) (any, error) {
+				if a.Offset < 0 || a.Limit < 0 {
+					return nil, errNegative
+				}
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.machines(ctx, a.Search, a.Offset, a.Limit)
 			}),
 	}
 }

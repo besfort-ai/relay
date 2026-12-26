@@ -102,7 +102,7 @@ func TestVeeamOnly(t *testing.T) {
 		t.Errorf("the status: %s", got)
 	}
 	hidden("the status", got)
-	for tool, want := range map[string]string{"list_backup_jobs": `"last_result":"still running"`, "list_backup_runs": `"result":"not finished"`} {
+	for tool, want := range map[string]string{"list_backup_jobs": `"last_result":"still running"`, "list_backup_runs": `"result":"not finished"`, "list_backed_up_machines": `"state":"no good copy"`} {
 		got := call(t, overStdio(t, cfg), tool, "backup")
 		if !strings.Contains(got, want) {
 			t.Errorf("%s: %s", tool, got)

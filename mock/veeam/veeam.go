@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,6 +39,9 @@ type Server struct {
 	Time Object
 	// Jobs and Runs are the entries of the two lists. Runs are in the order in which they began.
 	Jobs, Runs []Object
+	// Objects are the machines in the backups, and Copies what each of them has, by its ID, the oldest first.
+	Objects []Object
+	Copies  map[string][]Object
 	// Lasts is how many seconds a token is good for.
 	Lasts int
 }
@@ -63,7 +67,44 @@ func New(secret string) *Server {
 			Run(6, "intranet", "Failed", Object{"creationTime": "2026-12-25T03:00:00+01:00", "endTime": "2026-12-25T03:01:00+01:00", "result": result("Failed", "Made up: somebody stopped it.", true)}),
 			Run(7, "archive", "None", Object{"creationTime": "2026-12-25T08:10:00+01:00", "endTime": nil, "state": "Working"}),
 		},
+		Objects: []Object{
+			Machine(1, "mail", 3, nil), Machine(2, "printserver", 2, nil), Machine(3, "ledger", 2, Object{"lastRunFailed": true}),
+			Machine(4, "plans on the file server", 1, Object{"platformName": "UnstructuredData", "type": "Share"}), Machine(5, "intranet", 1, nil), Machine(6, "archive", 0, nil),
+		},
+		Copies: map[string][]Object{
+			ObjectID(1): {Copy(1, "2026-12-22T22:05:00+01:00", nil), Copy(1, "2026-12-23T22:05:00+01:00", nil), Copy(1, "2026-12-24T22:05:00.5+01:00", nil)},
+			ObjectID(2): {Copy(2, "2026-12-23T22:06:00+01:00", nil), Copy(2, "2026-12-24T22:06:00+01:00", Object{"malwareStatus": "Suspicious"})},
+			ObjectID(3): {Copy(3, "2026-12-20T01:02:00+01:00", nil), Copy(3, "2026-12-25T01:02:00+01:00", Object{Corrupted: true})},
+			ObjectID(4): {Copy(4, "2026-12-25T02:30:00+01:00", nil)},
+			ObjectID(5): {Copy(5, "2026-12-24T03:00:00+01:00", Object{Incomplete: true})},
+		},
 	}
+}
+
+// Corrupted and Incomplete mark a copy for the filters. The answer has isCorrupted and isIncomplete only when a test puts
+// them there: Veeam's guide names both, but not as something that is always there.
+const (
+	Corrupted  = "-corrupted"
+	Incomplete = "-incomplete"
+)
+
+// ObjectID is the ID of a machine.
+func ObjectID(n int) string { return id(4000 + n) }
+
+// Machine is an entry of the list of machines. All of them are in the same backup. fields replace the usual ones.
+func Machine(n int, name string, copies int, fields Object) Object {
+	return with(fields, Object{
+		"id": ObjectID(n), "name": name, "type": "VM", "platformName": "HyperV", "platformId": id(0), "backupId": id(5000), "objectId": id(6000 + n),
+		"restorePointsCount": copies, "size": 1 << 30, "lastRunFailed": false, "path": "host\\" + name,
+	})
+}
+
+// Copy is a copy of the machine n. fields replace the usual ones.
+func Copy(n int, created string, fields Object) Object {
+	return with(fields, Object{
+		"id": id(7000 + n), "name": "not the name of the machine", "type": "Increment", "platformName": "HyperV", "platformId": id(0), "backupId": id(5000),
+		"creationTime": created, "malwareStatus": "Clean", "allowedOperations": []string{}, "backupFileId": id(8000),
+	})
 }
 
 // Job is an entry of the list of jobs. fields replace the usual ones.
@@ -179,6 +220,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if (err != nil || at.After(after)) && (q.Get("typeFilter") == "" || run["type"] == q.Get("typeFilter")) {
 				found = append(found, run)
 			}
+		}
+		say(http.StatusOK, page(found, q))
+	case "/api/v1/backupObjects":
+		if q.Get("orderColumn") != "Name" || q.Get("orderAsc") != "true" {
+			refuse(http.StatusBadRequest, "UnexpectedContent")
+			return
+		}
+		say(http.StatusOK, page(s.Objects, q))
+	case "/api/v1/restorePoints":
+		if q.Get("orderColumn") != "CreationTime" || q.Get("orderAsc") != "false" {
+			refuse(http.StatusBadRequest, "UnexpectedContent")
+			return
+		}
+		found := []Object{}
+		for _, one := range slices.Backward(s.Copies[q.Get("backupObjectIdFilter")]) {
+			if q.Get("isCorruptedFilter") == "false" && one[Corrupted] == true || q.Get("isIncompleteFilter") == "false" && one[Incomplete] == true {
+				continue
+			}
+			sent := maps.Clone(one)
+			delete(sent, Corrupted)
+			delete(sent, Incomplete)
+			found = append(found, sent)
 		}
 		say(http.StatusOK, page(found, q))
 	default:

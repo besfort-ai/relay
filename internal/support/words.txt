@@ -73,6 +73,7 @@ approle
 approval
 are
 area
+aren
 argument
 arguments
 as
@@ -125,6 +126,7 @@ by
 bytes
 ca_file
 call
+called
 calls
 calls_per_minute
 came
@@ -205,6 +207,8 @@ controllers
 copies
 copy
 correct
+corrupted
+corruption
 could
 couldn
 count
@@ -367,6 +371,7 @@ gives
 go
 goes
 gone
+good
 got
 group
 groups
@@ -407,6 +412,7 @@ ids
 if
 in
 inactive_days
+incomplete
 infisical
 init
 inside
@@ -497,6 +503,7 @@ logs
 long
 longer
 look
+looked
 looking
 looks
 lower
@@ -508,6 +515,7 @@ macos
 made
 make
 makes
+malware
 manage
 management
 many
@@ -613,6 +621,7 @@ opnsense
 option
 options
 or
+order
 ordinary
 other
 other_kind
@@ -779,6 +788,7 @@ setting
 settings
 several
 share
+shares
 shorter
 should
 show
@@ -797,6 +807,7 @@ single
 slash
 small
 smaller
+snapshot
 snmp
 so
 socket
