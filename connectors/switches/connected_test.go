@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/besfort-ai/relay/connectors/switches"
 	"github.com/besfort-ai/relay/internal/snmp"
 	mock "github.com/besfort-ai/relay/mock/snmp"
 )
@@ -268,12 +271,119 @@ func TestManyNeighbors(t *testing.T) {
 		v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.3.7.1.4.%d", 1000+i), "text", fmt.Sprintf("%0200d", i))
 		v.Set(fmt.Sprintf("1.0.8802.1.1.2.1.4.1.1.5.900.%d.1", 1000+i), "hex", "001b21000020")
 	}
-	call := askWith(t, &mock.Agent{Community: "made-up"}, v.Handler(), snmp.Config{Community: "made-up"}) // with SNMPv3 the relay asks for shorter answers
-	begin := time.Now()
+	// The longest time between two requests, or behind the last one. That is the work of the relay alone, so a slow computer
+	// matters less than in the time of all requests.
+	var mu sync.Mutex
+	var pause time.Duration
+	last, all := time.Now(), v.Handler()
+	paused := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		pause, last = max(pause, time.Since(last)), time.Now()
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paused()
+		all.ServeHTTP(w, r)
+	})
+	call := askWith(t, &mock.Agent{Community: "made-up"}, h, snmp.Config{Community: "made-up"}) // with SNMPv3 the relay asks for shorter answers
 	if got := call("list_neighbors", `{"limit":1}`); !strings.Contains(got, `"total":16002`) {
 		t.Errorf("%.300s", got)
 	}
-	if took := time.Since(begin); took > 30*time.Second { // it takes about two, and each pair about 45
-		t.Errorf("it took %s", took)
+	if paused(); pause > 10*time.Second { // comparing each with each takes more than two minutes
+		t.Errorf("it took %s", pause)
+	}
+}
+
+// A switch goes on learning addresses while the relay reads. One that comes between the ports and the kinds is no gap.
+func TestAddressLearnedWhileReading(t *testing.T) {
+	const port, kind, row = "1.3.6.1.2.1.17.7.1.2.2.1.2.", "1.3.6.1.2.1.17.7.1.2.2.1.3.", "1.0.94.1.2."
+	for name, c := range map[string]struct {
+		learned, without int // how many addresses come in between, and how many of them have no port
+		gap              bool
+		most             int // requests more than without them
+	}{
+		"nothing new":             {0, 0, false, 0},
+		"three with their ports":  {3, 0, false, 3},
+		"one that shows no port":  {3, 3, true, 1},
+		"more than are worth it":  {201, 0, true, 0},
+		"the most that are asked": {200, 0, false, 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, after := mock.Switch(), mock.Switch()
+			for i := range c.learned {
+				id := fmt.Sprint(row, i/200, ".", i%200)
+				after.Set(kind+id, "int", 3)
+				if i >= c.without {
+					after.Set(port+id, "int", 1+i%3)
+				}
+			}
+			var later atomic.Bool
+			first, second := before.Handler(), after.Handler()
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Query().Get("oid"), strings.TrimSuffix(kind, ".")) {
+					later.Store(true)
+				}
+				if later.Load() {
+					second.ServeHTTP(w, r)
+				} else {
+					first.ServeHTTP(w, r)
+				}
+			})
+			a := agent("a-long-password")
+			got := askWith(t, a, h, snmp.Config{User: "besfort", Auth: "sha256", AuthPassword: "a-long-password", Priv: "aes128", PrivPassword: "a-long-password"})("list_mac_addresses", `{"limit":500}`)
+			gets := 0
+			for _, kind := range a.Seen() {
+				if kind == "get" {
+					gets++
+				}
+			}
+			if strings.Contains(got, `"some addresses"`) != c.gap || gets != c.most {
+				t.Errorf("%d single requests, %s", gets, got[max(0, len(got)-300):])
+			}
+			if got := strings.Count(got, `"kind":"learned"`) - strings.Count(got, `"mac":"00:1b:21:`); !c.gap && got != c.learned {
+				t.Errorf("%d new addresses, want %d", got, c.learned)
+			}
+			for i := range c.learned {
+				want := fmt.Sprintf(`"mac":"00:5e:01:02:%02x:%02x","port":"1/1/%d"`, i/200, i%200, 1+i%3)
+				if !c.gap && !strings.Contains(got, want) {
+					t.Errorf("no %s in %s", want, got[:min(900, len(got))])
+					break
+				}
+			}
+		})
+	}
+}
+
+// With a Besfort server the relay looks once a minute whether a switch answers, so it asks for little.
+func TestCheckAsksForLittle(t *testing.T) {
+	stack := mock.Switch()
+	for i := range 300 { // parts of the switch that are no unit
+		stack.Set(fmt.Sprintf("1.3.6.1.2.1.47.1.1.1.1.5.%d", i+3), "int", 10)
+	}
+	stack.Set("1.3.6.1.2.1.47.1.1.1.1.5.0", "int", 10) // one stands before the unit
+	stack.Set("1.3.6.1.2.1.47.1.1.1.1.10.0", "text", "7.7.7")
+	none := mock.Values{}
+	none.Set("1.3.6.1.2.1.1.1.0", "text", "a small one")
+	silent := mock.Values{}
+	silent.Set("1.3.6.1.2.1.2.2.1.2.1", "text", "port 1")
+	for name, c := range map[string]struct {
+		values  mock.Values
+		version string
+		wrong   string
+		most    int
+	}{
+		"many parts": {stack, "4.2.1", "", 3},
+		"no units":   {none, "", "", 2},
+		"no name":    {silent, "", "it does not even tell its name", 1},
+	} {
+		a := agent("a-long-password")
+		conn, err := switches.New(open(t, a, c.values.Handler(), snmp.Config{User: "besfort", Auth: "sha256", AuthPassword: "a-long-password", Priv: "aes128", PrivPassword: "a-long-password"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		version, err := conn.Devices()[0].Check(t.Context())
+		if version != c.version || (err == nil) != (c.wrong == "") || err != nil && !strings.Contains(err.Error(), c.wrong) || len(a.Seen()) != c.most {
+			t.Errorf("%s: %q, %v, requests %v", name, version, err, a.Seen())
+		}
 	}
 }

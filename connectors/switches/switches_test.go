@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -105,12 +106,62 @@ func askWith(t *testing.T, a *mock.Agent, h http.Handler, cfg snmp.Config) func(
 	}
 }
 
+// RouterOS 7.25.3 has no table for duplex. It does not answer a request for several rows of several
+// tables when one of them ends right before the address of the bridge.
+func TestSwitchThatStaysSilentAfterATable(t *testing.T) {
+	const bridgeAddress = "1.3.6.1.2.1.17.1.1.0"
+	v := mock.Switch()
+	for name := range v {
+		if strings.HasPrefix(name, "1.3.6.1.2.1.10.7.") {
+			delete(v, name)
+		}
+	}
+	v.Set(bridgeAddress, "hex", "020000000001")
+	for port := range 30 { // the queue length, a column behind the ones the relay reads
+		v.Set(fmt.Sprint("1.3.6.1.2.1.2.2.1.21.", port+1), "gauge", 0)
+	}
+	v.Set("1.3.6.1.2.1.31.1.1.1.15.101", "gauge", 0) // a port of a virtual switch names no speed
+	v.Set("1.3.6.1.2.1.2.2.1.3.102", "int", 209)
+	silent := false
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		v.Handler().ServeHTTP(rec, r)
+		q := r.URL.Query()
+		silent = r.URL.Path == "/bulk" && q.Get("rows") != "1" && len(q["oid"]) > 1 && strings.Contains(rec.Body.String(), `"`+bridgeAddress+`"`)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+	a := &mock.Agent{Community: "lab"}
+	a.SetChange(func(answer []byte) []byte { // in the same goroutine as the handler
+		if silent {
+			return nil
+		}
+		return answer
+	})
+	call := askWith(t, a, h, snmp.Config{Community: "lab"})
+	for _, c := range []struct{ tool, args, want string }{
+		{"list_interfaces", `{}`, `"not_offered":["duplex"]`},
+		{"list_interfaces", `{"port":"1/1/1"}`, `"state":"up","state_for_seconds":199950,"in_bytes":`},
+		{"list_interfaces", `{"port":"1/1/2"}`, `"type":"bridge"`},
+		{"review_switch", `{}`, `"ports_reviewed":4`},
+		{"get_device_status", `{}`, `"name":"sw-floor-1"`},
+		{"list_vlans", `{}`, `"items":[{`},
+		{"list_neighbors", `{}`, `"items":[{`},
+		{"list_mac_addresses", `{}`, `"items":[{`},
+		{"list_power_ports", `{}`, `"items":[{`},
+		{"find_device_port", `{"mac":"00:1b:21:00:00:01"}`, `"port":`},
+	} {
+		if got := call(c.tool, c.args); !strings.Contains(got, c.want) {
+			t.Errorf("%s\n got %.400s\nwant %s", c.tool, got, c.want)
+		}
+	}
+}
+
 func TestAnswers(t *testing.T) {
 	call := ask(t, mock.Switch().Handler())
 	for _, c := range []struct{ tool, args, want string }{
 		{"get_device_status", `{}`, `{"device":"sw1","name":"sw-floor-1","description":"Made-up switch, 25 ports","location":"Floor 1","uptime_seconds":200000,"units":[{"model":"MS-25","software":"4.2.1","serial":"SIM0001"}]}`},
 		// Without a cable for a day: 200,000 seconds up, the last change after 113,600.
-		{"list_interfaces", `{"port":"1/1/3"}`, `"items":[{"index":103,"name":"1/1/3","description":"","type":"ethernet","enabled":true,"state":"down","state_for_seconds":86400,"speed_mbps":0,"in_bytes":5000000000103,"out_bytes":103,"in_errors":0,"out_errors":0,"in_discards":0,"out_discards":0,"port_vlan":10,"untagged_vlans":[10],"tagged_vlans":[]}]`},
+		{"list_interfaces", `{"port":"1/1/3"}`, `"items":[{"index":103,"name":"1/1/3","description":"","type":"ethernet","enabled":true,"state":"down","state_for_seconds":86400,"in_bytes":5000000000103,"out_bytes":103,"in_errors":0,"out_errors":0,"in_discards":0,"out_discards":0,"port_vlan":10,"untagged_vlans":[10],"tagged_vlans":[]}]`},
 		{"list_interfaces", `{"port":"1/1/2"}`, `"in_errors":17,"out_errors":18,"in_discards":19,"out_discards":20,`},
 		{"list_interfaces", `{"port":"1/1/25"}`, `"description":"to sw-core","type":"ethernet","enabled":true,"state":"up","state_for_seconds":199960,"speed_mbps":10000,"duplex":"full"`},
 		{"list_interfaces", `{"port":"1/1/25"}`, `"untagged_vlans":[1],"tagged_vlans":[10,20,30]`},

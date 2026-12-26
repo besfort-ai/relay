@@ -37,7 +37,7 @@ func New(clients ...*Client) (*Connector, error) {
 // Name implements sdk.Connector.
 func (c *Connector) Name() string { return "switches" }
 
-// Devices implements [sdk.DeviceLister]. The check reads what the switch is.
+// Devices implements [sdk.DeviceLister]. The check reads the version of the software.
 func (c *Connector) Devices() []sdk.Device {
 	var out []sdk.Device
 	for _, name := range c.order {
@@ -46,11 +46,7 @@ func (c *Connector) Devices() []sdk.Device {
 			if d.unusable != nil {
 				return "", d.unusable
 			}
-			st, err := d.Status(ctx)
-			if err != nil || len(st.Units) == 0 || st.Units[0].Software == nil {
-				return "", err
-			}
-			return *st.Units[0].Software, nil
+			return d.software(ctx)
 		}})
 	}
 	return out

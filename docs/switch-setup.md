@@ -3,9 +3,10 @@
 The relay reads network switches of any brand over SNMP. It asks for the standard tables, so it
 knows what every switch can tell, and nothing that only the maker's own pages show.
 
-**Tested with simulated switches only.** Status, interfaces and neighbors were also read from the
-SNMP and LLDP services of a Linux computer. No real switch was read yet, so compare the first
-answers with the switch.
+**Tested with simulated switches and with one virtual MikroTik, RouterOS 7.25.3.** Its status, interfaces,
+hardware addresses and the review were compared with what it shows itself, and were the same. It had no neighbors and
+no power over Ethernet. Neighbors were read from the LLDP service of a Linux computer. No switch as a device of
+its own was read yet, so compare the first answers with the switch.
 
 No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, type
 the line with `Set-Alias` from step 2 in each new window, also in one that you open as administrator.
@@ -47,7 +48,7 @@ openssl rand -hex 16
 
 ### Four examples
 
-**These commands follow the makers' own pages. Nobody tried them with the relay on a real switch yet.** They can
+**These commands follow the makers' own pages. Of all of them, only the user for MikroTik was tried.** They can
 differ in your version, so compare them with the page of your version first. Put your own passwords in place of
 `SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`. Only the one for MikroTik limits the address that may ask. With the others, do
 that in the way of your switch.
@@ -109,9 +110,13 @@ set snmp v3 vacm access group besfort default-context-prefix security-model usm 
 ```
 
 **MikroTik with RouterOS 7.** From MikroTik's pages about [SNMP](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/)
-and its [communities](https://manual.mikrotik.com/docs/cli-reference/snmp/community/), as they are for version 7.26. Nobody
-tried this on a device yet. In RouterOS, an SNMPv3 user is called a community. Put the IPv4 address of the computer that
-runs the relay in place of `RELAY-ADDRESS`.
+and its [communities](https://manual.mikrotik.com/docs/cli-reference/snmp/community/), as they are for version 7.26. The
+line that adds the user was tried on a virtual MikroTik with 7.25.3, and the relay read with it. In RouterOS, an SNMPv3
+user is called a community. Put the IPv4 address of the computer that runs the relay in place of `RELAY-ADDRESS`.
+
+**It has to be the address that the MikroTik sees.** A relay in WSL, in a container or behind a router that translates
+addresses arrives with another one than its own. With a wrong address the MikroTik says nothing, and the relay names the
+second password and the allowed addresses as possible reasons. v0.3.1 names only the password.
 
 **This needs RouterOS 7.25 or newer.** SHA-256 for SNMPv3 is there [since that version](https://forum.mikrotik.com/t/7-25-stable-is-released/273987).
 The long-term version 7.24 [has only MD5 and SHA-1](https://manual.mikrotik.com/docs/7.24/cli-reference/snmp/community/), so it
@@ -135,6 +140,13 @@ it or limit its `addresses`, unless another program needs it.
 
 `AES` is AES-128 there. Over SNMP, a MikroTik names only the neighbors that speak LLDP, says MikroTik, and not those it knows
 from other protocols. MikroTik's page lists no table for power over Ethernet, so the relay may find none.
+
+**What RouterOS 7.25.3 doesn't tell over SNMP:** the names of the VLANs, which ports carry a VLAN tagged, and duplex. The
+virtual one names no speed either. The answers say so under `not_offered`. The VLAN for untagged traffic of each port
+(`port_vlan`) is there.
+
+**With v0.3.1, `list_interfaces` gets no answer from this RouterOS** and ends with "did not answer in time". The other
+questions work.
 
 A backup file of the device can hold both passwords in readable form. Keep it like a password.
 
@@ -205,7 +217,7 @@ besfort check
 | Text | What to look at |
 |---|---|
 | there is no secret under this name | the password of the setting in the brackets: store it under the name from the config. The other devices work without it. Start the relay again afterwards |
-| did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. With a community: it is wrong, or the switch only takes SNMPv3. When the text goes on with "It told its id before": the second password and `priv` |
+| did not answer in time | the address, a firewall in between, or the list of allowed addresses on the switch. With a community: it is wrong, or the switch only takes SNMPv3. When the text goes on with "It told its id before": the second password and `priv`, or the allowed addresses |
 | the name ... is not known, or the name server could not say where it is. In v0.3.1: the address of the device can't be found or reached | the name in `address`, or the name server of this computer. The IP address works without one |
 | the relay can't reach ..., or the address in the settings can't be used | the network of this computer, and the address and the port in the config. In v0.3.1 it is the same text as in the row above |
 | nothing answers at this address and port | SNMP is off on the switch, or the address or the port in the config is wrong |

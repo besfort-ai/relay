@@ -159,82 +159,68 @@ var Stop = errors.New("enough of this table") //nolint:staticcheck,revive // it 
 // device doesn't have, or that the user may not read, has no rows. A row can be without a value,
 // see [Value.Exists]. After an error, the rows that each got so far are not the whole table.
 func (s *Session) Walk(table OID, each func(index OID, v Value) error) error {
-	return s.WalkAll([]OID{table}, func(_ int, index OID, v Value) error { return each(index, v) })
+	_, err := s.walk(table, -1, each)
+	return err
 }
 
-// WalkAll is Walk for several tables at once, which needs fewer requests. The rows of one table
-// come in their order, but between those of the others.
+// WalkAll is Walk for several tables, one after the other. It never asks for two of them in one request: RouterOS 7.25.3
+// says nothing at all when one of them isn't there, and other devices answer with an error.
 func (s *Session) WalkAll(tables []OID, each func(table int, index OID, v Value) error) error {
-	var open []*cursor
-	for i, t := range tables {
-		open = append(open, &cursor{number: i, table: t, from: t})
-	}
-	return s.walk(open, each)
-}
-
-// cursor is how far the relay is in one table.
-type cursor struct {
-	number      int
-	table, from OID
-	done        bool
-}
-
-func (s *Session) walk(open []*cursor, each func(table int, index OID, v Value) error) error {
-	for most := repetitions; len(open) > 0; { // rows in one answer, of all tables together
-		count := int64(max(1, most/len(open)))
-		var names []OID
-		for _, c := range open {
-			names = append(names, c.from)
-		}
-		rows, err := s.ask(request{kind: getBulk, names: names, repetitions: count})
-		if errors.Is(err, statusError(tooBig)) || errors.Is(err, statusError(general)) { // Net-SNMP says the second when so many rows don't fit
-			if count > 1 {
-				most = int(count) / 2 * len(open)
-				continue
-			}
-			if half := len(open) / 2; half > 0 {
-				if err := s.walk(open[:half], each); err != nil {
-					return err
-				}
-				open = open[half:]
-				continue
-			}
-		}
+	expected := -1
+	for i, table := range tables {
+		rows, err := s.walk(table, expected, func(index OID, v Value) error { return each(i, index, v) })
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return fmt.Errorf("%w: the device stopped in the middle of a table", ErrIncomplete)
+		expected = max(expected, rows) // mostly the tables have the same rows
+	}
+	return nil
+}
+
+// walk also says how many rows there were. With expected, it asks for so many and the one behind them, and then for more if there are.
+func (s *Session) walk(table OID, expected int, each func(index OID, v Value) error) (count int, err error) {
+	from, most := table, repetitions // rows in one answer
+	for {
+		n := most
+		if expected >= count {
+			n = min(most, expected-count+1)
 		}
-		for i, r := range rows {
-			c := open[i%len(open)]
-			if c.done {
-				continue
+		rows, err := s.ask(request{kind: getBulk, names: []OID{from}, repetitions: int64(n)})
+		if n > 1 && (errors.Is(err, statusError(tooBig)) || errors.Is(err, statusError(general))) { // Net-SNMP says the second when so many rows don't fit
+			most = n / 2
+			continue
+		}
+		if err != nil {
+			return count, err
+		}
+		if len(rows) == 0 {
+			return count, fmt.Errorf("%w: the device stopped in the middle of a table", ErrIncomplete)
+		}
+		for _, r := range rows {
+			if r.Value.Kind == endOfView || !r.OID.In(table) && slices.Compare(r.OID, table) > 0 {
+				return count, nil
 			}
-			if r.Value.Kind == endOfView || !r.OID.In(c.table) && slices.Compare(r.OID, c.table) > 0 {
-				c.done = true
-				continue
-			}
-			if slices.Compare(r.OID, c.from) <= 0 {
-				return fmt.Errorf("%w: the device repeats itself", ErrIncomplete)
+			if slices.Compare(r.OID, from) <= 0 {
+				return count, fmt.Errorf("%w: the device repeats itself", ErrIncomplete)
 			}
 			if s.rows += 1 + len(r.OID)/longName; s.rows > s.c.maxRows {
-				return fmt.Errorf("%w: it has more than %d rows, the most the relay reads at once", ErrIncomplete, s.c.maxRows)
+				return count, fmt.Errorf("%w: it has more than %d rows, the most the relay reads at once", ErrIncomplete, s.c.maxRows)
 			}
 			if s.rows > s.c.manyRows { // the rows count, not the bytes of the answer
 				if err := sdk.Room(s.ctx); err != nil {
-					return err
+					return count, err
 				}
 			}
-			err := each(c.number, r.OID[len(c.table):], r.Value)
-			if err != nil && !errors.Is(err, Stop) {
-				return err
+			count++
+			switch err := each(r.OID[len(table):], r.Value); {
+			case errors.Is(err, Stop):
+				return count, nil
+			case err != nil:
+				return count, err
 			}
-			c.done, c.from = err != nil, r.OID
+			from = r.OID
 		}
-		open = slices.DeleteFunc(slices.Clone(open), func(c *cursor) bool { return c.done })
 	}
-	return nil
 }
 
 // ask sends a request, again if needed, and returns the rows of the answer.
