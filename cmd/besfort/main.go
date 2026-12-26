@@ -730,7 +730,7 @@ func checkOPNsense(ctx context.Context, conn *opnsense.Connector, name string) c
 	if err != nil {
 		return checked{err: err}
 	}
-	return checked{what: shown(st.Name) + ", OPNsense " + shown(st.Version), note: st.Note}
+	return checked{what: shown(st.Name) + ", OPNsense " + shown(st.Version), note: strings.TrimSpace(st.VersionNote + " " + st.Note)}
 }
 
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
