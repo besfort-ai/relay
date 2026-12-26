@@ -3,8 +3,9 @@
 **Not in v0.3.1,** so [build the relay yourself](start.md#newer-than-the-release) for it.
 
 The relay reads the jobs of a backup server of Veeam Backup & Replication and what they did in the last days, how old the
-newest copy of each machine is, and how full the storage is. So your AI can answer "did last night's backups run?". It is
-made for version 13.2. **It can't tell whether a backup can be restored.** Only a restore that you try shows that.
+newest copy of each machine is, how full the storage is, and which of your computers have no backup there. So your AI can
+answer "did last night's backups run?". It is made for version 13.2. **It can't tell whether a backup can be restored.**
+Only a restore that you try shows that.
 
 **Tested with a simulated server only.** We made it from Veeam's
 [public guide of the REST API](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/SectionOverview). Nobody
@@ -114,7 +115,8 @@ refused sign-in only once more, after 5 minutes. That is enough when you repaire
 
 Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
-Then ask: "Did last night's backups run, and what went wrong?" or "Which machine has no good copy from this week?" or "How full is the storage for our backups?"
+Then ask: "Did last night's backups run, and what went wrong?" or "Which machine has no good copy from this week?" or "How full is the storage for our backups?" With a
+[domain](active-directory-setup.md) in the same relay, also: "Which servers of our domain have no backup in Veeam?"
 
 What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
 
@@ -156,6 +158,15 @@ What the assistant reads goes to the company that runs its AI model, unless the 
   it is used for: `Performance`, `Capacity` or `Archive`. **The relay doesn't know whether a part is in maintenance or
   sealed.** Then Veeam saves no new backups there, and free space is no use.
 - **`out_of_date`** means that parts of Veeam on that storage need an update. It says nothing about the space.
+- **Computers without a backup:** the relay compares the names you or your AI give it with the names in Veeam's backups, up
+  to 100 at once. The names can come from your domain, or from you. `not found` comes first, then
+  `in a backup, but without a copy`, then `maybe`, with the names in Veeam that look like it. That is for example the same
+  name in another domain, or a file share, a database or a template with this name. **`not found` is no proof:** the
+  computer can have another name in Veeam, or a backup of another program. And a computer that nobody asked for is in no
+  answer.
+- **`in a backup`** means that a machine in Veeam has the same name, or the only one with this host name when one of the two
+  has no domain: `mail` and `mail.office.example`. The name in Veeam then stands beside it, because it can be another
+  computer. Only two or more parts behind the first dot count as a domain, so `dc01.old` is only `maybe` the computer `dc01`.
 - **Descriptions** of jobs and storage are left out, because Veeam writes the name of an account into them.
 
 **What they don't say:**

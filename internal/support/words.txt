@@ -44,6 +44,7 @@ again
 age
 ago
 ai
+alike
 all
 allow
 allowed
@@ -183,6 +184,7 @@ community
 community_credential
 company
 compare
+compared
 complete
 completely
 computer
@@ -224,10 +226,12 @@ cut
 damaged
 dash
 data
+database
 date
 dates
 day
 days
+decide
 decides
 decrypt
 default
@@ -249,6 +253,7 @@ did
 didn
 differ
 different
+digit
 digits
 directory
 disabled
@@ -856,6 +861,7 @@ support
 support_unknown
 supported
 sure
+surely
 swapped
 switch
 switched
@@ -873,6 +879,7 @@ take
 takes
 tcp
 tell
+template
 terminal
 tested
 text

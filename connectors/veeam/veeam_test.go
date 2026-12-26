@@ -64,6 +64,7 @@ func TestConnector(t *testing.T) {
 		SignIn:    connectortest.SignIn{Path: signIn, Body: body},
 		ReadPaths: []string{clock, jobs, runs, objects, copies, repositories},
 		Query:     []string{"limit", "skip", "orderColumn", "orderAsc", "typeFilter", "createdAfterFilter", "backupObjectIdFilter", "isCorruptedFilter", "isIncompleteFilter"},
+		Args:      map[string][]string{"find_machines_without_backup": {`{"names":["mail"]}`}},
 	})
 }
 
@@ -276,15 +277,16 @@ func TestHeaders(t *testing.T) {
 		seen = append(seen, fmt.Sprint(r.Method, " ", kind, " ", names))
 		return false
 	})
-	for _, tool := range []string{"get_device_status", "list_backup_jobs", "list_backup_runs", "list_backed_up_machines", "list_backup_storage"} {
-		if _, err := call(t.Context(), c, tool, `{}`); err != nil {
+	for _, tool := range []string{"get_device_status", "list_backup_jobs", "list_backup_runs", "list_backed_up_machines", "list_backup_storage", "find_machines_without_backup"} {
+		args := map[bool]string{false: `{}`, true: `{"names":["mail"]}`}[tool == "find_machines_without_backup"]
+		if _, err := call(t.Context(), c, tool, args); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if want := []string{
 		"POST Basic [Accept Accept-Encoding Authorization Content-Length Content-Type User-Agent X-Api-Version]",
 		"GET Bearer [Accept Accept-Encoding Authorization User-Agent X-Api-Version]",
-	}; len(seen) != 14 || !slices.Equal(slices.Compact(seen), want) {
+	}; len(seen) != 15 || !slices.Equal(slices.Compact(seen), want) {
 		t.Errorf("got  %q\nwant %q", seen, want)
 	}
 }

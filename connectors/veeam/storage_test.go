@@ -95,6 +95,7 @@ func TestSpaceThatNobodyKnows(t *testing.T) {
 	}{
 		"all there":                  {nil, 25., 1000., 250., 700.},
 		"full":                       {mock.Object{"freeGB": 0}, 0., 1000., 0., 700.},
+		"almost full":                {mock.Object{"freeGB": 5}, .5, 1000., 5., 700.},
 		"empty":                      {mock.Object{"freeGB": 1000, "usedSpaceGB": 0}, 100., 1000., 1000., 0.},
 		"a little less than empty":   {mock.Object{"freeGB": 999.99}, 99.9, 1000., 999.99, 700.},
 		"a third":                    {mock.Object{"capacityGB": 3, "freeGB": 2}, 66.6, 3., 2., 700.},
