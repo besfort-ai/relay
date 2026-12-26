@@ -34,6 +34,7 @@ again: each try with a wrong password counts.
 | `HTTP 401: token refused` | The key is old or wrong, its admin is off, the FortiGate doesn't expect this computer, or it is just starting | Compare the admin's trusted hosts with the address of this computer. Over a VPN it is often another one. After a start of the FortiGate, wait until it is up, then restart the relay |
 | `HTTP 429` | The FortiGate blocks this computer for a while | Wait. [How long, and why](fortigate-setup.md#4-check) |
 | `HTTP 403: permission denied` | The admin's profile can't read this area | [Compare the profile](fortigate-setup.md#1-admin-profile) |
+| `the user of the key needs the right` | On an OPNsense, the group of this user doesn't have the right, or its **Source Networks** leave out the address of this computer | Compare both [with the guide](opnsense-setup.md#1-the-user-and-the-key). Over a VPN the address is often another one |
 
 ## The FortiGate doesn't answer
 

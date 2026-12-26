@@ -189,8 +189,8 @@ func hint(status int, right string) string {
 	switch status {
 	case http.StatusUnauthorized:
 		return ": the key was refused; check the key and the secret, and whether the user is switched off or has expired"
-	case http.StatusForbidden:
-		return ": the user of the key needs the right " + right
+	case http.StatusForbidden: // OPNsense also says this for an address that the group does not allow
+		return ": the user of the key needs the right " + right + "; if the user has that right, look whether Source Networks of its group leaves out the address of the relay"
 	case http.StatusNotFound:
 		return ": this version of OPNsense does not know the address"
 	}
