@@ -102,6 +102,13 @@ func TestVeeamOnly(t *testing.T) {
 		t.Errorf("the status: %s", got)
 	}
 	hidden("the status", got)
+	for tool, want := range map[string]string{"list_backup_jobs": `"last_result":"still running"`, "list_backup_runs": `"result":"not finished"`} {
+		got := call(t, overStdio(t, cfg), tool, "backup")
+		if !strings.Contains(got, want) {
+			t.Errorf("%s: %s", tool, got)
+		}
+		hidden(tool, got)
+	}
 	list, err := overStdio(t, cfg).CallTool(t.Context(), &mcp.CallToolParams{Name: "list_devices"})
 	if err != nil {
 		t.Fatal(err)

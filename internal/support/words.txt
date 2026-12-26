@@ -32,6 +32,7 @@ active
 active_directory
 add
 add-generic-password
+added
 address
 addresses
 admin
@@ -75,6 +76,7 @@ area
 argument
 arguments
 as
+as_sent
 aside
 ask
 asked
@@ -92,7 +94,9 @@ azure
 azureadkerberos
 azureadssoacc
 back
+backed
 backup
+backups
 be
 because
 before
@@ -149,6 +153,7 @@ choice
 choose
 chosen
 clean
+clean-ups
 clear
 click
 clicked
@@ -197,6 +202,7 @@ contract
 control
 controller
 controllers
+copies
 copy
 correct
 could
@@ -236,6 +242,7 @@ device
 devices
 did
 didn
+differ
 different
 digits
 directory
@@ -252,6 +259,7 @@ domain
 domains
 don
 dot
+doubt
 down
 dpapi
 dropped
@@ -422,6 +430,8 @@ it
 items
 its
 itself
+job
+jobs
 joins
 journalctl
 json
@@ -492,6 +502,7 @@ looks
 lower
 lowercase
 mac
+machine
 machines
 macos
 made
@@ -604,6 +615,8 @@ options
 or
 ordinary
 other
+other_kind
+other_results
 others
 otherwise
 out
@@ -615,6 +628,7 @@ package
 page
 pages
 part
+parts
 pass
 passes
 password
@@ -659,12 +673,14 @@ prompt
 proof
 protects
 protocol
+prove
 proxy
 public
 put
 question
 quotation
 quote
+ran
 range
 rare
 rarely
@@ -704,6 +720,7 @@ reset
 rest
 restart
 restarts
+restore
 result
 results
 returned
@@ -761,7 +778,9 @@ set
 setting
 settings
 several
+share
 shorter
+should
 show
 shown
 shows
@@ -815,6 +834,7 @@ store
 stored
 stores
 straight
+success
 such
 sudo
 support
@@ -852,6 +872,7 @@ then
 there
 these
 they
+things
 this
 those
 three
@@ -917,6 +938,7 @@ veeam
 verify
 version
 version_note
+viewer
 virtual
 vlan
 vpn

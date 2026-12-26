@@ -9,11 +9,14 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
+	"time"
 )
 
 // ID is the application of the relay.
@@ -33,6 +36,8 @@ type Server struct {
 
 	// Time is the answer to the question for the clock.
 	Time Object
+	// Jobs and Runs are the entries of the two lists. Runs are in the order in which they began.
+	Jobs, Runs []Object
 	// Lasts is how many seconds a token is good for.
 	Lasts int
 }
@@ -42,8 +47,59 @@ func New(secret string) *Server {
 	return &Server{
 		secret: secret, Lasts: 900,
 		Time: Object{"serverTime": "2026-12-25T08:30:15.1234567+01:00", "timeZone": "(UTC+01:00) Made-up time zone", "ianaTimeZoneId": "Etc/GMT-1"},
+		Jobs: []Object{
+			Job(1, "Office servers", "Success", nil),
+			Job(2, "Accounting", "Failed", Object{"objectsCount": 1, "lastRun": "2026-12-25T01:00:04.5+01:00"}),
+			Job(3, "Shared folders", "Warning", Object{"type": "FileBackup", "workload": "File"}),
+			Job(4, "Second building", "None", Object{"type": "BackupCopy", "status": "Running", "lastRun": "2026-12-25T08:01:00+01:00", "runAfterJob": Object{"jobName": "Office servers", "jobId": id(1)}, "nextRun": nil}),
+			Job(5, "Old intranet", "None", Object{"status": "Disabled", "lastRun": "0001-01-01T00:00:00", "nextRun": nil}),
+		},
+		Runs: []Object{
+			Run(1, "mail", "Success", Object{"creationTime": "2026-12-20T22:00:10+01:00", "endTime": "2026-12-20T22:09:10+01:00"}),
+			Run(2, "mail", "Success", nil),
+			Run(3, "printserver", "Success", nil),
+			Run(4, "ledger", "Failed", Object{"creationTime": "2026-12-25T01:00:09.25+01:00", "endTime": "2026-12-25T01:02:00+01:00", "result": result("Failed", "Made up: the disk of this machine can't be read.", false)}),
+			Run(5, "plans on the file server", "Warning", Object{"creationTime": "2026-12-25T02:00:00+01:00", "endTime": "2026-12-25T02:30:00+01:00", "result": result("Warning", "Made up: two files were open.", false)}),
+			Run(6, "intranet", "Failed", Object{"creationTime": "2026-12-25T03:00:00+01:00", "endTime": "2026-12-25T03:01:00+01:00", "result": result("Failed", "Made up: somebody stopped it.", true)}),
+			Run(7, "archive", "None", Object{"creationTime": "2026-12-25T08:10:00+01:00", "endTime": nil, "state": "Working"}),
+		},
 	}
 }
+
+// Job is an entry of the list of jobs. fields replace the usual ones.
+func Job(n int, name, last string, fields Object) Object {
+	return with(fields, Object{
+		"id": id(n), "name": name, "type": "HyperVBackup", "workload": "Vm", "status": "Inactive", "lastResult": last,
+		"lastRun": "2026-12-24T22:00:03.123+01:00", "nextRun": "2026-12-25T22:00:00+01:00", "nextRunPolicy": "made up",
+		"description": "Made by OFFICE\\not-asked-for", "repositoryId": id(900), "repositoryName": "Storage in the cellar",
+		"objectsCount": 12, "sessionId": id(1000 + n), "highPriority": false, "progressPercent": 0, "isStorageSnapshot": false,
+	})
+}
+
+// Run is an entry of the list of runs. fields replace the usual ones.
+func Run(n int, name, end string, fields Object) Object {
+	status := end
+	if end == "None" {
+		status = "InProgress"
+	}
+	return with(fields, Object{
+		"id": id(2000 + n), "name": name, "type": "Backup", "sessionType": "BackupJob", "state": "Stopped", "status": status, "result": result(end, end, false),
+		"creationTime": "2026-12-24T22:00:10.5+01:00", "endTime": "2026-12-24T22:08:10+01:00", "sessionId": id(1001), "repositoryId": id(900), "restorePointId": id(3000 + n), "usn": n,
+	})
+}
+
+func result(word, message string, canceled bool) Object {
+	return Object{"result": word, "message": message, "isCanceled": canceled}
+}
+
+func with(fields, usual Object) Object {
+	for k, v := range fields {
+		usual[k] = v
+	}
+	return usual
+}
+
+func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
 
 // SignIns is how often somebody got a token.
 func (s *Server) SignIns() int { s.mu.Lock(); defer s.mu.Unlock(); return s.signIns }
@@ -100,9 +156,44 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnauthorized, "AccessDenied")
 		return
 	}
-	if r.URL.Path != "/api/v1/serverTime" {
+	q := r.URL.Query()
+	switch r.URL.Path {
+	case "/api/v1/serverTime":
+		say(http.StatusOK, s.Time)
+	case "/api/v1/jobs/states":
+		if q.Get("orderColumn") != "Name" || q.Get("orderAsc") != "true" {
+			refuse(http.StatusBadRequest, "UnexpectedContent")
+			return
+		}
+		say(http.StatusOK, page(s.Jobs, q))
+	case "/api/v1/taskSessions":
+		after, err := time.Parse(time.RFC3339, q.Get("createdAfterFilter"))
+		if err != nil || q.Get("orderColumn") != "CreationTime" || q.Get("orderAsc") != "true" {
+			refuse(http.StatusBadRequest, "UnexpectedContent")
+			return
+		}
+		found := []Object{}
+		for _, run := range s.Runs {
+			text, _ := run["creationTime"].(string)
+			at, err := time.Parse(time.RFC3339, text)
+			if (err != nil || at.After(after)) && (q.Get("typeFilter") == "" || run["type"] == q.Get("typeFilter")) {
+				found = append(found, run)
+			}
+		}
+		say(http.StatusOK, page(found, q))
+	default:
 		refuse(http.StatusNotFound, "NotFound")
-		return
 	}
-	say(http.StatusOK, s.Time)
+}
+
+// page is the part of a list that a request asks for.
+func page(all []Object, q url.Values) Object {
+	skip, _ := strconv.Atoi(q.Get("skip"))
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if err != nil {
+		limit = 200
+	}
+	from := min(max(skip, 0), len(all))
+	part := append([]Object{}, all[from:min(from+max(limit, 0), len(all))]...)
+	return Object{"data": part, "pagination": Object{"total": len(all), "count": len(part), "skip": skip, "limit": limit}}
 }

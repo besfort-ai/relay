@@ -53,3 +53,5 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | Members of an Active Directory group | | | yes | | |
 | Accounts with rights over the domain | | | yes | | |
 | List Active Directory computers | | | yes | | |
+| List backup jobs | | | | | yes |
+| List backup runs | | | | | yes |

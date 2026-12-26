@@ -4,7 +4,9 @@
 package veeam
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -55,7 +57,7 @@ func (c *Connector) Status(ctx context.Context, device string) (*Status, error) 
 func (c *Connector) Devices() []sdk.Device {
 	var out []sdk.Device
 	for _, cl := range c.clients {
-		out = append(out, sdk.Device{Name: cl.name, Type: "Veeam", Address: cl.host, Check: func(ctx context.Context) (string, error) {
+		out = append(out, sdk.Device{Name: cl.name, Type: "Veeam", Address: cl.host, Hide: cl.hide, Check: func(ctx context.Context) (string, error) {
 			if cl.unusable != nil {
 				return "", cl.unusable
 			}
@@ -71,12 +73,64 @@ type DeviceArg struct {
 	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
 }
 
+// JobArgs say which part of the jobs an answer holds.
+type JobArgs struct {
+	DeviceArg
+	Offset int `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
+// RunArgs say which runs to look for.
+type RunArgs struct {
+	JobArgs
+	Days int `json:"days,omitempty" jsonschema:"Only runs that started in this many days before now. Default 2, at most 14."`
+}
+
+var (
+	errNegative = &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
+	errDays     = &sdk.ArgError{Err: fmt.Errorf("days must be from 1 to %d", mostDays)}
+)
+
+const (
+	forVeeam = "Works for Veeam Backup & Replication. "
+	noProof  = "Success doesn't prove that a restore works, and a machine that nobody added to a job is missing here. So never say that everything is backed up."
+)
+
 // Tools implements sdk.Connector. Every tool here is read-only.
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
-			"Works for Veeam Backup & Replication. Whether the backup server answers and takes the sign-in of the relay, and its clock. "+
-				"It says nothing about backups: whether they ran, and whether one can be restored, is not known here. Veeam tells its version only to its administrators, so it is missing, too.",
+			forVeeam+"Whether the backup server answers and takes the sign-in of the relay, and its clock. "+
+				"It says nothing about backups: list_backup_jobs and list_backup_runs do. Veeam tells its version only to its administrators, so it is missing, too.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Status(ctx, a.Device) }),
+		sdk.MustTool("list_backup_jobs", "List backup jobs",
+			forVeeam+"Its jobs with status, last result, last run and next run. results counts all jobs. A job that runs now has the last result \"still running\", which is no failure and no success. "+
+				"One with the status Disabled doesn't run by itself. Jobs for copies and other work are in the list too, and kind says which. A good result can be old, so compare last_run with server_time. "+noProof,
+			sdk.Read, func(ctx context.Context, a JobArgs) (any, error) {
+				if a.Offset < 0 || a.Limit < 0 {
+					return nil, errNegative
+				}
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.jobs(ctx, a.Offset, a.Limit)
+			}),
+		sdk.MustTool("list_backup_runs", "List backup runs",
+			forVeeam+"What the backup jobs did in the last days, for each machine or share, with result, start, end, and Veeam's message when it isn't Success. results counts all backups since then, and what to look at comes first. A run without other_kind is a backup of what its name says, a machine or a share, and one of a share says nothing about the machine. One with other_kind can be a copy, a backup of logs, a clean-up or a part of a machine, is counted in other_results, and its Success says nothing about the backup. A machine can be there several times, for example when a failed run was tried again. "+
+				"A run that began earlier and still goes on is missing here. A machine that isn't in the list can still have an older backup. "+noProof,
+			sdk.Read, func(ctx context.Context, a RunArgs) (any, error) {
+				switch {
+				case a.Offset < 0 || a.Limit < 0:
+					return nil, errNegative
+				case a.Days < 0 || a.Days > mostDays:
+					return nil, errDays
+				}
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.runs(ctx, cmp.Or(a.Days, usualDays), a.Offset, a.Limit)
+			}),
 	}
 }

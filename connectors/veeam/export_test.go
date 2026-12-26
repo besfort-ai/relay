@@ -33,3 +33,5 @@ func (c *Client) SetNameForTest(name string) { c.name = name }
 func (c *Client) UsesProxyForTest() bool {
 	return c.http.Transport.(gate).next.(*http.Transport).Proxy != nil
 }
+
+func (c *Client) SetHideForTest(cfg DeviceConfig) { c.hide = cfg.hide() }
