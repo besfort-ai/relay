@@ -62,6 +62,11 @@ func TestBadConnectors(t *testing.T) {
 		{"sends a POST to see whether the device answers", connectortest.CheckReadOnly},
 		{"sends a body in Check", connectortest.CheckReadOnly},
 	}
+	for bad := range signIns {
+		if bad != "signs in" {
+			cases = append(cases, struct{ bad, check string }{bad, connectortest.CheckReadOnly})
+		}
+	}
 	for _, c := range cases {
 		t.Run(c.bad, func(t *testing.T) {
 			t.Parallel()
@@ -155,7 +160,7 @@ func TestChangedAuditFile(t *testing.T) {
 
 func TestGoodConnector(t *testing.T) {
 	t.Parallel()
-	for _, good := range []string{"", "remembers an answer", "remembers the version in Check", waitsWithTwo} {
+	for _, good := range []string{"", "signs in", "remembers an answer", "remembers the version in Check", waitsWithTwo} {
 		for _, p := range connectortest.Problems(toyHarness(good), t.TempDir()) {
 			t.Errorf("%q: %s", good, p)
 		}

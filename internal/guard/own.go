@@ -26,16 +26,57 @@ const (
 
 var own struct {
 	mu      sync.RWMutex
-	pieces  map[string]struct{}
-	lengths []int // of the pieces
+	pieces  map[string]int // and how many keys have it
+	lengths []int          // of the pieces
+	tokens  map[string][2][]string
 }
 
 // Own tells the guard about a key that the relay itself uses. From then on a text that holds it is
 // removed. A key with fewer than 16 letters and digits is not looked for.
 func Own(key string) {
+	pieces := piecesOf(key)
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	add(pieces)
+}
+
+// OwnToken is Own for a key that a device gives out anew again and again, such as the token of a sign-in. The guard
+// keeps the last two of each device, because the one before can still be good for some minutes.
+func OwnToken(device, token string) {
+	pieces := piecesOf(token)
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	add(pieces)
+	if own.tokens == nil {
+		own.tokens = map[string][2][]string{}
+	}
+	last := own.tokens[device]
+	for _, piece := range last[0] {
+		if own.pieces[piece]--; own.pieces[piece] <= 0 {
+			delete(own.pieces, piece)
+		}
+	}
+	own.tokens[device] = [2][]string{last[1], pieces}
+}
+
+// add needs the lock.
+func add(pieces []string) {
+	if own.pieces == nil {
+		own.pieces = map[string]int{}
+	}
+	for _, piece := range pieces {
+		own.pieces[piece]++
+		if !slices.Contains(own.lengths, len(piece)) {
+			own.lengths = append(own.lengths, len(piece))
+		}
+	}
+}
+
+// piecesOf returns what the guard looks for to find this key.
+func piecesOf(key string) (pieces []string) {
 	key = key[:min(len(key), longestKey)]
 	if len(lettersAndDigits(key)) < shortestKey {
-		return
+		return nil
 	}
 	written := []string{key, hex.EncodeToString([]byte(key))}
 	// In base64, a key looks different after 0, 1 or 2 bytes in front of it. The signs at both ends
@@ -45,11 +86,6 @@ func Own(key string) {
 		text := base64.RawStdEncoding.EncodeToString(b)
 		written = append(written, text[(before*8+5)/6:len(b)*8/6])
 	}
-	own.mu.Lock()
-	defer own.mu.Unlock()
-	if own.pieces == nil {
-		own.pieces = map[string]struct{}{}
-	}
 	for _, text := range written {
 		text = lettersAndDigits(text)
 		if len(text) < shortestKey {
@@ -57,12 +93,10 @@ func Own(key string) {
 		}
 		length := min(len(text), pieceOfKey)
 		for i := range len(text) - length + 1 {
-			own.pieces[text[i:i+length]] = struct{}{}
-		}
-		if !slices.Contains(own.lengths, length) {
-			own.lengths = append(own.lengths, length)
+			pieces = append(pieces, text[i:i+length])
 		}
 	}
+	return pieces
 }
 
 // coded is one sign as programs write it for each other: %41, \x41, \u0041, 0x41. codedWeb is the same for web

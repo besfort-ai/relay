@@ -277,16 +277,20 @@ func (s *suite) checkLarge() {
 
 // checkReadOnly: the device only ever receives GET requests to known addresses,
 // without a body and without anything in the address the connector did not name.
+// The one exception is the sign-in that the connector names.
 // It looks at the requests of all checks that ran before, so also at what the
 // connector does when the device refuses it or fails.
 func (s *suite) checkReadOnly() {
 	for _, r := range s.requests {
+		if in := s.h.SignIn; in.Path != "" && r.method == http.MethodPost && r.address == in.Path && r.body == in.Body && !r.override {
+			continue
+		}
 		switch {
 		case r.method != http.MethodGet:
 			s.failf(r.tool, "sends %s %s to the device", r.method, r.path)
 		case r.tool != deviceCheck && !slices.Contains(s.h.ReadPaths, r.path):
 			s.failf(r.tool, "reads %s, which is not in ReadPaths", r.path)
-		case r.override:
+		case r.override || r.body != "":
 			s.failf(r.tool, "sends a body or a method header with GET %s", r.path)
 		}
 		if r.tool == deviceCheck {
