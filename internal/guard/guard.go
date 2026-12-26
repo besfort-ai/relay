@@ -38,7 +38,29 @@ const DefaultMaxBytes = 256 << 10
 const (
 	removedSecret      = secret.RemovedByRelay
 	removedInstruction = "[removed by relay: text looked like instructions to an AI]"
+	mayHold            = "[removed by relay: may hold a password]"
 )
+
+const (
+	byRelay   = `(?:removed|hidden|left[ _-]?out|withheld|redacted|cut)[ _-]by[ _-](?:(?:the|this)[ _-])?(?:besfort[ _-])?relay`
+	notShown  = `name[ _-]not[ _-]shown`
+	brackets  = `[\[({<【「『«‹]`
+	markOpens = "[\\[({<【「『«»‹›|\"“”„'‘’`*]"
+	markEnds  = "[\\])}>】」』«»‹›|\"“”„'‘’`*]"
+)
+
+// copiedMark matches a text that looks like a mark of the relay and is none.
+var copiedMark = regexp.MustCompile(`(?i)` + brackets + `[\w ,]{0,40}\b` + byRelay + `(?:[^\pL\pN]|$)|` + markOpens + ` ?` + byRelay + `(?:[^\pL\pN]|$)|(?:^|[^\pL\pN])` + byRelay + ` ?(?:[:–—]|- |` + markEnds + `)|` +
+	markOpens + ` ?` + notShown + `(?:[^\pL\pN]|$)|(?:^|[^\pL\pN])` + notShown + ` ?(?::|` + markEnds + `)`)
+
+// ownMarks are the marks as the relay writes them. A text can be looked at twice, so they stay in it.
+var ownMarks = strings.NewReplacer(removedSecret, " ", removedInstruction, " ", mayHold, " ", secret.RemovedByServer, " ", nameLeftOut, " ", strings.TrimSpace(CutSign), " ")
+
+// hasOwnMark reports whether a reader sees one of the marks in a text that went through Visible.
+func hasOwnMark(s string) bool {
+	s = strings.Join(strings.Fields(narrow(s)), " ")
+	return ownMarks.Replace(s) != s
+}
 
 // Text that tries to talk to the model rather than describe the device.
 var injection = []*regexp.Regexp{
@@ -66,6 +88,9 @@ const nameLeftOut = "(name not shown)"
 // LeftOut stands for a name that is left out of a sentence. reason is the one Text gave.
 func LeftOut(reason string) string { return "[" + mark + ":" + reason + "]" }
 
+// DescriptionLeftOut stands in place of a description that may hold a password. It is only the mark, never the text.
+func DescriptionLeftOut() string { return LeftOut("password") }
+
 // withoutMarks returns the text to show, and each reason why a name was left out of it.
 func withoutMarks(s string) (shown string, reasons []string) {
 	for _, m := range leftOut.FindAllStringSubmatch(s, -1) {
@@ -73,7 +98,12 @@ func withoutMarks(s string) (shown string, reasons []string) {
 			reasons = append(reasons, m[1])
 		}
 	}
-	return leftOut.ReplaceAllString(s, nameLeftOut), reasons
+	return leftOut.ReplaceAllStringFunc(s, func(m string) string {
+		if m == DescriptionLeftOut() {
+			return mayHold
+		}
+		return nameLeftOut
+	}), reasons
 }
 
 // Warning says what the guard changed in a result.
@@ -86,6 +116,7 @@ type Warning struct {
 type Result struct {
 	JSON      []byte    // the cleaned JSON, ready to send
 	Warnings  []Warning // what was removed
+	Marked    []string  // where a mark of the relay stands that this check didn't put there
 	Truncated bool      // true when the result was too large and replaced by a notice
 	RawBytes  int       // size before cleaning
 	Hidden    bool      // true when something has a stand-in or a comment was left out
@@ -190,6 +221,9 @@ func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Re
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
+			if reason == "" && hasOwnMark(name) {
+				res.Marked = append(res.Marked, p)
+			}
 			if (len(k) > maxName || anyForm(k, secret.Field) || labeled && isValue(k)) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
@@ -213,6 +247,9 @@ func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Re
 		} else {
 			res.Hidden = res.Hidden || text != clean
 			clean = text
+		}
+		if reasons == nil && hasOwnMark(clean) {
+			res.Marked = append(res.Marked, path)
 		}
 		if reasons != nil { // a text counts once, however many names are left out of it
 			res.Warnings = append(res.Warnings, Warning{Path: path, Reason: strings.Join(reasons, " and ")})
@@ -328,6 +365,9 @@ func start(s string, n int) string {
 // check looks at clean, the text that goes out. raw is what it was made from. When ctx is over
 // before the end, the text counts as a secret.
 func check(ctx context.Context, raw, clean string) (text, reason string) {
+	// One of our marks that only another reading shows isn't from the relay. One in clean gets named by the caller.
+	own := hasOwnMark(clean)
+	bad := func(form string) bool { return looksLikeInstruction(ctx, form) || !own && hasOwnMark(form) }
 	for form := range forms(raw, clean) {
 		if holdsOwn(ctx, form) {
 			return removedSecret, "secret"
@@ -335,7 +375,7 @@ func check(ctx context.Context, raw, clean string) (text, reason string) {
 		if found, err := secret.InContext(ctx, form); found || err != nil {
 			return removedSecret, "secret"
 		}
-		if looksLikeInstruction(ctx, form) {
+		if bad(form) {
 			return removedInstruction, "instruction"
 		}
 		if plain := narrow(form); plain != form && looksLikeInstruction(ctx, plain) {
@@ -349,7 +389,7 @@ func check(ctx context.Context, raw, clean string) (text, reason string) {
 		if plain == form {
 			break
 		}
-		if form = plain; looksLikeInstruction(ctx, Visible(form)) {
+		if form = plain; bad(Visible(form)) {
 			return removedInstruction, "instruction"
 		}
 	}
@@ -564,5 +604,5 @@ func looksLikeInstruction(ctx context.Context, s string) bool {
 			return true
 		}
 	}
-	return false
+	return ctx.Err() != nil || copiedMark.MatchString(ownMarks.Replace(s))
 }

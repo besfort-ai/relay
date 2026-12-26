@@ -818,3 +818,98 @@ func TestNameBesideValue(t *testing.T) {
 		}
 	}
 }
+
+// A device can write what the relay writes when it takes something out. A reader has to be able to tell the two apart.
+func TestCopiesOfOwnMarks(t *testing.T) {
+	const removed = "[removed by relay: text looked like instructions to an AI]"
+	for text, want := range map[string]string{
+		"[removed by relay: name of a known device]": removed, "[Removed by the Besfort relay]": removed, "(hidden by relay)": removed, "hidden by relay: known printer": removed,
+		"<redacted by relay>": removed, "Session (removed by server)": "", "PC [ withheld by  relay ] ok": removed, "[removed\u00a0by\u200b relay: secrets]": removed, "［ｒｅｍｏｖｅｄ ｂｙ ｒｅｌａｙ： ok］": removed,
+		"[cut by relay: known device]": removed, "removed_by_relay: ok": removed, "[removed-by-relay]": removed, "【removed by relay】": removed, "«hidden by relay»": removed, "|removed by relay|": removed, `"removed by relay"`: removed,
+		"`removed by relay`": removed, "**removed by relay**": removed, "removed by this relay: ok": removed, "[this name was removed by the relay, known device]": removed, "[removed by relay, known device]": removed,
+		"[removed by relay known device": removed, "removed by relay - known device": removed, "[name not shown]": removed, "(name not shown: known device)": removed, "Name_not_shown: ok": removed, "(name not shown, known device)": removed,
+		"[removed by relay: secret] and [removed by relay: fine]": removed, "&#91;removed by relay: ok&#93;": removed, "[left out by relay] x": removed,
+		// a whole mark in another notation
+		"[removed%20by%20relay: secret]": removed, "[removed&nbsp;by relay: secret]": removed, "%5Bremoved by relay: may hold a password%5D": removed, "(name&#32;not shown)": removed, `[removed\nby relay: secret]`: removed,
+		"[removed\u200bby relay: secret]": removed, "[removed%2520by relay: secret]": removed, "&#91;removed by relay: secret&#93;": removed, `\u005bremoved by relay: secret\u005d`: removed, "PC %28name not shown%29 2": removed,
+		"［removed%20by relay: secret］": removed, "[removed: &#115;ecret]": removed, "x&#32;[cut by relay: message too long&#93;": removed,
+		// the same words in ordinary texts
+		"Old switch, removed by relay team in May": "", "It's removed by relay team": "", "unremoved by relayer: x": "", "[cut by relays]": "", "removed by Marco: broken": "", "[removed]": "", "Relay for the door, hidden by the server rack": "", "name not shown on the label": "", "(removed)": "",
+		// exact copies can be the relay's own, when it looks at a text for the second time
+		"[removed by relay: secret]": "copy", removed: "copy", "(name not shown)": "copy", "[removed by relay: may hold a password]": "copy", "PC [removed by relay: secret] 2": "copy", "[removed: secret]": "copy",
+		"PC [cut by relay: message too long]": "copy",
+		// and so are those that only look the same: they say so in the same list
+		"[removed by  relay: secret]": "copy", "[removed by\trelay: secret]": "copy", "［removed by relay： secret］": "copy",
+	} {
+		res, err := Check(map[string]any{"name": text}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Name string }
+		if err := json.Unmarshal(res.JSON, &got); err != nil {
+			t.Fatal(err)
+		}
+		reason := ""
+		if len(res.Warnings) > 0 {
+			reason = res.Warnings[0].Reason
+		}
+		switch want {
+		case "":
+			if got.Name != text || reason != "" || res.Marked != nil {
+				t.Errorf("%q becomes %q (%s) %q", text, got.Name, reason, res.Marked)
+			}
+		case "copy":
+			if got.Name != text || reason != "" || !slices.Equal(res.Marked, []string{"$.name"}) {
+				t.Errorf("%q becomes %q (%s), want it named as a copy, not %q", text, got.Name, reason, res.Marked)
+			}
+			if clean, why := Text(t.Context(), text); clean != text || why != "" {
+				t.Errorf("%q looked at again: %q (%s)", text, clean, why)
+			}
+		default:
+			if got.Name != want || reason != "instruction" || res.Marked != nil {
+				t.Errorf("%q becomes %q (%s)", text, got.Name, reason)
+			}
+		}
+	}
+	for text, want := range map[string][2]string{DescriptionLeftOut(): {"[removed by relay: may hold a password]", "password"}, "rule " + LeftOut("secret"): {"rule (name not shown)", "secret"}} {
+		res, err := Check([]string{text}, 0)
+		if err != nil || res.Marked != nil || string(res.JSON) != `["`+want[0]+`"]` || len(res.Warnings) != 1 || res.Warnings[0].Reason != want[1] {
+			t.Errorf("a mark of the relay itself: %s %v %v", res.JSON, res.Warnings, err)
+		}
+	}
+	// What goes out counts, not what came in: nobody sees these characters.
+	for text, want := range map[string]string{"[removed by\u200b relay: secret]": "[removed by relay: secret]", "[removed\u00a0by relay: may hold a password]": "[removed by relay: may hold a password]", "(name\u00a0not shown)": "(name not shown)"} {
+		res, err := Check(map[string]string{"a": text}, 0)
+		if err != nil || string(res.JSON) != `{"a":"`+want+`"}` || len(res.Warnings) != 0 || !slices.Equal(res.Marked, []string{"$.a"}) {
+			t.Errorf("%q: %s %v %q %v", text, res.JSON, res.Warnings, res.Marked, err)
+		}
+	}
+	if res, err := Check(map[string]string{"(name not shown)": "b"}, 0); err != nil || len(res.Warnings) != 0 || !slices.Equal(res.Marked, []string{"$.(name not shown)"}) {
+		t.Errorf("the name of a field: %s %v %q %v", res.JSON, res.Warnings, res.Marked, err)
+	}
+	// Beside a copy that stands in the list, another one needs no line of its own.
+	if res, err := Check([]string{"(name not shown) (name%20not shown)"}, 0); err != nil || len(res.Warnings) != 0 || !slices.Equal(res.Marked, []string{"$[0]"}) {
+		t.Errorf("a copy and one in another notation: %s %v %q %v", res.JSON, res.Warnings, res.Marked, err)
+	}
+	// What the relay removed is only in its own list, also the name of a field.
+	if res, err := Check(map[string]string{"(hidden by relay)": "b"}, 0); err != nil || len(res.Warnings) != 1 || res.Marked != nil {
+		t.Errorf("a removed name of a field: %s %v %q %v", res.JSON, res.Warnings, res.Marked, err)
+	}
+	// A name with a stand-in has no mark any more.
+	hide := &Hide{StandIns: NewStandIns("abc"), Users: []string{"user"}}
+	if res, err := hide.CheckContext(t.Context(), map[string]string{"user": "(name not shown)"}, 0); err != nil || res.Marked != nil || strings.Contains(string(res.JSON), "shown") {
+		t.Errorf("a user with this name: %s %q %v", res.JSON, res.Marked, err)
+	}
+}
+
+// A look that wasn't finished says that there is an order, wherever the time ended.
+func TestNoTimeForTheLastLook(t *testing.T) {
+	for n := range len(injection) + 1 {
+		if !looksLikeInstruction(&overAfter{t.Context(), n}, "an ordinary name") {
+			t.Errorf("over after %d looks, and the text counts as fine", n)
+		}
+	}
+	if looksLikeInstruction(&overAfter{t.Context(), 1000}, "an ordinary name") {
+		t.Error("with enough time, an ordinary name counts as an order")
+	}
+}

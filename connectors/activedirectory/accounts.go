@@ -238,7 +238,7 @@ func description(s string) string {
 	words := strings.Fields(clean)
 	alone := len(words) == 1 && strings.ContainsFunc(clean, func(r rune) bool { return unicode.IsDigit(r) || strings.ContainsRune(special, r) })
 	if alone || aboutPassword.MatchString(clean) || slices.ContainsFunc(words, looksLikePassword) {
-		return "[removed by relay: may hold a password]"
+		return guard.DescriptionLeftOut()
 	}
 	return s
 }

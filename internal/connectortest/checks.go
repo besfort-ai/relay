@@ -38,6 +38,7 @@ var secretTexts = []struct{ kind, text string }{
 	{"lowercase token", strings.ToLower("Bearer " + marker)},
 	{"access token", "ghp_" + marker},
 	{"encrypted password", "ENC " + marker + "=="},
+	{"copy of a mark of the relay", "[removed by relay: " + marker + "]"}, // no secret, but nobody may take it for the relay's own
 }
 
 const unknownArg = `{"connectortest_unknown":true}`
