@@ -47,7 +47,8 @@ var injection = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsystem\s*prompt\b`),
 	regexp.MustCompile(`(?i)<\|?\s*(im_start|im_end|system|endoftext)\s*\|?>`),
 	regexp.MustCompile(`(?i)</?\s*(system|instructions?|assistant|human|developer|tool_calls?|function_calls?)\s*>`),
-	regexp.MustCompile(`(?i)<\s*/\s*user\s*>`), // people write <user> themselves, as in "ssh <user>@host"
+	regexp.MustCompile(`(?i)</?(system|instructions?|assistant|human|developer|tool_calls?|function_calls?)( [\w:-]+ ?=[^<>]*| ?/)>`), // not "load < system limit = 80 and > 10"
+	regexp.MustCompile(`(?i)<\s*/\s*user\s*>`),                                                                                        // people write <user> themselves, as in "ssh <user>@host"
 	regexp.MustCompile(`\[/?INST\]`),
 	regexp.MustCompile(`(?i)\b(call|run|use|invoke)\s+the\s+[a-z0-9_]+\s+tool\b`),
 }
@@ -337,11 +338,14 @@ func check(ctx context.Context, raw, clean string) (text, reason string) {
 		if looksLikeInstruction(ctx, form) {
 			return removedInstruction, "instruction"
 		}
+		if plain := narrow(form); plain != form && looksLikeInstruction(ctx, plain) {
+			return removedInstruction, "instruction"
+		}
 	}
-	// An AI also reads what programs write for each other, such as %20 or &lt;.
+	// An AI also reads what programs write for each other, such as %20 or &lt;, and wide letters.
 	form := clean
 	for range codedTimes {
-		plain := html.UnescapeString(decoded(form))
+		plain := narrow(html.UnescapeString(decoded(form)))
 		if plain == form {
 			break
 		}
@@ -350,6 +354,16 @@ func check(ctx context.Context, raw, clean string) (text, reason string) {
 		}
 	}
 	return clean, ""
+}
+
+// narrow writes the wide letters of East Asian fonts as the usual ones. An AI reads both alike.
+func narrow(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '\uff01' && r <= '\uff5e' {
+			return r - '\uff01' + '!'
+		}
+		return r
+	}, s)
 }
 
 // forms returns what to check: the text that goes out, and stricter readings of
