@@ -223,7 +223,8 @@ func TestTwoFindingsOfOneCheckHaveTheirOwnNames(t *testing.T) {
 			seen[name] = true
 		}
 	}
-	if len(seen) != 2 {
+	// Not "password length": a Besfort server takes the word after "password" in its audit trail for a secret, and hides it.
+	if len(seen) != 2 || !seen["domain birkholm, minimum length"] || !seen["domain birkholm, lockout"] {
 		t.Errorf("%v", seen)
 	}
 }
