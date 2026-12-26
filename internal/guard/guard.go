@@ -88,8 +88,8 @@ const nameLeftOut = "(name not shown)"
 // LeftOut stands for a name that is left out of a sentence. reason is the one Text gave.
 func LeftOut(reason string) string { return "[" + mark + ":" + reason + "]" }
 
-// MayHoldPassword stands in place of a text that may hold a password.
-func MayHoldPassword() string { return LeftOut("password") }
+// DescriptionLeftOut stands in place of a description that may hold a password. It is only the mark, never the text.
+func DescriptionLeftOut() string { return LeftOut("password") }
 
 // withoutMarks returns the text to show, and each reason why a name was left out of it.
 func withoutMarks(s string) (shown string, reasons []string) {
@@ -98,7 +98,7 @@ func withoutMarks(s string) (shown string, reasons []string) {
 			reasons = append(reasons, m[1])
 		}
 	}
-	s = strings.ReplaceAll(s, MayHoldPassword(), mayHold)
+	s = strings.ReplaceAll(s, DescriptionLeftOut(), mayHold)
 	return leftOut.ReplaceAllString(s, nameLeftOut), reasons
 }
 

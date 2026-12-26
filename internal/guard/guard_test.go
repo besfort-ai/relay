@@ -871,7 +871,7 @@ func TestCopiesOfOwnMarks(t *testing.T) {
 			}
 		}
 	}
-	for text, want := range map[string][2]string{MayHoldPassword(): {"[removed by relay: may hold a password]", "password"}, "rule " + LeftOut("secret"): {"rule (name not shown)", "secret"}} {
+	for text, want := range map[string][2]string{DescriptionLeftOut(): {"[removed by relay: may hold a password]", "password"}, "rule " + LeftOut("secret"): {"rule (name not shown)", "secret"}} {
 		res, err := Check([]string{text}, 0)
 		if err != nil || res.Marked != nil || string(res.JSON) != `["`+want[0]+`"]` || len(res.Warnings) != 1 || res.Warnings[0].Reason != want[1] {
 			t.Errorf("a mark of the relay itself: %s %v %v", res.JSON, res.Warnings, err)
