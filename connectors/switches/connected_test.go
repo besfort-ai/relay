@@ -38,10 +38,11 @@ func TestPartsMissing(t *testing.T) {
 			v.Set(localPort+"4.7", "text", description)
 		}
 	}
+	const typedAt = "1.3.6.1.2.1.31.1.1.1.18."
 	typed := func(on, text string, more func(mock.Values)) func(mock.Values) { // somebody typed this description
 		return func(v mock.Values) {
 			more(v)
-			v.Set("1.3.6.1.2.1.31.1.1.1.18."+on, "text", text)
+			v.Set(typedAt+on, "text", text)
 		}
 	}
 	const hiddenPort = `{"port":"password=Ahorn77xQ"}`
@@ -82,6 +83,32 @@ func TestPartsMissing(t *testing.T) {
 			typed("103", "1/1/2", typed("102", "1/1/3", local(3, "001b21000002", "1/1/3")))(v)
 			v.Set(localPort+"4.8", "text", "1/1/2")
 		}, "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		// The same, but the switch doesn't tell what is typed at port 1/1/3. So "1/1/2" can be typed there.
+		"maybe no real names": {func(v mock.Values) {
+			typed("102", "1/1/3", local(3, "001b21000002", "1/1/3"))(v)
+			v.Set(localPort+"4.8", "text", "1/1/2")
+			without(typedAt + "103")(v)
+		}, "list_neighbors", `{}`, `"items":[{"port":"LLDP port 7","name":"phone-20"`},
+		"no typed texts at all": {func(v mock.Values) {
+			local(3, "001b21000002", "1/1/3")(v)
+			without(typedAt)(v)
+		}, "list_neighbors", `{"port":"1/1/3"}`, `"more":false,"not_offered":["the descriptions of some interfaces"]}`},
+		"one typed text is missing": {func(v mock.Values) {
+			local(1, "312f312f33", "Desk")(v)
+			without(typedAt + "101")(v)
+		}, "list_neighbors", `{"port":"1/1/3"}`, `"more":false,"not_offered":["the descriptions of some interfaces"]}`},
+		"an interface without a name and a description": {func(v mock.Values) {
+			local(3, "001b21000002", "1/1/3")(v)
+			v.Set("1.3.6.1.2.1.2.2.1.8.999", "int", 1)
+		}, "list_neighbors", `{"port":"1/1/3"}`, `"more":false,"not_offered":["the descriptions of some interfaces"]}`},
+		"no typed texts, but another kind of id": {func(v mock.Values) {
+			local(7, "312f312f33", "Desk")(v)
+			without(typedAt)(v)
+		}, "list_neighbors", `{"port":"1/1/3"}`, `"addresses":["192.0.2.20"]}],"more":false}`},
+		"no typed texts, but the name is the id": {func(v mock.Values) {
+			local(5, "312f312f33", "1/1/2")(v)
+			without(typedAt)(v)
+		}, "list_neighbors", `{"port":"1/1/3"}`, `"addresses":["192.0.2.20"]}],"more":false}`},
 		"two interfaces with the name": {func(v mock.Values) {
 			v.Set(names+"101", "text", "1/1/2")
 			local(7, "312f312f33", "1/1/2")(v)

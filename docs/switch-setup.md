@@ -247,6 +247,9 @@ have it, or the user may not read it. Then look at the read view of the user on 
 - what only the maker's own tables hold, such as temperature, fans, licences or a stack in detail
 - hardware addresses in every VLAN on every switch. Some makers show them for one VLAN only. The answer then
   says so in `not_offered`
+- a neighbor's port for sure, when the switch doesn't tell all descriptions of its interfaces. Somebody can have typed
+  the name of one port as the description of another one. The answer then has "the descriptions of some interfaces" in
+  `not_offered`. This note is newer than v0.3.1
 - neighbors that don't use LLDP. On some switches LLDP is off at first
 
 ## Older switches: SNMPv2c
