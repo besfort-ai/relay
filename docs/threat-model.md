@@ -2,7 +2,8 @@
 
 This page is about the relay as it is in the repository today.
 
-**Not in v0.3.1:** that a server can ask what a finding of a domain, an OPNsense or a switch is about.
+**Not in v0.3.1:** that a server can ask what a finding of a domain, an OPNsense or a switch is about, and which rule of a FortiGate
+decides.
 
 <!-- Is something here newer than the newest release? It belongs into the list above, in the order of the alphabet. Nothing newer? Take the list out. -->
 

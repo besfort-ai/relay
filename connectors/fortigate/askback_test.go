@@ -93,6 +93,30 @@ func TestAskWithAStandIn(t *testing.T) {
 	same("list_firewall_rules", "search", realName, realName, 2)
 	same("list_address_objects", "search", name, realName, 1)
 
+	// The rule that decides is the same, with the names of the interfaces as an answer shows them and with the real ones.
+	decided := func(tools *mcpserver.Tools, from, to string) string {
+		t.Helper()
+		text, failed := raw(tools, "find_deciding_rule", map[string]any{"source_ip": "192.168.10.41", "destination_ip": "172.16.10.20", "port": 443,
+			"from_interface": from, "to_interface": to})
+		var d struct {
+			Result string `json:"result"`
+			Place  int    `json:"place"`
+			Note   string `json:"decision_note"`
+		}
+		if err := json.Unmarshal([]byte(text), &d); failed || err != nil {
+			t.Fatalf("%v, %s", err, text)
+		}
+		return fmt.Sprint(d.Result, d.Place, strings.Contains(d.Note, "Both sides are the same interface or zone"))
+	}
+	port, realPort := find(rules, "LAN to DMZ", "from"), find(realRules, "LAN to DMZ", "from")
+	if a, b := decided(hidden, port, find(rules, "LAN to DMZ", "to")), decided(open, realPort, find(realRules, "LAN to DMZ", "to")); a != b || !strings.HasPrefix(a, "accept") || !strings.HasSuffix(a, "false") {
+		t.Errorf("with hidden names %q, without %q", a, b)
+	}
+	zone, realZone := find(ask(hidden, "list_interfaces", nil), port, "zones"), find(ask(open, "list_interfaces", nil), realPort, "zones")
+	if a, b := decided(hidden, zone, port), decided(open, realZone, realPort); a != b || !strings.HasSuffix(a, "true") {
+		t.Errorf("a zone and its part, with hidden names %q, without %q", a, b)
+	}
+
 	// Two names that look the same: the one that somebody writes out goes first.
 	for name, rule := range map[string]float64{"x@planted.example": 5, "X@planted.example": 6} {
 		if got := ask(hidden, "find_object_uses", map[string]any{"name": name}).Items; len(got) != 1 || got[0]["id"] != rule {

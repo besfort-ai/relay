@@ -11,12 +11,26 @@ Which question goes to which device, and with which versions it was tried: [devi
 | `list_interfaces` | `cmdb/system/interface`, `zone`, `sdwan` | Topology, roles, the zones an interface is in, admin access per interface, also over IPv6 and on second addresses |
 | `list_firewall_rules` | `cmdb/firewall/policy` | The rule base, in evaluation order, whether a rule looks into encrypted traffic, and everything that limits when a rule applies. With filters: which rules are for traffic from or to this address or interface |
 | `get_firewall_rule_hits` | `monitor/firewall/policy` | Which rules are used, and when last |
+| `find_deciding_rule` | the policies, interfaces, zones, addresses, services and virtual IPs of the other tools here, and `cmdb/system/settings` | Which rule decides about traffic from this address to that one, to this port? **Not in v0.3.1** |
 | `list_address_objects` | `cmdb/firewall/address`, `addrgrp` | What the names in rules mean, and which members a group leaves out again. With `search`: which object is this computer or this IP address |
 | `list_service_objects` | `cmdb/firewall.service/custom`, `group` | Which ports, IP protocol or ICMP type a service allows, and whether it is only for certain destinations or applications |
 | `list_nat_rules` | `cmdb/firewall/vip`, `vipgrp`, `ippool`, and the same for IPv6: `vip6`, `vipgrp6`, `ippool6` | Where traffic from outside is forwarded to, by address and port, and which outside addresses computers inside can get. Central NAT is not in it |
 | `find_object_uses` | `cmdb/firewall/policy`, and the names in `address`, `addrgrp`, `vip`, `vipgrp`, the same for IPv6, `cmdb/firewall.service/custom` and `group` | Which rules, groups and virtual IPs use this address object, service, virtual IP or group, also through other groups? It only reads and deletes nothing |
 | `list_vpn_tunnels` | `monitor/vpn/ipsec` | Which tunnels are down? |
 | `review_firewall` | the status, interfaces, policies, hits, addresses and services above, `cmdb/firewall/address6`, `addrgrp6` when a policy names one, `cmdb/system/zone`, `cmdb/system/sdwan`, `cmdb/system/password-policy`, `cmdb/firewall.schedule/onetime`, `group`. The virtual IPs of `list_nat_rules` only when a Besfort server asks what a finding is about | The firewall review (below) |
+
+**`find_deciding_rule` reads the rules, not the traffic.** It goes through the rules in the order of the FortiGate and names the
+first one that fits for sure. Rules above it that can fit too are in `may_come_first`, each with what the relay can't tell: a rule for users, a schedule,
+or an address by the name of a computer. The result is `accept` or `deny` only when all of these lead to the same. `ipsec` is a rule
+that sends the traffic into a VPN. In all other cases, the result is `not known`.
+
+- It takes one IP address on each side, a port, and TCP or UDP. ICMP, such as ping, is not in it.
+- An interface that nobody names is the one with the address in its own network. The relay doesn't read routes, so for the internet
+  or a network behind a VPN somebody has to name the interface.
+- It doesn't see policy routes, central NAT and DoS rules. A security profile can still stop what a rule allows.
+- It says `not known` where other rules can decide: for traffic to or from the FortiGate itself, for multicast and broadcast, when a rule
+  hands web traffic to the web proxy, and when the FortiGate works with rules by application (NGFW mode).
+- For a server behind a virtual IP it doesn't decide. It says so, and which tool shows the address inside.
 
 ## Network switches
 

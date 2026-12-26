@@ -112,13 +112,17 @@ func peopledTools(t *testing.T, hide bool) (*mcpserver.Tools, []*sdk.Tool) {
 // and no public address is in it.
 func TestNobodyLeavesTheRelay(t *testing.T) {
 	real := regexp.MustCompile(`(?i)planted|198.51.100|203\.0\.113\.|192\.0\.2\.|2001:db8`)
+	const aim = `{"source_ip":"192.168.10.41","destination_ip":"172.16.10.20","port":443}`
 	found := map[bool]map[string]bool{false: {}, true: {}}
 	for hide := range found {
 		tools, all := peopledTools(t, hide)
 		for _, tool := range all {
-			for _, args := range []string{`{}`, `{"source_ip":"10.20.1.1","destination_ip":"192.168.10.50"}`, `{"name":"all"}`} {
+			for _, args := range []string{`{}`, `{"source_ip":"10.20.1.1","destination_ip":"192.168.10.50"}`, `{"name":"all"}`, aim} {
 				res := tools.RunLink(t.Context(), link.Call{Tool: tool.Name, Args: json.RawMessage(args)})
-				if res.Failed && args == `{}` && tool.Name != "find_object_uses" { // that one needs a name
+				if res.Failed && args == `{}` && tool.Name != "find_object_uses" && tool.Name != "find_deciding_rule" { // these need more
+					t.Errorf("%s: %v", tool.Name, res.Texts)
+				}
+				if res.Failed && args == aim && tool.Name == "find_deciding_rule" {
 					t.Errorf("%s: %v", tool.Name, res.Texts)
 				}
 				if res.Failed && strings.Contains(res.Texts[0], "invalid arguments") {

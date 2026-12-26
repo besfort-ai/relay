@@ -27,6 +27,7 @@ const (
 	PathZones          = "/api/v2/cmdb/system/zone"
 	PathSDWAN          = "/api/v2/cmdb/system/sdwan"
 	PathAdminRules     = "/api/v2/cmdb/system/password-policy"
+	PathSettings       = "/api/v2/cmdb/system/settings"
 	PathPolicies       = "/api/v2/cmdb/firewall/policy"
 	PathPolicyHits     = "/api/v2/monitor/firewall/policy"
 	PathAddresses      = "/api/v2/cmdb/firewall/address"
@@ -48,7 +49,7 @@ const (
 
 // AllPaths lists every path the connector reads, for docs and the mock API.
 var AllPaths = []string{
-	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathAdminRules, PathPolicies, PathPolicyHits,
+	PathSystemStatus, PathInterfaces, PathZones, PathSDWAN, PathAdminRules, PathSettings, PathPolicies, PathPolicyHits,
 	PathAddresses, PathAddrGroups, PathAddresses6, PathAddrGroups6, PathServices, PathServiceGroups, PathSchedules, PathScheduleGroups, PathVPNIPsec,
 	PathVIPs, PathVIPGroups, PathIPPools, PathVIPs6, PathVIPGroups6, PathIPPools6,
 }
@@ -179,6 +180,7 @@ type Interface struct {
 	accessUnread bool // one of the lists of admin access is a text that can't be split into names
 	// parts are the ports of an aggregate or redundant interface. "" stands for one without a name.
 	parts []string
+	own   []netip.Addr // its IPv6 addresses, and those that it shares with another FortiGate (VRRP)
 }
 
 // SecondAddress is a further IPv4 address of an interface.
@@ -238,13 +240,37 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 			parts = append(parts, "")
 		}
 		out = append(out, Interface{
-			parts: parts, NotSent: left, AdminAccess6: access6, SecondAddresses: second,
+			parts: parts, own: ownAddresses(e.all), NotSent: left, AdminAccess6: access6, SecondAddresses: second,
 			Name: r.Name, Alias: r.Alias, Type: r.Type, Role: r.Role, Status: r.Status,
 			Mode: r.Mode, Address: interfaceAddress(r.IP), AdminAccess: access, accessUnread: !read || !read6,
 			VDOM: r.VDOM, Description: r.Description,
 		})
 	}
 	return out, ctx.Err()
+}
+
+// ownAddresses are the addresses of an interface that stand in no field of an answer.
+func ownAddresses(all map[string]any) (own []netip.Addr) {
+	add := func(part any, field string) {
+		o, _ := part.(map[string]any)
+		text, _ := o[field].(string)
+		text, _, _ = strings.Cut(text, "/")
+		if ip, err := netip.ParseAddr(text); err == nil && !ip.IsUnspecified() {
+			own = append(own, ip)
+		}
+	}
+	each := func(list any, field string) {
+		entries, _ := list.([]any)
+		for _, one := range entries {
+			add(one, field)
+		}
+	}
+	six, _ := all["ipv6"].(map[string]any)
+	add(six, "ip6-address")
+	each(six["ip6-extra-addr"], "prefix")
+	each(six["vrrp6"], "vrip6")
+	each(all["vrrp"], "vrip")
+	return own
 }
 
 // accessIn reads the admin access in a part of an interface. sent is false when it isn't there.
@@ -452,6 +478,9 @@ type Policy struct {
 	profiles       []string            // each of SecurityProfiles with its field, because most are called "default"
 	ownServices    bool                // it names internet services that somebody set up, and the relay doesn't read what is in them
 	unsaid         bool                // one of OtherLimits is there without its value
+	toProxy        bool                // the rules of the web proxy decide about its web traffic
+	inbound        bool                // for the action ipsec: what comes out of the VPN may pass too
+	outbound       bool                // for the action ipsec: what fits goes into the VPN
 	who            []string            // each of Users with its field, because a user and a group can have the same name
 
 	// What the review found in the address objects, see lookInside.
@@ -537,6 +566,8 @@ func (c *Client) Policies(ctx context.Context) ([]Policy, error) {
 			NAT: r.NAT == "enable", Logging: r.LogTraffic, Comment: r.Comments,
 			SSLInspection: r.SSLSSHProfile, InspectionMode: r.InspectionMode,
 		}
+		on := func(field string) bool { return e.all[field] == "enable" }
+		p.toProxy, p.outbound, p.inbound = on("http-policy-redirect") || on("ssh-policy-redirect") || on("ztna-policy-redirect"), on("outbound"), e.all["inbound"] != "disable"
 		if r.Action == "accept" { // it means something only in a policy that blocks
 			p.NotSent = slices.DeleteFunc(p.NotSent, func(f string) bool { return f == "match-vip" })
 		}
