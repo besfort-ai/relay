@@ -53,6 +53,20 @@ const (
 var copiedMark = regexp.MustCompile(`(?i)` + brackets + `[\w ,]{0,40}\b` + byRelay + `(?:[^\pL\pN]|$)|` + markOpens + ` ?` + byRelay + `(?:[^\pL\pN]|$)|(?:^|[^\pL\pN])` + byRelay + ` ?(?:[:–—]|- |` + markEnds + `)|` +
 	markOpens + ` ?` + notShown + `(?:[^\pL\pN]|$)|(?:^|[^\pL\pN])` + notShown + ` ?(?::|` + markEnds + `)`)
 
+// mayCopyMark says quickly that copiedMark has nothing to find: each of its forms has one of these pieces, and no other
+// letter counts as one of theirs.
+func mayCopyMark(s string) bool { return holdsFold(s, "relay") || holdsFold(s, "hown") }
+
+// holdsFold reports whether word, of small letters from a to z, stands anywhere in s, in small or large letters.
+func holdsFold(s, word string) bool {
+	for i := range len(s) - len(word) + 1 {
+		if s[i]|0x20 == word[0] && strings.EqualFold(s[i:i+len(word)], word) {
+			return true
+		}
+	}
+	return false
+}
+
 // ownMarks are the marks as the relay writes them. A text can be looked at twice, so they stay in it.
 var ownMarks = strings.NewReplacer(removedSecret, " ", removedInstruction, " ", mayHold, " ", secret.RemovedByServer, " ", nameLeftOut, " ", strings.TrimSpace(CutSign), " ")
 
@@ -120,6 +134,8 @@ type Result struct {
 	Truncated bool      // true when the result was too large and replaced by a notice
 	RawBytes  int       // size before cleaning
 	Hidden    bool      // true when something has a stand-in or a comment was left out
+
+	names map[string]*fieldKind // what it found out about names of fields, because a list has the same ones in each row
 }
 
 // Check marshals v, cleans it and caps its size. maxBytes <= 0 means DefaultMaxBytes.
@@ -206,7 +222,7 @@ func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Re
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
-		used, labeled := map[string]int{}, hasLabel(ctx, t)
+		used, labeled := map[string]int{}, hasLabel(ctx, t, func(k string) bool { return res.kindOf(k).label })
 		for _, k := range slices.Sorted(maps.Keys(t)) {
 			if ctx.Err() != nil {
 				return nil
@@ -215,16 +231,17 @@ func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Re
 				res.Hidden = res.Hidden || !isEmpty(t[k])
 				continue
 			}
-			name, reason := h.fieldName(ctx, k, t, out, used)
+			kind := res.kindOf(k)
+			name, reason := h.fieldName(ctx, k, kind, t, out, used)
 			res.Hidden = res.Hidden || h != nil && reason == "" && name != Visible(k)
 			p := path + "." + name
 			if reason != "" {
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: reason})
 			}
-			if reason == "" && hasOwnMark(name) {
+			if reason == "" && (name != k || kind.marked) && hasOwnMark(name) {
 				res.Marked = append(res.Marked, p)
 			}
-			if (len(k) > maxName || anyForm(k, secret.Field) || labeled && isValue(k)) && !isEmpty(t[k]) {
+			if (kind.secret || labeled && kind.value) && !isEmpty(t[k]) {
 				out[name] = removedSecret
 				res.Warnings = append(res.Warnings, Warning{Path: p, Reason: "secret"})
 				continue
@@ -264,20 +281,51 @@ func (h *Hide) walk(ctx context.Context, v any, path string, users bool, res *Re
 	return v
 }
 
-// fieldName checks the name of a field, which can come from the device too. It
-// returns the name to pass on, and why a text was removed. A changed name that is
-// already taken gets a number, so that no field is lost. used holds the last
+// fieldKind is what the name of a field alone says about it.
+type fieldKind struct {
+	secret, label, value bool // it names a secret, it is a name or a key itself, or the value of one
+	marked               bool // a mark of the relay stands in the name as it came
+
+	looked        bool // the next two are known. A stand-in gets its number then, so this follows the order of the fields.
+	clean, reason string
+}
+
+// At most so many names are kept, and no long ones, so that a device can't fill the memory with them.
+const keptNames, keptName = 1000, 64
+
+// kindOf looks at the name of a field, once for all rows of a list.
+func (r *Result) kindOf(k string) *fieldKind {
+	if kind := r.names[k]; kind != nil {
+		return kind
+	}
+	kind := &fieldKind{secret: len(k) > maxName || anyForm(k, secret.Field), label: isLabel(k), value: called(k, "value"), marked: hasOwnMark(k)}
+	if len(k) <= keptName && len(r.names) < keptNames {
+		if r.names == nil {
+			r.names = map[string]*fieldKind{}
+		}
+		r.names[k] = kind
+	}
+	return kind
+}
+
+func (h *Hide) cleanName(ctx context.Context, s string) (clean, reason string) {
+	s, _ = withoutMarks(s)
+	if clean, reason = check(ctx, s, Visible(s)); reason != "" {
+		return clean, reason
+	}
+	return h.again(ctx, clean, false)
+}
+
+// fieldName returns the name to pass on for a field, which can come from the device too, and why a text was
+// removed. A changed name that is already taken gets a number, so that no field is lost. used holds the last
 // number of each name in this object: starting over each time would let a device
 // keep the relay busy with many such names.
-func (h *Hide) fieldName(ctx context.Context, k string, in, out map[string]any, used map[string]int) (name, reason string) {
-	text := func(s string) (clean, reason string) {
-		s, _ = withoutMarks(s)
-		if clean, reason = check(ctx, s, Visible(s)); reason != "" {
-			return clean, reason
-		}
-		return h.again(ctx, clean, false)
+func (h *Hide) fieldName(ctx context.Context, k string, kind *fieldKind, in, out map[string]any, used map[string]int) (name, reason string) {
+	if !kind.looked {
+		kind.clean, kind.reason = h.cleanName(ctx, k)
+		kind.looked = true
 	}
-	clean, reason := text(k)
+	clean, reason := kind.clean, kind.reason
 	if clean == k {
 		return k, ""
 	}
@@ -286,7 +334,7 @@ func (h *Hide) fieldName(ctx context.Context, k string, in, out map[string]any, 
 		name = clean
 		if n := used[clean]; n > 1 {
 			var again string
-			if name, again = text(clean + " " + strconv.Itoa(n)); again != "" {
+			if name, again = h.cleanName(ctx, clean+" "+strconv.Itoa(n)); again != "" {
 				clean, reason = name, again
 				continue
 			}
@@ -515,12 +563,12 @@ func withoutSecrets(v any) (out any, found bool) {
 	switch t := v.(type) {
 	case map[string]any:
 		clean := make(map[string]any, len(t))
-		used := 0                                    // the names without a secret so far
-		labeled := hasLabel(context.Background(), t) // the arguments are short
+		used := 0                                             // the names without a secret so far
+		labeled := hasLabel(context.Background(), t, isLabel) // the arguments are short
 		for _, k := range slices.Sorted(maps.Keys(t)) {
 			name, inName := withoutSecrets(k)
 			value, inValue := withoutSecrets(t[k])
-			if (anyForm(k, secret.Field) || labeled && isValue(k)) && !isEmpty(t[k]) {
+			if (anyForm(k, secret.Field) || labeled && called(k, "value")) && !isEmpty(t[k]) {
 				value, inValue = removedSecret, true
 			}
 			field := name.(string)
@@ -553,19 +601,19 @@ func withoutSecrets(v any) (out any, found bool) {
 
 // hasLabel reports whether an object has the name of a secret in one field and the secret in another
 // one: {"name":"password","value":"x"}. A very long name counts, as in walk. It stops when ctx is over.
-func hasLabel(ctx context.Context, fields map[string]any) bool {
+func hasLabel(ctx context.Context, fields map[string]any, isLabel func(string) bool) bool {
 	for k, v := range fields {
 		if ctx.Err() != nil {
 			return false
 		}
-		if text, ok := v.(string); ok && called(k, "name", "key") && (len(text) > maxName || anyForm(text, secret.Field)) {
+		if text, ok := v.(string); ok && isLabel(k) && (len(text) > maxName || anyForm(text, secret.Field)) {
 			return true
 		}
 	}
 	return false
 }
 
-func isValue(field string) bool { return called(field, "value") }
+func isLabel(field string) bool { return called(field, "name", "key") }
 
 // called reports whether a field has one of these names, however it is written.
 func called(field string, names ...string) bool {
@@ -604,5 +652,5 @@ func looksLikeInstruction(ctx context.Context, s string) bool {
 			return true
 		}
 	}
-	return ctx.Err() != nil || copiedMark.MatchString(ownMarks.Replace(s))
+	return ctx.Err() != nil || mayCopyMark(s) && copiedMark.MatchString(ownMarks.Replace(s))
 }
