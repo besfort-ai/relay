@@ -109,6 +109,7 @@ Start with these:
 
 - "Which rules and port forwards on edge let somebody in from the internet, and to where?"
 - "What do the aliases in these rules hold?"
+- "Which rules use the alias Web_servers?" (**not in v0.4.0**)
 - "Can 192.0.2.20 reach 198.51.100.7 on port 443, and which rule decides?" (**not in v0.4.0**)
 - "Which VPN connections on edge are down?"
 

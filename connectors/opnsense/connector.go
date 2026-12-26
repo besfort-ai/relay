@@ -264,6 +264,17 @@ func (c *Connector) Tools() []*sdk.Tool {
 					}), nil, err
 				})
 			}),
+		sdk.MustTool("find_object_uses", "Where is an object used?",
+			forOPNsense+"Finds the firewall rules, port forwards and other aliases that use an alias, also through other aliases. Use it before somebody changes or deletes one. It needs the whole name, as list_address_objects shows it. "+
+				"left_out means that the rule or an alias on the way is for everything but this one. through names the aliases on the way. "+
+				"This tool only reads and deletes nothing. It does not see every place that can use an alias. So never say that one is unused or can be deleted because this list is empty, and pass on what uses_note says.",
+			sdk.Read, func(ctx context.Context, a UsesArgs) (any, error) {
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.Uses(ctx, a)
+			}),
 		sdk.MustTool("review_firewall", "Review a firewall",
 			forOPNsense+"Reviews the rules and port forwards: what is open to the internet, rules that allow everything, rules that never apply, and rules nobody needs. "+
 				"Findings come worst first; why each matters and how to fix it stands once for each check. When there are many, ask for one check at a time with check: total, findings, checks and not_checked are only about that one then, and the counts still about all. not_checked names what could not be judged: tell the user.",

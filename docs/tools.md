@@ -225,6 +225,7 @@ number, these checks have no answer. A description that may hold a password is n
 | `find_deciding_rule` | version, rules, port forwards, aliases and interfaces, and the state of the gateways when a rule has one | Which rule decides about traffic from one address to another? **Not in v0.4.0** |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
+| `find_object_uses` | version, aliases, rules and port forwards | Which rules, port forwards and other aliases use this alias? **Not in v0.4.0** |
 | `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md). With `check`: only one of them, such as `OPN-004`. |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
@@ -251,6 +252,15 @@ same. In all other cases, it is `not known`.
   Such a rule usually sees the address of the firewall as the sender, so its sources don't decide here.
 - It doesn't see one-to-one NAT. Suricata and other programs on the firewall can still stop what a rule allows.
 - It counts a change that somebody saved, but didn't apply yet.
+
+`find_object_uses` helps before you change or delete an alias. For each rule and port forward it says where the alias stands: as
+source, destination or port, or as the address inside. `through` names the aliases on the way, and `left_out` means that the rule or
+one of them is for everything but this alias. Rules that are switched off are in the list too. When a field names many aliases that
+hold it, the answer has three of them, and `uses_total` counts all.
+
+**It doesn't see every place.** One-to-one NAT, the translation of traffic that goes out, and other parts of OPNsense can use an alias
+too, and OPNsense doesn't send rules in the old form that are switched off. So an empty list doesn't mean that the alias is unused.
+`uses_note` says this in every answer.
 
 If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first.
 
