@@ -457,8 +457,9 @@ func (r *reading) addresses() ([]*Address, error) {
 				break
 			}
 			rows, err := r.Get(append(slices.Clone(ports), i...))
-			if err != nil {
-				return err
+			if err != nil { // the rest of the list still counts. When the switch is gone, the next question says so
+				withoutPort = true
+				break
 			}
 			if n, ok := number(rows[0].Value); ok {
 				port(i, n)
