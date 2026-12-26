@@ -150,6 +150,8 @@ If the groups hold so many names that this would take long, the review doesn't l
 A policy can apply under a further condition, such as a group of users, a tag or an end date. If it would be a finding
 without that condition, or would hide a later policy, the review doesn't decide: `not_checked` names it.
 A policy with an end date can still be a finding, because until then it is open.
+What a policy with another action than accept and deny lets through, such as `ipsec` into a VPN, isn't judged either. `not_checked`
+names it (**not in v0.3.1**: there it was left out without a word).
 
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.

@@ -346,6 +346,40 @@ func TestUseThatTheCountersMiss(t *testing.T) {
 	}
 }
 
+// The checks of what a policy lets through look only at the action accept. The report names the policies that do something
+// else with their traffic.
+func TestPoliciesWithAnotherAction(t *testing.T) {
+	of := []string{"FGT-001", "FGT-002", "FGT-003", "FGT-004", "FGT-005", "FGT-011"}
+	policy := func(id int, action string) fortigate.Policy {
+		return fortigate.Policy{ID: id, Enabled: true, Action: action, From: []string{"lan"}, To: []string{"wan1"}, Sources: []string{"all"}, Destinations: []string{"all"}, Services: []string{"ALL"}, Schedule: "always", Logging: "disable"}
+	}
+	off := policy(8, "ipsec")
+	off.Enabled = false
+	for what, c := range map[string]struct {
+		policies []fortigate.Policy
+		want     string
+	}{
+		"allows and blocks": {[]fortigate.Policy{policy(1, "accept"), policy(2, "deny")}, ""},
+		"into a VPN":        {[]fortigate.Policy{policy(1, "deny"), policy(7, "ipsec")}, "Not judged: policy 7 with another action"},
+		"two of them":       {[]fortigate.Policy{policy(5, "ipsec"), policy(7, "ipsec")}, "Not judged: policies 5, 7 with another action"},
+		"a new action":      {[]fortigate.Policy{policy(7, "new")}, "Not judged: policy 7 with another action"},
+		"one that is off":   {[]fortigate.Policy{off}, ""},
+	} {
+		var named []string
+		for _, g := range fortigate.Review(fortigate.ReviewInput{Policies: c.policies}).NotChecked {
+			if strings.Contains(g.Reason, "with another action than") {
+				named = append(named, g.ID)
+				if c.want == "" || !strings.Contains(g.Reason, c.want) {
+					t.Errorf("%s: %s", what, g.Reason)
+				}
+			}
+		}
+		if slices.Sort(named); c.want != "" && !slices.Equal(named, of) || c.want == "" && named != nil {
+			t.Errorf("%s: named for %v", what, named)
+		}
+	}
+}
+
 // Bytes without a hit are traffic of a session that is older than the counters. The policy is in use, or was not long ago.
 func TestTrafficWithoutAHit(t *testing.T) {
 	for _, c := range []struct {
