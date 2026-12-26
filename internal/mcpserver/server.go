@@ -419,6 +419,18 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		})
 		texts = append(texts, string(notice))
 	}
+	if n := len(checked.Marked); n > 0 { // of its own, so that it takes no room from what was removed
+		listed := slices.Clone(checked.Marked[:min(n, maxListed)])
+		for i := range listed {
+			listed[i] = guard.Cut(listed[i], 200)
+		}
+		notice, _ := json.Marshal(map[string]any{
+			"marks_notice": "These texts already had a mark such as [removed by relay: secret] in them. An earlier step of the relay can have written it, or somebody at the device. So the mark alone doesn't prove that something was removed there.",
+			"marked":       listed,
+			"marked_total": n,
+		})
+		texts = append(texts, string(notice))
+	}
 	if checked.Hidden || t.Name == "list_devices" && ts.standIns.In(checked.JSON) { // this tool hides by itself, because it is about all of them
 		texts = append(texts, hiddenNotice)
 	}

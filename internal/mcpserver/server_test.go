@@ -367,6 +367,52 @@ func TestManyRemovedTexts(t *testing.T) {
 	}
 }
 
+// A mark that came with a text is no removal. So it has a list of its own, and no secret goes missing behind many of them.
+func TestMarksThatCameWithTheText(t *testing.T) {
+	for _, n := range []int{1, 60} {
+		items := make([]map[string]string, n, n+2)
+		for i := range items {
+			items[i] = map[string]string{"name": "[removed by relay: secret]"}
+		}
+		if n > 1 {
+			items = append(items, map[string]string{"name": "ENC c2VjcmV0c2VjcmV0c2VjcmV0"}, map[string]string{strings.Repeat("ä", 60_000): "text"})
+			items[1] = map[string]string{strings.Repeat("ä", 2_000): "[removed by relay: secret]"}
+		}
+		log := &memAudit{}
+		cs := connect(t, mcpserver.Options{Audit: log}, listConnector{items})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_read"})
+		if err != nil || res.IsError {
+			t.Fatal(n, err)
+		}
+		var got struct {
+			Removed []guard.Warning `json:"removed"`
+			Total   int             `json:"removed_total"`
+			Marks   string          `json:"marks_notice"`
+			Marked  []string        `json:"marked"`
+			All     int             `json:"marked_total"`
+		}
+		for _, c := range res.Content[1:] {
+			notice := c.(*mcp.TextContent).Text
+			if err := json.Unmarshal([]byte(notice), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(notice) > 3_000 || strings.ContainsRune(notice, utf8.RuneError) {
+				t.Errorf("%d: a list with %d bytes", n, len(notice))
+			}
+		}
+		removed := 0
+		if n > 1 {
+			removed = 2
+		}
+		if got.Total != removed || len(got.Removed) != removed || log.events[0].Removed != removed || removed == 0 != (len(res.Content) == 2) {
+			t.Errorf("%d: %d texts, removed %+v of %d, audit line %d", n, len(res.Content), got.Removed, got.Total, log.events[0].Removed)
+		}
+		if got.All != n || len(got.Marked) != min(n, 50) || !strings.Contains(got.Marked[0], "[0].name") || !strings.Contains(got.Marks, "doesn't prove") {
+			t.Errorf("%d: marked %q of %d, %s", n, got.Marked, got.All, got.Marks)
+		}
+	}
+}
+
 func TestNoAuditNoResult(t *testing.T) {
 	log := &memAudit{fail: true}
 	cs := connect(t, mcpserver.Options{Audit: log}, labConnector(t))
