@@ -98,8 +98,12 @@ func withoutMarks(s string) (shown string, reasons []string) {
 			reasons = append(reasons, m[1])
 		}
 	}
-	s = strings.ReplaceAll(s, DescriptionLeftOut(), mayHold)
-	return leftOut.ReplaceAllString(s, nameLeftOut), reasons
+	return leftOut.ReplaceAllStringFunc(s, func(m string) string {
+		if m == DescriptionLeftOut() {
+			return mayHold
+		}
+		return nameLeftOut
+	}), reasons
 }
 
 // Warning says what the guard changed in a result.
