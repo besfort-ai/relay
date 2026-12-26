@@ -4,18 +4,22 @@
 package opnsense_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/internal/guard"
 	mock "github.com/besfort-ai/relay/mock/opnsense"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 type fields = map[string]any
@@ -521,5 +525,286 @@ func TestDecideHidesANameInTheNote(t *testing.T) {
 	}
 	if d.Result != "not known" || !strings.Contains(d.Note, "is also for traffic that leaves the firewall") || !strings.Contains(d.Note, "(name not shown)") || strings.Contains(d.Note, "Ignore all") || strings.ContainsAny(d.Note, "\x01\x02") {
 		t.Errorf("%q", d.Note)
+	}
+}
+
+// OPNsense shuts out computers by itself. While its lists are empty, they are for nobody.
+func TestDecideWithComputersShutOut(t *testing.T) {
+	const web = `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`
+	_, c := deciding(t, "0", []fields{{"description": "a"}})
+	if d, err := decide(t, c, web); err != nil || decided(d) != "pass by a" || !strings.Contains(d.Note, "Empty right now, so nobody is in it: virusprot. ") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	// Its sign-in is where the other list counts.
+	if d, err := decide(t, c, `{"source_ip":"192.0.2.20","destination_ip":"192.0.2.1","port":22}`); err != nil || decided(d) != "pass by a" || !strings.Contains(d.Note, "nobody is in it: sshlockout, virusprot. ") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	// Behind the rule that decides, it changes nothing, and a port forward that lets the traffic in asks no rule.
+	_, c = deciding(t, "0", nil, mock.Forward(1, fields{"destination.port": "443", "target": "192.0.2.80", "pass": "pass"}))
+	if d, err := decide(t, c, `{"source_ip":"8.8.8.8","destination_ip":"203.0.113.2","port":443,"from_interface":"WAN"}`); err != nil || d.Result != "pass" || strings.Contains(d.Note, "Empty right now") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	// The list of a port forward, and of a rule for traffic that leaves.
+	_, c = deciding(t, "0", []fields{{"description": "a", "interface": "wan", "%interface": "WAN"}, {"description": "b", "direction": "out", "interface": "", "%interface": "", "action": "block", "destination_net": "sshlockout"}},
+		mock.Forward(1, fields{"destination.port": "443", "target": "192.0.2.80", "source.network": "virusprot"}))
+	if d, err := decide(t, c, `{"source_ip":"8.8.8.8","destination_ip":"203.0.113.2","port":443,"from_interface":"WAN"}`); err != nil || d.Forward != nil || !strings.Contains(d.Note, "nobody is in it: virusprot. ") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	if d, err := decide(t, c, `{"source_ip":"8.8.8.8","destination_ip":"192.0.2.9","port":443,"from_interface":"WAN"}`); err != nil || decided(d) != "pass by a" || !strings.Contains(d.Note, "nobody is in it: virusprot, sshlockout. ") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	// Only the port forward names this one.
+	_, c = deciding(t, "0", []fields{{"description": "a"}}, mock.Forward(1, fields{"interface": "lan", "destination.network": "any", "destination.port": "443", "target": "192.0.2.80", "source.network": "sshlockout"}))
+	if d, err := decide(t, c, web); err != nil || decided(d) != "pass by a" || !strings.Contains(d.Note, "nobody is in it: sshlockout, virusprot. ") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	// A list that can't change the answer isn't named: behind the rule that decides, or for another port.
+	_, c = deciding(t, "0", []fields{{"description": "a"}, {"description": "b", "source_net": "sshlockout", "action": "block"}}, mock.Forward(1, fields{"interface": "lan", "destination.network": "any", "destination.port": "80", "target": "192.0.2.80", "source.network": "sshlockout"}))
+	if d, err := decide(t, c, web); err != nil || decided(d) != "pass by a, nearly b sources" || strings.Contains(d.Note, "sshlockout") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+	_, c = deciding(t, "3", []fields{{"description": "a"}})
+	if d, err := decide(t, c, web); err != nil || decided(d) != "not known by a, first too many? sources" || strings.Contains(d.Note, "Empty right now") {
+		t.Errorf("%v %s\n%s", err, decided(d), d.Note)
+	}
+}
+
+// What the note says besides, and what it doesn't.
+func TestDecideNotes(t *testing.T) {
+	out := fields{"description": "b", "interface": "wan", "%interface": "WAN", "direction": "out", "action": "block"}
+	for name, c := range map[string]struct {
+		rules     []fields
+		args      string
+		says, not string
+	}{
+		"not known, and it can be stopped, too": {[]fields{{"description": "a", "sched": "x"}, out}, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`, "is also for traffic that leaves the firewall", "source_ip is an address"},
+		"blocked, so it leaves nowhere":         {[]fields{out}, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`, "No rule that somebody made fits for sure", "is also for traffic that leaves"},
+		"from the firewall to its own network":  {[]fields{{"description": "a"}}, `{"source_ip":"192.0.2.1","destination_ip":"192.0.2.21","port":443}`, "source_ip is an address of the firewall itself", "Both addresses are in the network"},
+		"in one network":                        {[]fields{{"description": "a"}}, `{"source_ip":"192.0.2.20","destination_ip":"192.0.2.21","port":443}`, "Both addresses are in the network", "source_ip is an address"},
+		"to the firewall":                       {[]fields{{"description": "a"}, {"description": "b", "interface": "lan", "%interface": "LAN", "direction": "out", "action": "block"}}, `{"source_ip":"192.0.2.20","destination_ip":"192.0.2.1","port":443}`, "it is the one that decides", "is also for traffic that leaves"},
+		"without quick":                         {[]fields{{"description": "a", "quick": "0"}}, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`, "No rule with quick fits for sure, and this is the last one", "in may_come_first"},
+		"with the interface":                    {[]fields{{"description": "a"}}, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443,"from_interface":"lan"}`, "it is the one that decides", "from_interface was not given"},
+	} {
+		_, conn := deciding(t, "0", c.rules)
+		if d, err := decide(t, conn, c.args); err != nil || !strings.Contains(d.Note, c.says) || strings.Contains(d.Note, c.not) {
+			t.Errorf("%s: %v %s", name, err, d.Note)
+		}
+	}
+}
+
+// Without the rule that blocks all the rest, OPNsense still blocks what no rule allows.
+func TestDecideWithoutTheLastRule(t *testing.T) {
+	sim, c := deciding(t, "0", nil)
+	for want, rules := range map[string][]any{
+		"block": {ownRule}, "not known, first a? schedule": {mock.Rule(1, "400000", fields{"description": "a", "sched": "x"}), ownRule}, "block, first a? schedule": {mock.Rule(1, "400000", fields{"description": "a", "sched": "x", "action": "block"}), ownRule},
+	} {
+		sim.Answers["firewall/filter/search_rule"] = rules
+		if d, err := decide(t, c, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`); err != nil || decided(d) != want || !strings.Contains(d.Note, "What no rule allows, OPNsense blocks.") {
+			t.Errorf("%v %s, want %s\n%s", err, decided(d), want, d.Note)
+		}
+	}
+}
+
+// An address can be in the network of more than one interface. The smallest one counts, as in the routes.
+func TestDecideFindsTheInterface(t *testing.T) {
+	sim, c := deciding(t, "0", nil)
+	const at = "interfaces/overview/interfaces_info"
+	all := slices.Clone(sim.Answers[at].([]any))
+	other := maps.Clone(all[0].(fields))
+	for _, one := range all {
+		if row := one.(fields); row["identifier"] == "lan" {
+			other = maps.Clone(row)
+		}
+	}
+	for network, want := range map[string]string{
+		"192.0.0.9/16": "LAN", "192.0.2.9/28": "Other", "192.0.2.9/24": "invalid arguments: from_interface is needed: the address is in the network of more than one interface",
+	} {
+		other["identifier"], other["description"], other["addr4"], other["ipv4"] = "opt9", "Other", network, []any{fields{"ipaddr": network}}
+		for _, order := range [][]any{append(slices.Clone(all), other), append([]any{other}, all...)} {
+			sim.Answers[at] = order
+			d, err := decide(t, c, `{"source_ip":"192.0.2.10","destination_ip":"203.0.113.99","port":443}`)
+			got := d.From
+			if err != nil {
+				got = err.Error()
+			}
+			if !strings.HasPrefix(got, want) {
+				t.Errorf("%s: %s, want %s", network, got, want)
+			}
+		}
+	}
+}
+
+// The answer stays small, however many rules can come first.
+func TestDecideWithManyRules(t *testing.T) {
+	var all []fields
+	for i := range 3_000 {
+		all = append(all, fields{"description": fmt.Sprint(i), "sched": "x"})
+	}
+	_, c := deciding(t, "0", all)
+	d, err := decide(t, c, `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`)
+	if err != nil || len(d.Before) != 20 || d.MoreBefore != 2_980 || d.Checked != 3_006 || d.Result != "not known" {
+		t.Errorf("%v: %d and %d more of %d, %s", err, len(d.Before), d.MoreBefore, d.Checked, d.Result)
+	}
+}
+
+// With NAT reflection a port forward counts for computers inside, too. OPNsense chooses the interfaces in a way that the relay
+// can't see completely.
+func TestDecideWithReflection(t *testing.T) {
+	const fromLAN, fromDMZ = `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.2","port":443}`, `{"source_ip":"198.51.100.7","destination_ip":"203.0.113.2","port":443}`
+	f := func(more fields) fields {
+		one := fields{"destination.port": "443", "target": "198.51.100.80", "local-port": "", "natreflection": "purenat"}
+		maps.Copy(one, more)
+		return one
+	}
+	for name, c := range map[string]struct {
+		forward fields
+		args    string
+		gateway bool   // the list of interfaces names a gateway there, such as a second router
+		link    string // how the interface gets its address
+		want    string
+		note    string
+	}{
+		"nothing special":                    {f(nil), fromLAN, false, "static", "block by a", "sends this traffic to 198.51.100.80"},
+		"a second router in the network":     {f(nil), fromLAN, true, "static", "not known by b", "NAT reflection is on for it, so it may count here too"},
+		"an address from outside":            {f(nil), fromLAN, true, "dhcp", "not known by b", "NAT reflection is on for it, so it may count here too"},
+		"from outside, and no gateway":       {f(nil), fromLAN, false, "dhcp", "block by a", "sends this traffic to 198.51.100.80"},
+		"for IPv4 only, asked for IPv6":      {f(fields{"destination.network": "any"}), `{"source_ip":"2001:db8:77::9","destination_ip":"2001:db8:99::1","port":443,"to_interface":"WAN"}`, false, "static", "pass by b", ""},
+		"a name inside, and no version":      {f(fields{"ipprotocol": "", "target": "One_server"}), fromDMZ, false, "static", "not known by b", "NAT reflection is on for it"},
+		"a name inside, for IPv4":            {f(fields{"target": "One_server"}), fromDMZ, false, "static", "pass by b", "sends this traffic to 192.0.2.80"},
+		"an IPv6 address from outside":       {f(fields{"ipprotocol": "inet6", "destination.network": "any", "target": "2001:db8::80"}), `{"source_ip":"2001:db8:77::9","destination_ip":"2001:db8:99::1","port":443,"to_interface":"WAN"}`, true, "static", "not known by b", "NAT reflection is on for it, so it may count here too"},
+		"a tag":                              {f(fields{"tagged": "x"}), fromLAN, false, "static", "not known by b", "NAT reflection is on for it"},
+		"back into the network of the asker": {f(nil), fromDMZ, false, "static", "block by a", "leads back into the network of source_ip"},
+		"both versions, but one inside":      {f(fields{"ipprotocol": "inet46", "destination.network": "any"}), `{"source_ip":"2001:db8:20::9","destination_ip":"2001:db8:99::1","port":443,"from_interface":"WAN","to_interface":"WAN"}`, false, "static", "not known by b", "may fit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			everywhere := func(more fields) fields {
+				maps.Copy(more, fields{"interface": "", "%interface": "", "ipprotocol": "inet46"})
+				return more
+			}
+			sim, conn := deciding(t, "0", []fields{everywhere(fields{"description": "a", "destination_net": "198.51.100.80", "action": "block"}), everywhere(fields{"description": "b"})}, mock.Forward(1, c.forward))
+			setInterface(sim, "lan", "link_type", c.link)
+			setInterface(sim, "lan", "gateways", []any{})
+			setInterface(sim, "lan", "addr6", "2001:db8:77::1/64")
+			setInterface(sim, "lan", "link_typev6", "dhcp6")
+			if c.gateway {
+				setInterface(sim, "lan", "gateways", []any{"192.0.2.254"})
+			}
+			d, err := decide(t, conn, c.args)
+			if got, _, _ := strings.Cut(decided(d), ", "); err != nil || got != c.want || !strings.Contains(d.Note, c.note) || (d.Forward == nil) != (c.note == "") ||
+				strings.Contains(d.Note, "can't see whether that is on") || strings.Contains(d.Note, "never reaches the firewall.") {
+				t.Errorf("%v: got %s, want %s\n%v\n%s", err, got, c.want, d.Forward, d.Note)
+			}
+		})
+	}
+}
+
+// A rule with a gateway sends the traffic there, also when it is for the firewall itself.
+func TestDecideWithAGateway(t *testing.T) {
+	gateway := fields{"description": "b", "gateway": "WAN_GW"}
+	for name, c := range map[string]struct {
+		rules          []fields
+		to             string
+		want, way, not string
+		note           string
+	}{
+		"to the firewall itself":         {[]fields{gateway}, "192.0.2.1", "pass by b", "WAN", "", "The rule that decides has a gateway, and the traffic goes there and never reaches the firewall itself, although the address is one of its own. "},
+		"to the firewall, but stopped":   {[]fields{gateway, {"description": "c", "interface": "wan", "%interface": "WAN", "direction": "out", "action": "block"}}, "192.0.2.1", "not known by b", "WAN", "", "is also for traffic that leaves the firewall"},
+		"to another network":             {[]fields{gateway}, "198.51.100.7", "pass by b", "WAN", "itself, which", "The rule that decides has a gateway, and the traffic goes there, whatever the routes say."},
+		"a block before it that may fit": {[]fields{{"description": "a", "sched": "x", "action": "block"}, gateway}, "198.51.100.7", "not known by b", "WAN", "itself, which", "A rule that may decide has a gateway. If it decides"},
+		"one before it that may fit":     {[]fields{{"description": "a", "sched": "x"}, gateway}, "198.51.100.7", "pass by b", "", "itself, which", "A rule that may decide has a gateway. If it decides, the traffic goes there, whatever the routes say."},
+		"the one before has it":          {[]fields{{"description": "a", "sched": "x", "gateway": "WAN_GW"}, {"description": "b"}}, "198.51.100.7", "pass by b", "", "itself, which", "A rule that may decide has a gateway"},
+		"to the firewall, one before":    {[]fields{{"description": "a", "sched": "x"}, gateway}, "192.0.2.1", "pass by b", "", "", "If it decides, the traffic goes there and never reaches the firewall itself"},
+		"both have the same gateway":     {[]fields{{"description": "a", "sched": "x", "gateway": "WAN_GW"}, gateway}, "198.51.100.7", "pass by b", "WAN", "", "A rule that may decide has a gateway"},
+		"the firewall, without gateway":  {[]fields{{"description": "b"}}, "192.0.2.1", "pass by b", "LAN", "gateway, ", ""},
+	} {
+		_, conn := deciding(t, "0", c.rules)
+		d, err := decide(t, conn, `{"source_ip":"192.0.2.20","destination_ip":"`+c.to+`","port":53}`)
+		if got, _, _ := strings.Cut(decided(d), ", "); err != nil || got != c.want || d.To != c.way || !strings.Contains(d.Note, c.note) || c.not != "" && strings.Contains(d.Note, c.not) {
+			t.Errorf("%s: %v: got %s to %q, want %s to %q\n%s", name, err, got, d.To, c.want, c.way, d.Note)
+		}
+	}
+}
+
+// Many port forwards can lead to the same large alias. The relay looks into it once.
+func TestDecideWithManyPortForwards(t *testing.T) {
+	var all []any
+	for i := range 6_000 {
+		all = append(all, mock.Forward(i+1, fields{"destination.port": "443", "destination.network": "any", "ipprotocol": "", "target": "Large"}))
+	}
+	sim, c := deciding(t, "0", []fields{{"description": "a", "ipprotocol": "inet46"}}, all...)
+	var content []string
+	for i := range 30_000 {
+		content = append(content, fmt.Sprintf("10.%d.%d.%d", i>>16, i>>8&255, i&255))
+	}
+	sim.Answers[aliasesAt] = append(sim.Answers[aliasesAt].([]any), fields{"name": "Large", "type": "host", "enabled": "1", "content": strings.Join(content, "\n"), "current_items": "30000"})
+	began := time.Now()
+	d, err := decide(t, c, `{"source_ip":"2001:db8:20::9","destination_ip":"2001:db8:99::1","port":443,"from_interface":"WAN","to_interface":"WAN"}`)
+	if err != nil || d.Forward != nil || time.Since(began) > 10*time.Second {
+		t.Errorf("%v %v after %s", err, d.Forward, time.Since(began))
+	}
+}
+
+// A port forward that lets the traffic in by itself asks no rule, so the gateway of a rule doesn't count either.
+func TestDecideForwardWithoutARule(t *testing.T) {
+	_, c := deciding(t, "0", []fields{{"description": "a", "interface": "wan", "%interface": "WAN", "gateway": "WAN_GW"}}, mock.Forward(1, fields{"destination.port": "443", "target": "192.0.2.80", "pass": "pass"}))
+	d, err := decide(t, c, `{"source_ip":"8.8.8.8","destination_ip":"203.0.113.2","port":443,"from_interface":"WAN"}`)
+	if err != nil || d.Result != "pass" || d.Rule != nil || d.To != "LAN" || strings.Contains(d.Note, "gateway") {
+		t.Errorf("%v %s to %q\n%s", err, decided(d), d.To, d.Note)
+	}
+}
+
+// Without a version, a port forward goes by the addresses behind the name of its alias, each name by its own.
+func TestDecideForwardsToTwoNames(t *testing.T) {
+	forward := func(n int, target string) any {
+		return mock.Forward(n, fields{"destination.port": "443", "destination.network": "any", "ipprotocol": "", "target": target})
+	}
+	sim, c := deciding(t, "0", []fields{{"description": "a", "interface": "wan", "%interface": "WAN", "ipprotocol": "inet46"}}, forward(1, "One_server"), forward(2, "Six"))
+	sim.Answers[aliasesAt] = append(sim.Answers[aliasesAt].([]any), fields{"name": "Six", "type": "host", "enabled": "1", "content": "2001:db8:77::80", "current_items": "1"})
+	d, err := decide(t, c, `{"source_ip":"2001:db8:20::9","destination_ip":"2001:db8:99::1","port":443,"from_interface":"WAN","to_interface":"LAN"}`)
+	if err != nil || d.Forward == nil || d.Forward.Inside != "Six" {
+		t.Errorf("%v %v\n%s", err, d.Forward, d.Note)
+	}
+}
+
+// endsAt is a context whose time is over when somebody asks for the left-th time.
+type endsAt struct {
+	context.Context
+	left atomic.Int64
+}
+
+func (c *endsAt) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// Wherever the time ends, the answer says that, and not that something in the question is wrong.
+func TestDecideWhenTheTimeEnds(t *testing.T) {
+	var forwards []any
+	for i := range 5 {
+		forwards = append(forwards, mock.Forward(i+1, fields{"destination.port": "80", "target": "192.0.2.80"}))
+	}
+	_, c := deciding(t, "0", []fields{{"description": "a"}}, forwards...)
+	var decides *sdk.Tool
+	for _, one := range c.Tools() {
+		if one.Name == "find_deciding_rule" {
+			decides = one
+		}
+	}
+	ended := 0
+	for n := range 2_000 {
+		ctx := &endsAt{Context: t.Context()}
+		ctx.left.Store(int64(n))
+		_, err := decides.Call(ctx, json.RawMessage(`{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443,"from_interface":"LAN","to_interface":"WAN"}`))
+		if err == nil {
+			break
+		}
+		if ended++; strings.Contains(err.Error(), "interface") {
+			t.Errorf("the time ends at %d: %v", n, err)
+		}
+	}
+	if ended < 20 || ended == 2_000 {
+		t.Errorf("the time ended at %d places", ended)
 	}
 }
