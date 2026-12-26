@@ -444,8 +444,8 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 				}
 				add(unprotected, unprotected.Found(object,
 					"Policy "+label+" lets the whole internet reach "+rules.Places(where)+" without IPS",
-					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s. Neither IPS nor a web application firewall looks at it.%s",
-						strings.Join(checks.Names(p.From), ", "), rules.Places(where), strings.Join(checks.Names(p.Services), ", "), when)), i, p.ID, "")
+					fmt.Sprintf("Traffic from %s with source all is allowed to %s on %s. Neither IPS nor a web application firewall looks at it.%s%s",
+						strings.Join(checks.Names(p.From), ", "), rules.Places(where), strings.Join(checks.Names(p.Services), ", "), in.addressesOf(rule, sure), when)), i, p.ID, "")
 			default: // each reason that there is, and a missing utm-status is named above already
 				if group {
 					groups[unprotected] = append(groups[unprotected], label+" with "+checks.Name(p.ProfileGroup))
@@ -852,6 +852,48 @@ func review(ctx context.Context, in ReviewInput) (*Report, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// shownPlaces is how many addresses a finding names.
+const shownPlaces = 3
+
+// addressesOf says which addresses the destinations of a rule have on which it lets the internet in to these services. It
+// starts with a space. Most servers are behind a virtual IP, which the review doesn't read, so it says where that is.
+func (in ReviewInput) addressesOf(rule *rules.Rule, services []rules.Service) string {
+	var known, others []string
+	for i, objects := range []map[string]AddressObject{in.Addresses, in.Addresses6} { // the paths have the same order
+		one := *rule
+		one.Paths = rule.Paths[i : i+1]
+		to := one.Paths[0].To
+		if open, _, _ := one.LetsIn(services); open != yes || to.All || to.Not || to.Makers || objects == nil {
+			continue
+		}
+		_, nameless := objects[""] // it can be any of those that are missing
+		for _, name := range to.Names {
+			o, there := objects[name]
+			switch {
+			case name == "none": // FortiOS's own, and nothing is behind it
+			case !there && !nameless:
+				others = append(others, checks.Name(name))
+			case there && !o.unclear && len(o.ranges) == 1:
+				address := o.ranges[0].From.String()
+				if last := o.ranges[0].To; last != o.ranges[0].From {
+					address += " to " + last.String()
+				}
+				known = append(known, checks.Name(name)+" is "+address)
+			}
+		}
+	}
+	says := func(list []string, end string) string {
+		if len(list) == 0 {
+			return ""
+		}
+		if more := len(list) - shownPlaces; more > 0 {
+			list = append(list[:shownPlaces:shownPlaces], fmt.Sprintf("and %d more", more))
+		}
+		return " " + strings.Join(list, ", ") + end
+	}
+	return says(known, ".") + says(others, ": no address object, most likely a virtual IP. The address inside is on the FortiGate under Virtual IPs, and in list_nat_rules.")
 }
 
 // unscheduled reports whether a policy has a schedule that could not be read.

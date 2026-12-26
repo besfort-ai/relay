@@ -214,7 +214,7 @@ func (c *Connector) lists() []*sdk.Tool {
 				return r.Page(ctx, a)
 			}),
 		sdk.MustTool("list_directory_users", "List Active Directory users",
-			forDirectories+"Lists users with their state, last sign-in and password age, sorted by name, in pages: total counts all matches and more says whether another page follows. Filters: text, disabled, locked, never signed in, inactive for some days, password never expires.",
+			forDirectories+"Lists users with their state, last sign-in and password age, sorted by name, in pages: total counts all matches and more says whether another page follows. Filters: text, disabled, locked, never signed in, inactive for some days, password never expires. It doesn't show groups: list_privileged_accounts has the accounts with admin rights.",
 			sdk.Read, func(ctx context.Context, a UserArgs) (any, error) {
 				if err := tooManyDays(a.InactiveDays); err != nil {
 					return nil, err
