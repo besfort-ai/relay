@@ -48,9 +48,7 @@ There are two ways to say which certificate is the right one:
   certutil -encode company-ca.cer company-ca.pem
   ```
 
-  Copy `company-ca.pem` to the relay's computer, into the folder of the config. `besfort init` in step 3 names it. For a
-  service on Linux, that is `/etc/besfort/relay`, and the service has to be able to read the file:
-  `sudo chmod 644 /etc/besfort/relay/company-ca.pem`.
+  Take `company-ca.pem` along to the relay's computer. In step 3, it goes into the folder of the config.
 - **`pin_sha256`**: the fingerprint of this one certificate. Get it with
   `besfort fingerprint ldaps://dc1.example.lan`, and compare it with the server itself. In PowerShell on the domain
   controller, as Administrator:
@@ -86,7 +84,8 @@ FortiGate. Put the domain next to it, or without it:
 }
 ```
 
-`dpapi:` is for Windows. On macOS, write `"credential": "keychain:ad-office"`. For Linux, see below.
+`dpapi:` is for Windows. On macOS, write `"credential": "keychain:ad-office"`. For Linux, see below. On Windows and macOS, and on Linux
+to try it in a terminal, copy `company-ca.pem` into the folder of this config now.
 
 Store the password on the relay machine, with the same words as in the config, then check:
 
@@ -106,6 +105,12 @@ The [FortiGate guide](fortigate-setup.md#2-rest-api-admin) has the details.
 ```sh
 sudo /usr/local/bin/besfort init
 sudo /usr/local/bin/besfort secret set systemd:ad-office
+```
+
+With a `ca_file`, copy it there too, in the folder where it is. The service has to be able to read it:
+
+```sh
+sudo install -m 644 company-ca.pem /etc/besfort/relay/
 ```
 
 `besfort check` on its own can't read the password then. One of these pages has the right command, so go on there:
