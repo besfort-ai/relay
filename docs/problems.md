@@ -16,7 +16,7 @@ again: each try with a wrong password counts.
 | What you see | Why | What to do |
 |---|---|---|
 | macOS or Windows warns you, or refuses to start it | The programs have no signature from Apple or Microsoft | [Check that it is the file we built](start.md#1-download). Then allow it. macOS: System Settings > Privacy & Security > [Open Anyway](https://support.apple.com/en-us/102445). Windows: right-click the downloaded zip, Properties, tick Unblock, and [unpack and copy it again](start.md#2-unpack) |
-| `besfort: command not found` | The terminal doesn't know the folder of the program | Write the whole path, or [add the folder to your `PATH`](../README.md#install) |
+| `besfort: command not found`, or PowerShell says that it doesn't know `besfort` | The terminal doesn't know the folder of the program | On Windows, type the line with [`Set-Alias`](start.md#2-unpack) in each new window. Elsewhere, write the whole path or [add the folder to your `PATH`](../README.md#install) |
 | `config: open ...: no such file or directory`, on Windows `The system cannot find ...` | There is no config yet, or it is in another place | Run `besfort init`, or name the file with `--config`. As root, and on Windows as Administrator, the relay looks [in another folder](claude-desktop.md#where-things-are) |
 | `the code was not used, because there is no config` | `besfort connect` needs the config first | Run `besfort init`, enter your devices, and run the same command again. The code is still good, as long as its time isn't over |
 | `line 5: ...` behind the name of the config | There is a mistake in this line of the config, and the message says which | Correct it, and run `besfort check` again |

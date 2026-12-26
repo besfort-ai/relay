@@ -7,8 +7,8 @@ knows what every switch can tell, and nothing that only the maker's own pages sh
 SNMP and LLDP services of a Linux computer. No real switch was read yet, so compare the first
 answers with the switch.
 
-No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, write
-`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`.
+No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, type
+the line with `Set-Alias` from step 2 in each new window, also in one that you open as administrator.
 
 You need the address of the switch, a sign-in as its administrator, and the computer that runs the relay. That
 computer must reach the switch on UDP port 161.

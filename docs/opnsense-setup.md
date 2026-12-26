@@ -14,8 +14,8 @@ the [public source](https://github.com/opnsense/core). Nobody has used it on a f
   aliases, they could read the sign-in that is saved for a web page which fills an alias. The relay leaves
   both out. With the rights for VPN they could also end VPN connections. Keep the key as safe as a password.
 
-No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, write
-`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`.
+No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, type
+the line with `Set-Alias` from step 2 in each new window, also in one that you open as administrator.
 
 ## 1. The user and the key
 

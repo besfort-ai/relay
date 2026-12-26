@@ -6,6 +6,10 @@ and a computer that reaches its admin page. For a [switch](switch-setup.md), an 
 [UniFi console](unifi-setup.md) (not in v0.3.1). A
 [Veeam backup server](veeam-setup.md) needs a newer relay than v0.3.1, and its guide says how to get it.
 
+**One FortiGate, and you want to ask in Claude Desktop** on a Mac or on Windows? Then there is a shorter way,
+[the extension](claude-desktop-extension.md). It needs no config file and no program to install. Nobody has tried it in Claude Desktop
+yet. Choose before step 3, because both ways need the key, and the FortiGate shows it once.
+
 ## 1. Download
 
 Take the file for your system from the [latest release](https://github.com/besfort-ai/relay/releases/latest):
@@ -16,6 +20,11 @@ Take the file for your system from the [latest release](https://github.com/besfo
 | Mac with an Apple chip | `macos-arm64.tar.gz` |
 | Mac with an Intel chip | `macos-amd64.tar.gz` |
 | Linux | `linux-amd64.tar.gz` (`linux-arm64.tar.gz` for ARM). There are [packages](linux-packages.md) too, `.deb` and `.rpm` |
+
+**Which one is mine?** On Windows, [Settings > System > About](https://support.microsoft.com/en-us/windows/32-bit-and-64-bit-windows-frequently-asked-questions-c6ca9541-8dce-4d48-0415-94a3faa2e13d)
+says it next to "System type". With ARM in it, take `arm64`. For every other PC it is `amd64`, also with a processor from Intel. On a Mac,
+[Apple menu > About This Mac](https://support.apple.com/en-us/116943) has a line "Chip" with an Apple chip, and a line "Processor"
+with one from Intel.
 
 In the commands on this page, `FILE` is the whole name of that file, for example `besfort-v0.3.1-windows-amd64.zip`.
 
@@ -54,12 +63,25 @@ New-Item -ItemType Directory -Force "C:\Program Files\Besfort"
 Copy-Item .\FOLDER\besfort.exe "C:\Program Files\Besfort"
 ```
 
-Close that window. For the next steps use a normal PowerShell, and write
-`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`. The first command of step 4 is then:
+Close that window. For the next steps open a normal PowerShell and type this. The first line lets you write `besfort` as on this
+page, until you close the window. So type it again in each new one:
 
 ```powershell
-& "C:\Program Files\Besfort\besfort.exe" init
+Set-Alias besfort "C:\Program Files\Besfort\besfort.exe"
+besfort --version
 ```
+
+It answers with `besfort` and the version. If Windows stops it: did you tick Unblock before you unpacked the zip? If not, do it now,
+and then the whole step 2 again.
+
+**macOS:** open [Terminal](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac)
+(click Spotlight in the menu bar and type "Terminal"), and go to the folder of the download, usually with `cd ~/Downloads`. `sudo` asks for
+the password of your Mac and shows nothing while you type.
+
+**The first start of `besfort` on a Mac can bring a warning,** because the file has no signature from Apple. If you checked the file as in
+step 1, don't move it to the Trash. Close the warning, open System Settings > Privacy & Security, scroll down and click
+[Open Anyway](https://support.apple.com/en-us/102445). Then run `besfort --version` again. The warning comes once more, now with a
+button "Open".
 
 **macOS and Linux,** in the folder of the download. `FOLDER` is the name of the file without `.tar.gz`:
 
@@ -70,12 +92,7 @@ sudo install -m 755 FOLDER/besfort /usr/local/bin/besfort
 besfort --version
 ```
 
-The files for Windows and macOS have no signature from Microsoft or Apple, so both systems may stop
-the first start. Check the file as in step 1 before you go on.
-
-- macOS: open System Settings > Privacy & Security, scroll down and click
-  [Open Anyway](https://support.apple.com/en-us/102445). Then run `besfort --version` again.
-- Windows: did you tick Unblock before you unpacked the zip? If not, do it now, and then the whole step 2 again.
+It answers with `besfort` and the version.
 
 ## 3. Create a key on the FortiGate
 
@@ -120,16 +137,18 @@ In `nano`, Ctrl+O and Enter save the file, and Ctrl+X closes it.
 
 ## 5. Store the key and check
 
-**macOS:** this asks for the key twice and puts it into your keychain.
+**macOS:** this asks for the key twice and puts it into your keychain. You don't see it while you paste. No message at the end
+means that it is stored.
 
 ```sh
 besfort secret set keychain:fortigate-fw1
 ```
 
-**Windows:** this asks for the key and stores it encrypted. Only programs that run as you can read it.
+**Windows:** this asks for the key and stores it encrypted. Only programs that run as you can read it. You don't see it while you
+paste. When it is stored, a line that begins with "Stored for" says so.
 
 ```powershell
-& "C:\Program Files\Besfort\besfort.exe" secret set dpapi:fortigate-fw1
+besfort secret set dpapi:fortigate-fw1
 ```
 
 **Linux:** in a terminal, the relay takes the key from this terminal and stores it nowhere. So you enter it again in each new
@@ -183,6 +202,7 @@ the terminal and everything you started from it on Linux. On macOS and Windows, 
 
 - **Linux:** follow [the page for Linux](linux-ai-client.md). It takes some minutes more, and then the assistant can ask, but
   not read the key.
+- **macOS and Windows,** for Claude Desktop: [these steps](claude-desktop.md#claude-desktop).
 - **macOS,** for Claude Code:
 
   ```sh
@@ -192,19 +212,20 @@ the terminal and everything you started from it on Linux. On macOS and Windows, 
 Only a short try on Linux, with a key that the assistant may read? Then use the command for macOS, open a new terminal, enter
 the key there as in step 5, and start `claude` in it.
 
-For Claude Desktop, Windows and other clients, see [Connect an AI client](claude-desktop.md). Then ask:
-"What should we fix first on our firewall?"
+For all other clients, see [Connect an AI client](claude-desktop.md). Then ask:
+"What should we fix first on our firewall?" The answer should name the same points as `besfort review` in step 6.
 
 What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
 
 ## Remove it
 
-1. Take it out of your AI client, for Claude Code with `claude mcp remove besfort`. Then delete the program: on macOS and
+1. Take it out of your AI client: for Claude Code with `claude mcp remove besfort`, for Claude Desktop take the part `"besfort": { ... }`
+   out of [its settings file](claude-desktop.md#claude-desktop). Then delete the program: on macOS and
    Linux `sudo rm /usr/local/bin/besfort`, on Windows the folder `C:\Program Files\Besfort`. The download and the
    unpacked folder hold a copy of it, so delete them too.
 2. Delete the folder `besfort` in the path that `init` named (on Windows `%LOCALAPPDATA%\Besfort`). It holds the
    config and, if you didn't move it, the audit file. Copy that one first if you want to keep it.
-3. Delete the stored key. On Windows it was in the folder of step 2. On macOS, open Keychain Access and search
+3. Delete the stored key. On Windows it was in the folder of point 2, so it is gone. On macOS, open Keychain Access and search
    for `besfort`. On Linux nothing was stored: close the terminal.
 4. Delete the API admin on the FortiGate.
 
