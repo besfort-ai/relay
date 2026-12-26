@@ -564,8 +564,10 @@ func send(t *testing.T, w wire, what string) {
 }
 
 func TestBrokenMessages(t *testing.T) {
-	s := newSite(t)
-	s.relay(t)
+	// Only the message may end a connection here, and not a computer that stands still for a moment.
+	const silence = 20 * time.Second
+	s := newSite(t, func(s *Server) { s.times.silence = silence })
+	s.relay(t, func(r *Relay) { r.times.silence = silence })
 	good := s.next(t)
 	for _, what := range []string{"endless", "binary", "huge", "5 KB", "deep", "", "null", `{"kind":"auth"}`, `{"kind":"hello","version":"1"}`} {
 		// From a stranger to the server.
