@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/besfort-ai/relay/connectors/opnsense"
+	mock "github.com/besfort-ai/relay/mock/opnsense"
 )
 
 // Somebody can ask for one kind of finding.
@@ -50,5 +51,19 @@ func TestReviewOneCheck(t *testing.T) {
 	}
 	if _, err := call(t, conn, "review_firewall", `{"check":"FGT-001"}`); err == nil || !strings.Contains(err.Error(), "no check with this ID. It has OPN-001, ") || strings.Contains(err.Error(), "FGT") {
 		t.Errorf("a check of something else: %v", err)
+	}
+}
+
+// A rule that OPN-004 names is no finding of the three checks before it, and the answer about one of them says so.
+func TestOneCheckNamesTheOneThatComesFirst(t *testing.T) {
+	sim, conn, _, _ := start(t, 0, nil)
+	same := object{"interface": "lan", "%interface": "LAN", "protocol": "TCP", "source_net": "lan", "destination_net": "any", "destination_port": "443"}
+	sim.Answers[rulesAt] = []any{mock.Rule(1, "400000", same), mock.Rule(2, "400000", same), ownRule}
+	for _, c := range opnsense.Checks.Checks {
+		r, _ := review(t, conn, `{"check":"`+c.ID+`"}`)
+		says := strings.HasSuffix(r.Notes[0], "Ask for OPN-004 too.")
+		if want := c.ID == "OPN-001" || c.ID == "OPN-002" || c.ID == "OPN-003"; says != want {
+			t.Errorf("%s: %s", c.ID, r.Notes[0])
+		}
 	}
 }
