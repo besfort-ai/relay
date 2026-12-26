@@ -104,6 +104,15 @@ var uuid = regexp.MustCompile(`^` + uuidForm + `$`)
 
 const uuidForm = `[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`
 
+// hiddenName is in every answer to a search, so that it says nothing about one of the entries.
+const hiddenName = "A name that the relay hides can't be found."
+
+// named says whether a name has this text in it. A hidden name can't be found, because a hit would tell what is in it.
+func (c *Client) named(ctx context.Context, name, search string) bool {
+	clean, reason := guard.Text(ctx, name)
+	return reason == "" && strings.Contains(strings.ToLower(guard.HideIn(ctx, c.hide).Text(clean)), strings.ToLower(search))
+}
+
 func (c *Client) machines(ctx context.Context, search string, offset, limit int) (*Machines, error) {
 	k, err := c.clock(ctx)
 	if err != nil {
@@ -118,17 +127,13 @@ func (c *Client) machines(ctx context.Context, search string, offset, limit int)
 	case len(all) == 0:
 		more = append(more, "The server names no machine with a backup. That doesn't prove that there is none: maybe the application of the relay may not see it.")
 	case search != "":
-		all = slices.DeleteFunc(all, func(o object) bool {
-			// A hidden name can't be found, because a hit would tell what is in it.
-			clean, reason := guard.Text(ctx, o.Name)
-			return reason != "" || !strings.Contains(strings.ToLower(guard.HideIn(ctx, c.hide).Text(clean)), strings.ToLower(search))
-		})
+		all = slices.DeleteFunc(all, func(o object) bool { return !c.named(ctx, o.Name, search) })
 		if len(all) == 0 {
 			more = append(more, "No name in the list has this text. That doesn't prove that the machine has no backup: maybe it has another name there.")
 		}
 	}
-	if search != "" { // always, so that it says nothing about one of them
-		more = append(more, "A name that the relay hides can't be found.")
+	if search != "" {
+		more = append(more, hiddenName)
 	}
 	slices.SortFunc(all, func(a, b object) int {
 		return cmp.Or(a.urgent()-b.urgent(), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))

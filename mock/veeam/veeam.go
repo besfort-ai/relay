@@ -42,6 +42,8 @@ type Server struct {
 	// Objects are the machines in the backups, and Copies what each of them has, by its ID, the oldest first.
 	Objects []Object
 	Copies  map[string][]Object
+	// Storage are the places where the backups are.
+	Storage []Object
 	// Lasts is how many seconds a token is good for.
 	Lasts int
 }
@@ -78,6 +80,12 @@ func New(secret string) *Server {
 			ObjectID(4): {Copy(4, "2026-12-25T02:30:00+01:00", nil)},
 			ObjectID(5): {Copy(5, "2026-12-24T03:00:00+01:00", Object{Incomplete: true})},
 		},
+		Storage: []Object{
+			Place(0, "Storage in the cellar", 4000.5, 999.9, Object{"usedSpaceGB": 2500}),
+			Place(1, "Second building", 2000, 100, Object{"type": "LinuxHardened", "usedSpaceGB": 1500}),
+			Place(2, "Far away", 0, 0, Object{"type": "S3Compatible", "usedSpaceGB": 512.5}),
+			Place(3, "Old disk", 500, 400, Object{"usedSpaceGB": 90, "isOnline": false, "isOutOfDate": true}),
+		},
 	}
 }
 
@@ -104,6 +112,14 @@ func Copy(n int, created string, fields Object) Object {
 	return with(fields, Object{
 		"id": id(7000 + n), "name": "not the name of the machine", "type": "Increment", "platformName": "HyperV", "platformId": id(0), "backupId": id(5000),
 		"creationTime": created, "malwareStatus": "Clean", "allowedOperations": []string{}, "backupFileId": id(8000),
+	})
+}
+
+// Place is an entry of the list of storage. fields replace the usual ones.
+func Place(n int, name string, capacity, free float64, fields Object) Object {
+	return with(fields, Object{
+		"id": id(900 + n), "name": name, "type": "WinLocal", "description": "Made by OFFICE\\not-asked-for", "hostId": id(800), "hostName": "not-asked-for.example.lan",
+		"path": "X:\\not-asked-for", "capacityGB": capacity, "freeGB": free, "usedSpaceGB": 700, "isOnline": true, "isOutOfDate": false,
 	})
 }
 
@@ -228,6 +244,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		say(http.StatusOK, page(s.Objects, q))
+	case "/api/v1/backupInfrastructure/repositories/states":
+		if q.Get("orderColumn") != "Name" || q.Get("orderAsc") != "true" {
+			refuse(http.StatusBadRequest, "UnexpectedContent")
+			return
+		}
+		say(http.StatusOK, page(s.Storage, q))
 	case "/api/v1/restorePoints":
 		if q.Get("orderColumn") != "CreationTime" || q.Get("orderAsc") != "false" {
 			refuse(http.StatusBadRequest, "UnexpectedContent")

@@ -48,6 +48,7 @@ const (
 	runsPath    = "/api/v1/taskSessions"
 	objectsPath = "/api/v1/backupObjects"
 	copiesPath  = "/api/v1/restorePoints"
+	storagePath = "/api/v1/backupInfrastructure/repositories/states"
 )
 
 // readPaths are the only addresses the relay reads, each with all that may stand behind the ? there.
@@ -57,6 +58,7 @@ var readPaths = map[string]*regexp.Regexp{
 	runsPath:    regexp.MustCompile(`^createdAfterFilter=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}%3A[0-9]{2}%3A[0-9]{2}(%2B|-)[0-9]{2}%3A[0-9]{2}&limit=200&orderAsc=true&orderColumn=CreationTime&skip=[0-9]{1,5}&typeFilter=Backup$`),
 	objectsPath: regexp.MustCompile(`^limit=200&orderAsc=true&orderColumn=Name&skip=[0-9]{1,5}$`),
 	copiesPath:  regexp.MustCompile(`^backupObjectIdFilter=` + uuidForm + `&isCorruptedFilter=false&isIncompleteFilter=false&limit=1&orderAsc=false&orderColumn=CreationTime&skip=0$`),
+	storagePath: regexp.MustCompile(`^limit=200&orderAsc=true&orderColumn=Name&skip=[0-9]{1,5}$`),
 }
 
 // The sign-in is the only request that doesn't just read. It makes a token that ends by itself, and changes nothing else.
@@ -67,7 +69,7 @@ const (
 
 var (
 	// ErrNotReadOnly means that something else than the sign-in or reading was about to be sent to the server.
-	ErrNotReadOnly = errors.New("veeam: only the sign-in and reading the clock, the jobs, their runs and the copies are allowed (read-only connector)")
+	ErrNotReadOnly = errors.New("veeam: only the sign-in and reading the clock, the jobs, their runs, the copies and the storage are allowed (read-only connector)")
 	// ErrIncomplete means that the server sent less than a whole answer.
 	ErrIncomplete = errors.New("the answer is not complete")
 
