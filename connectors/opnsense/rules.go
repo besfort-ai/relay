@@ -49,6 +49,7 @@ type Rule struct {
 	marks           bool     // it sets a tag, and another rule can ask for that
 	forGroup        bool     // it stands among the rules for groups of interfaces
 	receivedOn      []string // as OPNsense writes it
+	ids             []string // of its interfaces, in the order of the names, and none in the old form
 	rest            []string // settings that no check looks at, and that still say what happens to the traffic
 }
 
@@ -174,6 +175,8 @@ func (r *row) rule(place int) Rule {
 	out.NotSources, out.NotDestinations = but(r.SourceNot, out.Sources), but(r.DestinationNot, out.Destinations)
 	if out.Interfaces == nil {
 		out.Interfaces = split(r.Interface) // the old form has the names there
+	} else {
+		out.ids = split(r.Interface)
 	}
 	switch strings.ToLower(string(r.IPProtocol)) { // the old form has the word for people
 	case "inet", "ipv4":

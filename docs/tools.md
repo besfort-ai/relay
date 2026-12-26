@@ -222,10 +222,35 @@ number, these checks have no answer. A description that may hold a password is n
 | `get_device_status` | `diagnostics/system/system_information`, `routes/gateway/status` | Version, and do the gateways work? |
 | `list_interfaces` | `interfaces/overview/interfaces_info` | Interfaces with addresses, VLAN and state |
 | `list_firewall_rules` | `firewall/filter/search_rule` | Which rules are there, in which order, and how many packets did each count? |
+| `find_deciding_rule` | version, rules, port forwards, aliases and interfaces, and the state of the gateways when a rule has one | Which rule decides about traffic from one address to another? **Not in v0.4.0** |
 | `list_nat_rules` | `firewall/d_nat/search_rule` | Which port forwards are there, where do they lead, and does one let traffic in without a rule? |
 | `list_address_objects` | `firewall/alias/search_item` | What is behind the name of an alias? |
 | `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md). With `check`: only one of them, such as `OPN-004`. |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
+
+**`find_deciding_rule` reads the rules, not the traffic.** First it looks whether a port forward gives the traffic another
+destination. Then it goes through the rules as OPNsense does: the first one with "quick" that fits decides, and when there is none,
+the last one without. The rules that OPNsense makes itself count too. Rules that may fit and would come first are in
+`may_come_first`, each with what the relay can't tell. The result is `pass`, `block` or `reject` only when all of these lead to the
+same. In all other cases, it is `not known`.
+
+- It takes one IP address on each side, a port, and TCP or UDP. ICMP, such as ping, is not in it.
+- An interface that nobody names is the one with the address in its own network. The relay doesn't read routes, so for the internet
+  or a network behind a VPN somebody has to name the interface. That isn't possible for a VPN whose interface nobody assigned in
+  OPNsense, such as OpenVPN and IPsec usually are: the relay can't say which rule decides about traffic from there.
+- It can't tell whether these rules fit: one for a group of interfaces, with a schedule, a port of the sender, a tag or another
+  limit, with an alias whose addresses the relay doesn't know, or with a gateway that is down.
+- A rule with a gateway sends the traffic there, whatever the routes say, also when it is for the firewall itself, such as a
+  question to its name server. The answer says so.
+- A port forward for another interface counts here too when NAT reflection is on. If the port forward leaves that to the setting
+  of the whole firewall, which the relay doesn't see, the result is `not known`. The same goes for an interface with a gateway in
+  its network, because OPNsense leaves out some of them.
+- OPNsense keeps computers out after too many failed sign-ins, with a list of its own. While such a list is empty, the relay
+  takes it as empty, and `decision_note` names it. When somebody is in it, the relay can't see who.
+- A rule for traffic that leaves the firewall can stop what came in. When there is one that may fit, the result is `not known`.
+  Such a rule usually sees the address of the firewall as the sender, so its sources don't decide here.
+- It doesn't see one-to-one NAT. Suricata and other programs on the firewall can still stop what a rule allows.
+- It counts a change that somebody saved, but didn't apply yet.
 
 If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first.
 
