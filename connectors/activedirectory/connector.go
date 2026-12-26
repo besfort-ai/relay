@@ -41,6 +41,9 @@ func (c *Connector) client(name string) (*Client, error) {
 		}
 		names = append(names, cl.Name())
 	}
+	if name != "" {
+		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(names, ", "))
+	}
 	return nil, fmt.Errorf("pass device, one of the configured domains: %s", strings.Join(names, ", "))
 }
 

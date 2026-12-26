@@ -6,7 +6,6 @@ package snmp
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"math/rand/v2"
 	"slices"
 )
@@ -29,7 +28,7 @@ func (s *Session) askV3(id int64, pdu []byte) ([]Row, error) {
 		}
 		known := s.known(e)
 		if errors.Is(err, ErrNoAnswer) && !known {
-			return nil, fmt.Errorf("%w. It told its id before, so check the second password and its method: some devices say nothing when they can't decrypt a request", err)
+			return nil, silentError{"the device did not answer in time. It told its id before, so check the second password and its method: some devices say nothing when they can't decrypt a request"}
 		}
 		if !errors.Is(err, errOutOfStep) {
 			return rows, err

@@ -741,9 +741,9 @@ func TestWhichDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for args, want := range map[string]string{`{}`: "office, lab", `{"device":"nowhere"}`: "office, lab", `{"device":"lab"}`: ""} {
+	for args, want := range map[string]string{`{}`: "pass device, one of the configured domains: office, lab", `{"device":"nowhere"}`: `unknown device "nowhere"; configured: office, lab`, `{"device":"lab"}`: ""} {
 		_, err := call[activedirectory.Domain](l, two, "get_directory_domain", args)
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), "pass device, one of the configured domains: "+want)) {
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v", args, err)
 		}
 	}

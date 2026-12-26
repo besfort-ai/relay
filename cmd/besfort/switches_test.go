@@ -283,11 +283,14 @@ func TestSettingsOfASwitch(t *testing.T) {
 		t.Errorf("review with a table that stops: %d %s %s", code, out, errOut)
 	}
 	says.Store(whole)
-	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code != 3 || !strings.Contains(out, "## Could not be checked, or only in part\n\n- SW-002, ") || !strings.Contains(errOut, "some checks have no answer") {
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw1"); code != 3 || !strings.Contains(out, "## Could not be checked, or only in part\n\n- SW-002, ") || !strings.HasPrefix(errOut, "note: the report is there, but some checks have no answer") {
 		t.Errorf("review with a gap: %d %s %s", code, out, errOut)
 	}
 	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sw2"); code != 1 || out != "" || !strings.Contains(errOut, "sw2") {
 		t.Errorf("review of a switch that is silent: %d %s %s", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "--config", cfg, "review", "--device", "sv1"); code != 1 || !strings.Contains(errOut, `unknown device "sv1"; these can be reviewed: sw1, sw2`) {
+		t.Errorf("a typo in the name: %d, %s", code, errOut)
 	}
 	if _, errOut, code := runCLI(t, "--config", cfg, "review"); code != 1 || !strings.Contains(errOut, "pass --device with a name that can be reviewed: sw1, sw2") {
 		t.Errorf("review without a name: %d %s", code, errOut)

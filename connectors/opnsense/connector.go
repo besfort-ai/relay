@@ -43,6 +43,9 @@ func (c *Connector) client(ctx context.Context, name string) (*Client, error) {
 		}
 		names = append(names, cl.name)
 	}
+	if name != "" {
+		return nil, fmt.Errorf("unknown device %q; configured: %s", name, strings.Join(names, ", "))
+	}
 	return nil, fmt.Errorf("pass device, one of the configured OPNsense firewalls: %s", strings.Join(names, ", "))
 }
 

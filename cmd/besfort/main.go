@@ -194,6 +194,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		global.Usage()
 		return 2
 	}
+	if gaps := new(gapsError); errors.As(err, gaps) {
+		fmt.Fprintln(stderr, "note:", err)
+		return 3
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		if rest[0] == "check" {
@@ -876,7 +880,7 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		return err
 	}
 	if gaps > 0 {
-		return incompleteError{errors.New("some checks have no answer or one with gaps; the report says which and why")}
+		return gapsError{errors.New("the report is there, but some checks have no answer or one with gaps; the report says which and why")}
 	}
 	return nil
 }
@@ -1000,8 +1004,14 @@ func (d devices) review(name string) (*review, error) {
 	if len(all) == 0 {
 		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, an OPNsense, a switch and an Active Directory")
 	}
+	if name != "" {
+		return nil, fmt.Errorf("unknown device %q; these can be reviewed: %s", name, strings.Join(names, ", "))
+	}
 	return nil, fmt.Errorf("pass --device with a name that can be reviewed: %s", strings.Join(names, ", "))
 }
+
+// gapsError says that there is a report, and that some of its checks could not be done, or not completely.
+type gapsError struct{ error }
 
 // incompleteError is an error of a review that would have gaps.
 type incompleteError struct{ error }

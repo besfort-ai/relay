@@ -28,7 +28,7 @@ var (
 	// ErrIncomplete says that a part of the answer is missing, so none of it is used.
 	ErrIncomplete = errors.New("the answer is not complete")
 	// ErrNoAnswer says that the device sent nothing in time.
-	ErrNoAnswer = errors.New("the device did not answer in time")
+	ErrNoAnswer = errors.New("the device did not answer in time; check its address, the network in between, and whether it lets this computer in")
 )
 
 // Config says how to reach one device.
@@ -106,6 +106,12 @@ func NewClient(cfg Config) (*Client, error) {
 func newClient(cfg Config) *Client {
 	return &Client{cfg: cfg, maxRows: maxRows, maxBytes: maxBytes, manyRows: manyRows}
 }
+
+// silentError is an [ErrNoAnswer] that knows more about the reason.
+type silentError struct{ text string }
+
+func (e silentError) Error() string        { return e.text }
+func (e silentError) Is(target error) bool { return target == ErrNoAnswer }
 
 // Session is one run of questions to a device. It must not be used by several goroutines at once.
 type Session struct {
@@ -302,6 +308,9 @@ func exchange[T any](s *Session, message []byte, read func([]byte) (T, error)) (
 	}
 	if reason.error != nil {
 		return none, reason.error
+	}
+	if s.c.cfg.Community != "" {
+		return none, silentError{ErrNoAnswer.Error() + ". With a wrong community, a device says nothing either"}
 	}
 	return none, ErrNoAnswer
 }
