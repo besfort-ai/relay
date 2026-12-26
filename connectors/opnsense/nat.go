@@ -35,6 +35,8 @@ type NATRule struct {
 	InsidePorts  string `json:"inside_ports,omitempty"`
 	LetsIn       string `json:"lets_in,omitempty"` // see letsIn
 	Tagged       string `json:"tagged,omitempty"`
+
+	tag string // that it sets
 }
 
 // How a port forward gets through the firewall.
@@ -70,6 +72,7 @@ type natRow struct {
 	Pass            *text `json:"pass"`
 	Description     text  `json:"descr"`
 	Tagged          text  `json:"tagged"`
+	Tag             text  `json:"tag"`
 }
 
 // forwards reads all port forwards, also those that OPNsense makes itself.
@@ -112,7 +115,7 @@ func (r *natRow) rule(place int) NATRule {
 		NotApplied: strings.HasPrefix(string(r.Order), gone+".") || *r.Target == "" && !bool(r.Except), Automatic: bool(r.Automatic),
 		Interfaces: split(r.InterfaceNames), Protocol: orAny(r.Protocol),
 		Sources: orAnywhere(*r.SourceNet), Outside: orAnywhere(*r.DestinationNet),
-		Inside: string(*r.Target), LetsIn: r.letsIn(), Tagged: string(r.Tagged),
+		Inside: string(*r.Target), LetsIn: r.letsIn(), Tagged: string(r.Tagged), tag: string(r.Tag),
 	}
 	if out.Interfaces == nil {
 		out.Interfaces = split(r.Interface)

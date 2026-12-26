@@ -62,9 +62,7 @@ const (
 	elsewhere = "any other interface"
 )
 
-// translate returns the rules in the order in which they decide, and where each of them stands in all. cut says
-// that some hidden rules can be missing, because there are too many names.
-func translate(all []Rule, networks []Network, aliases []Alias) (common []rules.Rule, from []int, cut bool) {
+func newTranslator(networks []Network, aliases []Alias) *translator {
 	networks = slices.DeleteFunc(slices.Clone(networks), func(n Network) bool { return n.NotAssigned })
 	t := &translator{networks: networks, byName: map[string]*Network{}, byID: map[string]*Network{}, aliases: map[string]*Alias{}, sets: map[string]held{}, ports: map[string]portSet{}, inPort: map[string][]string{}, lists: map[string]rules.List{}}
 	for i := range networks {
@@ -74,6 +72,13 @@ func translate(all []Rule, networks []Network, aliases []Alias) (common []rules.
 	for i := range aliases {
 		t.aliases[aliases[i].Name] = &aliases[i]
 	}
+	return t
+}
+
+// translate returns the rules in the order in which they decide, and where each of them stands in all. cut says
+// that some hidden rules can be missing, because there are too many names.
+func translate(all []Rule, networks []Network, aliases []Alias) (common []rules.Rule, from []int, cut bool) {
+	t := newTranslator(networks, aliases)
 	for i := range all {
 		t.learn(&all[i])
 	}
@@ -355,6 +360,10 @@ func (t *translator) collect(name string, s *held, seen map[string]bool) {
 		s.exact, s.unclear = false, s.unclear || a == nil
 		return
 	}
+	if a.silent {
+		s.exact, s.unclear = false, true
+		return
+	}
 	switch a.Type {
 	case "host", "network", "networkgroup":
 	case "mac", "dynipv6host", "authgroup", "internal", "port": // never everybody
@@ -497,7 +506,7 @@ func (t *translator) collectPorts(port string, s *portSet, seen map[string]bool)
 	case a == nil && ok:
 		s.ranges = append(s.ranges, [2]int{from, to})
 	case seen[port]:
-	case a == nil || !a.Enabled:
+	case a == nil || !a.Enabled || a.silent:
 		s.exact = false
 	default:
 		seen[port] = true

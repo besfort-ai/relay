@@ -122,6 +122,7 @@ type Network struct {
 	DefaultWay  bool     `json:"default_route"`
 	NotAssigned bool     `json:"not_assigned,omitempty"`
 	outside     bool     // it gets its address from another network, such as that of a provider, or has none, as in a bridge
+	links       [2]text  // how it gets its address, for IPv4 and IPv6
 }
 
 // own reports whether an interface has a fixed address, one it made itself or none, or a part of the network of another one.
@@ -166,7 +167,7 @@ func (c *Client) networks(ctx context.Context) ([]Network, error) {
 			Name: r.Description, ID: r.Identifier, Device: r.Device, Enabled: r.Enabled, Status: r.Status,
 			Address: string(r.Address), Address6: string(r.Address6), VLAN: r.VLAN, Gateways: r.Gateways,
 			DefaultWay: slices.Contains(r.Routes, "default"), NotAssigned: r.Identifier == "",
-			outside: !own(r.Link) || !own(r.Link6),
+			outside: !own(r.Link) || !own(r.Link6), links: [2]text{r.Link, r.Link6},
 		}
 		for _, a := range slices.Concat(r.All4, r.All6) {
 			one := string(a.Address)

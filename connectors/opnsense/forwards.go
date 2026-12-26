@@ -25,6 +25,7 @@ func (r *Report) forwards(ctx context.Context, all []NATRule, made []Rule, netwo
 	for i := range aliases {
 		ports.aliases[aliases[i].Name] = &aliases[i]
 	}
+	var used []*NATRule    // those in list, after the rules that somebody made
 	last := map[int]bool{} // the places in list of the port forwards with a rule of their own
 	for i := range all {
 		f := &all[i]
@@ -48,10 +49,11 @@ func (r *Report) forwards(ctx context.Context, all []NATRule, made []Rule, netwo
 			one.OtherLimits = append(one.OtherLimits, notKnown)
 		}
 		last[len(list)] = f.LetsIn == ownRule
-		list = append(list, one)
+		list, used = append(list, one), append(used, f)
 	}
 	translated, from, _ := translate(list, networks, aliases)
 	var common []rules.Rule // only the port forwards that one rule alone doesn't stop
+	var places []int        // where they stand in list
 	for i, rule := range translated {
 		if from[i] < before {
 			continue
@@ -63,13 +65,16 @@ func (r *Report) forwards(ctx context.Context, all []NATRule, made []Rule, netwo
 			}
 			rule.Limited = rule.Limited || stopped == rules.CantTell
 		}
-		common = append(common, rule)
+		common, places = append(common, rule), append(places, from[i])
 	}
 	result, err := rules.Look(ctx, common, rules.Options{Checks: rules.Checks{OpensService: checkForward}, Words: forwardWords})
 	if err != nil {
 		return err
 	}
 	for _, f := range result.Findings {
+		if place := places[f.Place]; r.looker != nil {
+			r.looker.aboutForward(&f.Finding, used[place-before], &list[place])
+		}
 		r.Findings = append(r.Findings, f.Finding)
 	}
 	named := func(labels []string) string { return several("port forward", labels) }
