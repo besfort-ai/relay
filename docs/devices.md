@@ -3,8 +3,6 @@
 What the relay reads, and on what it was really tried. "Simulated" means a program of ours that answers
 like the device. It can have the same mistake as the relay, so it proves less than a real device.
 
-**Not in v0.3.1:** UniFi, Veeam, and which rule of a FortiGate decides.
-
 <!-- Made from the code by: make docs -->
 
 | Device | Made for | Tried on | Not tried |

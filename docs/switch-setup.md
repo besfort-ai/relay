@@ -265,7 +265,7 @@ have it, or the user may not read it. Then look at the read view of the user on 
   says so in `not_offered`
 - a neighbor's port for sure, when the switch doesn't tell all descriptions of its interfaces. Somebody can have typed
   the name of one port as the description of another one. The answer then has "the descriptions of some interfaces" in
-  `not_offered`, and the review says so at the ports with many devices. This is newer than v0.3.1
+  `not_offered`, and the review says so at the ports with many devices.
 - neighbors that don't use LLDP. On some switches LLDP is off at first
 
 ## Older switches: SNMPv2c

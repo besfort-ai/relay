@@ -2,10 +2,7 @@
 
 This page is about the relay as it is in the repository today.
 
-**Not in v0.3.1:** that a server can ask what a finding of a domain, an OPNsense or a switch is about, all about UniFi
-and Veeam, and which rule of a FortiGate decides.
-
-<!-- Is something here newer than the newest release? It belongs into the list above, in the order of the alphabet. Nothing newer? Take the list out. -->
+<!-- Is something here newer than the newest release? Write "**Not in v0.4.0:**" and a list here, in the order of the alphabet. -->
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory,
 OPNsense, UniFi and Veeam, as a local MCP server, and `besfort review` with a connected FortiGate or a
@@ -124,7 +121,7 @@ Nothing proves that a backup is complete or comes from your FortiGate. The revie
 | Broken, huge or endless messages | 4 KB before the relay is known, 465 KB to the relay, 2 MB to the server, 500 tools, 500 devices, 1 MB and 100 texts in a result. A message or a first request that does not end is cut off. A relay has one connection at a time: a new one ends the one before, and the relay's log says so | `TestBrokenMessages`, `TestBrokenAnswersEndTheCalls`, `TestSilence`, `TestManyEmptyEntriesTakeNoMemory`, `TestAnEndlessFirstRequest`, `TestARefusedConnectionEnds`, `TestARelayHasOneConnection`, `TestARelayHearsThatAnotherTookItsPlace`, `TestAConnectionThatHangsMakesRoom`, `FuzzParse` |
 | Too many or endless calls | 16 calls at a time and 2 minutes for a call. Each end keeps these limits by itself. On the relay, a call counts until it has stopped and its result is sent | `TestTheRelayKeepsTheLimits`, `TestACallKeepsItsPlace`, `TestTheServerKeepsTheLimits` |
 | An AI client asks for a device that the server doesn't let it read | The server names the allowed devices with the call. The relay checks them before any connector gets the call, fills in the device when only one is possible, never names another one, and withholds a result when a tool asks another device all the same. A tool that has no argument for the device is refused. The server sends such a call only to a relay that says it can do this, and drops an answer about another device. Who controls the server can still ask for every device | `TestOnlySomeDevices`, `TestAToolThatAsksAnotherDevice`, `TestACallForSomeDevices`, `TestAnOlderRelayGetsNoCallForSomeDevices` |
-| Someone guesses settings from what the relay says about a finding | For a review, a server can ask what each finding is about, such as `policy 3` or `user anna`, and gets a fingerprint of the settings that the check looked at. For a domain, an OPNsense and a switch, this is **not in v0.3.1**. A secret is mixed in that only this relay has, so nobody can try out values against it. An AI client on this computer never gets these fields, and through a server only when that server passes them on | `TestFindingsWithTheirObjects`, `TestObjectsOnlyForAServer`, `TestConnectASecondRelay`, `TestFingerprint` |
+| Someone guesses settings from what the relay says about a finding | For a review, a server can ask what each finding is about, such as `policy 3` or `user anna`, and gets a fingerprint of the settings that the check looked at. A secret is mixed in that only this relay has, so nobody can try out values against it. An AI client on this computer never gets these fields, and through a server only when that server passes them on | `TestFindingsWithTheirObjects`, `TestObjectsOnlyForAServer`, `TestConnectASecondRelay`, `TestFingerprint` |
 | An old call runs, or an old result arrives, after a cut | The relay cancels its calls when the connection ends and sends no late result. For each FortiGate, at most one question whose call was stopped goes on, only reading and only up to its time limit. Nobody gets its answer; it only shows the relay whether the key is right. The server keeps no calls for later | `TestALostConnectionEndsTheCalls`, `TestTheEndOfACallReachesTheDevice`, `TestAStoppedQuestionGoesOn` |
 
 A call from a server passes the same steps on the relay as a local one: rate limit, output guard and
