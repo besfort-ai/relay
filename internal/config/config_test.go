@@ -22,7 +22,9 @@ func write(t *testing.T, s string) string {
 
 func TestLoad(t *testing.T) {
 	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"},{"name":"fw2","url":"https://10.0.0.2","credential":"env:X","hide_users_and_public_addresses":true}],
-		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}]}`)
+		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}],
+		"veeam":[{"name":"backup","url":"https://backup.example.lan:9419","user":"urn:made-up:app","credential":"env:Z","ca_file":"veeam.pem"},
+			{"name":"backup2","url":"https://192.0.2.9:9419","user":"urn:made-up:app","credential":"env:Z","timeout_seconds":7}]}`)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +37,9 @@ func TestLoad(t *testing.T) {
 	}
 	if ad := c.ActiveDirectory[0]; ad.CAFile != filepath.Join(filepath.Dir(p), "ad.pem") || ad.Timeout() != 20*time.Second {
 		t.Errorf("active directory = %+v", ad)
+	}
+	if v := c.Veeam[0]; v.CAFile != filepath.Join(filepath.Dir(p), "veeam.pem") || v.Timeout() != 20*time.Second || c.Veeam[1].Timeout() != 7*time.Second || c.Devices() != 5 {
+		t.Errorf("veeam = %+v, %d devices", c.Veeam, c.Devices())
 	}
 	if c.MaxResultBytes() != 256<<10 {
 		t.Error("defaults wrong")
@@ -61,6 +66,12 @@ func TestRejects(t *testing.T) {
 		"password in config":                   `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X","password":"abc"}]}`,
 		"no user":                              `{"active_directory":[{"name":"a","url":"ldaps://1","credential":"env:X"}]}`,
 		"no key of an OPNsense":                `{"opnsense":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
+		"no ID for a Veeam":                    `{"veeam":[{"name":"a","url":"https://1","credential":"env:X"}]}`,
+		"no secret for a Veeam":                `{"veeam":[{"name":"a","url":"https://1","user":"b"}]}`,
+		"no address of a Veeam":                `{"veeam":[{"name":"a","user":"b","credential":"env:X"}]}`,
+		"pin and ca for a Veeam":               `{"veeam":[{"name":"a","url":"https://1","user":"b","credential":"env:X","pin_sha256":"x","ca_file":"y"}]}`,
+		"relay's own key for a Veeam":          `{"veeam":[{"name":"a","url":"https://1","user":"b","credential":"dpapi:besfort-relay"}]}`,
+		"secret of a Veeam in config":          `{"veeam":[{"name":"a","url":"https://1","user":"b","credential":"env:X","secret":"abc"}]}`,
 		"user without a domain":                `{"active_directory":[{"name":"a","url":"ldaps://1","user":"besfort","credential":"env:X"}]}`,
 		"one name for a firewall and a domain": `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"}],"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"}]}`,
 		"one account for two domains":          `{"active_directory":[{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"},{"name":"d","url":"ldaps://2","user":"B@c","credential":"env:X"}]}`,
@@ -71,6 +82,30 @@ func TestRejects(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		} else if name == "token in config" && !strings.Contains(err.Error(), "token") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A call names only the device, so a name is there once, whatever kind of device has it.
+func TestOneNameForTwoKinds(t *testing.T) {
+	entries := map[string]string{
+		"fortigate":        `{"name":"a","url":"https://1","credential":"env:X"}`,
+		"switches":         `{"name":"a","address":"1","allow_unencrypted_snmp_v2c":true,"community_credential":"env:X"}`,
+		"active_directory": `{"name":"a","url":"ldaps://1","user":"b@c","credential":"env:X"}`,
+		"opnsense":         `{"name":"a","url":"https://1","user":"b","credential":"env:X"}`,
+		"veeam":            `{"name":"a","url":"https://1","user":"b","credential":"env:X"}`,
+	}
+	for one, first := range entries {
+		if _, err := Load(write(t, `{"`+one+`":[`+first+`]}`)); err != nil {
+			t.Errorf("%s: %v", one, err)
+		}
+		for other, second := range entries {
+			if one == other {
+				continue
+			}
+			if _, err := Load(write(t, `{"`+one+`":[`+first+`],"`+other+`":[`+second+`]}`)); err == nil || !strings.Contains(err.Error(), "name used twice") {
+				t.Errorf("%s and %s: %v", one, other, err)
+			}
 		}
 	}
 }
@@ -172,8 +207,8 @@ func TestOpenBao(t *testing.T) {
 	if _, err := Load(write(t, `{`+sw+`}`)); err == nil || strings.Count(err.Error(), `no part "openbao"`) != 3 {
 		t.Errorf("switches without the part: %v", err)
 	}
-	// Nor to a domain controller or another firewall.
-	for _, list := range []string{"active_directory", "opnsense"} {
+	// Nor to a domain controller, another firewall or a backup server.
+	for _, list := range []string{"active_directory", "opnsense", "veeam"} {
 		entry := `"` + list + `":[{"name":"a","url":"https://dc1.example.lan","user":"b@example.lan","credential":"systemd:openbao","ca_file":"ca.pem"}]`
 		if _, err := Load(write(t, `{"openbao":{"url":"https://bao","credential":"systemd:openbao"},`+entry+`}`)); err == nil || !strings.Contains(err.Error(), "the one that opens OpenBao") {
 			t.Errorf("%s with the credential of OpenBao: %v", list, err)
@@ -259,7 +294,7 @@ func TestAFieldThatIsThereTwice(t *testing.T) {
 
 // A key that somebody pasted as the name of a device is in no message, whatever else is missing.
 func TestAKeyInPlaceOfTheName(t *testing.T) {
-	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense"} {
+	for _, kind := range []string{"fortigate", "switches", "active_directory", "opnsense", "veeam"} {
 		_, err := Load(write(t, `{"`+kind+`":[{"name":"Hunter2 Secret\u001b[31m"}]}`))
 		if err == nil || !strings.Contains(err.Error(), "name must be") || strings.Contains(err.Error(), "Hunter2") || strings.Contains(err.Error(), "\x1b") {
 			t.Errorf("%s: %q", kind, err)

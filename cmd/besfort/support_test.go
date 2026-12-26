@@ -27,6 +27,7 @@ import (
 	"github.com/besfort-ai/relay/mock/directory"
 	"github.com/besfort-ai/relay/mock/fortios"
 	"github.com/besfort-ai/relay/mock/opnsense"
+	"github.com/besfort-ai/relay/mock/veeam"
 )
 
 // supportFile runs the command in a new folder and returns what it wrote.
@@ -276,6 +277,47 @@ func TestSupportWithOPNsense(t *testing.T) {
 	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, OPNsense 26\\.7\\.11p3\n", "device 3": "    FAILED after ", "device 4": "    FAILED after ", "device 5": "    ok after [^\n]*, but its gateways could not be read\n"} {
 		if !regexp.MustCompile(device + ": OPNsense, [^\n]*\n" + want).MatchString(got) {
 			t.Errorf("%s without %q:\n%s", device, want, got)
+		}
+	}
+}
+
+// Nor does anything of a Veeam: its name, its address, the ID of the application, and what the server says.
+func TestSupportWithVeeam(t *testing.T) {
+	const secret = "zebra-right-7Hs2kW9c"
+	sim := veeam.New(secret)
+	sim.Time["timeZone"] = "zebra time"
+	srv := httptest.NewTLSServer(sim)
+	defer srv.Close()
+	t.Setenv("VEEAM_RIGHT", secret)
+	t.Setenv("VEEAM_WRONG", "zebra-wrong")
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	entry := func(name, key string) string {
+		return fmt.Sprintf(`{"name":%q,"url":%q,"user":%q,"credential":%q,"pin_sha256":%q}`, name, srv.URL, veeam.ID, key, devicetls.FormatPin(sum[:]))
+	}
+	cfg := labConfig(t)
+	edit(t, cfg, "}]}", `}],"veeam":[`+strings.Join([]string{entry("office", "env:VEEAM_RIGHT"), entry("company", "env:VEEAM_WRONG"), entry("north", "env:ZEBRA_NONE")}, ",")+"]}")
+	log, err := audit.Open(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = log.Append(audit.Event{Time: time.Now(), Tool: "get_device_status", Device: "office", Decision: audit.Allowed, Outcome: audit.Failed, Error: "veeam office: GET /api/v1/serverTime: HTTP 403: something refuses the request, although everybody may read the clock"})
+	if err = errors.Join(err, log.Close()); err != nil {
+		t.Fatal(err)
+	}
+	got := supportFile(t, cfg)
+	if len(sim.Tokens()) == 0 {
+		t.Error("nobody signed in, so this shows nothing about tokens")
+	}
+	holdsNone(t, got, append(sim.Tokens(), "zebra", "office", "company", "north", "127.0.0.1", "veeam_right", "veeam_wrong", veeam.ID)...)
+	for _, want := range []string{
+		"Devices, asked now: 4",
+		"device 2: Veeam, secret in env, fingerprint set, time limit 20 s\n    ok after ",
+		"veeam device 3: [...]: HTTP 401: the sign-in was refused; check the ID and the secret of the application, and whether the secret has expired",
+		"credential in env: there is no secret under this name",
+		"failed, get_device_status, device 2, 0 ms\n    veeam device 2: GET [...]: HTTP 403: something refuses the request, although everybody may read the clock",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing:\n%s", want, got)
 		}
 	}
 }

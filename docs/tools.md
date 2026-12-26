@@ -219,6 +219,15 @@ OPNsense sends at most 9,999 entries of a list. If there are more, the answer is
 `besfort review --device NAME` prints the whole review. If something could not be judged, such as a rule with an
 alias whose addresses come from the internet, the report starts with it, and the command ends with exit code 3.
 
+## Veeam Backup & Replication
+
+**Not in v0.3.1.** [Set up the application](veeam-setup.md) first. **Tested with a simulated server only.** No real Veeam server
+was read yet.
+
+| Tool | Reads | Answers |
+|---|---|---|
+| `get_device_status` | `/api/v1/serverTime` | Does the backup server answer, does it take the sign-in of the relay, and what does its clock say? Nothing about backups |
+
 ## Safety rules in the code
 
 - **Read-only, twice.** The relay refuses to load any tool marked as a write,
@@ -228,6 +237,9 @@ alias whose addresses come from the internet, the report starts with it, and the
   through, and only searches for attributes from a fixed list.
   For OPNsense, too, the requests are GET only, and only for nine addresses. OPNsense has no key that
   can only read, so this list is what keeps the relay from changing anything.
+  And for Veeam:
+  The relay only reads. To sign in at Veeam it sends one request, everything else are GET requests.
+  The code allows only this one sign-in, with its address and its content, and only one address to read.
 - **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
   Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The
   config file only says where. A key pasted into it is rejected.

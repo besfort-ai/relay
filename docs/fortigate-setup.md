@@ -323,13 +323,13 @@ the relay asks for the real name. The AI doesn't recognize a well-known address 
 tell that two public addresses are next to each other only when an object or a network holds both. The checks of `review_firewall` work with the real
 values, so they find the same as before. `besfort review` shows the real values, because you read it on your own computer.
 
-The setting is there for each FortiGate, and it is off if you leave it out. Switches, Active Directory and OPNsense
-don't have it, and neither has the extension for Claude Desktop. A Besfort server gets the same answers as the AI, and the
+The setting is there for each FortiGate, and it is off if you leave it out. Switches, Active Directory, OPNsense
+and Veeam don't have it, and neither has the extension for Claude Desktop. A Besfort server gets the same answers as the AI, and the
 list of devices without the public address. A network too large to say whose it is, such as `8.0.0.0/7`, stays as it is.
 
 An AI client that may run commands on this computer can start `besfort review` itself and read the real values there.
 
 ## What the relay never does
 
-It sends only `GET` requests, never passes the token in a URL, never follows
+It sends a FortiGate only `GET` requests, never passes the token in a URL, never follows
 redirects and never uses a proxy for device traffic.

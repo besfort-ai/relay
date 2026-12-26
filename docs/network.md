@@ -24,6 +24,7 @@ is in the [threat model](threat-model.md).
 |---|---|---|
 | Each FortiGate in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the key for this FortiGate |
 | Each OPNsense firewall in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS requests that only read, with the API key for this firewall |
+| Each Veeam backup server in the config. **Not in v0.3.1** | `check`, `support`, each call of a tool, and about once a minute with `run` | HTTPS: one request to sign in, with the ID and the secret of the relay's application, and otherwise requests that only read, with the token from the sign-in |
 | Each switch in the config | `check`, `support`, each call of a tool, and about once a minute with `run` | SNMP requests that only read. With SNMPv3 they are signed and encrypted, but the first question, for the device's id, and the user name can be read on the way. With SNMPv2c, which you have to allow for each switch, others on the way can read the community and every answer |
 | The domain controller of each Active Directory in the config | `check`, `review`, `support`, each call of a tool, and about once a minute with `run` | LDAPS: the sign-in of the account you made for the relay, and searches |
 | An address that you name | `fingerprint` | The start of an encrypted connection, HTTPS or LDAPS, to read the certificate. No key |
@@ -40,8 +41,8 @@ It makes no difference how you run the relay: with an AI client, connected to a 
 as [the extension for Claude Desktop](claude-desktop-extension.md). The extension only does the `fingerprint` step by itself
 while you have not entered one.
 
-For a firewall in front of the relay: allow it to reach the firewalls at the ports in the config, switches at UDP
-port 161 and domain controllers at TCP port 636, unless the config names another port, and the name server. If you use
+For a firewall in front of the relay: allow it to reach the firewalls and backup servers at the ports in the config, switches
+at UDP port 161 and domain controllers at TCP port 636, unless the config names another port, and the name server. If you use
 them, also your Besfort server or the company proxy, and OpenBao or Infisical. Nothing has to come in.
 
 `HTTPS_PROXY` can be set for the whole computer, so look there too. The relay uses it only on the way to the Besfort
@@ -71,6 +72,7 @@ request after the other:
 |---|---|
 | FortiGate | Status, rules, hits of the rules, VPN: 1 each. Addresses, services: 2 each. Interfaces: 3. Address translation: 6. Which rule decides (**not in v0.3.1**), where an object is used, and the whole review: 11 each |
 | OPNsense | Status, rules, interfaces, addresses, port forwards: 2 each. VPN: 4 |
+| Veeam (not in v0.3.1) | Status: 1, and 1 more to sign in, at first and then every 14 minutes |
 | Switch, SNMP | Power: 1. Status: 2. VLANs: 3. Hardware addresses, neighbors: 4 each. Interfaces: 8. Where a device is plugged in: 10. The whole review: 15. That is a switch with 25 ports. One with more needs more |
 | Domain controller | One sign-in each time, and searches. Domain, groups: 2. Users, computers: 3. Members of a group: 7. Who is an administrator: 24. The whole review: 30 |
 
@@ -78,11 +80,13 @@ request after the other:
 takes 11 requests, and reads about 4 MB. The review of a domain with 5,000 people takes 39 searches, and reads about 3 MB.
 
 **With a Besfort server,** the relay also looks about once a minute whether each device answers, day and
-night. That is 1 request to a FortiGate or an OPNsense, 2 to a switch, and 1 sign-in with 2 searches to a domain
-controller. All together it is less than 3 MB a day for each device.
+night. That is 1 request to a FortiGate, an OPNsense or a Veeam backup server, 2 to a switch, and 1 sign-in with 2 searches
+to a domain controller. At Veeam (not in v0.3.1), the relay also signs in about every 14 minutes.
+All together it is less than 3 MB a day for each device.
 
 When a domain controller refuses the account, the relay does not go on every minute. It tries the account only once more by
-itself, because a domain can lock it after some wrong tries.
+itself, because a domain can lock it after some wrong tries. At a Veeam backup server
+it does the same.
 
 **An AI often asks more than one question** before it answers you. The relay lets 60 of them through in a minute, or more
 when it has many devices. Another number goes into [`calls_per_minute`](problems.md#the-answers-look-odd) in the config.
@@ -119,7 +123,8 @@ you decide who gets it.
 
 A test starts the relay on Linux and watches which addresses the program asks the system for, also those of the libraries in
 it and of programs that it starts. It runs most of the commands and every tool for some seconds, with a FortiGate, an
-OPNsense firewall, two switches, a domain and a server on the same computer, all simulated. An address that isn't in the
+OPNsense firewall, two switches, a domain, a Veeam backup server and a Besfort server on the same
+computer, all simulated. An address that isn't in the
 config makes the test fail:
 [`TestNoOtherConnection`](../cmd/besfort/connections_linux_amd64_test.go).
 
