@@ -91,6 +91,7 @@ func (ts *Tools) instructions() string {
 type Tools struct {
 	opts    Options
 	limiter *rate.Limiter
+	turns   sync.Mutex // so that no other call takes a turn before one that came too early gave its turn back
 	rooms   chan struct{}
 	list    []*tool
 	denied  denied
@@ -342,8 +343,16 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "write tools are blocked", audit.Failed
 		return finish(true, ErrWriteBlocked.Error())
 	}
-	if !ts.limiter.Allow() {
+	if !ts.turn(ctx) {
 		ev.Decision, ev.Reason, ev.Outcome = audit.Denied, "rate limit", audit.Failed
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// It ended while it waited, and not because of the limit.
+			ev.Reason, ev.Outcome = "canceled before its turn came", audit.Canceled
+			if errors.Is(context.Cause(ctx), link.ErrDisconnected) {
+				ev.Reason = "the connection ended"
+			}
+			return finish(true, "The call was canceled.")
+		}
 		return finish(true, "Too many calls in a short time. Wait a minute and try again with fewer calls.")
 	}
 	if !clean {
@@ -435,6 +444,33 @@ func (ts *Tools) call(ctx context.Context, t *tool, args json.RawMessage, only o
 		texts = append(texts, hiddenNotice)
 	}
 	return finish(false, texts...)
+}
+
+// patience is the longest that a call waits for its turn.
+const patience = 10 * time.Second
+
+// turn counts a call. An AI client often asks many things at the same moment, so a call that is only a little too early
+// waits. It returns false when the wait would be too long, or when nobody waits for the call any more.
+func (ts *Tools) turn(ctx context.Context) bool {
+	ts.turns.Lock()
+	place := ts.limiter.Reserve()
+	wait := place.Delay()
+	if wait > patience {
+		place.Cancel()
+	}
+	ts.turns.Unlock()
+	if wait == 0 || wait > patience {
+		return wait == 0
+	}
+	select {
+	case <-time.After(wait):
+		return ctx.Err() == nil // both can come at the same moment
+	case <-ctx.Done():
+		ts.turns.Lock()
+		defer ts.turns.Unlock()
+		place.Cancel() // gives back what no later call counts on
+		return false
+	}
 }
 
 // run calls the tool and checks what it returns. withheld says that there is a result, but

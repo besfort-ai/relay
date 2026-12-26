@@ -103,7 +103,7 @@ func (m *memAudit) last(t *testing.T, want int) audit.Event {
 
 func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 	log := &memAudit{}
-	opts := mcpserver.Options{Version: "test", Audit: log, CallsPerMinute: 18} // three at once
+	opts := mcpserver.Options{Version: "test", Audit: log}
 	c := linked(t, opts, labConnector(t))
 	if len(c.Tools) != 12 || !strings.Contains(string(c.Tools[0].InputSchema), `"type"`) {
 		t.Errorf("the server sees %+v", c.Tools)
@@ -127,13 +127,6 @@ func TestCallsFromAServerPassTheSameSteps(t *testing.T) {
 	}
 	if e := log.last(t, 2); e.Outcome != audit.Failed || !strings.Contains(string(e.Args), "bogus") || strings.Contains(string(e.Args)+e.Error, "hunter2") {
 		t.Errorf("audit line: %+v, %s", e, e.Args)
-	}
-	_, _ = ask(t.Context(), c, "list_devices", "")
-	if res, err = ask(t.Context(), c, "list_devices", ""); err != nil || !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
-		t.Errorf("rate limit: %+v, %v", res, err)
-	}
-	if e := log.last(t, 4); e.Decision != audit.Denied {
-		t.Errorf("audit line: %+v", e)
 	}
 
 	log.mu.Lock()
@@ -410,8 +403,11 @@ func TestBothWaysShareTheRateLimit(t *testing.T) {
 	if err != nil || local.IsError {
 		t.Errorf("the first call: %+v, %v", local, err)
 	}
-	if res := tools.RunLink(t.Context(), link.Call{Tool: "list_read"}); !res.Failed || log.last(t, 2).Reason != "rate limit" {
+	if res := tools.RunLink(t.Context(), link.Call{Tool: "list_read"}); !res.Failed || !strings.Contains(res.Texts[0], "Too many calls") {
 		t.Errorf("the second call: %+v", res)
+	}
+	if e := log.last(t, 2); e.Decision != audit.Denied || e.Reason != "rate limit" || e.Outcome != audit.Failed {
+		t.Errorf("audit line: %+v", e)
 	}
 }
 
