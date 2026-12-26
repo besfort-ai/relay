@@ -1,0 +1,137 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package unifi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/besfort-ai/relay/pkg/sdk"
+)
+
+// Connector holds the configured consoles and offers their tools.
+type Connector struct{ clients []*Client }
+
+// New builds a connector for the given consoles.
+func New(clients ...*Client) (*Connector, error) {
+	seen := map[string]bool{}
+	for _, c := range clients {
+		if seen[c.name] {
+			return nil, fmt.Errorf("unifi: device name %q used twice", c.name)
+		}
+		seen[c.name] = true
+	}
+	return &Connector{clients}, nil
+}
+
+// Name implements sdk.Connector.
+func (c *Connector) Name() string { return "unifi" }
+
+// ask begins a call to a console. The record of the call then names it.
+func (c *Connector) ask(ctx context.Context, name string) (*session, error) {
+	var names []string
+	for _, cl := range c.clients {
+		if cl.name == name || name == "" && len(c.clients) == 1 {
+			sdk.Asks(ctx, cl.name)
+			return &session{Client: cl}, cl.unusable
+		}
+		names = append(names, cl.name)
+	}
+	return nil, fmt.Errorf("pass device, one of the configured UniFi consoles: %s", strings.Join(names, ", "))
+}
+
+// Status reads the version, and how the devices of one site or of all are.
+func (c *Connector) Status(ctx context.Context, device, site string) (*Status, error) {
+	cl, err := c.ask(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	return cl.status(ctx, site)
+}
+
+// Devices implements [sdk.DeviceLister].
+func (c *Connector) Devices() []sdk.Device {
+	var out []sdk.Device
+	for _, cl := range c.clients {
+		out = append(out, sdk.Device{Name: cl.name, Type: "UniFi", Address: cl.host, Check: func(ctx context.Context) (string, error) {
+			if cl.unusable != nil {
+				return "", cl.unusable
+			}
+			return (&session{Client: cl}).version(ctx)
+		}})
+	}
+	return out
+}
+
+// SiteArgs are the arguments every tool has.
+type SiteArgs struct {
+	Device string `json:"device,omitempty" jsonschema:"Name of the device, as list_devices gives it. Leave out when there is only one."`
+	Site   string `json:"site,omitempty" jsonschema:"Only this site of the console, by its name. Leave out for all of them."`
+}
+
+// PageArgs are the arguments every list has.
+type PageArgs struct {
+	SiteArgs
+	Offset int `json:"offset,omitempty" jsonschema:"Skip this many items. Default 0."`
+	Limit  int `json:"limit,omitempty" jsonschema:"Return at most this many items. Default 100, at most 500."`
+}
+
+// Page is a part of a longer list.
+type Page[T any] struct {
+	Device string `json:"device"`
+	Total  int    `json:"total"`
+	Offset int    `json:"offset"`
+	Items  []T    `json:"items"`
+	More   bool   `json:"more"`
+}
+
+// page returns the part of a list that was asked for.
+func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*session) ([]T, error)) (any, error) {
+	if a.Offset < 0 || a.Limit < 0 {
+		return nil, &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
+	}
+	cl, err := c.ask(ctx, a.Device)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := cl.version(ctx); err != nil { // an older one lacks some lists
+		return nil, err
+	}
+	all, err := read(cl)
+	if err != nil {
+		return nil, err
+	}
+	if a.Limit == 0 {
+		a.Limit = 100
+	}
+	from := min(a.Offset, len(all))
+	to := min(from+min(a.Limit, 500), len(all))
+	return &Page[T]{Device: cl.name, Total: len(all), Offset: a.Offset, Items: all[from:to], More: to < len(all)}, nil
+}
+
+const (
+	forUniFi = "Works for UniFi. "
+	siteHint = " site is there when the console has more than one."
+)
+
+// Tools implements sdk.Connector. Every tool here is read-only.
+func (c *Connector) Tools() []*sdk.Tool {
+	return []*sdk.Tool{
+		sdk.MustTool("get_device_status", "Device status",
+			forUniFi+"Version of the UniFi Network application, how many access points, switches and gateways each site has, how many of them are online, and for how many there is newer firmware. not_online has the others with their state.",
+			sdk.Read, func(ctx context.Context, a SiteArgs) (any, error) { return c.Status(ctx, a.Device, a.Site) }),
+		sdk.MustTool("list_network_devices", "List network devices",
+			forUniFi+"Access points, switches and gateways that UniFi manages, with model, state, address and firmware. newer_firmware_available means that UniFi offers a newer one. not_supported means that UniFi says it doesn't support the device, and then newer_firmware_available may say nothing."+siteHint,
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				return page(ctx, c, a, func(cl *session) ([]Device, error) { return cl.devices(ctx, a.Site) })
+			}),
+		sdk.MustTool("list_vlans", "List VLANs",
+			forUniFi+"The networks with their VLAN numbers. managed_by says who gives out addresses and routes there: the gateway, a switch, or nobody in UniFi, which means that another device does it or nobody. UniFi doesn't say here which ports carry a VLAN."+siteHint,
+			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
+				return page(ctx, c, a, func(cl *session) ([]VLAN, error) { return cl.vlans(ctx, a.Site) })
+			}),
+	}
+}
