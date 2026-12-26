@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -299,6 +301,66 @@ func TestInstructionsFitTheTools(t *testing.T) {
 	}
 }
 
+// A call that nobody waits for any more gives its turn to the next one.
+func TestACallGivenUpWhileItWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &memAudit{}
+		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: log, CallsPerMinute: 12}, listConnector{"x"}) // two at once
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func(ctx context.Context) link.Result { return tools.RunLink(ctx, link.Call{Tool: "list_read"}) }
+		run(t.Context())
+		run(t.Context())
+		start := time.Now()
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(2*time.Second, cancel)
+		if res := run(ctx); !res.Failed || time.Since(start).Round(time.Millisecond) != 2*time.Second {
+			t.Errorf("given up: %+v after %s", res, time.Since(start))
+		}
+		if e := log.last(t, 3); e.Decision != audit.Denied || e.Outcome != audit.Canceled || e.Reason != "canceled before its turn came" {
+			t.Errorf("audit line: %+v", e)
+		}
+		if res := run(t.Context()); res.Failed || time.Since(start).Round(time.Millisecond) != 5*time.Second {
+			t.Errorf("the next one: %+v after %s", res, time.Since(start))
+		}
+		tools.Flush()
+	})
+}
+
+// Refused calls take nothing from the others, also when very many come at the same moment. After the calls that wait, the
+// next one runs.
+func TestRefusedCallsTakeNoTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tools, err := mcpserver.NewTools(mcpserver.Options{Audit: &memAudit{}, CallsPerMinute: 60}, listConnector{"x"}) // ten at once
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func() link.Result { return tools.RunLink(t.Context(), link.Call{Tool: "list_read"}) }
+		var first, more sync.WaitGroup
+		for range 20 {
+			first.Go(func() { run() })
+		}
+		synctest.Wait() // ten ran, ten wait
+		for range 50 {
+			more.Go(func() {
+				for range 40 {
+					if !run().Failed {
+						t.Error("a call too many ran")
+					}
+				}
+			})
+		}
+		more.Wait()
+		first.Wait()
+		start := time.Now()
+		if res := run(); res.Failed || time.Since(start) > 2*time.Second {
+			t.Errorf("the next one: %+v after %s", res, time.Since(start))
+		}
+		tools.Flush()
+	})
+}
+
 // named is a connector with one tool of this name.
 type named struct{ tool string }
 
@@ -317,9 +379,10 @@ func TestLimitGrowsWithTheDevices(t *testing.T) {
 		}
 		return o
 	}
-	for _, c := range []struct{ devices, set, atOnce, inASecond int }{
-		{1, 0, 10, 1}, {10, 0, 10, 1}, {20, 0, 20, 2}, {50, 0, 50, 5}, {100, 0, 100, 10}, {500, 0, 100, 10},
-		{50, 12, 2, 0}, {1, 300, 50, 5}, {50, 1, 1, 0},
+	// later are those that wait for their turn, for 10 seconds at most.
+	for _, c := range []struct{ devices, set, atOnce, inASecond, later int }{
+		{1, 0, 10, 1, 10}, {10, 0, 10, 1, 10}, {20, 0, 20, 2, 20}, {50, 0, 50, 5, 50}, {100, 0, 100, 10, 100}, {500, 0, 100, 10, 100},
+		{50, 12, 2, 0, 2}, {1, 300, 50, 5, 50}, {50, 1, 1, 0, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) { // no time goes by between the calls
 			// Two kinds of devices, because the limit is for all of them together.
@@ -328,19 +391,29 @@ func TestLimitGrowsWithTheDevices(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			allowed := func() (n int) {
-				for !tools.RunLink(t.Context(), link.Call{Tool: "list_devices"}).Failed {
-					n++
+			start := time.Now()
+			var all sync.WaitGroup
+			var done, refused atomic.Int32
+			for range c.atOnce + c.later + 5 {
+				all.Go(func() {
+					if !tools.RunLink(t.Context(), link.Call{Tool: "list_devices"}).Failed {
+						done.Add(1)
+					} else if refused.Add(1); time.Since(start) > 0 {
+						t.Error("a refused call waited")
+					}
+				})
+			}
+			for _, at := range []struct {
+				after time.Duration
+				want  int
+			}{{0, c.atOnce}, {time.Second, c.atOnce + c.inASecond}, {10 * time.Second, c.atOnce + c.later}} {
+				time.Sleep(at.after - time.Since(start))
+				synctest.Wait()
+				if got := done.Load(); int(got) != at.want || refused.Load() != 5 {
+					t.Errorf("%d devices, %d in the config: %d calls after %s, want %d, and %d refused", c.devices, c.set, got, at.after, at.want, refused.Load())
 				}
-				return n
 			}
-			if got := allowed(); got != c.atOnce {
-				t.Errorf("%d devices, %d in the config: %d calls at once, want %d", c.devices, c.set, got, c.atOnce)
-			}
-			time.Sleep(time.Second)
-			if got := allowed(); got != c.inASecond {
-				t.Errorf("%d devices, %d in the config: %d calls a second later, want %d", c.devices, c.set, got, c.inASecond)
-			}
+			all.Wait()
 			tools.Flush() // the count of the refused calls waits for a timer
 		})
 	}

@@ -443,7 +443,7 @@ func TestRunRefusesCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limited := strings.Replace(string(b), "{", `{"calls_per_minute":12,`, 1) // two at once
+	limited := strings.Replace(string(b), "{", `{"calls_per_minute":1,`, 1) // the next one would wait for a minute, and that is too long
 	if err := os.WriteFile(s.cfg, []byte(limited), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -458,8 +458,7 @@ func TestRunRefusesCalls(t *testing.T) {
 	if res, err := ask(c, t.Context(), "list_firewall_rules", `{"bogus":1}`); err != nil || !res.Failed || s.lines(2).Outcome != audit.Failed {
 		t.Errorf("wrong arguments: %v %+v", err, res)
 	}
-	_, _ = ask(c, t.Context(), "list_devices", `{}`)
-	if res, err := ask(c, t.Context(), "list_devices", `{}`); err != nil || !res.Failed || s.lines(4).Decision != audit.Denied {
+	if res, err := ask(c, t.Context(), "list_devices", `{}`); err != nil || !res.Failed || s.lines(3).Decision != audit.Denied {
 		t.Errorf("too many calls: %v %+v", err, res)
 	}
 	// Of many refused calls the file holds the first 20, and at the end how many more there were.
@@ -469,7 +468,7 @@ func TestRunRefusesCalls(t *testing.T) {
 	s.cli(0, "Disconnected", "disconnect")
 	s.wantEnd(r, 1, "was disconnected")
 	file, err := os.ReadFile(filepath.Join(filepath.Dir(s.cfg), "audit.jsonl"))
-	if n := bytes.Count(file, []byte("\n")); err != nil || n != 23 || !bytes.Contains(file, []byte(`"left_out":2`)) {
+	if n := bytes.Count(file, []byte("\n")); err != nil || n != 22 || !bytes.Contains(file, []byte(`"left_out":2`)) {
 		t.Errorf("%d audit lines after many refused calls (%v): %s", n, err, file)
 	}
 }

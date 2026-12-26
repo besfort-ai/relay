@@ -427,7 +427,7 @@ func TestNoAuditNoResult(t *testing.T) {
 
 func TestRateLimit(t *testing.T) {
 	log := &memAudit{}
-	cs := connect(t, mcpserver.Options{Audit: log, CallsPerMinute: 6}, labConnector(t))
+	cs := connect(t, mcpserver.Options{Audit: log, CallsPerMinute: 5}, labConnector(t))
 	limited := false
 	for i := 0; i < 5; i++ {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_devices"})
