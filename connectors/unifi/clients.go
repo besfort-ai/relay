@@ -92,7 +92,7 @@ func has(ctx context.Context, search string, texts ...string) bool {
 func (c *Connector) clientsTool() *sdk.Tool {
 	return sdk.MustTool("list_connected_clients", "List connected clients",
 		forUniFi+"Computers, phones and other things that are connected now, by cable, by WiFi or over a VPN. connected_to is the switch or access point; UniFi doesn't say here which port. "+
-			"guest: a visitor in the guest network. One that is switched off or away is missing. The name can be one that the thing gave itself."+siteHint,
+			"guest: a visitor in the guest network. One that is switched off or away is missing, and one behind a switch of another maker can be missing. The name can be one that the thing gave itself."+siteHint,
 		sdk.Read, func(ctx context.Context, a ClientArgs) (any, error) {
 			maybe := 0
 			out, err := page(ctx, c, a.PageArgs, func(cl *session) ([]ConnectedClient, error) {

@@ -284,6 +284,28 @@ func TestInstructionsFitTheTools(t *testing.T) {
 			t.Errorf("%s: %s", name, says)
 		}
 	}
+	// For the whole office, it names the tools that are there. One alone needs no such sentence.
+	const whole = "For a question about the whole office, such as what to fix first, use all of these, each for every device that has it: "
+	for want, connectors := range map[string][]sdk.Connector{
+		whole + "review_firewall, list_vpn_tunnels.":                {labConnector(t)},
+		whole + "review_switch, list_backup_runs.":                  {named{"list_backup_runs"}, named{"review_switch"}},
+		whole + "review_firewall, review_switch, list_vpn_tunnels.": {named{"review_switch"}, labConnector(t)},
+		"": {named{"review_switch"}},
+	} {
+		says := connect(t, mcpserver.Options{Audit: &memAudit{}}, connectors...).InitializeResult().Instructions
+		if want == "" && strings.Contains(says, "whole office") || !strings.HasSuffix(says, want) {
+			t.Errorf("want %q: %s", want, says)
+		}
+	}
+}
+
+// named is a connector with one tool of this name.
+type named struct{ tool string }
+
+func (n named) Name() string { return n.tool }
+
+func (n named) Tools() []*sdk.Tool {
+	return []*sdk.Tool{sdk.MustTool(n.tool, "One", "One.", sdk.Read, func(context.Context, struct{}) (any, error) { return nil, nil })}
 }
 
 // Without a setting, one question to every device fits into the limit. Few devices don't make it smaller,

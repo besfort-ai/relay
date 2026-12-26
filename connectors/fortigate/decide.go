@@ -4,6 +4,7 @@
 package fortigate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,8 +44,11 @@ type Decision struct {
 	Before     []nearRule `json:"may_come_first,omitempty"`
 	MoreBefore int        `json:"more_may_come_first,omitempty"`
 	Near       []nearRule `json:"nearly,omitempty"`
-	Checked    int        `json:"rules_checked"`
-	Note       string     `json:"decision_note"`
+	// Virtual are the rules that name the virtual IP that has destination_ip outside.
+	Virtual     []virtualRule `json:"virtual_ip_rules,omitempty"`
+	MoreVirtual int           `json:"more_virtual_ip_rules,omitempty"`
+	Checked     int           `json:"rules_checked"`
+	Note        string        `json:"decision_note"`
 }
 
 // nearRule is another rule that somebody should know about, and why.
@@ -58,10 +62,20 @@ type nearRule struct {
 	Why    string   `json:"why,omitempty"`
 }
 
+// virtualRule is a rule that can let the traffic in through a virtual IP, and where that leads.
+type virtualRule struct {
+	nearRule
+	VirtualIP   string   `json:"virtual_ip"`
+	Inside      []string `json:"inside,omitempty"`
+	MoreInside  int      `json:"more_inside,omitempty"`
+	InsidePorts string   `json:"inside_ports,omitempty"`
+}
+
 const (
 	notKnown    = "not known"
 	shownBefore = 20
 	shownNear   = 5
+	shownInside = 10
 )
 
 func (a TrafficArgs) check(h *guard.Hide) (from, to netip.Addr, err error) {
@@ -150,7 +164,7 @@ func (c *Client) Decide(ctx context.Context, a TrafficArgs) (*Decision, error) {
 		doubts = append(doubts, "destination_ip is an address of the FortiGate itself. About traffic to it, these rules decide only when a virtual IP leads on from there.")
 	}
 	if net.owns(from) {
-		doubts = append(doubts, "source_ip is an address of the FortiGate itself. What it sends itself passes without these rules.")
+		doubts = append(doubts, "source_ip is an address of the FortiGate itself. These rules do not decide about what it sends itself.")
 	}
 	if to.IsMulticast() || net.broadcast(to) {
 		doubts = append(doubts, "destination_ip is for many devices at once. These rules do not decide about multicast and broadcast.")
@@ -166,22 +180,39 @@ func (c *Client) Decide(ctx context.Context, a TrafficArgs) (*Decision, error) {
 			break
 		}
 	}
-	if why, err := c.outside(ctx, net, d.From, to); err != nil {
+	why, virtual, forwards, err := c.outside(ctx, net, d.From, to)
+	if err != nil {
 		return nil, err
-	} else if why != "" {
+	}
+	if why != "" {
 		doubts = append(doubts, why)
 	}
-	if net.together(d.From, d.To) {
+	if len(virtual) == 0 && net.together(d.From, d.To) { // through a virtual IP it can leave somewhere else
 		doubts = append(doubts, "Both sides are the same interface or zone. Such traffic can pass without a rule.")
 	}
-	doubts = append(doubts, c.walk(d, all, append(ask, conditions(time.Now())...), !strings.EqualFold(a.Protocol, "udp"))...)
+	ask = append(ask, conditions(time.Now())...)
+	doubts = append(doubts, c.walk(d, all, ask, !strings.EqualFold(a.Protocol, "udp"))...)
 	if len(doubts) > 0 {
 		d.Result = notKnown
+	}
+	for _, v := range virtual {
+		d.through(v, net, forwards, all, ask, a, to, services)
+	}
+	if len(d.Virtual) > 0 {
+		doubts = append(doubts, "virtual_ip_rules has the enabled rules that name the virtual IP and can fit, in their order, each with the address inside. That doesn't say which one decides. "+
+			"With to_interface in unsure, the rule may lead to another interface than the one of the address inside, and with virtual_ip, the rule may not be able to use this virtual IP, for example because that one is set for another interface.")
+	}
+	if d.MoreVirtual > 0 {
+		doubts = append(doubts, fmt.Sprintf("%d more such rules come after these.", d.MoreVirtual))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	d.Note = strings.Join(slices.Concat(assumed, []string{d.says()}, doubts, notes, []string{
+	var first []string
+	if d.Result == notKnown {
+		first = []string{"Not known: the relay can't say what happens to this traffic."}
+	}
+	d.Note = strings.Join(slices.Concat(first, assumed, []string{d.says(len(doubts) > 0)}, doubts, notes, []string{
 		"This is what the rules say, not what the FortiGate did. The relay does not see routes, policy routes, central NAT or DoS rules, and a security profile can still stop what a rule allows. It takes the schedule always as FortiOS brings it along.",
 	}), " ")
 	c.mu.Lock()
@@ -195,12 +226,6 @@ func (c *Client) Decide(ctx context.Context, a TrafficArgs) (*Decision, error) {
 func (c *Client) walk(d *Decision, all []Policy, ask []question, tcp bool) (doubts []string) {
 	var later, near []nearRule   // a rule that would fit if it came first says more than one for something else
 	actions := map[string]bool{} // what can happen to the traffic
-	does := func(p *Policy) string {
-		if p.missing([]string{"action"}) {
-			return unknownAction
-		}
-		return actionName(p.Action)
-	}
 	may := func(p *Policy) {
 		doubt := ""
 		switch {
@@ -212,7 +237,7 @@ func (c *Client) walk(d *Decision, all []Policy, ask []question, tcp bool) (doub
 		if doubt != "" && !slices.Contains(doubts, doubt) {
 			doubts = append(doubts, doubt)
 		}
-		actions[does(p)] = true
+		actions[p.does()] = true
 	}
 	for i := range all {
 		p := all[i]
@@ -229,14 +254,14 @@ func (c *Client) walk(d *Decision, all []Policy, ask []question, tcp bool) (doub
 				unsure = append(unsure, q.name)
 			}
 		}
-		r := nearRule{ID: known(p.ID, "policyid", p.NotSent), Name: p.Name, Place: i + 1, Action: does(&p), Unsure: unsure}
+		r := nearRule{ID: known(p.ID, "policyid", p.NotSent), Name: p.Name, Place: i + 1, Action: p.does(), Unsure: unsure}
 		switch {
 		case len(misses) == 1 && len(unsure) == 0:
 			r.Why = "everything fits but " + misses[0]
 			near = append(near, r)
 		case len(misses) > 0:
 		case d.Rule != nil:
-			if len(unsure) == 0 && r.Action != does(d.Rule) {
+			if len(unsure) == 0 && r.Action != d.Rule.does() {
 				r.Why = "it fits, but stands further down"
 				later = append(later, r)
 			}
@@ -266,17 +291,48 @@ func (c *Client) walk(d *Decision, all []Policy, ask []question, tcp bool) (doub
 	return doubts
 }
 
-// says is the answer in one sentence.
-func (d *Decision) says() string {
-	switch {
-	case d.Rule == nil && d.Before == nil:
-		return "No rule fits, and what no rule allows, the FortiGate blocks."
-	case d.Rule == nil:
-		return "No rule fits for sure. One in may_come_first can fit: unsure says what nobody can tell from here. If none does, the FortiGate blocks the traffic."
-	case d.Before == nil:
-		return "This is the first enabled rule that fits in everything."
+// does is the action of the rule, or unknownAction.
+func (p *Policy) does() string {
+	if p.missing([]string{"action"}) {
+		return unknownAction
 	}
-	return "This is the first enabled rule that fits for sure. If one in may_come_first fits, that one decides: unsure says what nobody can tell from here."
+	return actionName(p.Action)
+}
+
+// says is what the rules say, in a few words. doubt means that something besides the rules can decide. Then it doesn't say
+// what happens to the traffic, not even when no rule fits. The reasons have to follow.
+func (d *Decision) says(doubt bool) string {
+	const unsure = " unsure says what nobody can tell from here."
+	var says string
+	switch {
+	case d.Rule == nil && d.Before == nil && !doubt:
+		return "No rule fits, and what no rule allows, the FortiGate blocks."
+	case d.Rule == nil && d.Before == nil:
+		says = "No rule in the list fits what was asked."
+	case d.Rule == nil:
+		says = "No rule in the list fits for sure. One in may_come_first can fit:" + unsure
+	case doubt:
+		says = "By its settings, rule is the first enabled one that fits."
+	case d.Before == nil:
+		says = "This is the first enabled rule that fits in everything."
+	default:
+		says = "This is the first enabled rule that fits for sure."
+	}
+	if d.Rule != nil && d.Rule.does() == unknownAction {
+		says += " What its action does is not known."
+	}
+	if d.Rule != nil && d.Before != nil {
+		says += " One in may_come_first can fit too, and then that one comes first:" + unsure
+	}
+	switch {
+	case doubt:
+		says += " But the rules alone don't decide here."
+	case d.Before != nil && d.Result != notKnown:
+		says += " The result is the same either way."
+	case d.Rule == nil:
+		says += " If none does, the FortiGate blocks the traffic."
+	}
+	return says
 }
 
 // conditions are what else has to be true for a rule to apply.
@@ -517,17 +573,19 @@ func (n network) together(a, b string) bool {
 }
 
 // outside says why the rules don't decide about an address that a virtual IP leads on, or that may be one. from is
-// where the traffic comes in.
-func (c *Client) outside(ctx context.Context, n network, from string, ip netip.Addr) (why string, _ error) {
+// where the traffic comes in. virtual are the virtual IPs that have the address, or that take the one of the interface
+// when it belongs to the FortiGate, and all are the others too.
+func (c *Client) outside(ctx context.Context, n network, from string, ip netip.Addr) (why string, virtual, all []NATRule, _ error) {
+	const sure = "destination_ip is the outside address of a virtual IP. A rule for all destinations doesn't have to count for it: look at the rules that name the virtual IP, and see list_nat_rules for the address and the port inside."
 	all, err := c.forwards(ctx, ip.Is6())
 	if err != nil {
-		return "The relay could not read the virtual IPs, so destination_ip can be the outside address of one.", ctx.Err()
+		return "The relay could not read the virtual IPs, so destination_ip can be the outside address of one.", nil, nil, ctx.Err()
 	}
 	for _, v := range all {
 		if v.Kind != "forward" || v.Enabled != nil && !*v.Enabled {
 			continue
 		}
-		unclear := len(v.Outside) == 0
+		unclear, has := len(v.Outside) == 0, false
 		for _, text := range v.Outside {
 			low, high, ranged := strings.Cut(text, "-")
 			from, err := netip.ParseAddr(low)
@@ -538,12 +596,121 @@ func (c *Client) outside(ctx context.Context, n network, from string, ip netip.A
 			if err != nil || slices.Contains(v.objects, text) || from == to && from.IsUnspecified() { // an object, or the address that the interface has at the moment
 				unclear = true
 			} else if from.Compare(ip) <= 0 && ip.Compare(to) <= 0 {
-				return "destination_ip is the outside address of a virtual IP. A rule for all destinations doesn't have to count for it: look at the rules that name the virtual IP, and see list_nat_rules for the address and the port inside.", ctx.Err()
+				has = true
 			}
 		}
-		if unclear && (len(v.Interfaces) == 0 || slices.ContainsFunc(v.Interfaces, func(in string) bool { return !certain(in) || n.together(in, from) })) {
-			why = "The outside address of a virtual IP is not known, and destination_ip can be that one."
+		if has {
+			// The rules that can use it come from the interface that it is set for. One for IPv6 has none.
+			v.odd = v.odd || len(v.Interfaces) > 0 && !slices.ContainsFunc(v.Interfaces, func(in string) bool { return in == "any" || n.together(in, from) })
+			why, virtual = sure, append(virtual, v)
+		} else if unclear && (len(v.Interfaces) == 0 || slices.ContainsFunc(v.Interfaces, func(in string) bool { return !certain(in) || n.together(in, from) })) {
+			why = cmp.Or(why, "The outside address of a virtual IP is not known, and destination_ip can be that one.")
+			if n.owns(ip) {
+				v.odd = true // so that it counts as unsure
+				virtual = append(virtual, v)
+			}
 		}
 	}
-	return why, ctx.Err()
+	return why, virtual, all, ctx.Err()
+}
+
+// through adds the enabled rules that name the virtual IP v, or a group with it, and can fit. The FortiGate compares a
+// rule with the address and the port inside, and with the interface that leads there.
+func (d *Decision) through(v NATRule, n network, forwards []NATRule, all []Policy, ask []question, a TrafficArgs, to netip.Addr, services []Service) {
+	from, last, forwarded := ports(v.OutsidePorts)
+	other := map[bool]string{true: "tcp", false: "udp"}[strings.EqualFold(a.Protocol, "udp")]
+	if forwarded && (a.Port < from || last < a.Port) || slices.Contains([]string{"icmp", "sctp", other}, v.Protocol) {
+		return // it is for other traffic
+	}
+	sure := len(v.NotSent) == 0 // whether the port inside is known
+	if v.InsidePorts != "" || v.OutsidePorts != "" {
+		inside, end, ok := ports(v.InsidePorts)
+		sure = sure && ok && forwarded && end-inside == last-from && (from == last || v.inOrder)
+		a.Port += inside - from
+	}
+	names := []string{v.Name}
+	for _, g := range forwards {
+		if g.Kind == "group" && slices.Contains(g.Members, v.Name) {
+			names = append(names, g.Name)
+		}
+	}
+	inside := slices.Concat(v.Inside, v.InsideIPv6, v.InsideIPv4)
+	for _, s := range v.Servers {
+		inside = append(inside, s.Address)
+	}
+	port := n.port(inside)
+	more := max(len(inside)-shownInside, 0)
+	inside = inside[:len(inside)-more]
+	if !sure {
+		services = nil // then nobody can tell whether a rule has the port
+	}
+	service := opens(services, a, services != nil)
+	var found []virtualRule
+	for i := range all {
+		p := &all[i]
+		list, field := p.Destinations, "dstaddr"
+		if to.Is6() {
+			list, field = p.Destinations6, "dstaddr6"
+		}
+		if !p.Enabled || p.negates(field) || !rules.Shared(list, names) {
+			continue
+		}
+		var unsure []string
+		if v.odd || len(v.NotSent)+len(v.OnlyFrom)+len(v.OnlyVia)+len(v.Services) > 0 {
+			unsure = []string{"virtual_ip"}
+		}
+		// The usual mistake is a rule that leads to another interface. The relay doesn't read routes, so it is named.
+		if !slices.Contains(p.To, "any") && (port == "" || n.leads(p.To, n.with(port), false) != yes) {
+			unsure = append(unsure, "to_interface")
+		}
+		fits := yes
+		for _, q := range ask {
+			switch q.name {
+			case "to_interface", "destination_ip": // these are about the address outside
+				continue
+			case "service":
+				q = service
+			}
+			one := q.fits(p)
+			if fits = min(fits, one); one == cantTell {
+				unsure = append(unsure, q.name)
+			}
+		}
+		if fits == no {
+			continue
+		}
+		if len(found) == shownBefore {
+			d.MoreVirtual++
+			continue
+		}
+		found = append(found, virtualRule{nearRule{ID: known(p.ID, "policyid", p.NotSent), Name: p.Name, Place: i + 1, Action: p.does(), Unsure: unsure}, v.Name, inside, more, v.InsidePorts})
+	}
+	// Those of all virtual IPs in the order of the rules, and then the first ones.
+	d.Virtual = append(d.Virtual, found...)
+	slices.SortStableFunc(d.Virtual, func(a, b virtualRule) int { return a.Place - b.Place })
+	if left := len(d.Virtual) - shownBefore; left > 0 {
+		d.Virtual, d.MoreVirtual = d.Virtual[:shownBefore], d.MoreVirtual+left
+	}
+}
+
+// port is the interface that has all of these addresses in its networks, or "" when nobody can tell.
+func (n network) port(addresses []string) (name string) {
+	for _, text := range addresses {
+		low, high, ranged := strings.Cut(text, "-")
+		if !ranged {
+			high = low
+		}
+		for _, one := range []string{low, high} {
+			ip, err := netip.ParseAddr(one)
+			if err != nil {
+				return ""
+			}
+			at, err := n.behind(ip)
+			if err != nil || name != "" && name != at {
+				return ""
+			}
+			name = at
+		}
+	}
+	return name
 }

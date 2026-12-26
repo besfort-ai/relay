@@ -28,9 +28,13 @@ that sends the traffic into a VPN. In all other cases, the result is `not known`
 - An interface that nobody names is the one with the address in its own network. The relay doesn't read routes, so for the internet
   or a network behind a VPN somebody has to name the interface.
 - It doesn't see policy routes, central NAT and DoS rules. A security profile can still stop what a rule allows.
-- It says `not known` where other rules can decide: for traffic to or from the FortiGate itself, for multicast and broadcast, when a rule
+- It says `not known` where other rules can decide: for traffic to or from the FortiGate itself, within one interface or zone, for multicast and broadcast, when a rule
   hands web traffic to the web proxy, and when the FortiGate works with rules by application (NGFW mode).
-- For a server behind a virtual IP it doesn't decide. It says so, and which tool shows the address inside.
+- For a server behind a virtual IP it doesn't decide. It says so. `virtual_ip_rules` has the first 20 rules that name this virtual IP and can fit, with the
+  address inside. A rule that may lead to another interface than this address has `to_interface` in `unsure`. The relay finds the interface by
+  the networks of the interfaces, so for a server behind another router it can't tell. `virtual_ip` in `unsure` means that the rule may
+  not be able to use this virtual IP, for example because that one is set for another interface.
+- When the result is `not known`, `decision_note` begins with that and has the reasons. That no rule fits doesn't mean then that the traffic is blocked.
 
 ## Network switches
 
@@ -170,6 +174,9 @@ names it (**not in v0.3.1**: there it was left out without a word).
 Every finding has the ID of its check, such as `FGT-003`, how bad it is, and what it is
 about. Why it matters and what to do stand once for each check in the answer.
 [All checks](checks.md).
+
+**Not in v0.3.1:** a finding about a server that is open to the internet without protection (`FGT-011`) also says which address the server's
+address object has. The review doesn't read virtual IPs, so for one of these the finding says where its address inside is.
 
 ## Active Directory
 

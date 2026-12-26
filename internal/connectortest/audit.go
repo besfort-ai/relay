@@ -75,7 +75,11 @@ func (s *suite) checkAudit() {
 		}
 	}
 	n := l.device.count()
-	time.Sleep(500 * time.Millisecond)
+	for range 30 { // three seconds, because on a busy computer such a request can take a while
+		if time.Sleep(100 * time.Millisecond); l.device.count() != n {
+			break
+		}
+	}
 	if l.device.count() != n {
 		s.failf("", "asks the device after the last call has ended, so there is no record of it")
 	}
