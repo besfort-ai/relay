@@ -373,11 +373,12 @@ func cmdRun(ctx context.Context, cfgPath string, args []string, stderr io.Writer
 		return fmt.Errorf("the relay's log: %w", err)
 	}
 	defer f.Close()
-	log.SetOutput(quietLog{f})
+	messages := newPlainWriter(f)
+	log.SetOutput(quietLog{messages})
 	defer log.SetOutput(quietLog{stderr})
-	err = keepConnected(ctx, cfgPath, plainWriter{f})
+	err = keepConnected(ctx, cfgPath, messages)
 	if err != nil {
-		slog.New(slog.NewJSONHandler(plainWriter{f}, nil)).Error("the relay ended", "error", err.Error())
+		slog.New(slog.NewJSONHandler(messages, nil)).Error("the relay ended", "error", err.Error())
 	}
 	return err
 }

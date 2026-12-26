@@ -108,7 +108,7 @@ var alone = []string{"init", "check", "extension", "status", "disconnect", "supp
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	messages := stdout // for programs, not for a terminal
-	stdout, stderr = plainWriter{stdout}, plainWriter{stderr}
+	stdout, stderr = newPlainWriter(stdout), newPlainWriter(stderr)
 	log.SetOutput(quietLog{stderr})
 	global := flag.NewFlagSet("besfort", flag.ContinueOnError)
 	global.SetOutput(stderr)
