@@ -45,6 +45,14 @@ func must[T any](v T, err error) T {
 	return v
 }
 
+// The token is set once for all tests, because a test that sets a variable itself can't run beside others.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("BESFORT_LAB_TOKEN", "lab-token"); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
+
 // lab is a simulated FortiGate and a relay in front of it.
 func lab(t *testing.T) (*fortios.Server, *device, asker) {
 	t.Helper()
@@ -53,7 +61,6 @@ func lab(t *testing.T) (*fortios.Server, *device, asker) {
 	m.Now = func() time.Time { return now }
 	srv := httptest.NewTLSServer(m)
 	t.Cleanup(srv.Close)
-	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	f := config.FortiGate{Name: "fw1", URL: srv.URL, Credential: "env:BESFORT_LAB_TOKEN", PinSHA256: hex.EncodeToString(sum[:])}
 	d := must(open(t.Context(), secrets.NewResolver(), f))
@@ -92,6 +99,7 @@ const labFindings = "FGT-001 high policy 9, FGT-002 medium policy 1, FGT-003 hig
 	"FGT-006 medium policy 5, FGT-007 low policy 4, FGT-008 low policy 7, FGT-009 info policy 8, FGT-010 medium interface port1"
 
 func TestSame(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	n, out := check(t, d, ask, labFindings)
 	if n != 0 || !strings.Contains(out, " fields compared, 0 different, 1 removed on purpose, 0 of 10 tools refused") ||
@@ -144,6 +152,7 @@ func TestSame(t *testing.T) {
 
 // A service can be only for certain destinations or applications.
 func TestLimitsOfAService(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	for _, limit := range []string{`"iprange":"192.0.2.1-192.0.2.9","fqdn":"srv.example.com"`, `"iprange":"0.0.0.0","fqdn":""`, `"iprange":null,"app-service-type":null`, `"app-service-type":"app-id","application":[{"id":15832}]`, `"app-service-type":""`} {
 		if err := m.SetResults(fortigate.PathServices, json.RawMessage(`[{"name":"Own","protocol":"TCP/UDP/SCTP","tcp-portrange":"3389",`+limit+`}]`)); err != nil {
@@ -157,6 +166,7 @@ func TestLimitsOfAService(t *testing.T) {
 
 // Admin access over IPv6 and on second addresses, with all that a FortiGate may leave out.
 func TestAccessOnEveryAddress(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	for _, port := range []string{
 		`"allowaccess":"https","ipv6":{"ip6-allowaccess":"ping ssh"},"secondary-IP":"enable","secondaryip":[{"id":1,"ip":"192.0.2.2 255.255.255.0","allowaccess":"ssh"},{"id":2,"ip":"0.0.0.0 0.0.0.0","allowaccess":""}]`,
@@ -175,6 +185,7 @@ func TestAccessOnEveryAddress(t *testing.T) {
 
 // Every kind of forward: as it is, without each of its fields, and with an entry without a value in each of its lists.
 func TestEveryForward(t *testing.T) {
+	t.Parallel()
 	usual := object{"type": "static-nat", "server-type": "", "src-filter": []object{{"range": "198.51.100.0/24"}}, "service": []object{{"name": "HTTPS"}}, "extip": "203.0.113.10", "extaddr": []object{},
 		"nat44": "enable", "nat46": "disable", "nat66": "enable", "nat64": "disable", "mappedip": []object{{"range": "10.0.0.1"}}, "mapped-addr": "web", "extintf": "any", "status": "enable",
 		"portforward": "enable", "protocol": "tcp", "extport": "443", "mappedport": "8443", "srcintf-filter": []object{{"interface-name": "port1"}}, "ipv6-mappedip": "::", "ipv6-mappedport": "0",
@@ -227,6 +238,7 @@ func TestEveryForward(t *testing.T) {
 
 // Each value in an answer that is wrong or missing is noticed, and so is another order.
 func TestDifferences(t *testing.T) {
+	t.Parallel()
 	_, d, ask := lab(t)
 	tools := []string{listDevices, "get_device_status", review}
 	for _, l := range lists {
@@ -245,10 +257,13 @@ func TestDifferences(t *testing.T) {
 		fresh := func() any { return plain(json.RawMessage(right[tool][0])) }
 		try := func(what string, answer any) {
 			tried++
-			spoiled := changed(all, tool, func([]string) ([]string, string) { return []string{quote(answer)}, "" })
-			if n, _ := check(t, d, spoiled, ""); n == 0 {
-				t.Errorf("%s: not noticed: %s", tool, what)
-			}
+			t.Run(tool+what, func(t *testing.T) {
+				t.Parallel()
+				spoiled := changed(all, tool, func([]string) ([]string, string) { return []string{quote(answer)}, "" })
+				if n, _ := check(t, d, spoiled, ""); n == 0 {
+					t.Error("not noticed")
+				}
+			})
 		}
 		for i := range places(fresh()) {
 			for _, how := range []string{"changed", "gone"} {
@@ -348,6 +363,7 @@ func TestRefused(t *testing.T) {
 // The key may not read one address, or the FortiGate leaves a part of it out. The rest is compared as
 // always, and the end names what was not.
 func TestOnePartUnread(t *testing.T) {
+	t.Parallel()
 	const sdwan = "/api/v2/cmdb/system/sdwan"
 	for _, x := range []struct{ path, answer, unread string }{
 		{fortigate.PathSystemStatus, "", "monitor/system/status"},
@@ -387,6 +403,7 @@ func TestOnePartUnread(t *testing.T) {
 // When something can't be read, the tool has to say why, and the review has to name each check it
 // left out. Here a relay that does so is right, and one that leaves a part of it out is not.
 func TestMissingRight(t *testing.T) {
+	t.Parallel()
 	_, _, ask := lab(t)
 	interfaces, _, err := ask(t.Context(), "list_interfaces")
 	if err != nil {
@@ -540,6 +557,7 @@ func TestMoving(t *testing.T) {
 // The number of sessions goes up and comes back while the relay is asked. A look that differs
 // for such a reason is repeated, and only what stays different counts.
 func TestLooksAgain(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	sessions := func(n int) {
 		_ = m.SetResults(fortios.PathPolicyHits, []object{{"policyid": 1, "hit_count": 3, "active_sessions": n}})
@@ -690,6 +708,7 @@ func TestMissingCounter(t *testing.T) {
 
 // An empty answer is no right answer, and one device too many is a difference.
 func TestEmptyAnswer(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	if err := m.SetResults(fortigate.PathVPNIPsec, []object{}); err != nil {
 		t.Fatal(err)
@@ -722,7 +741,6 @@ func TestKeyStaysHere(t *testing.T) {
 	defer other.Close()
 	first := httptest.NewTLSServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
 	defer first.Close()
-	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
 	// Both servers have the same certificate, so only the rule for redirects can stop the second try.
 	sum := sha256.Sum256(first.Certificate().Raw)
 	for _, x := range []struct{ url, pin string }{{other.URL, strings.Repeat("00", 32)}, {first.URL, hex.EncodeToString(sum[:])}} {
@@ -760,7 +778,6 @@ func TestRelaysKeyStaysHere(t *testing.T) {
 
 // The key never goes out unencrypted.
 func TestAddress(t *testing.T) {
-	t.Setenv("BESFORT_LAB_TOKEN", "lab-token")
 	for _, u := range []string{"http://192.0.2.1", "https://192.0.2.1/path", "https://user@192.0.2.1"} {
 		if _, err := open(t.Context(), secrets.NewResolver(), config.FortiGate{Name: "fw1", URL: u, Credential: "env:BESFORT_LAB_TOKEN"}); err == nil {
 			t.Errorf("%s was accepted", u)
@@ -769,6 +786,7 @@ func TestAddress(t *testing.T) {
 }
 
 func TestFiles(t *testing.T) {
+	t.Parallel()
 	_, d, ask := lab(t)
 	dir := t.TempDir()
 	write := func(ctx context.Context, tool string) ([]string, string, error) {
@@ -802,6 +820,7 @@ func TestFiles(t *testing.T) {
 
 // One finding can be about several policies. It has to name the right ones.
 func TestFindingAboutSeveralPolicies(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	wide := func(id any, to string) object {
 		p := object{"action": "accept", "status": "enable", "srcintf": []object{{"name": "lan"}}, "dstintf": []object{{"name": to}}, "srcaddr": []object{{"name": "office"}}, "dstaddr": []object{{"name": "all"}}, "service": []object{{"name": "ALL"}},
@@ -837,6 +856,7 @@ func TestFindingAboutSeveralPolicies(t *testing.T) {
 // The comparison knows what the relay has to say about a missing field, an empty one and an
 // untested version.
 func TestOtherVersion(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	m.Version = "v7.6.3"
 	for _, leaveOut := range []map[string][]string{
@@ -891,6 +911,7 @@ func TestOtherVersion(t *testing.T) {
 // A policy field that nobody knows counts as a limit, and so does translation between IPv4 and
 // IPv6. A relay that keeps quiet about one of them is wrong.
 func TestUnknownPolicyField(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	must("", m.SetResults(fortigate.PathPolicies, []object{{"policyid": 1, "action": "accept", "new-match": "x", "newer-match": []object{{"name": "y"}}, "newest": "enable",
 		"nat46": "enable", "nat64": "enable", "off": "disable", "no": false, "none": object{}, "part": object{"x": "", "y": "disable"}, "zero": 0, "fabric-policy": object{"from": "", "to": ""}}}))
@@ -909,6 +930,7 @@ func TestUnknownPolicyField(t *testing.T) {
 
 // The zones of an interface come from two lists. The comparison reads both by itself.
 func TestZonesOfInterfaces(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	set := func(half string) {
 		t.Helper()
@@ -971,6 +993,7 @@ func TestZonesOfInterfaces(t *testing.T) {
 
 // A FortiGate without rules for the passwords of its admins: the finding is expected when it is due, and only then.
 func TestPasswordRules(t *testing.T) {
+	t.Parallel()
 	m, d, ask := lab(t)
 	silent := changed(ask, "review_firewall", func(pages []string) ([]string, string) {
 		out := slices.Clone(pages)
