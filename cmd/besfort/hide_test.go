@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/besfort-ai/relay/connectors/fortigate"
+	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/config"
 )
 
@@ -24,8 +25,20 @@ func TestHideFromTheConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		devices := conn.Devices()
-		if len(devices) != 2 {
+		v := config.Veeam{HideUsersAndPublicAddresses: on}
+		v.Name, v.URL, v.User = "backup", "https://192.0.2.2:9419", "abc"
+		server := backupServer(v, "x")
+		one, err := veeam.NewClient(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Name = "backup2"
+		backups, err := veeam.New(one, veeam.Unusable(server, errors.New("no secret")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		devices := append(conn.Devices(), backups.Devices()...)
+		if len(devices) != 4 {
 			t.Fatalf("%+v", devices)
 		}
 		for _, d := range devices {

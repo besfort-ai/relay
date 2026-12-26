@@ -2,8 +2,9 @@
 
 **Not in v0.3.1,** so [build the relay yourself](start.md#newer-than-the-release) for it.
 
-The relay asks a backup server of Veeam Backup & Replication whether it answers and what its clock says. It is made for
-version 13.2. **It reads nothing about your backups:** not whether they ran, and not whether one can be restored.
+The relay reads the jobs of a backup server of Veeam Backup & Replication and what they did in the last days, so your AI
+can answer "did last night's backups run?". It is made for version 13.2. **It can't tell whether a backup can be
+restored.** Only a restore that you try shows that.
 
 **Tested with a simulated server only.** We made it from Veeam's
 [public guide of the REST API](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/SectionOverview). Nobody
@@ -30,8 +31,8 @@ one. We only know the way over the page of the REST API, which comes with Veeam:
    the secret once, so store it right away as in [step 3](#3-the-relay).
 6. Log out on that page.
 
-Give the relay no other role. Backup Viewer can look at jobs and backups, which is already more than the relay asks
-for. With another role, somebody who steals the secret could do more than look.
+Give the relay no other role. Backup Viewer can look at jobs and backups, and the lists of the relay need
+it. With another role, somebody who steals the secret could do more than look.
 
 ## 2. The certificate
 
@@ -74,6 +75,7 @@ have none, take the whole `fortigate` part out.
 | `credential` | where the secret of the application is kept, never the secret itself |
 | `pin_sha256` or `ca_file` | which certificate is the right one |
 | `timeout_seconds` | how long the relay waits for one answer. Without it: 20 |
+| `hide_users_and_public_addresses` | `true` [keeps them in the company](#keep-users-and-public-addresses-in-the-company). Without it: `false` |
 
 Store the secret on the relay machine, then check:
 
@@ -92,11 +94,13 @@ The relay's computer has to reach the backup server at TCP port 9419. A rule for
 
 `backup: ok, Veeam backup server, its clock says ...` means that the address, the certificate, the ID and the secret are
 right. It doesn't show which role the application has, because everybody may ask Veeam for its clock.
+When the role is missing, the first question about backups says so.
 
 | Message | What to do |
 |---|---|
 | `HTTP 401` or `403: the sign-in was refused` | Compare the ID in `user`. Is the secret stored right, and hasn't it ended? Otherwise set a new one. If Veeam was just starting, they can be right. Then start the relay again if it is running |
 | `HTTP 400` | The ID or the secret can be wrong, or the server is older than 13.2 |
+| `HTTP 403: the application of the relay needs the role Backup Viewer` | Not from the check, but from a question about backups. Give the application this role, then start the relay again if it is running. Without a new start it can take 14 minutes until the role counts |
 | `HTTP 403: something refuses the request` | Veeam lets everybody read its clock, so something else refuses it. Look at what is between the relay and the server, such as a proxy |
 | `HTTP 404`, `HTTP 302` or the like | Something else answers at this address. Look at the port |
 | `HTTP 500` or a higher number | The server has a problem of its own. Look at Veeam's services there |
@@ -110,9 +114,45 @@ refused sign-in only once more, after 5 minutes. That is enough when you repaire
 
 Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
-Then ask: "Does our backup server answer, and is its clock right?"
+Then ask: "Did last night's backups run, and what went wrong?"
 
 What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
+
+### What the answers say
+
+- **Jobs:** name, kind, status, how the last run ended, when it was, when the next one is, and where the backups go.
+  `still running` is no failure and no success: nobody knows yet how this run ends. A job with the status `Disabled` doesn't run by
+  itself. Jobs for copies and other work are in the list and in the numbers too, and `kind` says which.
+- **Runs:** what the jobs did for each machine or share in the last 2 days, or in up to 14 if you ask for it. A run is
+  `Success`, `Warning` or `Failed` only when it is over and Veeam says so. Otherwise it is `not finished`, `canceled`
+  or `not known`. A `Success` is `not known`, too, when Veeam says something else in a second place. A run
+  that began earlier and still goes on is not in the list. A run is a backup of what its `name` says, a machine or a
+  share. One of a share says nothing about the machine.
+- **Runs of another kind:** Veeam can also list copies, backups of logs, clean-ups and more, and its guide doesn't explain the
+  kinds. The relay takes a run for a backup only when its `kind` is one by its name, such as `BackupJob` or `AgentBackup`,
+  and when Veeam doesn't say that it is about a part, such as a folder or a database. All others have `other_kind` and
+  are counted on their own. So a machine whose copy ran doesn't look like one whose backup ran.
+- **Message:** what Veeam writes about a run that isn't `Success`, at most 500 bytes of it.
+- **Descriptions** of jobs are left out, because Veeam writes the name of an account into them.
+
+**What they don't say:**
+
+- Whether a backup can be restored.
+- Whether everything is backed up. A machine that nobody added to a job is missing in both lists.
+- "No run found" doesn't mean that there is no backup. A job can run once a week.
+
+**A time can be `not known`.** Then a field such as `started_as_sent` shows what the server wrote. That happens when the time
+has no time zone, or when the clocks of the server and the relay differ by more than 15 minutes. In Veeam's guide, the
+runs have times without a zone, so you may see this often. The answer then names the server's own clock with its time
+zone, so that your AI can compare the two. "It probably ran at 22:00" is all it can say, because Veeam doesn't say more.
+
+### Keep users and public addresses in the company
+
+With `"hide_users_and_public_addresses": true` for this server in the config, e-mail addresses and public IP addresses in the
+names of jobs, machines and storage and in messages get a text such as `mail-abc-1` or `public-abc-1` instead. The rest of
+a name still goes out: "Laptop of Anna" keeps its name. **Names of accounts in a message, such as `OFFICE\anna`, still go
+out, too.** The FortiGate guide says
+[what such a text is and which ones can be missed](fortigate-setup.md#keep-users-and-public-addresses-in-the-company).
 
 ## A new secret
 
@@ -124,8 +164,12 @@ A new secret ends the old one at once, and there is no time in which both work. 
 
 ## Good to know
 
-- The relay sends two kinds of requests: `POST /api/oauth2/token` with the one line `grant_type=client_credentials`, and
-  `GET /api/v1/serverTime`. It refuses every other one before it leaves the computer, and it follows no redirect.
+- To sign in, the relay sends `POST /api/oauth2/token` with the one line `grant_type=client_credentials`. Everything else is
+  `GET`, for `/api/v1/serverTime`, `/api/v1/jobs/states` and `/api/v1/taskSessions`. It refuses every other request
+  before it leaves the computer, and it follows no redirect.
+- It reads a list in parts of 200, and each part begins with the last entry of the one before. When the list moves in that
+  moment, or Veeam names another number of entries than the relay got, the answer is an error.
+  The same goes for more than 50,000 entries or 32 MB.
 - It doesn't sign out, because that would be another request that isn't GET. The token ends by itself.
 - Veeam tells its version only to its administrators, so the relay can't show it. What a server older than 13.2 answers,
   nobody has tried.

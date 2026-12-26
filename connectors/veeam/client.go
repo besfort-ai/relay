@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 const (
@@ -28,6 +30,10 @@ const (
 	oldest = "Veeam Backup & Replication 13.2"
 	// maxAnswer is the most the relay reads from the server for one request. The clock and a token are short.
 	maxAnswer = 1 << 20
+	// maxList is the same for a whole list, in all its parts together.
+	maxList = 32 << 20
+	// atOnce is how many entries of a list the relay asks for in one request. Veeam's own number, too.
+	atOnce = 200
 	// maxLength is the longest token that fits into a request everywhere.
 	maxLength = 8 << 10
 	// spare is how long before its end the relay takes a token for ended.
@@ -36,8 +42,18 @@ const (
 	pause = 5 * time.Minute
 )
 
-// timePath is the only address the relay reads.
-const timePath = "/api/v1/serverTime"
+const (
+	timePath = "/api/v1/serverTime"
+	jobsPath = "/api/v1/jobs/states"
+	runsPath = "/api/v1/taskSessions"
+)
+
+// readPaths are the only addresses the relay reads, each with all that may stand behind the ? there.
+var readPaths = map[string]*regexp.Regexp{
+	timePath: regexp.MustCompile(`^$`),
+	jobsPath: regexp.MustCompile(`^limit=200&orderAsc=true&orderColumn=Name&skip=[0-9]{1,5}$`),
+	runsPath: regexp.MustCompile(`^createdAfterFilter=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}%3A[0-9]{2}%3A[0-9]{2}(%2B|-)[0-9]{2}%3A[0-9]{2}&limit=200&orderAsc=true&orderColumn=CreationTime&skip=[0-9]{1,5}&typeFilter=Backup$`),
+}
 
 // The sign-in is the only request that doesn't just read. It makes a token that ends by itself, and changes nothing else.
 const (
@@ -47,7 +63,7 @@ const (
 
 var (
 	// ErrNotReadOnly means that something else than the sign-in or reading was about to be sent to the server.
-	ErrNotReadOnly = errors.New("veeam: only the sign-in and reading the clock of the server are allowed (read-only connector)")
+	ErrNotReadOnly = errors.New("veeam: only the sign-in and reading the clock, the jobs and their runs are allowed (read-only connector)")
 	// ErrIncomplete means that the server sent less than a whole answer.
 	ErrIncomplete = errors.New("the answer is not complete")
 
@@ -81,7 +97,7 @@ func (g gate) RoundTrip(r *http.Request) (*http.Response, error) {
 		r.ContentLength = int64(len(signInBody))
 		return g.next.RoundTrip(r)
 	}
-	if r.Method != http.MethodGet || r.Body != nil || r.URL.Path != timePath || r.URL.RawQuery != "" {
+	if query := readPaths[r.URL.Path]; r.Method != http.MethodGet || r.Body != nil || query == nil || !query.MatchString(r.URL.RawQuery) {
 		return nil, ErrNotReadOnly
 	}
 	return g.next.RoundTrip(r)
@@ -95,11 +111,21 @@ type DeviceConfig struct {
 	// PinSHA256 or CAFile says which certificate is the right one.
 	PinSHA256, CAFile string
 	Timeout           time.Duration
+	// Hide keeps users, e-mail addresses and public IP addresses in the relay.
+	Hide bool
+}
+
+func (cfg DeviceConfig) hide() *sdk.Hide {
+	if !cfg.Hide {
+		return nil
+	}
+	return &sdk.Hide{} // no answer has a field for users or comments, so it is about what stands in the texts
 }
 
 // Client talks to one backup server.
 type Client struct {
 	name, host, id, secret string
+	hide                   *sdk.Hide // nil when everything may leave the relay
 	http                   *http.Client
 	unusable               error // why nothing can be asked
 	now                    func() time.Time
@@ -117,7 +143,7 @@ type Client struct {
 // Unusable is a server that can't be asked, for example because its secret is missing. It stays in
 // the list of devices, and every question to it ends with this error.
 func Unusable(cfg DeviceConfig, why error) *Client {
-	return &Client{name: cfg.Name, host: devicetls.Host(cfg.URL), unusable: why}
+	return &Client{name: cfg.Name, host: devicetls.Host(cfg.URL), hide: cfg.hide(), unusable: why}
 }
 
 // NewClient checks the config and builds a client. It does not contact the server.
@@ -145,7 +171,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	guard.Own(cfg.ID)
 	guard.Own(url.QueryEscape(cfg.Secret))
 	return &Client{
-		name: cfg.Name, host: host, id: cfg.ID, secret: cfg.Secret, now: time.Now, turn: make(chan struct{}, 1),
+		name: cfg.Name, host: host, id: cfg.ID, secret: cfg.Secret, hide: cfg.hide(), now: time.Now, turn: make(chan struct{}, 1),
 		http: &http.Client{
 			Timeout: cfg.Timeout,
 			Transport: gate{host: host, next: &http.Transport{
@@ -211,7 +237,7 @@ func (c *Client) signIn(ctx context.Context) (token string, lasts time.Duration,
 		Token string `json:"access_token"`
 		Lasts int    `json:"expires_in"`
 	}
-	status, err = c.send(req, &answer)
+	status, _, err = c.send(req, maxAnswer, &answer)
 	switch {
 	case err != nil:
 		return "", 0, status, err
@@ -222,69 +248,136 @@ func (c *Client) signIn(ctx context.Context) (token string, lasts time.Duration,
 	return answer.Token, time.Duration(min(answer.Lasts, 3600)) * time.Second, status, nil
 }
 
-// get reads one address. Errors never quote the server.
-func (c *Client) get(ctx context.Context, path string, into any) error {
+// get reads one address and returns how large the answer was. Errors never quote the server.
+func (c *Client) get(ctx context.Context, path string, query url.Values, most int, into any) (size int, err error) {
 	token := ""
 	for again := false; ; again = true {
-		var err error
 		if token, err = c.signedIn(ctx, token); err != nil {
-			return err
+			return 0, err
 		}
-		u := url.URL{Scheme: "https", Host: c.host, Path: path}
+		u := url.URL{Scheme: "https", Host: c.host, Path: path, RawQuery: query.Encode()}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-		status, err := c.send(req, into)
+		status, size, err := c.send(req, most, into)
 		switch {
 		case err == nil:
-			return nil
+			return size, nil
 		case status == http.StatusUnauthorized && !again: // a restart of the server ends all tokens
 			continue
 		case status == http.StatusUnauthorized:
 			err = fmt.Errorf("HTTP 401: %w, although it had just given it. Look at the application of the relay in Veeam", errEnded)
 		}
-		return c.failed(http.MethodGet, path, err)
+		return 0, c.failed(http.MethodGet, path, err)
 	}
 }
 
-// send sends one request and reads the answer. The status is 0 when there is none.
-func (c *Client) send(req *http.Request, into any) (status int, err error) {
+// send sends one request and reads the answer, but not more than most bytes. The status is 0 when there is none.
+func (c *Client) send(req *http.Request, most int, into any) (status, size int, err error) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Api-Version", edition)
 	res, err := c.http.Do(req)
 	if err != nil {
-		return 0, devicetls.Error(err, ErrNotReadOnly)
+		return 0, 0, devicetls.Error(err, ErrNotReadOnly)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(most)+1))
 	switch {
 	case err != nil:
-		return 0, fmt.Errorf("%w: %w", ErrIncomplete, devicetls.Error(err))
-	case len(body) > maxAnswer:
-		return 0, fmt.Errorf("%w: it is larger than %d MB, the most the relay reads", ErrIncomplete, maxAnswer>>20)
+		return 0, 0, fmt.Errorf("%w: %w", ErrIncomplete, devicetls.Error(err))
+	case len(body) > most:
+		return 0, 0, fmt.Errorf("%w: it is larger than %d MB, %s", ErrIncomplete, most>>20, devicejson.TheMost)
 	case res.StatusCode != http.StatusOK:
-		return res.StatusCode, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, req.Method == http.MethodPost))
+		return res.StatusCode, 0, fmt.Errorf("HTTP %d%s", res.StatusCode, hint(res.StatusCode, req.URL.Path))
 	}
 	switch err := devicejson.Read(req.Context(), body, into); {
 	case err == nil:
-		return res.StatusCode, nil
+		return res.StatusCode, len(body), nil
 	case errors.Is(err, devicejson.ErrForm):
-		return res.StatusCode, fmt.Errorf("%w or not in the form Veeam uses", ErrIncomplete)
+		return res.StatusCode, 0, fmt.Errorf("%w or not in the form Veeam uses", ErrIncomplete)
 	case errors.Is(err, devicejson.ErrBusy):
-		return res.StatusCode, err
+		return res.StatusCode, 0, err
 	default:
-		return res.StatusCode, fmt.Errorf("%w: %w", ErrIncomplete, err)
+		return res.StatusCode, 0, fmt.Errorf("%w: %w", ErrIncomplete, err)
 	}
 }
+
+// list reads a whole list, part by part. What it can't read as a whole is an error, never a shorter list. Each further
+// part begins with the last entry of the one before. When it doesn't, the list has moved, and an entry could be missing
+// although the number is right.
+func list[T interface{ id() string }](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	all, read, before, seen := []T{}, 0, 0, map[string]bool{}
+	incomplete := func(format string, args ...any) error {
+		return c.failed(http.MethodGet, path, fmt.Errorf("%w: "+format, append([]any{ErrIncomplete}, args...)...))
+	}
+	query.Set("limit", strconv.Itoa(atOnce))
+	query.Set("orderAsc", "true")
+	for {
+		var answer struct {
+			Data  *[]T `json:"data"`
+			Pages *struct {
+				Total *int `json:"total"`
+			} `json:"pagination"`
+		}
+		query.Set("skip", strconv.Itoa(max(len(all)-1, 0)))
+		size, err := c.get(ctx, path, query, maxList, &answer)
+		if err != nil {
+			return nil, err
+		}
+		if answer.Data == nil || answer.Pages == nil || answer.Pages.Total == nil {
+			return nil, incomplete("it has no list")
+		}
+		if read += size; read > maxList {
+			return nil, incomplete("the list is larger than %d MB, %s", maxList>>20, devicejson.TheMost)
+		}
+		if read > devicejson.Large { // many small parts are a large answer, too
+			if err := sdk.Room(ctx); err != nil {
+				return nil, c.failed(http.MethodGet, path, fmt.Errorf("%w: %w", devicejson.ErrBusy, err))
+			}
+		}
+		data := *answer.Data
+		if len(all) > 0 && len(data) > 0 {
+			if data[0].id() != all[len(all)-1].id() {
+				return nil, incomplete("the list moved. " + changed)
+			}
+			data = data[1:]
+		}
+		for _, one := range data {
+			switch {
+			case one.id() == "":
+				return nil, incomplete("an entry has no ID")
+			case seen[one.id()]:
+				return nil, incomplete("an entry stands in it twice. " + changed)
+			}
+			seen[one.id()] = true
+			all = append(all, one)
+		}
+		total := *answer.Pages.Total
+		switch {
+		case total > devicejson.MostEntries:
+			return nil, incomplete("the list has more than %d entries, %s", devicejson.MostEntries, devicejson.TheMost)
+		case total < before: // something in front is gone, so the next part would begin too late
+			return nil, incomplete("the list got shorter. " + changed)
+		case len(all) == total:
+			return all, nil
+		case len(all) > total || len(data) == 0:
+			return nil, incomplete("%d of %d entries. "+changed, len(all), total)
+		}
+		before = total
+	}
+}
+
+const changed = "Maybe the list changed in that moment: ask again"
 
 func (c *Client) failed(method, path string, err error) error {
 	return fmt.Errorf("veeam %s: %s %s: %w", c.name, method, path, err)
 }
 
 // hint says what to do next.
-func hint(status int, signIn bool) string {
+func hint(status int, path string) string {
+	signIn := path == signInPath
 	const startAgain = "; then start the relay again if it is running. By itself it tries a refused sign-in at most once more, after 5 minutes"
 	switch {
 	case status == http.StatusBadRequest && signIn:
@@ -293,6 +386,8 @@ func hint(status int, signIn bool) string {
 		return ": the server doesn't take the request. The relay needs " + oldest + " or newer"
 	case signIn && (status == http.StatusUnauthorized || status == http.StatusForbidden):
 		return ": the sign-in was refused; check the ID and the secret of the application, and whether the secret has expired. If Veeam was just starting, they can be right" + startAgain
+	case status == http.StatusForbidden && path != timePath:
+		return ": the application of the relay needs the role Backup Viewer. A new role counts from the next sign-in on, which is about 14 minutes away at the most, or when the relay starts again"
 	case status == http.StatusForbidden:
 		return ": something refuses the request, although everybody may read the clock; look at what is between the relay and the server"
 	case status == http.StatusNotFound, status >= 300 && status < 400:

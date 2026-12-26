@@ -584,7 +584,7 @@ func loadVeeam(ctx context.Context, cfg *config.Config, res *secrets.Resolver, b
 func backupServer(d config.Veeam, secret string) veeam.DeviceConfig {
 	return veeam.DeviceConfig{
 		Name: d.Name, URL: d.URL, ID: d.User, Secret: secret,
-		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(),
+		CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout(), Hide: d.HideUsersAndPublicAddresses,
 	}
 }
 

@@ -230,6 +230,14 @@ was read yet.
 | Tool | Reads | Answers |
 |---|---|---|
 | `get_device_status` | `/api/v1/serverTime` | Does the backup server answer, does it take the sign-in of the relay, and what does its clock say? Nothing about backups |
+| `list_backup_jobs` | `/api/v1/jobs/states` | Which backup jobs are there, how did the last run of each end, when was it, and when is the next one? Which are disabled? |
+| `list_backup_runs` | `/api/v1/taskSessions`, only the type "Backup" | Did last night's backups run? Each machine with its result, for 2 days or up to 14. Copies, backups of logs and other kinds of runs are counted on their own |
+
+Before both lists, the relay reads the clock of the server from `/api/v1/serverTime`.
+
+**A good result doesn't prove that a restore works,** and a machine that nobody added to a job is in neither list. "No run
+found" doesn't mean that there is no backup. What the relay can't read as a whole is an error and not a shorter list.
+[More about the answers](veeam-setup.md#what-the-answers-say)
 
 ## Safety rules in the code
 
@@ -242,7 +250,7 @@ was read yet.
   can only read, so this list is what keeps the relay from changing anything.
   And for Veeam:
   The relay only reads. To sign in at Veeam it sends one request, everything else are GET requests.
-  The code allows only this one sign-in, with its address and its content, and only one address to read.
+  The code allows only this one sign-in, with its address and its content, and only three addresses to read.
 - **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
   Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The
   config file only says where. A key pasted into it is rejected.

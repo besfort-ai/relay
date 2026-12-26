@@ -24,7 +24,7 @@ func TestLoad(t *testing.T) {
 	p := write(t, `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","ca_file":"ca.pem"},{"name":"fw2","url":"https://10.0.0.2","credential":"env:X","hide_users_and_public_addresses":true}],
 		"active_directory":[{"name":"office","url":"ldaps://dc1.example.lan","user":"besfort@example.lan","credential":"env:Y","ca_file":"ad.pem"}],
 		"veeam":[{"name":"backup","url":"https://backup.example.lan:9419","user":"urn:made-up:app","credential":"env:Z","ca_file":"veeam.pem"},
-			{"name":"backup2","url":"https://192.0.2.9:9419","user":"urn:made-up:app","credential":"env:Z","timeout_seconds":7}]}`)
+			{"name":"backup2","url":"https://192.0.2.9:9419","user":"urn:made-up:app","credential":"env:Z","timeout_seconds":7,"hide_users_and_public_addresses":true}]}`)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +40,9 @@ func TestLoad(t *testing.T) {
 	}
 	if v := c.Veeam[0]; v.CAFile != filepath.Join(filepath.Dir(p), "veeam.pem") || v.Timeout() != 20*time.Second || c.Veeam[1].Timeout() != 7*time.Second || c.Devices() != 5 {
 		t.Errorf("veeam = %+v, %d devices", c.Veeam, c.Devices())
+	}
+	if c.Veeam[0].HideUsersAndPublicAddresses || !c.Veeam[1].HideUsersAndPublicAddresses {
+		t.Errorf("hidden = %+v", c.Veeam)
 	}
 	if c.MaxResultBytes() != 256<<10 {
 		t.Error("defaults wrong")
@@ -57,6 +60,7 @@ func TestRejects(t *testing.T) {
 	cases := map[string]string{
 		"token in config":                      `{"fortigate":[{"name":"fw1","url":"https://10.0.0.1","credential":"env:X","token":"abc"}]}`,
 		"one that hides, with an address":      `{"fortigate":[{"name":"fw-198-51-100-7","url":"https://10.0.0.1","credential":"env:X","hide_users_and_public_addresses":true}]}`,
+		"a Veeam that hides, with an address":  `{"veeam":[{"name":"b-198-51-100-7","url":"https://1","user":"b","credential":"env:X","hide_users_and_public_addresses":true}]}`,
 		"bad name":                             `{"fortigate":[{"name":"FW 1","url":"https://10.0.0.1","credential":"env:X"}]}`,
 		"duplicate":                            `{"fortigate":[{"name":"a","url":"https://1","credential":"env:X"},{"name":"a","url":"https://2","credential":"env:X"}]}`,
 		"no credential":                        `{"fortigate":[{"name":"a","url":"https://1"}]}`,

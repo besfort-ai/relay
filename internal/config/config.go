@@ -188,10 +188,11 @@ type OPNsense ActiveDirectory
 func (o OPNsense) Timeout() time.Duration { return timeout(o.TimeoutSeconds) }
 
 // Veeam is one backup server. The user is the client ID of the application made for the relay, and the credential its secret.
-type Veeam ActiveDirectory
-
-// Timeout returns the time to wait for one answer.
-func (v Veeam) Timeout() time.Duration { return timeout(v.TimeoutSeconds) }
+type Veeam struct {
+	ActiveDirectory
+	// HideUsersAndPublicAddresses is the same as for a FortiGate.
+	HideUsersAndPublicAddresses bool `json:"hide_users_and_public_addresses,omitempty"`
+}
 
 func timeout(seconds int) time.Duration {
 	if seconds <= 0 {
@@ -396,12 +397,15 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: set pin_sha256 or ca_file, not both", where))
 		}
 	}
+	hides := func(where, name string, on bool) {
+		if on && guard.HasPublicAddress(name) {
+			errs = append(errs, fmt.Errorf("%s: with hide_users_and_public_addresses, name can't have a public address in it: an AI client gets the name and asks with it", where))
+		}
+	}
 	for i, f := range c.FortiGate {
 		where := which("fortigate", f.Name, i)
 		check(where, "https://192.0.2.1", f.Name, f.URL, f.Credential, f.PinSHA256, f.CAFile)
-		if f.HideUsersAndPublicAddresses && guard.HasPublicAddress(f.Name) {
-			errs = append(errs, fmt.Errorf("%s: with hide_users_and_public_addresses, name can't have a public address in it: an AI client gets the name and asks with it", where))
-		}
+		hides(where, f.Name, f.HideUsersAndPublicAddresses)
 	}
 	for i, s := range c.Switches {
 		where := which("switch", s.Name, i)
@@ -440,7 +444,9 @@ func (c *Config) Validate() error {
 		withUser(which("opnsense", o.Name, i), "https://192.0.2.1", ActiveDirectory(o))
 	}
 	for i, v := range c.Veeam {
-		withUser(which("veeam", v.Name, i), "https://192.0.2.1:9419", ActiveDirectory(v))
+		where := which("veeam", v.Name, i)
+		withUser(where, "https://192.0.2.1:9419", v.ActiveDirectory)
+		hides(where, v.Name, v.HideUsersAndPublicAddresses)
 	}
 	return errors.Join(errs...)
 }

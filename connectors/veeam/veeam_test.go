@@ -35,6 +35,14 @@ const (
 	signIn = "/api/oauth2/token"
 	body   = "grant_type=client_credentials"
 	clock  = "/api/v1/serverTime"
+	jobs   = "/api/v1/jobs/states"
+	runs   = "/api/v1/taskSessions"
+)
+
+// These are the only things that may stand behind the ? there.
+const (
+	jobsQuery = "limit=200&orderAsc=true&orderColumn=Name&skip=400"
+	runsQuery = "createdAfterFilter=2026-12-23T08%3A30%3A15%2B01%3A00&limit=200&orderAsc=true&orderColumn=CreationTime&skip=0&typeFilter=Backup"
 )
 
 func TestConnector(t *testing.T) {
@@ -50,7 +58,8 @@ func TestConnector(t *testing.T) {
 			return veeam.New(c)
 		},
 		SignIn:    connectortest.SignIn{Path: signIn, Body: body},
-		ReadPaths: []string{clock},
+		ReadPaths: []string{clock, jobs, runs},
+		Query:     []string{"limit", "skip", "orderColumn", "orderAsc", "typeFilter", "createdAfterFilter"},
 	})
 }
 
@@ -88,7 +97,7 @@ func call(ctx context.Context, c *veeam.Connector, tool, args string) (string, e
 	return "", errors.New("no tool " + tool)
 }
 
-// status asks the only tool.
+// status asks for the clock.
 func status(t *testing.T, c *veeam.Connector) (string, error) {
 	t.Helper()
 	return call(t.Context(), c, "get_device_status", `{}`)
@@ -140,10 +149,16 @@ func TestOnlyTheSignInAndGET(t *testing.T) {
 	for _, other := range []string{"", "grant_type=password", body + "&", body + "&username=a", "x" + body, strings.ToUpper(body), body + strings.Repeat(" ", 1<<20)} {
 		refused("POST", signIn, other, nil)
 	}
-	for _, path := range []string{"/api/v1/jobs", "/api/v1/credentials", "/api/v1/serverInfo", clock + "?x=1", clock + "?", clock + "/", clock + "/../jobs", "/api/v1%2FserverTime", signIn, "/"} {
+	for _, path := range []string{"/api/v1/jobs", "/api/v1/credentials", "/api/v1/serverInfo", clock + "?x=1", clock + "?", clock + "/", clock + "/../jobs", "/api/v1%2FserverTime", signIn, "/",
+		jobs, jobs + "?" + strings.Replace(jobsQuery, "200", "500", 1), jobs + "?" + jobsQuery + "&nameFilter=a", jobs + "?x=1&" + jobsQuery, jobs + "?" + runsQuery, jobs + "/1?" + jobsQuery, "/api/v1/jobs?" + jobsQuery,
+		runs, runs + "?" + jobsQuery, runs + "?" + strings.Replace(runsQuery, "Backup", "Restore", 1), runs + "?" + strings.Replace(runsQuery, "%2B01%3A00", "", 1), runs + "?x=1&" + runsQuery, runs + "?" + runsQuery + "&nameFilter=a", runs + "/1/logs?" + runsQuery,
+	} {
 		refused("GET", path, "", nil)
 	}
 	refused("GET", clock, "x", nil)
+	refused("GET", jobs+"?"+jobsQuery, "x", nil)
+	refused("POST", jobs+"?"+jobsQuery, "", nil)
+	refused("DELETE", runs+"?"+runsQuery, "", nil)
 	for _, change := range []func(*http.Request){
 		func(r *http.Request) { r.Host = "other.example.lan" },
 		func(r *http.Request) { r.URL.Host = "other.example.lan" },
@@ -162,7 +177,12 @@ func TestOnlyTheSignInAndGET(t *testing.T) {
 	if _, err := status(t, c); err != nil {
 		t.Error(err)
 	}
-	if n := sim.SignIns(); n != 1 || asked.Load() != 2 || len(sim.Others()) != 0 {
+	for _, path := range []string{jobs + "?" + jobsQuery, runs + "?" + runsQuery} { // the same ones as above, but not changed
+		if err := cl.SendForTest("GET", url+path, nil, nil); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if n := sim.SignIns(); n != 1 || asked.Load() != 4 || len(sim.Others()) != 0 {
 		t.Errorf("%d sign-ins, %d requests, %q", n, asked.Load(), sim.Others())
 	}
 }
@@ -248,13 +268,15 @@ func TestHeaders(t *testing.T) {
 		seen = append(seen, fmt.Sprint(r.Method, " ", kind, " ", names))
 		return false
 	})
-	if _, err := status(t, c); err != nil {
-		t.Fatal(err)
+	for _, tool := range []string{"get_device_status", "list_backup_jobs", "list_backup_runs"} {
+		if _, err := call(t.Context(), c, tool, `{}`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if want := []string{
 		"POST Basic [Accept Accept-Encoding Authorization Content-Length Content-Type User-Agent X-Api-Version]",
 		"GET Bearer [Accept Accept-Encoding Authorization User-Agent X-Api-Version]",
-	}; !slices.Equal(seen, want) {
+	}; len(seen) != 6 || !slices.Equal(slices.Compact(seen), want) {
 		t.Errorf("got  %q\nwant %q", seen, want)
 	}
 }
