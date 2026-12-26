@@ -188,12 +188,13 @@ func TestNotOffered(t *testing.T) {
 	v.Set("1.3.6.1.2.1.2.2.1.8.1", "int", 1)
 	call := ask(t, v.Handler())
 	for tool, want := range map[string]string{
-		"get_device_status":  `{"device":"sw1","name":"small","not_offered":["description","location","uptime_seconds","units"]}`,
-		"list_interfaces":    `"items":[{"index":1,"name":"Port 1","state":"up"}],"more":false,"not_offered":["type","enabled","state_for_seconds","speed_mbps","duplex","in_bytes","out_bytes","in_errors","out_errors","in_discards","out_discards","description","port_vlan","untagged_vlans","tagged_vlans"]`,
-		"list_vlans":         `"not_offered":["vlans"]`,
-		"list_neighbors":     `"not_offered":["neighbors"]`,
-		"list_mac_addresses": `"not_offered":["addresses"]`,
-		"list_power_ports":   `"not_offered":["power over Ethernet"]`,
+		"get_device_status":       `{"device":"sw1","name":"small","not_offered":["description","location","uptime_seconds","units"]}`,
+		"list_interfaces":         `"items":[{"index":1,"name":"Port 1","state":"up"}],"more":false,"not_offered":["type","enabled","state_for_seconds","speed_mbps","duplex","in_bytes","out_bytes","in_errors","out_errors","in_discards","out_discards","description","port_vlan","untagged_vlans","tagged_vlans"]`,
+		"list_vlans":              `"not_offered":["vlans"]`,
+		"list_neighbors":          `"not_offered":["neighbors"]`,
+		"list_mac_addresses":      `"not_offered":["addresses"]`,
+		"list_power_ports":        `"not_offered":["power over Ethernet"]`,
+		"list_ports_without_link": `"items":[],"more":false,"not_offered":["type","enabled","no_link_for_seconds","had_traffic","description","port_vlan","untagged_vlans","tagged_vlans","uptime_seconds"],"ports_with_link":1}`,
 	} {
 		if got := call(tool, `{}`); !strings.Contains(got, want) {
 			t.Errorf("%s\n got %s\nwant %s", tool, got, want)

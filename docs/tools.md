@@ -42,6 +42,7 @@ that sends the traffic into a VPN. In all other cases, the result is `not known`
 |---|---|---|
 | `get_device_status` | SNMPv2-MIB, ENTITY-MIB | Name, uptime, and model, software and serial number of each unit |
 | `list_interfaces` | IF-MIB, EtherLike-MIB, Q-BRIDGE-MIB | Which ports are down, and for how long? Speed, traffic, errors, VLANs |
+| `list_ports_without_link` | IF-MIB, Q-BRIDGE-MIB | Which ports can be free? The ones without a link, the least used first. **Not in v0.4.0** |
 | `list_vlans` | Q-BRIDGE-MIB | Which ports are in which VLAN, tagged or not? |
 | `list_neighbors` | LLDP-MIB | Which switches, access points and phones are connected? |
 | `list_mac_addresses` | Q-BRIDGE-MIB, BRIDGE-MIB | Which devices are behind this port? |
@@ -52,6 +53,11 @@ that sends the traffic into a VPN. In all other cases, the result is `not known`
 `not_offered` names what the switch gave no data for. It is not 0 and not empty: the switch doesn't
 have it, or the relay's user may not read it. **Tested with simulated switches and one virtual MikroTik**, see the
 [switch guide](switch-setup.md).
+
+**`list_ports_without_link` can't say that a port is free.** A computer that is off, a laptop that is away and a spare cable to another
+switch look the same as an empty socket. So look at the socket, or ask, before you use it for something else. What helps: `had_traffic` is false when
+nothing went through since the counters began, which is when the switch started or somebody reset them. And `no_link_for_seconds` says for how long at
+least there has been no link.
 
 **`find_device_port` leaves a port out only when the port leads to another switch of the relay.** Both
 switches have to say over LLDP that they are connected to each other there. The other one has to have seen the

@@ -40,6 +40,7 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | Where is an object used? | yes | | | | | |
 | List VPN tunnels | yes | | | yes | | |
 | Review a firewall | yes | | | yes | | |
+| List ports without a link | | yes | | | | |
 | List VLANs | | yes | | | | yes |
 | List neighbors | | yes | | | | |
 | List hardware addresses | | yes | | | | |
