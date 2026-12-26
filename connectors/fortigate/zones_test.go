@@ -166,7 +166,7 @@ func TestSlowZonesAreAskedOnce(t *testing.T) {
 		if r.URL.Path == fortigate.PathZones || r.URL.Path == fortigate.PathSDWAN {
 			asked.Add(1)
 			<-r.Context().Done()
-			return
+			panic(http.ErrAbortHandler) // a return would send an empty answer, and it could still arrive
 		}
 		m.ServeHTTP(w, r)
 	}))
@@ -198,7 +198,7 @@ func TestStopWhileZonesAreRead(t *testing.T) {
 				case <-r.Context().Done():
 				case <-over: // the question goes on after the stop
 				}
-				return
+				panic(http.ErrAbortHandler) // no empty answer
 			}
 			m.ServeHTTP(w, r)
 		}))
