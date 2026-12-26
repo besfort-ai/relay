@@ -158,7 +158,7 @@ func (c *Connector) Tools() []*sdk.Tool {
 			forVeeam+"The machines and shares that Veeam has in its backups, each with its newest copy, how old it is, and Veeam's mark because of malware. Only the state good copy means a good one: a backup by its type, neither corrupted nor incomplete, and marked as clean, as far as Veeam says. "+
 				"Every other state says what is wrong or not known, and then newest_copy is no good copy. Machines without any copy come first, then those whose last run failed. states counts only this part of the list. "+
 				"kind and platform say what Veeam calls it. Not everything is a machine or a share, and a whole computer can be there as Directory. A machine is there once for each backup it is in, so look for the same name before you say that it has no copy. "+
-				"A good copy doesn't prove that a restore works, and it can hold only a part of the machine, such as some disks: the relay can't see that. A machine that nobody added to a job is missing here. So never say that everything is backed up.",
+				"A good copy doesn't prove that a restore works, and it can hold only a part of the machine, such as some disks: the relay can't see that. It can also be months old, so always say its date. An old one can belong to a machine that is gone. A machine that nobody added to a job is missing here. So never say that everything is backed up.",
 			sdk.Read, func(ctx context.Context, a MachineArgs) (any, error) {
 				if a.Offset < 0 || a.Limit < 0 {
 					return nil, errNegative

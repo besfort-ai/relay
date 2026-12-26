@@ -50,6 +50,7 @@ allow
 allowed
 allows
 almost
+alone
 already
 also
 although
@@ -232,7 +233,6 @@ dates
 day
 days
 decide
-decides
 decrypt
 default
 defaults
@@ -348,6 +348,7 @@ first
 fit
 fits
 five
+fix
 fixes
 folder
 follow
@@ -608,6 +609,7 @@ of
 off
 offer
 offered
+office
 offset
 often
 ok

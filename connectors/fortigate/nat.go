@@ -41,6 +41,7 @@ type NATRule struct {
 	objects []string // the address objects in it. A name can look like an address
 	clients []string // for each of the servers, who may use it, as the FortiGate sent it. "" is unknown
 	odd     bool     // it, or one of its servers, is of a kind that the relay doesn't know, so nobody knows where it leads
+	inOrder bool     // the first port outside leads to the first one inside, and so on
 }
 
 // NATServer is one of the servers that a load balancer spreads its traffic over.
@@ -106,6 +107,7 @@ type vip struct {
 	Protocol    string    `json:"protocol"`
 	ExtPort     string    `json:"extport"`
 	MappedPort  string    `json:"mappedport"`
+	PortMapping string    `json:"portmapping-type"`
 	Service     []nameRef `json:"service"`
 	SrcFilter   ranges    `json:"src-filter"`
 	SrcIntf     []struct {
@@ -294,6 +296,7 @@ func forward(e entry[vip], six bool) NATRule {
 		return r
 	}
 	r.OutsidePorts = v.ExtPort
+	r.inOrder = v.PortMapping == "1-to-1" && v.Type != "load-balance"
 	unsent(e.notSent("extport"))
 	if same {
 		r.InsidePorts = v.MappedPort
