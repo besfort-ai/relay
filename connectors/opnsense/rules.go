@@ -48,6 +48,8 @@ type Rule struct {
 	midway          bool     // it also takes TCP packets that don't begin a connection
 	marks           bool     // it sets a tag, and another rule can ask for that
 	forGroup        bool     // it stands among the rules for groups of interfaces
+	receivedOn      []string // as OPNsense writes it
+	rest            []string // settings that no check looks at, and that still say what happens to the traffic
 }
 
 // row is a rule as OPNsense sends it. Rules in the old form and its own ones lack some fields.
@@ -93,6 +95,12 @@ type row struct {
 	FlagsAny       set  `json:"tcpflags_any"`
 	VLANPriority   text `json:"prio"`
 	States         text `json:"statetype"`
+	StatePolicy    text `json:"state-policy"`
+	Overload       text `json:"overload"`
+	Options        set  `json:"allowopts"`
+	ReplyTo        text `json:"replyto"`
+	ReplyToOwn     text `json:"reply-to"` // the spelling of the old form
+	NoReplyTo      set  `json:"disablereplyto"`
 	MaxStates      text `json:"max"`
 	MaxPerSource   text `json:"max-src-states"`
 	MaxNodes       text `json:"max-src-nodes"`
@@ -174,9 +182,20 @@ func (r *row) rule(place int) Rule {
 		out.IPVersion = "6"
 	}
 	out.OtherLimits, out.midway, out.marks = r.limits(), r.midway(), r.Tag != ""
+	out.receivedOn, out.rest = split(cmp.Or(r.ReceivedOnName, r.ReceivedOn)), r.rest()
 	group, err := r.group()
 	out.forGroup = err == nil && group >= 300000 && group < 400000
 	return out
+}
+
+// rest is what OPNsense does with the traffic beside all that the checks look at. "keep" is what it does without a word.
+func (r *row) rest() []string {
+	states := string(r.States)
+	if states == "keep" {
+		states = ""
+	}
+	return []string{"tag " + string(r.Tag), "states " + states, "bound " + string(r.StatePolicy), "too many go to " + string(r.Overload),
+		fmt.Sprint("IP options ", bool(r.Options)), "answers to " + string(cmp.Or(r.ReplyTo, r.ReplyToOwn)), fmt.Sprint("answers by the routes ", bool(r.NoReplyTo))}
 }
 
 // midway reports whether a rule that lets traffic through also takes TCP packets in the middle of a
@@ -209,7 +228,7 @@ func (r *row) limits() (all []string) {
 	if r.ReceivedOnName != "" {
 		r.ReceivedOn = r.ReceivedOnName
 	}
-	add(from, r.ReceivedOn)
+	add(from, text(strings.Join(sorted(split(r.ReceivedOn)), ", ")))
 	add("ICMP type", r.ICMPType)
 	add("ICMPv6 type", r.ICMP6Type)
 	add("ICMPv6 type", r.ICMP6TypeOwn)

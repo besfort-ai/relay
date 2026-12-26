@@ -101,10 +101,10 @@ You host the server yourself, so this goes to a computer of yours.
   why, and a note, for example that this version is not a tested one.
 - For each question: the name of the device, whether the question failed, and the answer of the tool, after the relay has
   removed secrets.
-- When the server asks what a finding is about, in the review of a FortiGate or of a domain: its name, such as `policy 3` or
-  `user anna`, and a fingerprint of what the check looked at. With too many people in Domain Admins or groups in a circle,
-  these are the names of all of them. The relay mixes in a secret of its own, so nobody can try out values.
-  **Not in v0.3.1:** this for a domain.
+- When the server asks what a finding is about, in the review of a FortiGate, an OPNsense or a domain: its name, such as
+  `policy 3` or `user anna`, and a fingerprint of what the check looked at. With too many people in Domain Admins or groups
+  in a circle, these are the names of all of them. The relay mixes in a secret of its own, so nobody can try out values.
+  **Not in v0.3.1:** this for an OPNsense and for a domain.
 
 ## What stays on the computer
 

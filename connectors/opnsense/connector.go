@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/besfort-ai/relay/internal/checks"
 	"github.com/besfort-ai/relay/internal/guard"
 	"github.com/besfort-ai/relay/pkg/sdk"
 )
@@ -261,6 +262,9 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				from, to := part(a.Offset, a.Limit, 200, r.Total)
 				r.Findings, r.Offset, r.More = r.Findings[from:to], a.Offset, to < r.Total
+				if r.mark != nil {
+					r.Findings = checks.WithObjects(ctx, r.Device, r.Findings, r.mark)
+				}
 				return r, nil
 			}),
 		sdk.MustTool("list_vpn_tunnels", "List VPN tunnels",

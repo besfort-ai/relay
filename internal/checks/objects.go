@@ -45,7 +45,7 @@ func WithObjects(ctx context.Context, device string, findings []Finding, fingerp
 		}
 		values := make(map[string]any, len(f.looked))
 		for _, l := range f.looked {
-			values[l.object] = []any{l.id, l.values}
+			values[oneLine.Replace(marks.Replace(l.object))] = []any{l.id, l.values}
 		}
 		if len(values) == len(f.looked) { // and not two with the same name
 			list[i].Objects = Fingerprints(ctx, values, func(_ string, v any) (string, error) { return fingerprint([]any{f.ID, device, v}) })

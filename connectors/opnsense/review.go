@@ -13,6 +13,7 @@ import (
 
 	"github.com/besfort-ai/relay/internal/checks"
 	"github.com/besfort-ai/relay/internal/rules"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 var (
@@ -41,6 +42,9 @@ type Report struct {
 	Total      int              `json:"total"`
 	Offset     int              `json:"offset"`
 	More       bool             `json:"more"`
+
+	looker *looker                   // nil when nobody asked for fingerprints
+	mark   func(any) (string, error) // makes them
 }
 
 // Review runs all checks on one firewall and returns every finding.
@@ -84,6 +88,9 @@ func (c *Client) review(ctx context.Context) (*Report, error) {
 	r := &Report{Device: c.name, Version: st.Version, Note: st.Note, GeneratedAt: time.Now().UTC(), Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []checks.Gap{}, Findings: []checks.Finding{}, Notes: []string{}}
 	if noAliases != nil {
 		r.gap("The aliases could not be read, so nobody knows here which addresses and ports are in them: "+noAliases.Error(), checkEverything, checkOpens, checkHidden, checkForward)
+	}
+	if r.mark = sdk.Fingerprint(ctx); r.mark != nil {
+		r.looker = newLooker(networks, aliases, noAliases != nil)
 	}
 	if err := r.look(ctx, all, networks, aliases); err != nil {
 		return nil, err
@@ -147,6 +154,13 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 				continue
 			}
 		}
+		if r.looker != nil {
+			var earlier *Rule
+			if f.HiddenBy > 0 {
+				earlier = &all[from[f.HiddenBy-1]]
+			}
+			r.looker.about(&f.Finding, &all[from[f.Place]], earlier)
+		}
 		list = append(list, found{f.Finding, from[f.Place]})
 	}
 	for i, rule := range all {
@@ -162,7 +176,11 @@ func (r *Report) look(ctx context.Context, all []Rule, networks []Network, alias
 		}
 		if rule.Enabled && rule.NotApplied {
 			label := ruleLabel(&all[i])
-			list = append(list, found{checkGone.Found("rule "+label, "The interface of rule "+label+" doesn't exist any more", "The rule still names it by its short name in OPNsense: "+strings.Join(checks.Names(rule.Interfaces), ", ")+"."), i})
+			f := checkGone.Found("rule "+label, "The interface of rule "+label+" doesn't exist any more", "The rule still names it by its short name in OPNsense: "+strings.Join(checks.Names(rule.Interfaces), ", ")+".")
+			if r.looker != nil {
+				r.looker.about(&f, &all[i], nil)
+			}
+			list = append(list, found{f, i})
 		}
 	}
 	slices.SortStableFunc(list, func(a, b found) int { return cmp.Compare(a.place, b.place) }) // as the maker's page has them
