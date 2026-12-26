@@ -42,20 +42,21 @@ This makes a good password. Run it twice, once for the sign-in and once for the 
 openssl rand -hex 16
 ```
 
-### Three examples
+### Four examples
 
 **These commands follow the makers' own pages. Nobody tried them with the relay on a real switch yet.** They can
 differ in your version, so compare them with the page of your version first. Put your own passwords in place of
-`SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`. None of the three limits the address that may ask: do that in the way of your
-switch.
+`SIGN-IN-PASSWORD` and `ENCRYPTION-PASSWORD`. Only the one for MikroTik limits the address that may ask. With the others, do
+that in the way of your switch.
 
-Type the commands in the configuration mode of the switch, and save them afterwards. Otherwise the user is gone when the
-switch starts again:
+With Cisco, Aruba CX and Juniper, type the commands in the configuration mode of the switch, and save them afterwards.
+Otherwise the user is gone when the switch starts again:
 
 | Switch | First | At the end |
 |---|---|---|
 | Cisco, Aruba CX | `configure terminal` | `end`, then `write memory` |
 | Juniper | `configure` | `commit`. Until then nothing changes |
+| MikroTik | nothing, the commands start with `/` | nothing, MikroTik's pages name no step for saving |
 
 **Cisco Catalyst with IOS XE.** SHA-256 is there from version 17.10 on, says Cisco's
 [SNMP guide](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/snmp/configuration/xe-17-x/snmp-xe-17-book/nm-snmp-cfg-snmp-support.html).
@@ -103,6 +104,32 @@ set snmp v3 usm local-engine user besfort privacy-aes128 privacy-password ENCRYP
 set snmp v3 vacm security-to-group security-model usm security-name besfort group besfort
 set snmp v3 vacm access group besfort default-context-prefix security-model usm security-level privacy read-view besfort-read
 ```
+
+**MikroTik with RouterOS 7.** From MikroTik's pages about [SNMP](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/)
+and its [communities](https://manual.mikrotik.com/docs/cli-reference/snmp/community/), as they are for version 7.26. Nobody
+tried this on a device yet. In RouterOS, an SNMPv3 user is called a community. Put the IPv4 address of the computer that
+runs the relay in place of `RELAY-ADDRESS`.
+
+**Keep the order.** SNMP is off at first, and there is a community `public` that everybody may read. The first line lets
+only the device itself use it, before the last line switches SNMP on. If another program reads with `public`, it stops
+working.
+
+**Leave `write-access` at `no`.** With `yes`, somebody who knows the passwords could restart the device over SNMP or run
+its scripts.
+
+```text
+/snmp/community/set [find name=public] addresses=127.0.0.1/32
+/snmp/community/add name=besfort security=private addresses=RELAY-ADDRESS/32 read-access=yes write-access=no authentication-protocol=SHA256 authentication-password=SIGN-IN-PASSWORD encryption-protocol=AES encryption-password=ENCRYPTION-PASSWORD
+/snmp/set enabled=yes
+```
+
+Then look at `/snmp/community/print detail`. Each other line with `security=none` still answers without a password. Remove
+it or limit its `addresses`, unless another program needs it.
+
+`AES` is AES-128 there. Over SNMP, a MikroTik names only the neighbors that speak LLDP, says MikroTik, and not those it knows
+from other protocols. MikroTik's page lists no table for power over Ethernet, so the relay may find none.
+
+A backup file of the device can hold both passwords in readable form. Keep it like a password.
 
 ## 2. Config
 
