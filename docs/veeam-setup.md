@@ -2,9 +2,9 @@
 
 **Not in v0.3.1,** so [build the relay yourself](start.md#newer-than-the-release) for it.
 
-The relay reads the jobs of a backup server of Veeam Backup & Replication and what they did in the last days, so your AI
-can answer "did last night's backups run?". It is made for version 13.2. **It can't tell whether a backup can be
-restored.** Only a restore that you try shows that.
+The relay reads the jobs of a backup server of Veeam Backup & Replication and what they did in the last days, and how old
+the newest copy of each machine is. So your AI can answer "did last night's backups run?". It is made for version 13.2.
+**It can't tell whether a backup can be restored.** Only a restore that you try shows that.
 
 **Tested with a simulated server only.** We made it from Veeam's
 [public guide of the REST API](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/SectionOverview). Nobody
@@ -114,7 +114,7 @@ refused sign-in only once more, after 5 minutes. That is enough when you repaire
 
 Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
-Then ask: "Did last night's backups run, and what went wrong?"
+Then ask: "Did last night's backups run, and what went wrong?" or "Which machine has no good copy from this week?"
 
 What the assistant reads goes to the company that runs its AI model, unless the model runs on your own computer.
 
@@ -133,13 +133,31 @@ What the assistant reads goes to the company that runs its AI model, unless the 
   and when Veeam doesn't say that it is about a part, such as a folder or a database. All others have `other_kind` and
   are counted on their own. So a machine whose copy ran doesn't look like one whose backup ran.
 - **Message:** what Veeam writes about a run that isn't `Success`, at most 500 bytes of it.
+- **Machines:** each machine or share in a backup, with its newest copy and how old that is. Only the state `good copy`
+  means a good one. **Good means that it is a backup by its type, that Veeam calls it neither corrupted nor incomplete,**
+  and that Veeam has marked it `Clean`.
+- **Not good** is a `copy with a malware mark` (`Suspicious`, `Infected` or `Informative`), a `copy that Veeam calls
+  corrupted or incomplete`, and a `snapshot or the like, not a backup`. Maybe there is an older good one, but the relay
+  doesn't look for it. A mark or a type that the relay doesn't know is `not known`.
+- **A machine without a good copy** is there as `no copy` or `no good copy`. When Veeam refuses the question for one, or its
+  answer doesn't fit, it is `not complete`, with the reason.
+- **File shares** (NAS) are at best a `copy, not checked for corruption`, because Veeam's filter for corrupted copies
+  doesn't count for them. The relay takes everything for a share that Veeam calls `UnstructuredData`, or that has no platform.
+- **Other things are in the list too.** `kind` and `platform` say what Veeam calls them. In Veeam's examples, a whole
+  computer can stand there as `Directory`.
+- **A machine is there once for each backup it is in.** Look for the same name before you say that it has no copy.
 - **Descriptions** of jobs are left out, because Veeam writes the name of an account into them.
 
 **What they don't say:**
 
 - Whether a backup can be restored.
-- Whether everything is backed up. A machine that nobody added to a job is missing in both lists.
+- Whether everything is backed up. A machine that nobody added to a job is missing in all lists.
+- Whether a copy holds the whole machine. A job can save only some disks or folders, and the relay can't see that.
 - "No run found" doesn't mean that there is no backup. A job can run once a week.
+
+**The machines come in parts** of 50, or up to 200 if you ask for it, because the relay sends one question for each. Machines without
+any copy come first, then those whose last run failed. When a run ends in between, the order changes. With many machines, ask
+for one by its name. A name that the relay hides can't be found, and every answer to such a question says so.
 
 **A time can be `not known`.** Then a field such as `started_as_sent` shows what the server wrote. That happens when the time
 has no time zone, or when the clocks of the server and the relay differ by more than 15 minutes. In Veeam's guide, the
@@ -165,7 +183,8 @@ A new secret ends the old one at once, and there is no time in which both work. 
 ## Good to know
 
 - To sign in, the relay sends `POST /api/oauth2/token` with the one line `grant_type=client_credentials`. Everything else is
-  `GET`, for `/api/v1/serverTime`, `/api/v1/jobs/states` and `/api/v1/taskSessions`. It refuses every other request
+  `GET`, for `/api/v1/serverTime`, `/api/v1/jobs/states`, `/api/v1/taskSessions`, `/api/v1/backupObjects` and
+  `/api/v1/restorePoints`. It refuses every other request
   before it leaves the computer, and it follows no redirect.
 - It reads a list in parts of 200, and each part begins with the last entry of the one before. When the list moves in that
   moment, or Veeam names another number of entries than the relay got, the answer is an error.
