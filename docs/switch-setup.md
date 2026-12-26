@@ -7,6 +7,8 @@ knows what every switch can tell, and nothing that only the maker's own pages sh
 SNMP and LLDP services of a Linux computer. No real switch was read yet, so compare the first
 answers with the switch.
 
+No relay yet? Do steps 1 and 2 of [the start page](start.md) first.
+
 You need the address of the switch, a sign-in as its administrator, and the computer that runs the relay. That
 computer must reach the switch on UDP port 161.
 
@@ -177,6 +179,8 @@ without it, with the names from the table above:
 }
 ```
 
+`keychain:` is for macOS. On Windows and Linux, write what the last column of the table above says.
+
 | Setting | Meaning |
 |---|---|
 | `auth` | `sha224`, `sha256`, `sha384` or `sha512`. Without it: `sha256` |
@@ -219,6 +223,10 @@ the questions below to see that.
    make the user again.
 
 ## 4. Ask
+
+**Without any AI:** `besfort review --device sw1` looks through the ports and says what to fix. When a check has no answer for
+some of them, the report starts with it, and the command ends with exit code 3. With `systemd:`, let systemd start it, for the
+[service](connect.md#linux) or for [an AI client](linux-ai-client.md#2-a-user-for-the-relay).
 
 Connect your AI client as in the [guide for Claude Desktop](claude-desktop.md). On Linux, take
 [the way that keeps the passwords from the client](linux-ai-client.md). Then start with these:

@@ -167,7 +167,8 @@ the relay, and without the key it doesn't start. Pass it on by its name, so that
 | Cline in the editor, Cursor | `"env": {"FGT_KEY": "${env:FGT_KEY}"}` |
 | Codex | `env_vars = ["FGT_KEY"]` |
 
-For a switch, do the same with both names from your config, `SW1_AUTH` and `SW1_PRIV`. For a domain, it is `AD_PASSWORD`.
+For a switch, do the same with both names from your config, `SW1_AUTH` and `SW1_PRIV`. For an OPNsense, it is
+`OPN_SECRET`, and for a domain `AD_PASSWORD`.
 
 The client itself, and every command it runs, can read the key as well. Never write the key itself into the settings.
 

@@ -14,6 +14,9 @@ the [public source](https://github.com/opnsense/core). Nobody has used it on a f
   aliases, they could read the sign-in that is saved for a web page which fills an alias. The relay leaves
   both out. With the rights for VPN they could also end VPN connections. Keep the key as safe as a password.
 
+No relay yet? Do steps 1 and 2 of [the start page](start.md) first. On Windows, write
+`& "C:\Program Files\Besfort\besfort.exe"` wherever this page says `besfort`.
+
 ## 1. The user and the key
 
 1. **System > Access > Groups:** make a group, for example `besfort-relay`, with these rights and no others:
@@ -45,13 +48,14 @@ OPNsense makes its own certificate. Pin it:
 besfort fingerprint https://192.0.2.1
 ```
 
-Compare the SHA-256 with the one your browser shows for the admin page, from a computer you trust. If the
-firewall has a certificate from your own authority, use `ca_file` instead of `pin_sha256`.
+Compare the SHA-256 with the one your browser shows for the admin page, from a computer you trust. Click the sign in front
+of the address and open the certificate there: it is the "SHA-256 fingerprint". If the firewall has a certificate from your own authority, use `ca_file` instead of `pin_sha256`.
 
 ## 3. The relay
 
 `besfort init` makes the config file, if there is none yet, and says where it is. Its example is a FortiGate: if you
-have none, take the whole `fortigate` part out.
+have none, take the whole `fortigate` part out, and skip the next steps that `init` prints. To try the relay on Linux, run it
+as your normal user, not as root and without `sudo`.
 
 ```json
 {
@@ -67,16 +71,27 @@ have none, take the whole `fortigate` part out.
 }
 ```
 
-Store the secret from the file, without `secret=`, on the relay machine. Then check, and delete the file:
+**The secret** stands in the file behind `secret=`. Where the relay gets it, `credential` says. It depends on the system:
+
+| System | `credential` | What to do |
+|---|---|---|
+| Windows, in the [right terminal](fortigate-setup.md#2-rest-api-admin) | `dpapi:opnsense-edge` | `& "C:\Program Files\Besfort\besfort.exe" secret set dpapi:opnsense-edge` |
+| macOS | `keychain:opnsense-edge` | `besfort secret set keychain:opnsense-edge` |
+| Linux, to try it in a terminal | `env:OPN_SECRET` | `read -rs OPN_SECRET && export OPN_SECRET`, then paste it and press Enter |
+| Linux, for the [service](connect.md) or [an AI client](linux-ai-client.md), as root | `systemd:opnsense-edge` | `besfort secret set systemd:opnsense-edge` |
+
+On Linux, every program that you start from this terminal has the secret then. Close it afterwards.
+
+Now check:
 
 ```sh
-besfort secret set dpapi:opnsense-edge      # Windows
-besfort secret set keychain:opnsense-edge   # macOS
 besfort check
 ```
 
-On Linux with systemd it works as described for the [FortiGate](fortigate-setup.md#2-rest-api-admin). If your company
-keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read this one from there.
+With `systemd:`, this command can't read the secret. Let systemd start the check, for the [service](connect.md#linux) or for
+[an AI client](linux-ai-client.md#2-a-user-for-the-relay). When it says `ok`, delete the key file that you got from OPNsense.
+
+If your company keeps its secrets in [OpenBao](openbao.md) or [Infisical](infisical.md), the relay can read this one from there.
 `besfort check` also says on which day the relay stored it, and from 180 days on it advises a new one. For some stores it
 [doesn't know the day](fortigate-setup.md#2-rest-api-admin).
 
@@ -84,7 +99,11 @@ The relay's computer has to reach the admin page of the firewall. A rule for thi
 
 ## 4. Ask
 
-Connect your AI client as in the [guide for AI clients](claude-desktop.md). If the relay is connected to a Besfort
+**Without any AI:** `besfort review --device edge` looks through the rules and says what to fix. When a check has no answer for
+a rule, the report names it, and the command ends with exit code 3. With `systemd:`, let systemd start it, like the check above.
+
+Connect your AI client as in the [guide for AI clients](claude-desktop.md). On Linux, take
+[the way that keeps the secret from the client](linux-ai-client.md). If the relay is connected to a Besfort
 server, the client [connects to the server](https://github.com/besfort-ai/besfort/blob/main/docs/ai-clients.md) instead.
 Start with these:
 

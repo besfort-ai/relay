@@ -7,9 +7,32 @@ reaches it through a socket and can only ask questions.
 You need systemd 251 or newer, `sudo`, and a key from [step 3 of the start page](start.md#3-create-a-key-on-the-fortigate).
 For macOS and Windows there is no such setup yet. [What is true there](start.md#7-ask-your-assistant)
 
-This page shows a FortiGate with the key `fortigate-fw1`. **For a [switch](switch-setup.md),** take the config from its
-guide and leave out the fingerprint. Write each line with `fortigate-fw1` twice, with `sw1-auth` and with `sw1-priv`. In the
-check of step 2, only `-p LoadCredentialEncrypted=fortigate-fw1` is there twice.
+This page shows a FortiGate with the key `fortigate-fw1`.
+
+**For an [OPNsense](opnsense-setup.md),** take the config from its guide, with `"credential": "systemd:opnsense-edge"`. The line
+with `audit_file` goes above `"opnsense"`. Write `opnsense-edge` wherever this page says `fortigate-fw1`.
+
+**For a [switch](switch-setup.md),** take the config from its guide, with `systemd:sw1-auth` and `systemd:sw1-priv`. The line with
+`audit_file` goes above `"switches"`. Leave out `besfort fingerprint`. A switch has two passwords, so these lines are different:
+
+```sh
+# step 1, in place of the line with "secret set"
+sudo /usr/local/bin/besfort secret set systemd:sw1-auth
+sudo /usr/local/bin/besfort secret set systemd:sw1-priv
+
+# step 2, in place of the line with "check"
+sudo systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p LoadCredentialEncrypted=sw1-auth -p LoadCredentialEncrypted=sw1-priv /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
+```
+
+In the file of step 3, write two lines in place of the one with `LoadCredentialEncrypted=`:
+
+```text
+LoadCredentialEncrypted=sw1-auth
+LoadCredentialEncrypted=sw1-priv
+```
+
+In [Remove it](#remove-it), write `/etc/credstore.encrypted/sw1-auth /etc/credstore.encrypted/sw1-priv` in place of
+`/etc/credstore.encrypted/fortigate-fw1`.
 
 **For a [domain](active-directory-setup.md),** take the config from its guide, with `"credential": "systemd:ad-office"`. The
 line with `audit_file` goes above `"active_directory"`. Write `ad-office` wherever this page says `fortigate-fw1`, and skip
