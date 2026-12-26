@@ -52,6 +52,31 @@ func (c *Connector) Status(ctx context.Context, device, site string) (*Status, e
 	return cl.status(ctx, site)
 }
 
+// Try reads the version, the sites and the devices of the first one, and says how many sites there are.
+func (c *Connector) Try(ctx context.Context, device string) (version string, sites int, err error) {
+	cl, err := c.ask(ctx, device)
+	if err != nil {
+		return "", 0, err
+	}
+	if version, err = cl.version(ctx); err != nil {
+		return "", 0, err
+	}
+	all, err := list[site](ctx, cl, "sites")
+	if err == nil && len(all) > 0 {
+		_, err = list[deviceRow](ctx, cl, "sites/"+all[0].ID+"/devices")
+	}
+	return version, len(all), err
+}
+
+// Version reads the version and nothing else.
+func (c *Connector) Version(ctx context.Context, device string) (string, error) {
+	cl, err := c.ask(ctx, device)
+	if err != nil {
+		return "", err
+	}
+	return cl.version(ctx)
+}
+
 // Devices implements [sdk.DeviceLister].
 func (c *Connector) Devices() []sdk.Device {
 	var out []sdk.Device
@@ -128,10 +153,12 @@ func (c *Connector) Tools() []*sdk.Tool {
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				return page(ctx, c, a, func(cl *session) ([]Device, error) { return cl.devices(ctx, a.Site) })
 			}),
+		c.clientsTool(),
 		sdk.MustTool("list_vlans", "List VLANs",
 			forUniFi+"The networks with their VLAN numbers. managed_by says who gives out addresses and routes there: the gateway, a switch, or nobody in UniFi, which means that another device does it or nobody. UniFi doesn't say here which ports carry a VLAN."+siteHint,
 			sdk.Read, func(ctx context.Context, a PageArgs) (any, error) {
 				return page(ctx, c, a, func(cl *session) ([]VLAN, error) { return cl.vlans(ctx, a.Site) })
 			}),
+		c.wifiTool(),
 	}
 }

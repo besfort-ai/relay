@@ -38,7 +38,7 @@ var office, shop = "sites/" + mock.Office + "/", "sites/" + mock.Shop + "/"
 func TestConnector(t *testing.T) {
 	paths := []string{v1 + "info", v1 + "sites"}
 	for _, s := range []string{office, shop} {
-		for _, p := range []string{"devices", "networks"} {
+		for _, p := range []string{"devices", "clients", "networks", "wifi/broadcasts"} {
 			paths = append(paths, v1+s+p)
 		}
 	}
@@ -129,14 +129,14 @@ func TestGate(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		v1 + office + "wifi/broadcasts/" + mock.ID(41), v1 + office + "wifi/broadcasts/" + mock.ID(41) + page, v1 + office + "hotspot/vouchers" + page, v1 + office + "radius/profiles" + page, v1 + office + "devices/" + mock.ID(11), v1 + office + "devices/" + page,
+		v1 + office + "wifi/broadcasts/" + mock.ID(41), v1 + office + "wifi/broadcasts/" + mock.ID(41) + page, v1 + office + "hotspot/vouchers" + page, v1 + office + "radius/profiles" + page, v1 + office + "devices/" + mock.ID(11), v1 + office + "clients/" + mock.ID(21), v1 + office + "clients/" + mock.ID(21) + page, v1 + office + "wans" + page, v1 + office + "networks/" + mock.ID(32), v1 + office + "devices/" + page,
 		v1 + "sites", v1 + "sites?limit=200", v1 + "sites?limit=201&offset=0", v1 + "sites?offset=0&limit=200", v1 + "sites" + page + "&filter=x", v1 + "sites?limit=200&offset=-1", v1 + "info?x=1", v1 + "info" + page, v1 + "sites/other/devices" + page,
-		v1 + "sites/../info", v1 + office + "devices/../networks" + page, v1 + office + "clients" + page, v1 + office + "wifi/broadcasts" + page, v1 + "sites%2F" + mock.Office + "/devices" + page, "/api/users", "/proxy/network/api/s/default/rest/wlanconf", "/proxy/protect/integration/v1/info", "/v1/info", "/",
+		v1 + "sites/../info", v1 + office + "devices/../networks" + page, v1 + "sites%2F" + mock.Office + "/devices" + page, "/api/users", "/proxy/network/api/s/default/rest/wlanconf", "/proxy/protect/integration/v1/info", "/v1/info", "/",
 	} {
 		refused(http.MethodGet, path, nil)
 		refused(http.MethodPost, path, nil)
 	}
-	for _, path := range []string{v1 + "info", v1 + "sites" + page, v1 + office + "devices?limit=200&offset=400", v1 + office + "networks" + page} {
+	for _, path := range []string{v1 + "info", v1 + "sites" + page, v1 + office + "devices?limit=200&offset=400", v1 + office + "clients" + page, v1 + office + "networks" + page, v1 + office + "wifi/broadcasts" + page} {
 		if err := cl.SendForTest(http.MethodGet, url+path, nil); err != nil {
 			t.Errorf("reading %s: %v", path, err)
 		}
@@ -431,6 +431,9 @@ func TestSites(t *testing.T) {
 		t.Errorf("one of many: %s %v", got, err)
 	}
 
+	if version, sites, err := c.Try(t.Context(), ""); err != nil || version != "10.1.84" || sites != 51 {
+		t.Errorf("a try: %s %d %v", version, sites, err)
+	}
 	sim.Answers["sites"] = many[:50]
 	if _, err := call(t, c, "list_vlans", `{}`); err != nil {
 		t.Errorf("50 sites: %v", err)

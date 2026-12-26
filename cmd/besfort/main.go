@@ -34,6 +34,7 @@ import (
 	"github.com/besfort-ai/relay/connectors/fortigate"
 	"github.com/besfort-ai/relay/connectors/opnsense"
 	"github.com/besfort-ai/relay/connectors/switches"
+	"github.com/besfort-ai/relay/connectors/unifi"
 	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/audit"
 	"github.com/besfort-ai/relay/internal/config"
@@ -364,11 +365,12 @@ type devices struct {
 	directory *activedirectory.Connector
 	opnsense  *opnsense.Connector
 	veeam     *veeam.Connector
+	unifi     *unifi.Connector
 	broken    []notSetUp
 }
 
 func (d devices) all() []sdk.Connector {
-	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense, d.veeam}
+	return []sdk.Connector{d.fortigate, d.switches, d.directory, d.opnsense, d.veeam, d.unifi}
 }
 
 // loadDevices reads the config and builds the connectors.
@@ -398,7 +400,11 @@ func loadDevices(ctx context.Context, cfgPath string) (*config.Config, devices, 
 	if err != nil {
 		return nil, devices{}, err
 	}
-	return cfg, devices{firewalls, sw, domains, others, backups, broken}, nil
+	consoles, err := loadUniFi(ctx, cfg, res, &broken)
+	if err != nil {
+		return nil, devices{}, err
+	}
+	return cfg, devices{firewalls, sw, domains, others, backups, consoles, broken}, nil
 }
 
 // notSetUp is a device that the relay can't ask, for example because its password is missing. The
@@ -588,6 +594,28 @@ func backupServer(d config.Veeam, secret string) veeam.DeviceConfig {
 	}
 }
 
+func loadUniFi(ctx context.Context, cfg *config.Config, res *secrets.Resolver, broken *[]notSetUp) (*unifi.Connector, error) {
+	var clients []*unifi.Client
+	for _, d := range cfg.UniFi {
+		var cl *unifi.Client
+		key, err := res.Resolve(ctx, d.Credential)
+		device := console(d, key)
+		if err == nil {
+			cl, err = unifi.NewClient(device)
+		}
+		if err != nil {
+			*broken = append(*broken, notSetUp{d.Name, err})
+			cl = unifi.Unusable(device, notSetUp{d.Name, err})
+		}
+		clients = append(clients, cl)
+	}
+	return unifi.New(clients...)
+}
+
+func console(d config.UniFi, key string) unifi.DeviceConfig {
+	return unifi.DeviceConfig{Name: d.Name, URL: d.URL, Key: key, CAFile: d.CAFile, PinSHA256: d.PinSHA256, Timeout: d.Timeout()}
+}
+
 // loadConfig reads the config, and says where the keys of its devices are.
 func loadConfig(cfgPath string) (*config.Config, *secrets.Resolver, error) {
 	cfg, err := config.Load(cfgPath)
@@ -654,6 +682,15 @@ func checkConfig(cfgPath string) error {
 			return fmt.Errorf("config %s: veeam %s: %w", cfgPath, d.Name, err)
 		}
 		if _, err := veeam.NewClient(backupServer(d, secret)); err != nil {
+			return fmt.Errorf("config %s: %w", cfgPath, err)
+		}
+	}
+	for _, d := range cfg.UniFi {
+		key, err := noKey(d.Credential)
+		if err != nil {
+			return fmt.Errorf("config %s: unifi %s: %w", cfgPath, d.Name, err)
+		}
+		if _, err := unifi.NewClient(console(d, key)); err != nil {
 			return fmt.Errorf("config %s: %w", cfgPath, err)
 		}
 	}
@@ -781,6 +818,17 @@ func checkVeeam(ctx context.Context, conn *veeam.Connector, name string) checked
 	return checked{what: "Veeam backup server, its clock says " + shown(st.ServerTime)}
 }
 
+func checkUniFi(ctx context.Context, conn *unifi.Connector, name string) checked {
+	version, sites, err := conn.Try(ctx, name)
+	if err != nil {
+		return checked{err: err}
+	}
+	if sites == 0 {
+		return checked{err: fmt.Errorf("UniFi Network %s answers, but this key sees no site, so there is nothing to read. Look at the rights of its admin", shown(version))}
+	}
+	return checked{what: fmt.Sprintf("UniFi Network %s, sites: %d", shown(version), sites)}
+}
+
 func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	cfg, conn, err := loadDevices(ctx, cfgPath)
 	if err != nil {
@@ -828,6 +876,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	for _, d := range cfg.Veeam {
 		questions = append(questions, func() checked { return checkVeeam(ctx, conn.veeam, d.Name) })
 	}
+	for _, d := range cfg.UniFi {
+		questions = append(questions, func() checked { return checkUniFi(ctx, conn.unifi, d.Name) })
+	}
 	next := askAll(questions)
 	var failed []string
 	report := func(name, key string) {
@@ -858,6 +909,9 @@ func cmdCheck(ctx context.Context, cfgPath string, stdout io.Writer) error {
 	}
 	for _, d := range cfg.Veeam {
 		report(d.Name, age("in Veeam", [2]string{"Secret", d.Credential}))
+	}
+	for _, d := range cfg.UniFi {
+		report(d.Name, age("on the device", [2]string{"API key", d.Credential}))
 	}
 	if len(failed) > 0 {
 		err = fmt.Errorf("%d of %d devices failed: %s", len(failed), cfg.Devices(), strings.Join(failed, ", "))

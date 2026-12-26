@@ -696,6 +696,8 @@ func TestConnectSparesTheCode(t *testing.T) {
 		"veeam backup: the credential":     broken(`^{`, `{"veeam":[{"name":"backup","url":"https://192.0.2.10:9419","user":"k","credential":"abcdef0123456789"}],`),
 		"no-such-server.pem":               broken(`^{`, `{"veeam":[{"name":"backup","url":"https://192.0.2.10:9419","user":"k","credential":"env:A","ca_file":"no-such-server.pem"}],`),
 		"no-such-firewall.pem":             broken(`^{`, `{"opnsense":[{"name":"edge","url":"https://192.0.2.9","user":"k","credential":"env:A","ca_file":"no-such-firewall.pem"}],`),
+		"unifi home: the credential":       broken(`^{`, `{"unifi":[{"name":"home","url":"https://192.0.2.9","credential":"abcdef0123456789"}],`),
+		"in your own network":              broken(`^{`, `{"unifi":[{"name":"home","url":"https://api.ui.com","credential":"env:A"}],`),
 	} {
 		if err := os.WriteFile(s.cfg, content, 0o600); err != nil {
 			t.Fatal(err)
@@ -728,7 +730,7 @@ func TestConnectSparesTheCode(t *testing.T) {
 	}
 	right := broken(`^{`, `{"switches":[{"name":"sw1","address":"192.0.2.7","user":"u","auth_credential":"env:A","priv_credential":"env:B"},{"name":"sw2","address":"192.0.2.8","allow_unencrypted_snmp_v2c":true,"community_credential":"env:C"}],
 		"active_directory":[{"name":"ad","url":"ldaps://dc.example.com","user":"u@example.com","credential":"env:D"}],"opnsense":[{"name":"edge","url":"https://192.0.2.9","user":"k","credential":"env:E"}],
-		"veeam":[{"name":"backup","url":"https://192.0.2.10:9419","user":"k","credential":"env:F"}],`)
+		"veeam":[{"name":"backup","url":"https://192.0.2.10:9419","user":"k","credential":"env:F"}],"unifi":[{"name":"home","url":"https://192.0.2.11","credential":"env:G"}],`)
 	if err := os.WriteFile(s.cfg, right, 0o600); err != nil {
 		t.Fatal(err)
 	}

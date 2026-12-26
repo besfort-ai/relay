@@ -794,6 +794,8 @@ signed
 signs
 since
 single
+site
+sites
 slash
 small
 smaller
@@ -904,6 +906,7 @@ underscore
 understand
 unencrypted
 unexpected
+unifi
 unit
 units
 unknown

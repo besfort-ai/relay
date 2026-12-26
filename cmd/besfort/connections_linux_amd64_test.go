@@ -32,6 +32,7 @@ import (
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/mock/directory"
 	"github.com/besfort-ai/relay/mock/opnsense"
+	"github.com/besfort-ai/relay/mock/unifi"
 	"github.com/besfort-ai/relay/mock/veeam"
 )
 
@@ -265,6 +266,18 @@ func addVeeam(t *testing.T, cfg string) string {
 	return srv.Listener.Addr().String()
 }
 
+// addUniFi adds a simulated UniFi console to the config, and gives its address.
+func addUniFi(t *testing.T, cfg string) string {
+	t.Helper()
+	const key = "right-4Tq8kW9c"
+	srv := httptest.NewTLSServer(unifi.New(key))
+	t.Cleanup(srv.Close)
+	t.Setenv("BESFORT_UNIFI", key)
+	pin := sha256.Sum256(srv.Certificate().Raw)
+	edit(t, cfg, "]}", fmt.Sprintf(`],"unifi":[{"name":"home","url":%q,"credential":"env:BESFORT_UNIFI","pin_sha256":%q}]}`, srv.URL, devicetls.FormatPin(pin[:])))
+	return srv.Listener.Addr().String()
+}
+
 // tooMany reports whether the relay refused a call because of its limit.
 func tooMany(res *mcp.CallToolResult) bool {
 	return res.IsError && len(res.Content) == 1 && strings.HasPrefix(res.Content[0].(*mcp.TextContent).Text, "Too many calls")
@@ -291,7 +304,7 @@ func TestNoOtherConnection(t *testing.T) {
 	for _, d := range cfg.Switches {
 		devices = append(devices, "connect "+d.Address)
 	}
-	devices = append(devices, "connect "+addOPNsense(t, s.cfg), "connect "+addVeeam(t, s.cfg))
+	devices = append(devices, "connect "+addOPNsense(t, s.cfg), "connect "+addVeeam(t, s.cfg), "connect "+addUniFi(t, s.cfg))
 	slices.Sort(devices)
 	backup := filepath.Join(t.TempDir(), "backup.conf")
 	if err := os.WriteFile(backup, []byte("#config-version=FGT60F-7.4.14-FW-build2829-260101:opmode=0:vdom=0:user=admin\nconfig system global\n    set hostname \"fw\"\nend\nconfig system interface\nend\nconfig firewall policy\nend\n"), 0o600); err != nil {
@@ -342,7 +355,7 @@ func TestNoOtherConnection(t *testing.T) {
 	}
 	for _, tool := range tools.Tools {
 		answered := false
-		for _, device := range []string{"lab", "sw1", "sw2", "office", "edge", "backup"} {
+		for _, device := range []string{"lab", "sw1", "sw2", "office", "edge", "backup", "home"} {
 			args := map[string]any{"device": device}
 			switch tool.Name {
 			case "list_devices":
@@ -397,8 +410,8 @@ func TestNoOtherConnection(t *testing.T) {
 	for end := time.Now().Add(20 * time.Second); len(told) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		told, _ = c.Devices()
 	}
-	if len(told) != 6 {
-		t.Errorf("the server hears of %d devices, want 6", len(told))
+	if len(told) != 7 {
+		t.Errorf("the server hears of %d devices, want 7", len(told))
 	}
 	if err := cmd.Process.Kill(); err != nil { // the relay ends with it
 		t.Fatal(err)

@@ -239,6 +239,20 @@ Before both lists, the relay reads the clock of the server from `/api/v1/serverT
 found" doesn't mean that there is no backup. What the relay can't read as a whole is an error and not a shorter list.
 [More about the answers](veeam-setup.md#what-the-answers-say)
 
+## UniFi
+
+**Not in v0.3.1.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
+
+[Set up the API key](unifi-setup.md) first. Tested with a simulated console only.
+
+| Tool | Reads | Answers |
+|---|---|---|
+| `get_device_status` | `info`, `sites`, `devices` of each site | Version, and which access points, switches and gateways are not online? |
+| `list_network_devices` | `devices` | Model, address and firmware of each, and is there a newer one? |
+| `list_connected_clients` | `clients`, `devices` | Who and what is connected now, and to which switch or access point? |
+| `list_vlans` | `networks` | Which networks are there, and with which VLAN number? |
+| `list_wifi_networks` | `wifi/broadcasts`, `networks` | Which WiFi networks are on, how are they protected, and where do they lead? |
+
 ## Safety rules in the code
 
 - **Read-only, twice.** The relay refuses to load any tool marked as a write,
@@ -251,6 +265,7 @@ found" doesn't mean that there is no backup. What the relay can't read as a whol
   And for Veeam:
   The relay only reads. To sign in at Veeam it sends one request, everything else are GET requests.
   The code allows only this one sign-in, with its address and its content, and only three addresses to read.
+  For UniFi the requests are GET only, and only for six kinds of addresses. The details of a WiFi, which have its password, are not among them.
 - **Credentials stay local.** Keys and passwords live in the store of the operating system (macOS Keychain,
   Windows DPAPI, systemd credentials), or where you keep them yourself: in a variable, a file, OpenBao or Infisical. The
   config file only says where. A key pasted into it is rejected.
