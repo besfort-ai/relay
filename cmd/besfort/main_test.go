@@ -529,10 +529,13 @@ func TestStandardLogIsNotQuoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var asked atomic.Int32
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		m.ServeHTTP(rec, r)
-		time.Sleep(200 * time.Millisecond) // the note about the device before is written by now
+		if asked.Add(1) > 1 { // both are asked at once, and the program ends after the last answer
+			time.Sleep(time.Second) // by now, the note about the first one is written
+		}
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)

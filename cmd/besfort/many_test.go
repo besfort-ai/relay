@@ -173,7 +173,7 @@ func TestLimitOfCallsInTheConfig(t *testing.T) {
 	for _, c := range []struct {
 		setting        string
 		calls, allowed int
-	}{{`"calls_per_minute":12,`, 3, 2}, {"", 12, 12}} { // 12 a minute are 2 at once and then one in five seconds
+	}{{`"calls_per_minute":1,`, 2, 1}, {"", 12, 12}} { // with 1 a minute, the second would wait too long
 		s := newBesfortServer(t)
 		b, err := os.ReadFile(s.cfg)
 		if err != nil {

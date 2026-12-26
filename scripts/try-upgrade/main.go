@@ -335,8 +335,14 @@ func (l *lab) ask(program string) (*asked, error) {
 				args = map[string]any{"mac": "00:1b:21:00:00:01"}
 			case "find_object_uses":
 				args["name"] = "all"
+				if device == "edge" {
+					args["name"] = "Web_servers"
+				}
 			case "find_deciding_rule":
 				args["source_ip"], args["destination_ip"], args["port"] = "192.168.10.41", "172.16.10.20", 443
+				if device == "edge" { // it has other networks
+					args["source_ip"], args["destination_ip"] = "192.0.2.41", "198.51.100.20"
+				}
 			}
 			res, err := s.CallTool(l.ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 			if err != nil {
