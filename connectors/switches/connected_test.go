@@ -301,12 +301,14 @@ func TestAddressLearnedWhileReading(t *testing.T) {
 		learned, without int // how many addresses come in between, and how many of them have no port
 		gap              bool
 		most             int // requests more than without them
+		fails            string
 	}{
-		"nothing new":             {0, 0, false, 0},
-		"three with their ports":  {3, 0, false, 3},
-		"one that shows no port":  {3, 3, true, 1},
-		"more than are worth it":  {201, 0, true, 0},
-		"the most that are asked": {200, 0, false, 200},
+		"nothing new":             {0, 0, false, 0, ""},
+		"three with their ports":  {3, 0, false, 3, ""},
+		"one that shows no port":  {3, 3, true, 1, ""},
+		"more than are worth it":  {201, 0, true, 0, ""},
+		"the most that are asked": {200, 0, false, 200, ""},
+		"an error for the second": {3, 0, true, 2, "0.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before, after := mock.Switch(), mock.Switch()
@@ -323,7 +325,9 @@ func TestAddressLearnedWhileReading(t *testing.T) {
 				if strings.HasPrefix(r.URL.Query().Get("oid"), strings.TrimSuffix(kind, ".")) {
 					later.Store(true)
 				}
-				if later.Load() {
+				if c.fails != "" && r.URL.Path == "/get" && strings.HasSuffix(r.URL.Query().Get("oid"), row+c.fails) {
+					http.Error(w, "no", http.StatusInternalServerError)
+				} else if later.Load() {
 					second.ServeHTTP(w, r)
 				} else {
 					first.ServeHTTP(w, r)
@@ -342,6 +346,9 @@ func TestAddressLearnedWhileReading(t *testing.T) {
 			}
 			if got := strings.Count(got, `"kind":"learned"`) - strings.Count(got, `"mac":"00:1b:21:`); !c.gap && got != c.learned {
 				t.Errorf("%d new addresses, want %d", got, c.learned)
+			}
+			if c.fails != "" && (!strings.Contains(got, `"mac":"00:5e:01:02:00:00","port":"1/1/1"`) || !strings.Contains(got, `"mac":"00:1b:21:`)) {
+				t.Errorf("the others are gone: %s", got[:min(900, len(got))])
 			}
 			for i := range c.learned {
 				want := fmt.Sprintf(`"mac":"00:5e:01:02:%02x:%02x","port":"1/1/%d"`, i/200, i%200, 1+i%3)
