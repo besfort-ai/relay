@@ -86,8 +86,9 @@ The setting `hide_users_and_public_addresses` is only for a FortiGate and Veeam.
 - With several sites, every answer is for all of them, up to 50. Ask for one site by its name to get only this one.
 - UniFi sends long lists in parts. The relay reads all of them, or the answer is an error. If a list changes in the
   meantime, the relay reads it once more. If it changes again, the error says so: ask again.
-- A kind of protection for a WiFi that the relay doesn't know is `not known`. Other words that are new go out as UniFi sends them.
-- Two networks with the same name stand there with their VLAN number, such as `Guests (VLAN 20)`.
+- A kind of device, or of protection for a WiFi, that the relay doesn't know is `not known`. Other words that are new go out as UniFi sends them.
+- Two networks with the same name stand there with their VLAN number, such as `Guests (VLAN 20)`. Two switches or access
+  points with the same name have their hardware address there, but only in the list of connected clients.
 - `HTTP 401` means that the key is wrong or gone. `HTTP 403` means that the admin of the key may not see this.
 
 UniFi is a trademark of Ubiquiti Inc. This project is not affiliated with or endorsed by Ubiquiti.

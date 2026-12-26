@@ -12,5 +12,5 @@ var Tried = tried.Kind{
 	MadeFor:  "UniFi Network 10.1, in your own network",
 	Tried:    "a simulated console only, made from Ubiquiti's description of 10.1.84",
 	NotTried: "any real console",
-	Others:   "the relay refuses a version before 10.1. With a newer one it says nothing, and a kind of protection that it doesn't know is `not known`. Other new words go out as UniFi sends them.",
+	Others:   "the relay refuses a version before 10.1. With a newer one it says nothing, and a kind of device or of protection that it doesn't know is `not known`. Other new words go out as UniFi sends them.",
 }
