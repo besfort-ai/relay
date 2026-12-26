@@ -84,6 +84,17 @@ func TestBadConnectors(t *testing.T) {
 	}
 }
 
+// A sign-in that is new each time gets a function in place of its text, and that decides alone.
+func TestSignInThatMatches(t *testing.T) {
+	for _, bad := range []string{"signs in", "signs in with another body", "signs in at another address"} {
+		h := toyHarness(bad)
+		h.SignIn.Body, h.SignIn.Matches = "not looked at", func(body string) bool { return body == signInBody }
+		if problems := connectortest.Problems(h, t.TempDir()); (len(problems) > 0) != (bad != "signs in") || len(problems) > 0 && problems[0].Check != connectortest.CheckReadOnly {
+			t.Errorf("%s: %v", bad, problems)
+		}
+	}
+}
+
 // The relay server writes the audit lines, not the connector. So these tests put
 // a faulty log behind the server.
 func TestBadAuditLogs(t *testing.T) {

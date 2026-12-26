@@ -52,7 +52,19 @@ type Harness struct {
 }
 
 // SignIn is the request that signs in: a POST to this path with exactly this body.
-type SignIn struct{ Path, Body string }
+type SignIn struct {
+	Path, Body string
+	// Matches is for a body that is new each time, and Body then says nothing. It has to look at all of it.
+	Matches func(body string) bool
+}
+
+func (in SignIn) is(r request) bool {
+	right := r.body == in.Body
+	if in.Matches != nil {
+		right = in.Matches(r.body)
+	}
+	return in.Path != "" && r.method == http.MethodPost && r.address == in.Path && right && !r.override
+}
 
 // Simulation is a simulated device.
 type Simulation struct {

@@ -23,11 +23,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/besfort-ai/relay/internal/devicejson"
 	"github.com/besfort-ai/relay/internal/devicetls"
 	"github.com/besfort-ai/relay/internal/guard"
+	"github.com/besfort-ai/relay/pkg/sdk"
 )
 
 const (
@@ -39,7 +41,7 @@ const (
 	maxAnswer = 1 << 20          // the most the relay reads from the sign-in
 	maxForm   = 16 << 10         // the same for its own form, which is about 1 KB
 	maxLength = guard.LongestKey // a longer token can't be looked for as a whole in the answers
-	// longest is how long the relay keeps a token at most.
+	// longest is how long the relay keeps a token at most, so it looks at the rights of its app at least that often.
 	// It takes a token for ended a bit before its time, which is spare.
 	longest = time.Hour
 	spare   = time.Minute
@@ -140,6 +142,15 @@ type DeviceConfig struct {
 	Key         crypto.Signer
 	Certificate *x509.Certificate
 	Timeout     time.Duration
+	// Hide keeps users, e-mail addresses and public IP addresses in the relay.
+	Hide bool
+}
+
+func (cfg DeviceConfig) hide() *sdk.Hide {
+	if cfg.Hide {
+		return &sdk.Hide{} // no answer has a field for users or comments, so it is about what stands in the texts
+	}
+	return nil
 }
 
 // Client talks to Microsoft about one directory.
@@ -147,8 +158,11 @@ type Client struct {
 	name, directory, app string
 	key                  crypto.Signer
 	certificate          *x509.Certificate
+	hide                 *sdk.Hide // nil when everything may leave the relay
 	http                 *http.Client
+	unusable             error // why nothing can be asked
 	now                  func() time.Time
+	seen                 atomic.Pointer[rights] // of the last token
 
 	turn    chan struct{} // whoever holds it may use what follows
 	session *session
@@ -161,7 +175,14 @@ type Client struct {
 type session struct {
 	token    string
 	at, ends time.Time
+	rights   *rights
 	off      time.Duration // see reply
+}
+
+// Unusable is a directory that can't be asked, for example because its key is missing. It stays in the list of
+// devices, and every question to it ends with this error.
+func Unusable(cfg DeviceConfig, why error) *Client {
+	return &Client{name: cfg.Name, directory: strings.ToLower(guidRE.FindString(cfg.DirectoryID)), hide: cfg.hide(), unusable: why}
 }
 
 // NewClient checks the config and builds a client. It does not contact Microsoft.
@@ -190,7 +211,7 @@ func NewClient(cfg DeviceConfig) (*Client, error) {
 	cfg.Timeout = cmp.Or(cfg.Timeout, 20*time.Second)
 	c := &Client{
 		name: cfg.Name, directory: strings.ToLower(cfg.DirectoryID), app: strings.ToLower(cfg.ApplicationID),
-		key: cfg.Key, certificate: cfg.Certificate, now: time.Now, turn: make(chan struct{}, 1),
+		key: cfg.Key, certificate: cfg.Certificate, hide: cfg.hide(), now: time.Now, turn: make(chan struct{}, 1),
 	}
 	c.http = &http.Client{
 		Timeout: cfg.Timeout,
@@ -291,11 +312,16 @@ func (c *Client) signIn(ctx context.Context) (s *session, next again, err error)
 	}
 	guard.OwnToken(c.name+" token", answer.Token) // so that it never gets into an answer, an error or the audit file
 	c.refused = 0
-	if len(answer.Token) > maxLength { // Microsoft didn't refuse anything, so the relay may ask again and again
-		return nil, again{after: pause}, fmt.Errorf("the token is longer than %d KB. An app that has only the permissions the relay needs gets a shorter one", maxLength>>10)
+	may, err := readRights(ctx, answer.Token)
+	if err == nil && len(answer.Token) > maxLength {
+		err = fmt.Errorf("the token is longer than %d KB. An app that has only the permissions the relay needs gets a shorter one", maxLength>>10)
 	}
+	if err != nil { // Microsoft didn't refuse anything, so the relay may look again and again whether somebody repaired it
+		return nil, again{after: pause}, err
+	}
+	c.seen.Store(may)
 	lasts := time.Duration(min(answer.Lasts, int(longest/time.Second))) * time.Second
-	return &session{token: answer.Token, at: began, ends: began.Add(lasts - min(spare, lasts/2)), off: res.off}, next, nil
+	return &session{token: answer.Token, at: began, ends: began.Add(lasts - min(spare, lasts/2)), rights: may, off: res.off}, next, nil
 }
 
 // get reads one address of Microsoft Graph and returns how large the answer was, and with which session it came. Errors

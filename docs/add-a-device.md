@@ -77,7 +77,7 @@ less memory. A waiting call still keeps the text of its answer. When your device
 
 Does your device give out its access only for a `POST`? Then name that one request in `SignIn`, with its address and its exact
 content: `SignIn: connectortest.SignIn{Path: "/api/login", Body: "..."}`. The check then allows this `POST` and no other
-one. Is the password a part of the content? Then say so in an issue before you start, because `SignIn` doesn't fit there.
+one. Is a part of the content new each time, such as a signed text? Then give a function as `Matches` that looks at all of it. Is the password a part of the content? Then say so in an issue before you start, because `SignIn` doesn't fit there.
 Let your HTTP transport refuse everything else, too, and test that. Give each token to `guard.OwnToken` before you use it,
 so that no answer shows it. The [connector for Veeam](../connectors/veeam/client.go) does all of this.
 
