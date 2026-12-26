@@ -2,7 +2,7 @@
 
 This page is about the relay as it is in the repository today.
 
-<!-- Is something here newer than the newest release? Write "**Not in v0.3.0:**" and a list here, in the order of the alphabet. -->
+<!-- Is something here newer than the newest release? Write "**Not in v0.3.1:**" and a list here, in the order of the alphabet. -->
 
 Scope: the relay with its read-only tools for FortiGate firewalls, network switches, Active Directory and
 OPNsense, as a local MCP server, and `besfort review` with a connected FortiGate or a
