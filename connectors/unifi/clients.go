@@ -4,7 +4,9 @@
 package unifi
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -55,9 +57,14 @@ func (c *session) connected(ctx context.Context, name string) ([]ConnectedClient
 				return nil, err
 			}
 		}
-		names := map[string]string{}
+		names, same := map[string]string{}, map[string]int{}
 		for _, d := range devices {
-			names[d.ID] = *d.Name
+			same[*d.Name]++
+		}
+		for _, d := range devices {
+			if names[d.ID] = *d.Name; same[*d.Name] > 1 || *d.Name == "" { // the name alone doesn't say which one it is
+				names[d.ID] = strings.TrimSpace(fmt.Sprintf("%s (%s)", *d.Name, cmp.Or(d.MAC, d.Address, "address "+unknown)))
+			}
 		}
 		for _, r := range all {
 			to, found := names[r.Uplink]
@@ -87,11 +94,23 @@ func (c *Connector) clientsTool() *sdk.Tool {
 		forUniFi+"Computers, phones and other things that are connected now, by cable, by WiFi or over a VPN. connected_to is the switch or access point; UniFi doesn't say here which port. "+
 			"guest: a visitor in the guest network. One that is switched off or away is missing. The name can be one that the thing gave itself."+siteHint,
 		sdk.Read, func(ctx context.Context, a ClientArgs) (any, error) {
-			return page(ctx, c, a.PageArgs, func(cl *session) ([]ConnectedClient, error) {
+			maybe := 0
+			out, err := page(ctx, c, a.PageArgs, func(cl *session) ([]ConnectedClient, error) {
 				all, err := cl.connected(ctx, a.Site)
 				return slices.DeleteFunc(all, func(one ConnectedClient) bool {
-					return a.Search != "" && !has(ctx, a.Search, one.Name, one.Address, one.MAC, one.ConnectedTo)
+					no := a.Search != "" && !has(ctx, a.Search, one.Name, one.Address, one.MAC, one.ConnectedTo)
+					if no && one.NotKnown {
+						maybe++
+					}
+					return no
 				}), err
 			})
+			if err != nil {
+				return nil, err
+			}
+			if maybe > 0 {
+				out.Notes = append(out.Notes, fmt.Sprintf("Clients that don't fit, and where UniFi doesn't say the name of the switch or access point: %d. If you looked for one of those, they can be behind it.", maybe))
+			}
+			return out, nil
 		})
 }

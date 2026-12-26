@@ -106,15 +106,16 @@ type PageArgs struct {
 
 // Page is a part of a longer list.
 type Page[T any] struct {
-	Device string `json:"device"`
-	Total  int    `json:"total"`
-	Offset int    `json:"offset"`
-	Items  []T    `json:"items"`
-	More   bool   `json:"more"`
+	Device string   `json:"device"`
+	Total  int      `json:"total"`
+	Offset int      `json:"offset"`
+	Items  []T      `json:"items"`
+	More   bool     `json:"more"`
+	Notes  []string `json:"notes,omitempty"`
 }
 
 // page returns the part of a list that was asked for.
-func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*session) ([]T, error)) (any, error) {
+func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*session) ([]T, error)) (*Page[T], error) {
 	if a.Offset < 0 || a.Limit < 0 {
 		return nil, &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
 	}

@@ -26,7 +26,7 @@ func TestClientsAndWiFis(t *testing.T) {
 		{"list_connected_clients", `{"search":"10.99.0"}`, `"total":1,"offset":0,"items":[{"name":"ben",`},
 		{"list_connected_clients", `{"search":"02:02"}`, `"total":1,"offset":0,"items":[{"name":"Anna's phone",`},
 		{"list_connected_clients", `{"search":"meeting ROOM"}`, `"total":1,"offset":0,"items":[{"name":"Anna's phone",`},
-		{"list_connected_clients", `{"search":"nobody"}`, `"total":0,"offset":0,"items":[],"more":false}`},
+		{"list_connected_clients", `{"search":"nobody"}`, `"total":0,"offset":0,"items":[],"more":false,"notes":["Clients that don't fit`},
 		{"list_wifi_networks", `{}`, `"items":[{"name":"Office","site":"Office","enabled":true,"protection":"WPA2 or WPA3 with a password","network_of_the_access_point":true,"bands":["2.4 GHz","5 GHz"]},` +
 			`{"name":"Guests","site":"Office","enabled":true,"protection":"none: no password is needed","networks":["Guests"],"hotspot":"captive portal","bands":["2.4 GHz","5 GHz"]},` +
 			`{"name":"Shop","site":"Shop","enabled":true,"protection":"WPA2 with a password","networks":["Default"],"network_of_the_access_point":true,"only_some_access_points":true,"bands":["2.4 GHz","5 GHz"]}]`},
@@ -53,6 +53,40 @@ func TestGuests(t *testing.T) {
 	sim.Answers[shop+"clients"] = list{object{"id": mock.ID(24), "name": "visitor", "type": "WIRELESS", "access": object{"type": "GUEST"}}, object{"id": mock.ID(25), "name": "till", "type": "WIRED", "access": object{"type": "DEFAULT"}}}
 	if got, err := call(t, c, "list_connected_clients", `{"site":"Shop"}`); err != nil || !strings.Contains(got, `{"name":"visitor","site":"Shop","connection":"wireless","guest":true}`) || !strings.Contains(got, `{"name":"till","site":"Shop","connection":"wired"}`) {
 		t.Errorf("%v %s", err, got)
+	}
+}
+
+// Two switches with one name are told apart, and a search says when it can't know what is behind a switch.
+func TestSwitchesWithOneName(t *testing.T) {
+	sim, c, _, _ := start(t, nil)
+	sim.Answers["sites"] = sim.Answers["sites"].(list)[:1]
+	var devices, clients list
+	for n, name := range []string{"Floor", "Floor", "", "Cellar", "Floor"} {
+		one := object{"id": mock.ID(50 + n), "name": name, "model": "USW", "state": "ONLINE", "firmwareUpdatable": false, "supported": true, "features": list{"switching"}}
+		if n != 2 {
+			one["ipAddress"] = fmt.Sprintf("192.0.2.%d", n)
+		}
+		if n < 2 {
+			one["macAddress"] = fmt.Sprintf("00:53:00:00:00:%02x", n)
+		}
+		devices = append(devices, one)
+	}
+	for n := range 6 { // nobody lists the switch of the last one
+		clients = append(clients, object{"id": mock.ID(60 + n), "name": fmt.Sprintf("pc%d", n), "type": "WIRED", "uplinkDeviceId": mock.ID(50 + n)})
+	}
+	sim.Answers[office+"devices"], sim.Answers[office+"clients"] = devices, append(clients, object{"id": mock.ID(66), "name": "pc6", "type": "VPN"})
+	const hint = `"notes":["Clients that don't fit, and where UniFi doesn't say the name of the switch or access point: 1. If you looked for one of those, they can be behind it."]`
+	for args, want := range map[string]string{
+		`{}`: `"items":[{"name":"pc0","connection":"wired","connected_to":"Floor (00:53:00:00:00:00)"},{"name":"pc1","connection":"wired","connected_to":"Floor (00:53:00:00:00:01)"},` +
+			`{"name":"pc2","connection":"wired","connected_to":"(address not known)"},{"name":"pc3","connection":"wired","connected_to":"Cellar"},{"name":"pc4","connection":"wired","connected_to":"Floor (192.0.2.4)"},` +
+			`{"name":"pc5","connection":"wired","connected_to_not_known":true},{"name":"pc6","connection":"vpn"}],"more":false}`,
+		`{"search":"cellar"}`: `"total":1,"offset":0,"items":[{"name":"pc3","connection":"wired","connected_to":"Cellar"}],"more":false,` + hint,
+		`{"search":"pc5"}`:    `"total":1,"offset":0,"items":[{"name":"pc5","connection":"wired","connected_to_not_known":true}],"more":false}`,
+		`{"search":"attic"}`:  `"total":0,"offset":0,"items":[],"more":false,` + hint,
+	} {
+		if got, err := call(t, c, "list_connected_clients", args); err != nil || !strings.Contains(got, want) {
+			t.Errorf("%s: %v %s", args, err, got)
+		}
 	}
 }
 
