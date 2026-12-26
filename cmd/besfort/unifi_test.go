@@ -111,6 +111,17 @@ func TestUniFiWithoutItsKey(t *testing.T) {
 	}
 }
 
+// With nothing but a console that has no key, the relay doesn't start.
+func TestUniFiAloneWithoutItsKey(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"unifi":[{"name":"home","url":"https://unifi.example.lan","credential":"env:BESFORT_NONE","pin_sha256":"`+strings.Repeat("ab", 32)+`"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := runCLI(t, "--config", cfg, "mcp"); code != 1 || !strings.Contains(errOut, "device home: credential in env") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
 // The file for support has nothing that names the console or its network.
 func TestSupportWithUniFi(t *testing.T) {
 	const key = "zebra-right-7Hs2kW9c"
@@ -122,8 +133,11 @@ func TestSupportWithUniFi(t *testing.T) {
 	entry := func(name, key string) string {
 		return fmt.Sprintf(`{"name":%q,"url":%q,"credential":%q,"pin_sha256":%q}`, name, srv.URL, key, devicetls.FormatPin(sum[:]))
 	}
+	off := httptest.NewTLSServer(nil)
+	off.Close()
 	cfg := labConfig(t)
-	edit(t, cfg, "}]}", `}],"unifi":[`+strings.Join([]string{entry("attic", "env:UNI_RIGHT"), entry("company", "env:UNI_WRONG"), entry("north", "env:ZEBRA_NONE")}, ",")+"]}")
+	edit(t, cfg, "}]}", `}],"unifi":[`+strings.Join([]string{entry("attic", "env:UNI_RIGHT"), entry("company", "env:UNI_WRONG"), entry("north", "env:ZEBRA_NONE"),
+		strings.Replace(entry("shed", "env:UNI_RIGHT"), srv.URL, off.URL, 1)}, ",")+"]}")
 	log, err := audit.Open(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -133,11 +147,11 @@ func TestSupportWithUniFi(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := supportFile(t, cfg)
-	holdsNone(t, got, "zebra", "attic", "company", "north", "127.0.0.1", "uni_right", "uni_wrong", "cellar", "meeting")
+	holdsNone(t, got, "zebra", "attic", "company", "north", "shed", "127.0.0.1", "uni_right", "uni_wrong", "cellar", "meeting")
 	if want := "failed, list_connected_clients, device 2, 0 ms\n    unifi device 2: the device did not answer in time"; !strings.Contains(got, want) {
 		t.Errorf("%q is missing:\n%s", want, got)
 	}
-	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, UniFi Network 10\\.1\\.84\n", "device 3": "    FAILED after ", "device 4": "    FAILED after "} {
+	for device, want := range map[string]string{"device 2": "    ok after [0-9.]+ s, UniFi Network 10\\.1\\.84\n", "device 3": "    FAILED after ", "device 4": "    FAILED after ", "device 5": "    FAILED after .* can't reach \\[address 5] "} {
 		if !regexp.MustCompile(device + ": UniFi, key in env, fingerprint set, time limit [0-9]+ s\n" + want).MatchString(got) {
 			t.Errorf("%s without %q:\n%s", device, want, got)
 		}
