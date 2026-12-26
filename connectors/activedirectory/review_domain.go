@@ -142,7 +142,7 @@ func (r *Report) passwordRules(d *Domain) {
 	object := "domain " + checks.Name(d.Domain)
 	// Each has a name of its own. With one name for both, a server would keep only the last one that somebody accepted.
 	if short {
-		r.found(checkPasswordRules, severity, object, fmt.Sprintf("Passwords can have only %d characters", d.MinLength), "This is the minimum length in the rules for the whole domain.").About(object+", password length", r.base, d.MinLength)
+		r.found(checkPasswordRules, severity, object, fmt.Sprintf("Passwords can have only %d characters", d.MinLength), "This is the minimum length in the rules for the whole domain.").About(object+", minimum length", r.base, d.MinLength)
 	}
 	if open {
 		r.found(checkPasswordRules, severity, object, "Accounts are never locked after wrong passwords", "The rules for the whole domain have no limit for wrong attempts.").About(object+", lockout", r.base)
