@@ -208,6 +208,15 @@ func TestReview(t *testing.T) {
 			devices(v, 1, 9)
 			v.Neighbor(8, "strange", "001b21000088", "sw-x", "Made-up", "192.0.2.8")
 		}, nil, []string{fell, crowd + " Some neighbors are on ports that the switch does not name, so it can be one of those, too."}, ""},
+		"ports of neighbors that aren't sure": {func(v mock.Values) {
+			devices(v, 3, 21)
+			devices(v, 1, 9) // the first ones move there
+			v.Set(localPort+"2.7", "int", 3)
+			v.Set(localPort+"3.7", "hex", "001b21000002")
+			v.Set(localPort+"4.7", "text", "1/1/3")
+			without(typedAt + "101")(v)
+		}, nil, []string{fell, crowd + " The switch doesn't tell all descriptions of its interfaces, and the port of a neighbor isn't sure without them. So it can be one of those, too.",
+			fmt.Sprintf(behind, "1/1/3 (12)") + " The switch doesn't tell all descriptions of its interfaces, and the port of a neighbor isn't sure without them. So the neighbor can be on another port."}, ""},
 		"one address without a port": {without("1.3.6.1.2.1.17.7.1.2.2.1.2.1010.0.27.33.0.0.2"), nil, []string{fell, some}, ""},
 		"one table for all VLANs": {func(v mock.Values) {
 			without("1.3.6.1.2.1.17.7.1.2.")(v)

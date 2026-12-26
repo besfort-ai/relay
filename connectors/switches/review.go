@@ -318,6 +318,7 @@ func (c *Client) crowded(ctx context.Context, r *Report, ports []*Interface) {
 	if len(nowhere) > 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf("Devices that the switch saw without naming their port: %d. They are not in what this report says about ports with many devices.", len(nowhere)))
 	}
+	const unsure = "descriptions of its interfaces, and the port of a neighbor isn't sure without them. So "
 	var many, behind []counted
 	for _, f := range ports {
 		n := len(devices[f.Index])
@@ -337,11 +338,17 @@ func (c *Client) crowded(ctx context.Context, r *Report, ports []*Interface) {
 			note += " The switch gives no data about neighbors at all, so it can also be a switch that everybody knows."
 		case unclear:
 			note += " Some neighbors are on ports that the switch does not name, so it can be one of those, too."
+		case lacks(someDescriptions):
+			note += " The switch doesn't tell all " + unsure + "it can be one of those, too."
 		}
 		r.Notes = append(r.Notes, note)
 	}
 	if len(behind) > 0 { // without the names of the neighbors, because they can say anything
-		r.Notes = append(r.Notes, "Many devices are behind these ports, and a neighbor is there: "+most(behind)+". This is normal for a port to another switch or an access point. list_neighbors shows what each neighbor says about itself, and nobody checks that.")
+		note := "Many devices are behind these ports, and a neighbor is there: " + most(behind) + ". This is normal for a port to another switch or an access point. list_neighbors shows what each neighbor says about itself, and nobody checks that."
+		if lacks(someDescriptions) {
+			note += " The switch doesn't tell all " + unsure + "the neighbor can be on another port."
+		}
+		r.Notes = append(r.Notes, note)
 	}
 }
 
