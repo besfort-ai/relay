@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -425,4 +426,26 @@ func TestNoOtherConnection(t *testing.T) {
 		t.Errorf("besfort run: %q, want %q", got, want)
 	}
 	try(command{[]string{"--config", s.cfg, "disconnect"}, nil, 0})
+}
+
+// All kinds of devices next to each other.
+func TestReviewAllKinds(t *testing.T) {
+	cfg := labConfig(t)
+	addDomain(t, cfg)
+	addOPNsense(t, cfg)
+	addVeeam(t, cfg)
+	addUniFi(t, cfg)
+	out, errOut, code := runCLI(t, "--config", cfg, "review", "--all")
+	if code != 3 || !strings.HasPrefix(errOut, "note: the report is there, but some checks have no answer") {
+		t.Errorf("%d %s", code, errOut)
+	}
+	if !regexp.MustCompile(`\n\| edge \| OPNsense \|( \d+ \|){4} [1-9]\d* \|\n`).MatchString(out) {
+		t.Errorf("the checks without an answer aren't counted in\n%.900s", out)
+	}
+	for _, want := range []string{" 3 of 3 devices have a report.", "| lab | FortiGate | ", "| edge | OPNsense | ", "| office | Active Directory | ", "There is no review for these: backup (Veeam), home (UniFi).\n",
+		"\n# Firewall review: lab\n", "\n# Firewall review: edge\n", "\n# Active Directory review: office\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing in\n%.2500s", want, out)
+		}
+	}
 }

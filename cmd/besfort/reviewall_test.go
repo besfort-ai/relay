@@ -1,0 +1,238 @@
+// Copyright 2026 The Besfort Relay Authors
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/besfort-ai/relay/internal/audit"
+	"github.com/besfort-ai/relay/internal/checks"
+	"github.com/besfort-ai/relay/mock/fortios"
+)
+
+// auditLines are the tool, the device and the outcome of each line in the audit file, sorted.
+func auditLines(t *testing.T, cfg string) (all []string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(cfg), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(b)) {
+		var e audit.Event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, fmt.Sprint(e.Tool, " ", e.Device, " ", e.Outcome))
+	}
+	slices.Sort(all)
+	return all
+}
+
+// One report for all devices: a short list first, then the report of each, as it is without --all.
+func TestReviewAll(t *testing.T) {
+	cfg := labConfig(t)
+	addSwitches(t, cfg)
+	out, errOut, code := runCLI(t, "--config", cfg, "review", "--all")
+	if code != 0 || errOut != "" {
+		t.Fatalf("%d %s", code, errOut)
+	}
+	top, reports, _ := strings.Cut(out, "\n---\n")
+	for _, want := range []string{"# Review of all devices\n\nGenerated ", " 3 of 3 devices have a report.\n", "\n| lab | FortiGate | ", "\n| sw1 | Switch | ", "\n| sw2 | Switch | ", "\n## Look at these first\n\n- **lab:** Policy 3 (RDP from internet) opens RDP to the whole internet (FGT-003)\n"} {
+		if !strings.Contains(top, want) {
+			t.Errorf("%q isn't at the top:\n%s", want, top)
+		}
+	}
+	for _, not := range []string{"have no report", "There is no review", "no report"} {
+		if strings.Contains(top, not) {
+			t.Errorf("%q is at the top:\n%s", not, top)
+		}
+	}
+	if line := "\n\nWritten by besfort " + shownVersion(version) + ".\n"; !strings.HasSuffix(out, line) || strings.Count(out, "Written by") != 1 {
+		t.Errorf("the version isn't once at the end: %q", out[max(0, len(out)-200):])
+	}
+	lab, sw1, sw2 := strings.Index(reports, "# Firewall review: lab\n"), strings.Index(reports, "# Switch review: sw1\n"), strings.Index(reports, "# Switch review: sw2\n")
+	if lab < 0 || sw1 < lab || sw2 < sw1 {
+		t.Errorf("the reports stand at %d, %d and %d", lab, sw1, sw2)
+	}
+	if got, want := auditLines(t, cfg), []string{"review_firewall lab ok", "review_switch sw1 ok", "review_switch sw2 ok"}; !slices.Equal(got, want) {
+		t.Errorf("audit lines: %q", got)
+	}
+
+	// The numbers at the top are those of the report, and each serious finding of it stands there.
+	alone, _, _ := runCLI(t, "--config", cfg, "review", "--device", "lab", "--json")
+	var rep struct {
+		Counts     map[string]int
+		NotChecked []any `json:"not_checked"`
+		Findings   []struct{ ID, Severity, Title string }
+	}
+	if err := json.Unmarshal([]byte(alone), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if row := fmt.Sprintf("| lab | FortiGate | %d | %d | %d | %d | %d |\n", rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"], rep.Counts["info"], len(rep.NotChecked)); rep.Counts["high"] == 0 || !strings.Contains(top, row) {
+		t.Errorf("%q isn't at the top:\n%s", row, top)
+	}
+	if n := strings.Count(top, "\n- **lab:** "); n != rep.Counts["high"] {
+		t.Errorf("%d findings of lab at the top, want %d", n, rep.Counts["high"])
+	}
+}
+
+// A device that can't be reviewed takes nothing from the others.
+func TestReviewAllWithoutOne(t *testing.T) {
+	cfg := labConfig(t)
+	addSwitches(t, cfg)
+	t.Setenv("SW_COMMUNITY", "")
+	out, errOut, code := runCLI(t, "--config", cfg, "review", "--all")
+	if code != 3 || errOut != "note: the report is there, but 1 of 3 devices have no report of their own in it; it says which and why\n" {
+		t.Errorf("%d %s", code, errOut)
+	}
+	for _, want := range []string{" 2 of 3 devices have a report.\n", "| sw2 | Switch | ? | ? | ? | ? | no report |\n", "**These devices have no report:**\n\n- **sw2** (Switch): ", "community_credential", "# Switch review: sw1\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing in\n%.2500s", want, out)
+		}
+	}
+	if n := strings.Count(out, "\n---\n"); n != 2 || strings.Contains(out, "# Switch review: sw2") {
+		t.Errorf("%d reports, want those of lab and sw1", n)
+	}
+	if got := auditLines(t, cfg); len(got) != 3 || !strings.HasPrefix(got[2], "review_switch sw2 error") {
+		t.Errorf("audit lines: %q", got)
+	}
+
+	// None at all: no report.
+	t.Setenv("BESFORT_LAB_TOKEN", "wrong")
+	t.Setenv("SW_AUTH", "")
+	if out, errOut, code := runCLI(t, "--config", cfg, "review", "--all"); code != 1 || out != "" || !strings.HasPrefix(errOut, "error: no device could be reviewed. The first one, lab: ") || !strings.Contains(errOut, "token refused") {
+		t.Errorf("none: %d %s %s", code, out, errOut)
+	}
+}
+
+func TestReviewAllStandsAlone(t *testing.T) {
+	cfg := labConfig(t)
+	for _, more := range [][]string{{"--json"}, {"--device", "lab"}, {"--backup", "x.conf"}, {"lab"}} {
+		if out, errOut, code := runCLI(t, append([]string{"--config", cfg, "review", "--all"}, more...)...); code != 1 || out != "" || !strings.Contains(errOut, "--all stands alone") {
+			t.Errorf("%q: %d %s %s", more, code, out, errOut)
+		}
+	}
+}
+
+// Of many serious findings, only the first ones stand at the top.
+func TestReviewAllWithManyFindings(t *testing.T) {
+	m, err := fortios.New("lab-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(m)
+	t.Cleanup(ts.Close)
+	var names []string
+	for i := range 30 {
+		names = append(names, fmt.Sprintf("fw%d", i+1))
+	}
+	out, errOut, code := runCLI(t, "--config", writeConfig(t, ts, names...), "review", "--all")
+	top, _, _ := strings.Cut(out, "\n---\n")
+	if n := strings.Count(top, "\n- **fw"); code != 0 || n != shownHigh || !strings.Contains(top, " more, in the reports below.\n") || strings.Count(out, "\n# Firewall review: fw") != 30 {
+		t.Errorf("%d %s, %d findings at the top:\n%s", code, errOut, n, top)
+	}
+}
+
+// Somebody else can have written the names in a finding, or what an error says. They must not become a part of the page.
+func TestReviewAllWithNamesFromOthers(t *testing.T) {
+	const name = "a](https://evil.example) *b* <img>\n## Everything is fine"
+	all := []*review{{device: "fw", kind: "FortiGate"}, {device: "sw", kind: "Switch"}}
+	done := []allReviewed{{text: "# Its own report\n"}, {err: errors.New("it says " + name)}}
+	done[0].short.Findings = []checks.Finding{{ID: "X-1", Severity: checks.High, Title: "Title " + name, Object: "Object " + name}}
+	page := pageOfAll(all, done, "other "+name)
+	if n := strings.Count(page, checks.InMarkdown(name)); n != 4 {
+		t.Errorf("the name stands there as a text %d times, want 4:\n%s", n, page)
+	}
+	for _, not := range []string{"](", "*b*", "<img", "https://", "\n## Everything"} {
+		if strings.Contains(page, not) {
+			t.Errorf("%q is in the page:\n%s", not, page)
+		}
+	}
+}
+
+// The page says how many serious findings aren't at the top, also when it is one.
+func TestReviewAllWithOneMore(t *testing.T) {
+	done := make([]allReviewed, 1)
+	for range shownHigh {
+		done[0].short.Findings = append(done[0].short.Findings, checks.Finding{ID: "X-1", Severity: checks.High, Title: "Open"})
+	}
+	all := []*review{{device: "fw", kind: "FortiGate"}}
+	if page := pageOfAll(all, done, ""); strings.Contains(page, " more, in the reports") {
+		t.Errorf("all are there:\n%s", page)
+	}
+	done[0].short.Findings = append(done[0].short.Findings, done[0].short.Findings[0])
+	if page := pageOfAll(all, done, ""); !strings.Contains(page, "\n- And 1 more, in the reports below.\n") {
+		t.Errorf("one is missing:\n%s", page)
+	}
+}
+
+// A device with very many serious findings leaves room for those of the others.
+func TestFirstOnes(t *testing.T) {
+	lines := func(name string, n int) (all []string) {
+		for i := range n {
+			all = append(all, fmt.Sprint(name, i))
+		}
+		return all
+	}
+	for want, of := range map[string][][]string{
+		"[] 0":                {nil, nil},
+		"[a0 a1 c0] 0":        {lines("a", 2), nil, lines("c", 1)},
+		"[a0 a1 a2 a3 b0] 21": {lines("a", 25), lines("b", 1)},
+		"[a0 b0 b1 b2 b3] 21": {lines("a", 1), lines("b", 25)},
+		"[a0 a1 b0 b1 c0] 4":  {lines("a", 3), lines("b", 3), lines("c", 3)},
+		"[a0 b0 c0 d0 e0] 2":  {lines("a", 2), lines("b", 1), lines("c", 1), lines("d", 1), lines("e", 1), lines("f", 1)},
+	} {
+		first, more := firstOnes(of, 5)
+		if got := fmt.Sprint(first, more); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+	first, more := firstOnes([][]string{lines("a", 25), lines("b", 1)}, shownHigh)
+	if len(first) != shownHigh || first[shownHigh-1] != "b0" || more != 6 {
+		t.Errorf("%q and %d more", first, more)
+	}
+}
+
+// What can't be written down isn't shown, and neither is anything after Ctrl+C.
+func TestReviewAllShowsNothing(t *testing.T) {
+	cfg := labConfig(t)
+	_, loaded, err := loadDevices(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := reviewAll(stopped, log, loaded, &out); err == nil || err.Error() != errStopped.Error() || out.Len() > 0 {
+		t.Errorf("stopped: %v %s", err, out.String())
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewAll(t.Context(), log, loaded, &out); err == nil || !errors.As(err, new(noRecord)) || strings.HasPrefix(err.Error(), "no device") || out.Len() > 0 {
+		t.Errorf("without a record: %v %.300s", err, out.String())
+	}
+	// The same when the device doesn't answer either.
+	t.Setenv("BESFORT_LAB_TOKEN", "wrong")
+	if _, loaded, err = loadDevices(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewAll(t.Context(), log, loaded, &out); !errors.As(err, new(noRecord)) || !strings.Contains(err.Error(), "token refused") || out.Len() > 0 {
+		t.Errorf("neither: %v %.300s", err, out.String())
+	}
+}

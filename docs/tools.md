@@ -301,6 +301,17 @@ found" doesn't mean that there is no backup. Space that Veeam doesn't name is "n
 | `list_vlans` | `networks` | Which networks are there, and with which VLAN number? |
 | `list_wifi_networks` | `wifi/broadcasts`, `networks` | Which WiFi networks are on, how are they protected, and where do they lead? |
 
+## All devices in one report
+
+**Not in v0.4.0.** To use this now, [build the relay yourself](start.md#newer-than-the-release).
+
+`besfort review --all > review.md` writes one report about every device in the config that has a review. First comes a
+list with the number of findings of each device, and up to 20 of the serious ones. Then comes the report of each device.
+A device that didn't answer stands in the list with the reason, and the command ends with exit code 3.
+
+It reads each device once and keeps nothing: there is no schedule, and it doesn't compare with an earlier report. The file
+has names and addresses of your network, so think of that before you pass it on.
+
 ## Safety rules in the code
 
 - **Read-only, twice.** The relay refuses to load any tool marked as a write,

@@ -938,9 +938,13 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 	fs.SetOutput(stderr)
 	device := fs.String("device", "", "device name (needed when several are configured)")
 	backup := fs.String("backup", "", "review this backup file of a FortiGate instead of a device")
+	all := fs.Bool("all", false, "review every device in the config, in one report")
 	asJSON := fs.Bool("json", false, "print JSON instead of Markdown")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *all && (*device != "" || *backup != "" || *asJSON || fs.NArg() > 0) {
+		return errors.New("--all stands alone: it reviews every device in the config, and prints a report for people")
 	}
 	fromBackup := false
 	fs.Visit(func(f *flag.Flag) { fromBackup = fromBackup || f.Name == "backup" })
@@ -965,34 +969,49 @@ func cmdReview(ctx context.Context, cfgPath string, args []string, stdout, stder
 		return err
 	}
 	defer log.Close()
+	if *all {
+		return reviewAll(ctx, log, loaded, stdout)
+	}
 	chosen, err := loaded.review(*device)
 	if err != nil {
 		return shownError(reason(err))
 	}
+	found, gaps, err := chosen.reviewed(ctx, log)
+	if err != nil {
+		return err
+	}
+	if err := printReview(found, chosen.empty, *asJSON, stdout); err != nil {
+		return err
+	}
+	if gaps > 0 {
+		return errGaps
+	}
+	return nil
+}
+
+// errGaps is the note for a report that lacks something.
+var errGaps = gapsError{errors.New("the report is there, but some checks have no answer or one with gaps; the report says which and why")}
+
+// reviewed asks the device, and writes one audit line about it. The report has been through the guard.
+func (chosen *review) reviewed(ctx context.Context, log *audit.Log) (found []byte, gaps int, err error) {
 	start := time.Now()
 	argJSON, _ := json.Marshal(map[string]string{"device": chosen.device})
 	ev := audit.Event{RelayVersion: version, Client: "command line", Tool: chosen.tool, Access: "read", Args: guard.Arguments(argJSON), Device: guard.Cut(chosen.device, 120), Decision: audit.Allowed}
 	rep, gaps, err := chosen.run(ctx)
 	if err != nil {
-		return failReview(log, ev, start, reason(err))
+		return nil, 0, failReview(log, ev, start, reason(err))
 	}
 	// The size limit is there for an AI. A person gets all findings.
 	checked, err := guard.CheckContext(ctx, rep, math.MaxInt)
 	if err != nil {
-		return failReview(log, ev, start, err)
+		return nil, 0, failReview(log, ev, start, err)
 	}
 	ev.Outcome, ev.ResultBytes, ev.Removed = audit.OK, len(checked.JSON), len(checked.Warnings)
 	ev.DurationMS = time.Since(start).Milliseconds()
 	if _, err := log.Append(ev); err != nil {
-		return err
+		return nil, 0, noRecord{err}
 	}
-	if err := printReview(checked.JSON, chosen.empty, *asJSON, stdout); err != nil {
-		return err
-	}
-	if gaps > 0 {
-		return gapsError{errors.New("the report is there, but some checks have no answer or one with gaps; the report says which and why")}
-	}
-	return nil
+	return checked.JSON, gaps, nil
 }
 
 // reviewBackup asks no device, so it needs no settings and writes no audit line.
@@ -1035,14 +1054,21 @@ func reviewBackup(ctx context.Context, path string, asJSON bool, stdout io.Write
 	return printReview(checked.JSON, &fortigate.Report{}, asJSON, stdout)
 }
 
+// writtenBy is the last line of a report for people.
+func writtenBy() string { return "\nWritten by besfort " + shownVersion(version) + ".\n" }
+
 func printReview(checked []byte, empty report, asJSON bool, stdout io.Writer) error {
 	text := append(checked, '\n')
 	if !asJSON {
 		if err := json.Unmarshal(checked, empty); err != nil {
 			return err
 		}
-		text = []byte(empty.Markdown() + "\nWritten by besfort " + shownVersion(version) + ".\n")
+		text = []byte(empty.Markdown() + writtenBy())
 	}
+	return writeReport(text, stdout)
+}
+
+func writeReport(text []byte, stdout io.Writer) error {
 	if _, err := stdout.Write(text); err != nil {
 		return incompleteError{fmt.Errorf("the report could not be written completely: %w", err)}
 	}
@@ -1055,18 +1081,15 @@ type report interface{ Markdown() string }
 // review is one device with the review that fits it.
 type review struct {
 	device, tool string
+	kind         string
 	run          func(context.Context) (rep report, gaps int, err error)
 	empty        report // to read the checked report into
 }
 
-// review finds the device. Names are unique in the config. Without a name there must be only
-// one device.
-func (d devices) review(name string) (*review, error) {
-	var names []string
-	var all []*review
+// reviews are all devices that have a review.
+func (d devices) reviews() (all []*review) {
 	for _, f := range d.fortigate.Devices() {
-		names = append(names, f.Name)
-		all = append(all, &review{f.Name, "review_firewall", func(ctx context.Context) (report, int, error) {
+		all = append(all, &review{f.Name, "review_firewall", "FortiGate", func(ctx context.Context) (report, int, error) {
 			c, err := d.fortigate.Device(f.Name)
 			if err != nil {
 				return nil, 0, err
@@ -1076,8 +1099,7 @@ func (d devices) review(name string) (*review, error) {
 		}, &fortigate.Report{}})
 	}
 	for _, o := range d.opnsense.Devices() {
-		names = append(names, o.Name)
-		all = append(all, &review{o.Name, "review_firewall", func(ctx context.Context) (report, int, error) {
+		all = append(all, &review{o.Name, "review_firewall", "OPNsense", func(ctx context.Context) (report, int, error) {
 			r, err := d.opnsense.Review(ctx, o.Name)
 			if err != nil {
 				return nil, 0, err
@@ -1086,8 +1108,7 @@ func (d devices) review(name string) (*review, error) {
 		}, &opnsense.Report{}})
 	}
 	for _, s := range d.switches.Devices() {
-		names = append(names, s.Name)
-		all = append(all, &review{s.Name, "review_switch", func(ctx context.Context) (report, int, error) {
+		all = append(all, &review{s.Name, "review_switch", "Switch", func(ctx context.Context) (report, int, error) {
 			r, err := d.switches.Review(ctx, s.Name)
 			if err != nil {
 				return nil, 0, err
@@ -1096,14 +1117,46 @@ func (d devices) review(name string) (*review, error) {
 		}, &switches.Report{}})
 	}
 	for _, a := range d.directory.Devices() {
-		names = append(names, a.Name)
-		all = append(all, &review{a.Name, "review_directory", func(ctx context.Context) (report, int, error) {
+		all = append(all, &review{a.Name, "review_directory", "Active Directory", func(ctx context.Context) (report, int, error) {
 			r, err := d.directory.Review(ctx, a.Name)
 			if err != nil {
 				return nil, 0, err
 			}
 			return r, len(r.NotChecked), nil
 		}, &activedirectory.Report{}})
+	}
+	return all
+}
+
+var errNoReview = errors.New("the config has nothing to review: the review is for a FortiGate, an OPNsense, a switch and an Active Directory")
+
+// withoutReview names the devices that have none.
+func (d devices) withoutReview() string {
+	var names []string
+	for _, v := range d.veeam.Devices() {
+		names = append(names, v.Name+" (Veeam)")
+	}
+	for _, u := range d.unifi.Devices() {
+		names = append(names, u.Name+" (UniFi)")
+	}
+	return strings.Join(names, ", ")
+}
+
+// markdown is the report for people.
+func (chosen *review) markdown(found []byte) (string, error) {
+	if err := json.Unmarshal(found, chosen.empty); err != nil {
+		return "", err
+	}
+	return chosen.empty.Markdown(), nil
+}
+
+// review finds the device. Names are unique in the config. Without a name there must be only
+// one device.
+func (d devices) review(name string) (*review, error) {
+	all := d.reviews()
+	var names []string
+	for _, r := range all {
+		names = append(names, r.device)
 	}
 	if name == "" && len(all) == 1 {
 		return all[0], nil
@@ -1112,7 +1165,7 @@ func (d devices) review(name string) (*review, error) {
 		return all[i], nil
 	}
 	if len(all) == 0 {
-		return nil, errors.New("the config has nothing to review: the review is for a FortiGate, an OPNsense, a switch and an Active Directory")
+		return nil, errNoReview
 	}
 	if slices.ContainsFunc(d.veeam.Devices(), func(v sdk.Device) bool { return v.Name == name }) {
 		return nil, fmt.Errorf("there is no review for the Veeam backup server %s; these can be reviewed: %s", name, strings.Join(names, ", "))
@@ -1125,6 +1178,11 @@ func (d devices) review(name string) (*review, error) {
 
 // gapsError says that there is a report, and that some of its checks could not be done, or not completely.
 type gapsError struct{ error }
+
+// noRecord says that the audit line of a review could not be written.
+type noRecord struct{ error }
+
+func (e noRecord) Unwrap() error { return e.error }
 
 // incompleteError is an error of a review that would have gaps.
 type incompleteError struct{ error }
@@ -1143,7 +1201,7 @@ func failReview(log *audit.Log, ev audit.Event, start time.Time, err error) erro
 	}
 	ev.DurationMS = time.Since(start).Milliseconds()
 	if _, aerr := log.Append(ev); aerr != nil {
-		return fmt.Errorf("%s. The audit line could not be written either: %w", msg, aerr)
+		return noRecord{fmt.Errorf("%s. The audit line could not be written either: %w", msg, aerr)}
 	}
 	if ev.Outcome == audit.Canceled {
 		return errStopped
