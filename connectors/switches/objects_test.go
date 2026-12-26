@@ -53,8 +53,8 @@ func accepted(t *testing.T, v mock.Values, a *mock.Agent, check string) (all map
 			none++
 		}
 		for object, print := range f.Objects {
-			way := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSuffix(object, ", from 10 percent"), ", from 50 percent"), f.Object)
-			if !slices.Contains([]string{"", ", in", ", out"}, way) || names[object] {
+			way := strings.TrimPrefix(object, f.Object)
+			if !slices.Contains([]string{"", " (in)", " (in, from 10 percent)", " (in, from 50 percent)", " (out)", " (out, from 10 percent)", " (out, from 50 percent)"}, way) || (way == "") == (check == "SW-001") || names[object] {
 				t.Errorf("%q is about %q, seen before: %v", f.Object, object, names[object])
 			}
 			names[object] = true
