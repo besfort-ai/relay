@@ -43,7 +43,10 @@ func TestConnector(t *testing.T) {
 		},
 		ReadPaths: paths,
 		Query:     []string{"show_all"},
-		Args:      map[string][]string{"find_deciding_rule": {`{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`}},
+		Args: map[string][]string{
+			"find_deciding_rule": {`{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`},
+			"find_object_uses":   {`{"name":"Web_servers"}`},
+		},
 	})
 }
 
@@ -363,9 +366,9 @@ func TestVersionInEveryTool(t *testing.T) {
 		sim, c, _, _ := start(t, 0, nil)
 		sim.Answers["diagnostics/system/system_information"] = map[string]any{"name": "fw", "versions": []any{"OPNsense " + v + "-amd64"}}
 		for _, tool := range c.Tools() {
-			args := `{}`
-			if tool.Name == "find_deciding_rule" {
-				args = `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`
+			args := map[string]string{"find_deciding_rule": `{"source_ip":"192.0.2.20","destination_ip":"203.0.113.99","port":443}`, "find_object_uses": `{"name":"Web_servers"}`}[tool.Name]
+			if args == "" {
+				args = `{}`
 			}
 			got, err := call(t, c, tool.Name, args)
 			if err != nil {

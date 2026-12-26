@@ -2,7 +2,7 @@
 
 This page is about the relay as it is in the repository today.
 
-**Not in v0.4.0:** which rule of an OPNsense decides.
+**Not in v0.4.0:** which rule of an OPNsense decides, and where one of its aliases is used.
 
 <!-- Is something here newer than the newest release? It belongs into the list above, in the order of the alphabet. Nothing newer? Take the list out. -->
 
