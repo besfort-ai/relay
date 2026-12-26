@@ -10,16 +10,16 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 // Status is the firewall and its ways out.
 type Status struct {
-	Device   string    `json:"device"`
-	Name     string    `json:"name"`
-	Version  string    `json:"version"`
-	Note     string    `json:"note,omitempty"`
-	Gateways []Gateway `json:"gateways"` // nil when they could not be read
+	Device      string    `json:"device"`
+	Name        string    `json:"name"`
+	Version     string    `json:"version"`
+	VersionNote string    `json:"version_note,omitempty"` // nobody tried this version
+	Note        string    `json:"note,omitempty"`
+	Gateways    []Gateway `json:"gateways"` // nil when they could not be read
 }
 
 // Gateway is one way out.
@@ -60,7 +60,7 @@ func (c *Client) version(ctx context.Context) (*Status, error) {
 	case year < 26 || year == 26 && part < 7:
 		return nil, fmt.Errorf("opnsense %s: this is version %s: %w", c.name, st.Version, ErrTooOld)
 	case year != 26 || part != 7:
-		st.Note = "Made for OPNsense 26.7. Version " + st.Version + " is untested."
+		st.VersionNote = "Made for OPNsense 26.7. Version " + st.Version + " is untested."
 	}
 	return st, nil
 }
@@ -80,11 +80,11 @@ func (c *Client) status(ctx context.Context) (*Status, error) {
 		err = c.failed(gatewaysPath, fmt.Errorf("%w: it has no list", ErrIncomplete))
 	}
 	if err != nil { // the version is still an answer
-		st.Note = strings.TrimSpace(st.Note + " The gateways could not be read: " + err.Error() + ".")
+		st.Note = "The gateways could not be read: " + err.Error() + "."
 		return st, nil
 	}
 	if st.Gateways = []Gateway{}; len(*answer.Items) == 0 {
-		st.Note = strings.TrimSpace(st.Note + " OPNsense sent no gateway. It does so when there is none, and also when it can't read them.")
+		st.Note = "OPNsense sent no gateway. It does so when there is none, and also when it can't read them."
 	}
 	for _, g := range *answer.Items {
 		out := Gateway{Name: g.Name, Address: known(g.Address), Status: g.Status, Loss: known(g.Loss), Delay: known(g.Delay)}

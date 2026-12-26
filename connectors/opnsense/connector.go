@@ -112,12 +112,13 @@ type AliasArgs struct {
 
 // Page is a part of a longer list.
 type Page[T any] struct {
-	Device string   `json:"device"`
-	Total  int      `json:"total"`
-	Offset int      `json:"offset"`
-	Items  []T      `json:"items"`
-	More   bool     `json:"more"`
-	Notes  []string `json:"notes,omitempty"` // what is not in the list
+	Device      string   `json:"device"`
+	Total       int      `json:"total"`
+	Offset      int      `json:"offset"`
+	Items       []T      `json:"items"`
+	More        bool     `json:"more"`
+	VersionNote string   `json:"version_note,omitempty"` // nobody tried this version
+	Notes       []string `json:"notes,omitempty"`        // what is not in the list
 }
 
 var errNegative = &sdk.ArgError{Err: errors.New("offset and limit must not be negative")}
@@ -139,11 +140,8 @@ func page[T any](ctx context.Context, c *Connector, a PageArgs, read func(*Clien
 	if err != nil {
 		return nil, err
 	}
-	if st.Note != "" {
-		notes = append([]string{st.Note}, notes...)
-	}
 	from, to := part(a.Offset, a.Limit, 500, len(all))
-	return &Page[T]{Device: cl.name, Total: len(all), Offset: a.Offset, Items: all[from:to], More: to < len(all), Notes: notes}, nil
+	return &Page[T]{Device: cl.name, Total: len(all), Offset: a.Offset, Items: all[from:to], More: to < len(all), VersionNote: st.VersionNote, Notes: notes}, nil
 }
 
 // part says which items of a list are in the answer.
@@ -171,7 +169,7 @@ const forOPNsense = "Works for OPNsense. "
 func (c *Connector) Tools() []*sdk.Tool {
 	return []*sdk.Tool{
 		sdk.MustTool("get_device_status", "Device status",
-			forOPNsense+"Name and version, and the gateways with loss and delay. Status not watched means that OPNsense does not test this gateway. Gateways that are switched off are missing. When the gateways could not be read, the note says why.",
+			forOPNsense+"Name and version, and the gateways with loss and delay. Status not watched means that OPNsense does not test this gateway. Gateways that are switched off are missing. When the gateways could not be read, the note says why. If version_note is there, tell the user: nobody tried the relay with this version.",
 			sdk.Read, func(ctx context.Context, a DeviceArg) (any, error) { return c.Status(ctx, a.Device) }),
 		sdk.MustTool("list_interfaces", "List interfaces",
 			forOPNsense+"Interfaces with addresses, VLAN and state. default_route marks the one that leads to the internet. more_addresses has further ones, such as virtual addresses that two firewalls share. An interface whose device is gone, such as a network card that was taken out, is missing.",

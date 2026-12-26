@@ -214,6 +214,9 @@ number, these checks have no answer. A description that may hold a password is n
 | `review_firewall` | version, rules, port forwards, aliases and interfaces | Which rules and port forwards are too open, and which rules never apply or do nothing? Seven [checks](checks.md) |
 | `list_vpn_tunnels` | `ipsec/sessions/search_phase1`, `openvpn/service/search_sessions`, `wireguard/service/show` | Which VPN connections work? |
 
+If nobody tried the relay with your version of OPNsense, `version_note` says so in each of these answers, and it stands first
+(in v0.3.1 in `note` or `notes`).
+
 OPNsense sends at most 9,999 entries of a list. If there are more, the answer is an error and not a shorter list.
 
 `besfort review --device NAME` prints the whole review. If something could not be judged, such as a rule with an

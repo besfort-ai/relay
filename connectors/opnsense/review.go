@@ -85,7 +85,7 @@ func (c *Client) review(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	aliases, noAliases := c.aliases(ctx)
-	r := &Report{Device: c.name, Version: st.Version, Note: st.Note, GeneratedAt: time.Now().UTC(), Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []checks.Gap{}, Findings: []checks.Finding{}, Notes: []string{}}
+	r := &Report{Device: c.name, Version: st.Version, Note: st.VersionNote, GeneratedAt: time.Now().UTC(), Counts: map[string]int{}, CountsByID: map[string]int{}, NotChecked: []checks.Gap{}, Findings: []checks.Finding{}, Notes: []string{}}
 	if noAliases != nil {
 		r.gap("The aliases could not be read, so nobody knows here which addresses and ports are in them: "+noAliases.Error(), checkEverything, checkOpens, checkHidden, checkForward)
 	}
