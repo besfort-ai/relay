@@ -144,9 +144,13 @@ func (r *Report) ports(all []*Interface) {
 	// both, a server would keep only the last one that somebody accepted.
 	// Each step is an object of its own, so that only a higher one opens the finding again, and a lower one doesn't.
 	about := func(finding *checks.Finding, f *Interface, way string, steps ...string) {
-		finding.About(finding.Object+way, f.Name, way).Unclear(f.unnamed || named[checks.ObjectName(checks.Name(f.Name))] > 1)
+		object := finding.Object // such as "port 1/1/1", "port 1/1/1 (in)" or "port 1/1/1 (in, from 10 percent)"
+		if way != "" {
+			object += " (" + way + ")"
+		}
+		finding.About(object, f.Name, way).Unclear(f.unnamed || named[checks.ObjectName(checks.Name(f.Name))] > 1)
 		for _, step := range steps {
-			finding.About(finding.Object+way+step, f.Name, way, step)
+			finding.About(finding.Object+" ("+way+", "+step+")", f.Name, way, step)
 		}
 	}
 	for _, f := range all {
@@ -190,7 +194,7 @@ func (r *Report) ports(all []*Interface) {
 			var steps []string
 			for _, from := range muchWorse {
 				if share >= from {
-					steps = append(steps, fmt.Sprintf(", from %.0f percent", from*100))
+					steps = append(steps, fmt.Sprintf("from %.0f percent", from*100))
 				}
 			}
 			severity := checkErrors.Severity
@@ -198,7 +202,7 @@ func (r *Report) ports(all []*Interface) {
 				severity = checks.Low
 			}
 			about(r.found(checkErrors, severity, "port "+name, d.title,
-				fmt.Sprintf(d.detail+": %d of %.0f. The switch counts since it started or somebody reset the counter.", percent(share), *d.errors, total)), f, ", "+d.way, steps...)
+				fmt.Sprintf(d.detail+": %d of %.0f. The switch counts since it started or somebody reset the counter.", percent(share), *d.errors, total)), f, d.way, steps...)
 		}
 		if len(many) > 0 {
 			noShare = append(noShare, counted{fmt.Sprintf("%s (%s)", name, strings.Join(many, ", ")), sum})
