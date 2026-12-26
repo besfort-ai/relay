@@ -275,7 +275,7 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 			texts = append(texts, id)
 		}
 	}
-	typed, err := r.typed(texts, named)
+	typed, whole, err := r.typed(interfaces, texts, named)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 	// LLDP can describe a port with its real name. Then it doesn't send what somebody typed for this port.
 	real := map[uint32]bool{}
 	for _, d := range descriptions {
-		if f := named(d); f != nil && len(typed[strings.ToLower(d)]) == 0 {
+		if f := named(d); whole && f != nil && len(typed[strings.ToLower(d)]) == 0 {
 			real[f.Index] = true
 		}
 	}
@@ -315,6 +315,9 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 				}
 				f = byID
 			}
+			if !whole && (kinds[number] == typedText || name != ids[number]) {
+				r.lacks("the descriptions of some interfaces") // so somebody can have typed this name at another one
+			}
 			p.name, p.index = f.Name, f.Index
 			break
 		}
@@ -324,19 +327,22 @@ func (r *reading) localPorts() (map[uint32]localPort, error) {
 }
 
 // typed says which interfaces have a description that is the name of another interface, by that name. It asks the
-// switch only when one of the texts from LLDP is a name of an interface.
-func (r *reading) typed(texts []string, named func(string) *Interface) (map[string][]uint32, error) {
+// switch only when one of the texts from LLDP is a name of an interface. whole says that the switch has told the
+// description of every interface, also when it is empty.
+func (r *reading) typed(interfaces []*Interface, texts []string, named func(string) *Interface) (on map[string][]uint32, whole bool, err error) {
 	if !slices.ContainsFunc(texts, func(s string) bool { return named(s) != nil }) {
-		return nil, nil
+		return nil, true, nil
 	}
-	on := map[string][]uint32{}
-	err := r.columns(column{oid: ifAlias, octets: func(i snmp.OID, b []byte) {
+	on = map[string][]uint32{}
+	told := map[uint32]bool{}
+	err = r.columns(column{oid: ifAlias, octets: func(i snmp.OID, b []byte) {
+		told[one(i)] = true
 		if f := named(text(b)); f != nil && f.Index != one(i) {
 			name := strings.ToLower(f.Name)
 			on[name] = append(on[name], one(i))
 		}
 	}})
-	return on, err
+	return on, !slices.ContainsFunc(interfaces, func(f *Interface) bool { return !told[f.Index] }), err
 }
 
 // onPorts gives each neighbor the name of its port.
