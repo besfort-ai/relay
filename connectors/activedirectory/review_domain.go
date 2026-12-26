@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,6 +29,10 @@ const (
 func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 	unknown, silent, unjudged, noSignIn, ahead, noCreated, others, signIns := 0, 0, 0, 0, 0, 0, 0, false
 	var unused []checks.Finding
+	notUsed := func(p Account, object, title, detail string) {
+		f := checkOldComputer.Found(object, title, detail)
+		unused = append(unused, *f.About(object, p.id()))
+	}
 	for _, p := range all {
 		if p.Kind == kindComputer { // the directory keeps managed service accounts among them
 			r.Computers++
@@ -43,7 +48,7 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 		name := checks.Name(p.Name)
 		object := p.Kind + " " + name
 		if p.flags&trustedForDelegation != 0 && !p.DomainControl && p.flags&readOnlyController == 0 {
-			r.found(checkDelegation, checkDelegation.Severity, object, name+" is trusted for delegation to every service", "The account has the option \"Trust this computer for delegation to any service\".")
+			r.found(checkDelegation, checkDelegation.Severity, object, name+" is trusted for delegation to every service", "The account has the option \"Trust this computer for delegation to any service\".").About(object, p.id(), r.admins[p.DN]).Unclear(r.unsure)
 		}
 		if p.Kind != kindComputer {
 			continue // a managed service account has no Windows, and Windows looks after its password
@@ -56,10 +61,10 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 			if strings.Contains(p.System, "Server") {
 				severity = checks.High
 			}
-			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" ended on "+longDate(p.SupportEnded)+".")
+			r.found(checkOldWindows, severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" ended on "+longDate(p.SupportEnded)+".").About(object, p.id(), p.System, p.release, "ended")
 		}
 		if p.SupportEnds != "" {
-			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" end on "+longDate(p.SupportEnds)+".")
+			r.found(checkOldWindows, checkOldWindows.Severity, object, name+" runs "+checks.Name(p.System), "Microsoft's free updates for "+cmp.Or(p.release, "it")+" end on "+longDate(p.SupportEnds)+".").About(object, p.id(), p.System, p.release, "ends")
 		}
 		if p.System == "" && !standsForMore(p) && (p.LastSignIn != nil || p.SignInUnknown) { // without a sign-in, nobody has set it up yet
 			silent++
@@ -78,9 +83,9 @@ func (r *Report) computers(all []Account, passedOn *signInAge, now time.Time) {
 		case !signedIn && !made:
 			noCreated++
 		case signedIn && last > inactiveDays+passedOn.days:
-			unused = append(unused, checkOldComputer.Found(object, fmt.Sprintf("%s was not used for more than %d days", name, inactiveDays), "The last sign-in in the directory is from "+p.LastSignIn.Format("2 January 2006")+"."))
+			notUsed(p, object, fmt.Sprintf("%s was not used for more than %d days", name, inactiveDays), "The last sign-in in the directory is from "+p.LastSignIn.Format("2 January 2006")+".")
 		case !signedIn && age > inactiveDays:
-			unused = append(unused, checkOldComputer.Found(object, name+" was never used", "Its account was made on "+p.Created.Format("2 January 2006")+"."))
+			notUsed(p, object, name+" was never used", "Its account was made on "+p.Created.Format("2 January 2006")+".")
 		}
 	}
 	if unknown > 0 {
@@ -135,11 +140,12 @@ func (r *Report) passwordRules(d *Domain) {
 		severity = checks.High
 	}
 	object := "domain " + checks.Name(d.Domain)
+	// Each has a name of its own. With one name for both, a server would keep only the last one that somebody accepted.
 	if short {
-		r.found(checkPasswordRules, severity, object, fmt.Sprintf("Passwords can have only %d characters", d.MinLength), "This is the minimum length in the rules for the whole domain.")
+		r.found(checkPasswordRules, severity, object, fmt.Sprintf("Passwords can have only %d characters", d.MinLength), "This is the minimum length in the rules for the whole domain.").About(object+", password length", r.base, d.MinLength)
 	}
 	if open {
-		r.found(checkPasswordRules, severity, object, "Accounts are never locked after wrong passwords", "The rules for the whole domain have no limit for wrong attempts.")
+		r.found(checkPasswordRules, severity, object, "Accounts are never locked after wrong passwords", "The rules for the whole domain have no limit for wrong attempts.").About(object+", lockout", r.base)
 	}
 	r.Notes = append(r.Notes, "Single groups can have password rules of their own. Only admins can read them, so "+checkPasswordRules.ID+" and "+checkReversible.ID+" look at the rules for the whole domain.")
 }
@@ -161,7 +167,8 @@ func (s *session) quota(r *Report) error {
 		return errors.New(attribute + " has no value, or the relay's account may not read it. No value can mean that there is no limit")
 	}
 	if n > 0 {
-		r.found(checkQuota, checkQuota.Severity, "domain "+checks.Name(firstName(s.base)), fmt.Sprintf("Every account may add up to %d computers to the domain", n), fmt.Sprintf("%s is %d. Whether the policy \"Add workstations to domain\" allows it only to some people, the relay can't see.", attribute, n))
+		object := "domain " + checks.Name(firstName(s.base))
+		r.found(checkQuota, checkQuota.Severity, object, fmt.Sprintf("Every account may add up to %d computers to the domain", n), fmt.Sprintf("%s is %d. Whether the policy \"Add workstations to domain\" allows it only to some people, the relay can't see.", attribute, n)).About(object, r.base, n)
 	}
 	return nil
 }
@@ -181,7 +188,8 @@ func (s *session) recycleBin(r *Report) error {
 		return broken("objectClass")
 	}
 	if e.GetEqualFoldAttributeValue("msDS-EnabledFeatureBL") == "" { // the places where it is on
-		r.found(checkRecycleBin, checkRecycleBin.Severity, "domain "+checks.Name(firstName(s.base)), "The recycle bin of Active Directory is off", "Deleted users and groups come back only from a backup.")
+		object := "domain " + checks.Name(firstName(s.base))
+		r.found(checkRecycleBin, checkRecycleBin.Severity, object, "The recycle bin of Active Directory is off", "Deleted users and groups come back only from a backup.").About(object, r.base)
 	}
 	return nil
 }
@@ -195,7 +203,9 @@ func (s *session) circles(r *Report) error {
 		if g.name == "" {
 			g.name = firstName(e.DN)
 		}
-		if sid := e.GetEqualFoldRawAttributeValue("objectSid"); len(sid) == 28 || len(sid) == 16 {
+		sid := e.GetEqualFoldRawAttributeValue("objectSid")
+		g.id = hex.EncodeToString(sid)
+		if len(sid) == 28 || len(sid) == 16 {
 			rid := binary.LittleEndian.Uint32(sid[len(sid)-4:])
 			for _, a := range adminGroups {
 				g.admin = g.admin || a.rid == rid && a.builtin == (len(sid) == 16)
@@ -244,14 +254,17 @@ func (s *session) circles(r *Report) error {
 		if len(names) > 20 {
 			list += fmt.Sprintf(" and %d more", len(names)-20)
 		}
-		r.found(checkCircle, severity, "group "+checks.Name(names[0]), fmt.Sprintf("%d groups contain each other", len(names)), "Directly or through each other: "+list+".")
+		f := r.found(checkCircle, severity, "group "+checks.Name(names[0]), fmt.Sprintf("%d groups contain each other", len(names)), "Directly or through each other: "+list+".")
+		for _, m := range circle {
+			f.About("group "+checks.Name(m.name), m.id)
+		}
 	}
 	return nil
 }
 
 // nestedGroup is a group with the groups it is in.
 type nestedGroup struct {
-	name          string
+	name, id      string
 	admin         bool
 	in            []string
 	number, reach int // for inCircles, 0: not seen yet

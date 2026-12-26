@@ -51,6 +51,12 @@ type Finding struct {
 	Object   string   `json:"object"` // what it is about, such as "policy 3 (guest)"
 	Title    string   `json:"title"`
 	Detail   string   `json:"detail"`
+	// Objects names what the finding is about, each with a fingerprint of what the check looked at.
+	// Only a Besfort server gets it, and only when it asks.
+	Objects map[string]string `json:"objects,omitempty"`
+
+	looked  []looked
+	unclear bool
 }
 
 // Found makes a finding of this check with its usual severity.

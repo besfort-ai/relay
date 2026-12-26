@@ -202,7 +202,7 @@ func (c *Connector) lists() []*sdk.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return r.Page(a)
+				return r.Page(ctx, a)
 			}),
 		sdk.MustTool("list_directory_users", "List Active Directory users",
 			forDirectories+"Lists users with their state, last sign-in and password age, sorted by name, in pages: total counts all matches and more says whether another page follows. Filters: text, disabled, locked, never signed in, inactive for some days, password never expires.",

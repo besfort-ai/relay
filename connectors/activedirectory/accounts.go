@@ -4,7 +4,9 @@
 package activedirectory
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"regexp"
@@ -54,6 +56,8 @@ type Account struct {
 	serves        bool   // has a service name that a computer doesn't give itself
 	// The description looks very much like one with a password. More than these are left out.
 	passwordInText bool
+	// textMark is a fingerprint of such a description, to notice another one. The text itself isn't kept.
+	textMark string
 }
 
 // Group is one group, without its members.
@@ -158,7 +162,10 @@ func (s *session) account(e *ldap.Entry) (Account, error) {
 		return a, err
 	}
 	a.flags = flags
-	a.passwordInText = tellsPassword(text("description"))
+	if a.passwordInText = tellsPassword(text("description")); a.passwordInText {
+		sum := sha256.Sum256([]byte(text("description")))
+		a.textMark = hex.EncodeToString(sum[:])
+	}
 	a.StateUnknown = !known && a.signsIn()
 	if known {
 		disabled := flags&0x2 != 0
