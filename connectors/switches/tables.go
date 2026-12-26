@@ -188,6 +188,7 @@ type Interface struct {
 	TaggedVLAN   []uint32 `json:"tagged_vlans,omitzero"`
 	VLANs        []uint32 `json:"vlans,omitzero"` // when the switch doesn't say which ones are tagged
 
+	unnamed bool       // the switch has no name for it, only the number, which can be another one after a restart
 	changed *uint64    // the time of the last change of the state, on the clock of the switch
 	in, out [3]*uint64 // whole packets to one, to a group and to all; only for the review
 }
@@ -260,7 +261,7 @@ func (r *reading) names() ([]*Interface, error) {
 	}
 	for _, f := range all {
 		if f.Name == "" {
-			f.Name = fmt.Sprintf("interface %d", f.Index)
+			f.Name, f.unnamed = fmt.Sprintf("interface %d", f.Index), true
 		}
 	}
 	slices.SortFunc(all, func(a, b *Interface) int { return cmp.Compare(a.Index, b.Index) })
