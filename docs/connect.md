@@ -155,7 +155,7 @@ Check the devices, with one `-p LoadCredentialEncrypted=NAME` for each device to
 service can read them, so systemd starts the check:
 
 ```sh
-systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p LoadCredentialEncrypted=NAME /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
+systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p StateDirectoryMode=0700 -p LoadCredentialEncrypted=NAME /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
 ```
 
 Then start the relay:

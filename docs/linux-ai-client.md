@@ -21,7 +21,7 @@ sudo /usr/local/bin/besfort secret set systemd:sw1-auth
 sudo /usr/local/bin/besfort secret set systemd:sw1-priv
 
 # step 2, in place of the line with "check"
-sudo systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p LoadCredentialEncrypted=sw1-auth -p LoadCredentialEncrypted=sw1-priv /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
+sudo systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p StateDirectoryMode=0700 -p LoadCredentialEncrypted=sw1-auth -p LoadCredentialEncrypted=sw1-priv /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
 ```
 
 In the file of step 3, write two lines in place of the one with `LoadCredentialEncrypted=`:
@@ -92,7 +92,7 @@ sudo chmod 640 /etc/besfort/relay/config.json
 Check the FortiGate. Only a service can read the key, so systemd starts the check:
 
 ```sh
-sudo systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p LoadCredentialEncrypted=fortigate-fw1 /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
+sudo systemd-run --pipe --wait -p User=besfort -p StateDirectory=besfort -p StateDirectoryMode=0700 -p LoadCredentialEncrypted=fortigate-fw1 /usr/local/bin/besfort --config /etc/besfort/relay/config.json check
 ```
 
 It says `ok` with the model and firmware. With `review` in place of `check` you get the review.
