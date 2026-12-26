@@ -424,6 +424,7 @@ func (c *toy) rules(ctx context.Context, a toyPage) (any, error) {
 	if c.bad == "asks the device again after a call" {
 		defer func() {
 			go func() {
+				time.Sleep(700 * time.Millisecond) // on a busy computer it takes a while until the first request
 				for range 100 {
 					time.Sleep(10 * time.Millisecond)
 					_ = c.get(context.Background(), "/status", &struct{}{})
