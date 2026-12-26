@@ -19,10 +19,13 @@ import (
 // however ordinary the text looks. Only letters and digits count, large and small ones as the same.
 // So quotes, spaces and signs in between change nothing.
 const (
-	shortestKey = 16      // letters and digits. A shorter one could be a part of normal text, so it isn't looked for.
-	longestKey  = 4 << 10 // of a longer one only the start counts, or it would take much memory
-	pieceOfKey  = 20      // so much of a longer one is enough, because a field can cut it
+	shortestKey = 16 // letters and digits. A shorter one could be a part of normal text, so it isn't looked for.
+	pieceOfKey  = 20 // so much of a longer one is enough, because a field can cut it
 )
+
+// LongestKey is how much of a key or a token is looked for. Of a longer one only the start counts, or it would take much
+// memory. So a connector that gets its token from a device doesn't take a longer one.
+const LongestKey = 8 << 10
 
 var own struct {
 	mu      sync.RWMutex
@@ -74,7 +77,7 @@ func add(pieces []string) {
 
 // piecesOf returns what the guard looks for to find this key.
 func piecesOf(key string) (pieces []string) {
-	key = key[:min(len(key), longestKey)]
+	key = key[:min(len(key), LongestKey)]
 	if len(lettersAndDigits(key)) < shortestKey {
 		return nil
 	}

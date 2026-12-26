@@ -34,8 +34,8 @@ const (
 	maxList = 32 << 20
 	// atOnce is how many entries of a list the relay asks for in one request. Veeam's own number, too.
 	atOnce = 200
-	// maxLength is the longest token that fits into a request everywhere.
-	maxLength = 8 << 10
+	// maxLength is the longest token that the guard looks for as a whole. It also fits into a request everywhere.
+	maxLength = guard.LongestKey
 	// spare is how long before its end the relay takes a token for ended.
 	spare = time.Minute
 	// pause is how long the relay waits before it tries a refused sign-in once more. After a second no it doesn't try again.
