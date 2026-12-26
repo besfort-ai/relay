@@ -166,6 +166,8 @@ You can also have the review without any AI:
 besfort review --device office > review.md
 ```
 
+With `systemd:`, let systemd start it, like the check in step 3, with `review --device office` in place of `check`.
+
 If it could not check something, the report starts with that, and the command ends with exit code 3.
 [All checks](checks.md) are on a page of their own. The report names accounts and their weak points, so treat it like a
 password list: keep it where only administrators can read it.
