@@ -45,7 +45,7 @@ func WithObjects(ctx context.Context, device string, findings []Finding, fingerp
 		}
 		values := make(map[string]any, len(f.looked))
 		for _, l := range f.looked {
-			values[oneLine.Replace(marks.Replace(l.object))] = []any{l.id, l.values}
+			values[ObjectName(l.object)] = []any{l.id, l.values}
 		}
 		if len(values) == len(f.looked) { // and not two with the same name
 			list[i].Objects = Fingerprints(ctx, values, func(_ string, v any) (string, error) { return fingerprint([]any{f.ID, device, v}) })
@@ -53,6 +53,9 @@ func WithObjects(ctx context.Context, device string, findings []Finding, fingerp
 	}
 	return list
 }
+
+// ObjectName is the name under which an object goes out. Two that differ only in how a line ends get the same one.
+func ObjectName(object string) string { return oneLine.Replace(marks.Replace(object)) }
 
 // Fingerprints makes one for each object, or none at all when one of them can't go out.
 func Fingerprints(ctx context.Context, looked map[string]any, fingerprint func(object string, values any) (string, error)) map[string]string {

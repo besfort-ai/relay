@@ -218,6 +218,9 @@ func (c *Connector) Tools() []*sdk.Tool {
 				var p Page[checks.Finding]
 				p.take(r.Findings, a.Offset, a.Limit)
 				r.Findings, r.Offset, r.More = p.Items, p.Offset, p.More
+				if fingerprint := sdk.Fingerprint(ctx); fingerprint != nil {
+					r.Findings = checks.WithObjects(ctx, r.Device, r.Findings, fingerprint)
+				}
 				return r, nil
 			}),
 		sdk.MustTool("list_power_ports", "List ports with power over Ethernet",

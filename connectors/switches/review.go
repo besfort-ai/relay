@@ -30,6 +30,10 @@ const (
 	shownNames  = 20
 )
 
+// muchWorse are the shares of errors from which an accepted finding is open again. The step to more than manyErrors isn't
+// here, because it makes the finding more severe.
+var muchWorse = []float64{0.1, 0.5}
+
 // Report is the result of the review. The relay computes it; the model only explains it.
 type Report struct {
 	Device      string         `json:"device"`
@@ -70,10 +74,19 @@ func (r *Report) Markdown() string {
 	}.Markdown()
 }
 
-func (r *Report) found(c *checks.Check, severity checks.Severity, object, title, detail string) {
+// found adds a finding. The caller says at once what it is about: the next one can move the list.
+func (r *Report) found(c *checks.Check, severity checks.Severity, object, title, detail string) *checks.Finding {
 	f := c.Found(object, title, detail)
 	f.Severity = severity
 	r.Findings = append(r.Findings, f)
+	return &r.Findings[len(r.Findings)-1]
+}
+
+// WithoutObjects is the same page without them, for when it gets too large.
+func (r *Report) WithoutObjects() any {
+	page := *r
+	page.Findings = checks.WithoutObjects(r.Findings)
+	return &page
 }
 
 func (r *Report) gap(c *checks.Check, reason string) {
@@ -96,7 +109,8 @@ func (c *Client) review(ctx context.Context) (*Report, error) {
 	}
 	r.ports(ports)
 	if c.readable {
-		r.found(checkReadable, checkReadable.Severity, "access of the relay", "The relay reads this switch over SNMPv2c", "The community and all answers go over the network readable.")
+		r.found(checkReadable, checkReadable.Severity, "access of the relay", "The relay reads this switch over SNMPv2c", "The community and all answers go over the network readable.").
+			About("access of the relay", "SNMPv2c")
 	}
 	r.down(ports)
 	c.crowded(ctx, r, ports)
@@ -121,6 +135,20 @@ func (c *Client) review(ctx context.Context) (*Report, error) {
 func (r *Report) ports(all []*Interface) {
 	var noCounters, noDuplex, noState []string
 	var noShare []counted
+	named := map[string]int{} // how many ports have this name in an answer
+	for _, f := range all {
+		named[checks.ObjectName(checks.Name(f.Name))]++
+	}
+	// Somebody accepts a finding of a port by its name. The numbers in it change all the time, so only a higher severity
+	// opens it again, or a step to a much larger share of errors. way keeps the two directions apart: with one name for
+	// both, a server would keep only the last one that somebody accepted.
+	// Each step is an object of its own, so that only a higher one opens the finding again, and a lower one doesn't.
+	about := func(finding *checks.Finding, f *Interface, way string, steps ...string) {
+		finding.About(finding.Object+way, f.Name, way).Unclear(f.unnamed || named[checks.ObjectName(checks.Name(f.Name))] > 1)
+		for _, step := range steps {
+			finding.About(finding.Object+way+step, f.Name, way, step)
+		}
+	}
 	for _, f := range all {
 		r.Ports++
 		name := checks.Name(f.Name)
@@ -159,12 +187,18 @@ func (r *Report) ports(all []*Interface) {
 			if *d.errors < fewErrors || share < someErrors {
 				continue
 			}
+			var steps []string
+			for _, from := range muchWorse {
+				if share >= from {
+					steps = append(steps, fmt.Sprintf(", from %.0f percent", from*100))
+				}
+			}
 			severity := checkErrors.Severity
 			if share < manyErrors {
 				severity = checks.Low
 			}
-			r.found(checkErrors, severity, "port "+name, d.title,
-				fmt.Sprintf(d.detail+": %d of %.0f. The switch counts since it started or somebody reset the counter.", percent(share), *d.errors, total))
+			about(r.found(checkErrors, severity, "port "+name, d.title,
+				fmt.Sprintf(d.detail+": %d of %.0f. The switch counts since it started or somebody reset the counter.", percent(share), *d.errors, total)), f, ", "+d.way, steps...)
 		}
 		if len(many) > 0 {
 			noShare = append(noShare, counted{fmt.Sprintf("%s (%s)", name, strings.Join(many, ", ")), sum})
@@ -175,7 +209,7 @@ func (r *Report) ports(all []*Interface) {
 		switch {
 		case !up:
 		case f.Duplex == "half":
-			r.found(checkHalf, checkHalf.Severity, "port "+name, "Port "+name+" runs with half duplex", speedOf(f))
+			about(r.found(checkHalf, checkHalf.Severity, "port "+name, "Port "+name+" runs with half duplex", speedOf(f)), f, "")
 		case f.Duplex != "full" && (f.SpeedMbps == nil || *f.SpeedMbps <= fastest):
 			noDuplex = append(noDuplex, name)
 		}
