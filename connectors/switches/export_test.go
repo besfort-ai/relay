@@ -3,10 +3,20 @@
 
 package switches
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/besfort-ai/relay/internal/snmp"
+)
 
 // SetLimit is for a test that can't wait for the real limit.
 func (c *Client) SetLimit(d time.Duration) { c.limit = d }
 
-// Crashing is a switch whose reading crashes.
-func Crashing(name string) *Client { return &Client{name: name, limit: time.Minute} }
+// Crashing is a switch whose reading crashes. It does so with panic and not with a nil pointer: on some computers, Windows
+// ends the whole program for that on a new goroutine, see the test of internal/crash.
+func Crashing(name string) *Client { return &Client{name: name, limit: time.Minute, snmp: crashing{}} }
+
+type crashing struct{}
+
+func (crashing) Open(context.Context) (*snmp.Session, error) { panic("hunter2") }

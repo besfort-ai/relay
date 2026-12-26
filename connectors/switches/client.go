@@ -32,9 +32,11 @@ type DeviceConfig struct {
 type Client struct {
 	name, address string
 	readable      bool // SNMPv2c: others on the network can read along
-	snmp          *snmp.Client
-	limit         time.Duration // for one question
-	unusable      error         // why nothing can be asked
+	snmp          interface {
+		Open(context.Context) (*snmp.Session, error)
+	}
+	limit    time.Duration // for one question
+	unusable error         // why nothing can be asked
 }
 
 // NewClient checks the config. It does not contact the switch.
