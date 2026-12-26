@@ -165,6 +165,19 @@ func (c *Connector) Tools() []*sdk.Tool {
 				}
 				return d.Interfaces(ctx, a.Port, a.Offset, a.Limit)
 			}),
+		sdk.MustTool("list_ports_without_link", "List ports without a link",
+			"Works for network switches. Answers \"which ports are free?\" as far as a switch can tell it: the ports without a link, the least used first, and how many ports have one. "+
+				"Never say that a port is free. Say that it has no link: a computer that is off or a laptop that is away looks the same, and so does a spare cable to another switch. Somebody has to look at the socket or ask before it gets a new use. "+
+				"had_traffic false means that nothing went through since the counters began. That is when the switch started, uptime_seconds ago or longer, or when somebody reset them, which nobody can see here. With true, something was connected before. "+
+				"enabled false means that somebody switched the port off, and then a cable can be in it with a device on it. The description can say what a port is meant for. "+
+				"ports_in_another_state are neither up nor down, for example \"not present\" for a slot without a module: they are not in the list. "+clock+"The same is true for no_link_for_seconds. "+notes,
+			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
+				d, err := c.checked(ctx, a.Device, a.Offset, a.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return d.NoLinks(ctx, a.Offset, a.Limit)
+			}),
 		sdk.MustTool("list_vlans", "List VLANs",
 			"Works for network switches. VLANs with their names and the ports that carry them, tagged and untagged. When there is ports in place of the two, the switch doesn't say which ones are tagged. A note at a VLAN says the same for this one. "+notes,
 			sdk.Read, func(ctx context.Context, a pageArgs) (any, error) {
