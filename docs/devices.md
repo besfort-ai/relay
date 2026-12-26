@@ -3,6 +3,8 @@
 What the relay reads, and on what it was really tried. "Simulated" means a program of ours that answers
 like the device. It can have the same mistake as the relay, so it proves less than a real device.
 
+**Not in v0.4.0:** which rule of an OPNsense decides.
+
 <!-- Made from the code by: make docs -->
 
 | Device | Made for | Tried on | Not tried |
@@ -32,7 +34,7 @@ The names of the tools, with what they read, are on the page of [all tools](tool
 | Device status | yes | yes | | yes | yes | yes |
 | List interfaces | yes | yes | | yes | | |
 | List firewall rules | yes | | | yes | | |
-| Which rule decides? | yes | | | | | |
+| Which rule decides? | yes | | | yes | | |
 | Hit counters of firewall rules | yes | | | | | |
 | List address objects | yes | | | yes | | |
 | List service objects | yes | | | | | |

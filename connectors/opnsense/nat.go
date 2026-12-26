@@ -36,7 +36,9 @@ type NATRule struct {
 	LetsIn       string `json:"lets_in,omitempty"` // see letsIn
 	Tagged       string `json:"tagged,omitempty"`
 
-	tag string // that it sets
+	tag      string   // that it sets
+	ids      []string // of its interfaces
+	reflects string   // on other interfaces too: purenat, disable, or empty for the setting of the whole firewall
 }
 
 // How a port forward gets through the firewall.
@@ -55,6 +57,7 @@ type natRow struct {
 	UUID            text  `json:"uuid"`
 	Disabled        *flag `json:"disabled"`
 	Except          flag  `json:"nordr"`
+	Reflection      text  `json:"natreflection"`
 	Automatic       flag  `json:"is_automatic"`
 	Order           text  `json:"sort_order"`
 	Interface       text  `json:"interface"`
@@ -115,10 +118,12 @@ func (r *natRow) rule(place int) NATRule {
 		NotApplied: strings.HasPrefix(string(r.Order), gone+".") || *r.Target == "" && !bool(r.Except), Automatic: bool(r.Automatic),
 		Interfaces: split(r.InterfaceNames), Protocol: orAny(r.Protocol),
 		Sources: orAnywhere(*r.SourceNet), Outside: orAnywhere(*r.DestinationNet),
-		Inside: string(*r.Target), LetsIn: r.letsIn(), Tagged: string(r.Tagged), tag: string(r.Tag),
+		Inside: string(*r.Target), LetsIn: r.letsIn(), Tagged: string(r.Tagged), tag: string(r.Tag), reflects: string(r.Reflection),
 	}
 	if out.Interfaces == nil {
 		out.Interfaces = split(r.Interface)
+	} else {
+		out.ids = split(r.Interface)
 	}
 	out.NotSources, out.NotOutside = but(r.SourceNot, out.Sources), but(r.DestinationNot, out.Outside)
 	switch r.IPProtocol {

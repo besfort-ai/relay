@@ -220,6 +220,19 @@ func (c *Connector) Tools() []*sdk.Tool {
 					return kept, notes, nil
 				})
 			}),
+		sdk.MustTool("find_deciding_rule", "Which rule decides?",
+			forOPNsense+"Says which firewall rule decides about certain traffic: from one IP address to another, to one port. Use it for questions such as whether somebody can reach a server or a printer, and why not. "+
+				"result is what the rules do with the traffic: pass, block, reject (blocked, and the sender is told) or not known. rule is the one that decides. may_come_first are rules that decide before it if they fit: unsure names what nobody can tell from here. "+
+				"port_forward is there when one gives the traffic another destination before the rules look at it. "+
+				"nearly are rules that fit in all but one thing, or that would fit if they came first. That is often what somebody looks for. Pass on what decision_note says. For the name of a computer, ask for its IP address. "+
+				"If version_note is there, tell the user: nobody tried the relay with this version.",
+			sdk.Read, func(ctx context.Context, a TrafficArgs) (any, error) {
+				cl, err := c.client(ctx, a.Device)
+				if err != nil {
+					return nil, err
+				}
+				return cl.Decide(ctx, a)
+			}),
 		sdk.MustTool("list_nat_rules", "List address translation",
 			forOPNsense+"Port forwards: which traffic from outside goes to which computer inside, in the order in which the firewall looks at them. The first that fits decides. "+
 				"lets_in says what else is needed. by itself: the traffic gets in, and no firewall rule shows it. with its own rule: OPNsense made a firewall rule for it, which list_firewall_rules shows with with_automatic. "+

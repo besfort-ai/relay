@@ -109,6 +109,7 @@ Start with these:
 
 - "Which rules and port forwards on edge let somebody in from the internet, and to where?"
 - "What do the aliases in these rules hold?"
+- "Can 192.0.2.20 reach 198.51.100.7 on port 443, and which rule decides?" (**not in v0.4.0**)
 - "Which VPN connections on edge are down?"
 
 Compare the first answers with the firewall. The relay can't change anything there: it only reads, and the group
