@@ -86,7 +86,7 @@ name. So swap the two first, and then start the relay again:
 if (Test-Path .\besfort-new.exe) { Move-Item -Force .\besfort.exe .\besfort-old.exe }
 Move-Item .\besfort-new.exe .\besfort.exe
 Stop-ScheduledTask -TaskName "Besfort relay"
-Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 40 -and (Get-Process besfort -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
 Start-ScheduledTask -TaskName "Besfort relay"
 .\besfort.exe --version
 ```
@@ -169,7 +169,7 @@ cd "C:\Program Files\Besfort"
 if (Test-Path .\besfort-old.exe) { Move-Item -Force .\besfort.exe .\besfort-new.exe }
 Move-Item .\besfort-old.exe .\besfort.exe
 Stop-ScheduledTask -TaskName "Besfort relay"
-Wait-Process -Name besfort -Timeout 20 -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 40 -and (Get-Process besfort -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
 Move-Item C:\ProgramData\Besfort\relay\audit.jsonl "C:\ProgramData\Besfort\relay\audit-$(Get-Date -Format yyyyMMdd-HHmmss).jsonl"
 Start-ScheduledTask -TaskName "Besfort relay"
 ```
