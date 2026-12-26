@@ -9,7 +9,8 @@
 //	go run ./scripts/try-upgrade -from v0.3.0 # the oldest one that knows all these devices
 //
 // Go builds the older version from its public source. Everything lies in a new folder, which it removes at the end. It
-// reads no config and no key of a relay on this computer.
+// reads no config and no key of a relay on this computer. On Windows, the key for the made-up server is for a while where
+// each relay keeps its own there, under a name that is free, and "besfort disconnect" deletes it at the end.
 package main
 
 import (
@@ -82,9 +83,19 @@ func try(ctx context.Context, from string) (err error) {
 	if err != nil {
 		return err
 	}
-	if out, err := l.run(older, "connect", "--key-in-file", "--name", "try-upgrade", "--ca-file", l.ca, l.server.URL, l.code); err != nil {
+	connect := []string{"connect", "--name", "try-upgrade", "--ca-file", l.ca}
+	if runtime.GOOS != "windows" { // there, the relay writes its key into no file that isn't encrypted
+		connect = append(connect, "--key-in-file")
+	}
+	if out, err := l.run(older, append(connect, l.server.URL, l.code)...); err != nil {
 		return fmt.Errorf("connect: %w\n%s", err, out)
 	}
+	defer func() {
+		l.ctx = context.WithoutCancel(ctx) // also when the time is over
+		if out, gone := l.run(older, "disconnect"); gone != nil || !strings.Contains(out, "The relay's key is deleted") {
+			err = errors.Join(err, fmt.Errorf("the key for the made-up server may still be there: %w\n%s", cmp.Or(gone, errors.New("disconnect says something else")), out))
+		}
+	}()
 	if err := l.connected(older); err != nil {
 		return err
 	}
