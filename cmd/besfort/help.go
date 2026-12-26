@@ -46,17 +46,19 @@ guide for the connection to a server shows how.
 Example:
   besfort check
 `,
-	"review": `besfort review [--device NAME] [--json]
+	"review": `besfort review [--all] [--device NAME] [--json]
 besfort review --backup FILE [--json]
 
-Looks for common mistakes in a FortiGate, a switch or an Active Directory, and says how to repair them. It changes nothing.
+Looks for common mistakes in a FortiGate, an OPNsense, a switch or an Active Directory, and says how to repair them. It changes nothing.
 
   --device NAME  the name in the config. Needed when the config has several of them
+  --all          every device in the config that has a review, in one report with a short list at the top
   --backup FILE  review a FortiGate from its backup file, without a connection and without a config
   --json         print JSON, for another program
 
 Examples:
   besfort review --device fw1 > review.md
+  besfort review --all > review.md
   besfort review --backup fw1.conf
 `,
 	"mcp": `besfort mcp [--socket PATH]
