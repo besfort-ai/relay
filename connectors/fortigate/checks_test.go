@@ -227,6 +227,7 @@ func TestAddressesKeepTheirAddress(t *testing.T) {
 // Reasons and fixes stand once in an answer, so that a full page stays small. And names from
 // the device pass the guard in the new fields too.
 func TestReviewPageStaysSmallAndSafe(t *testing.T) {
+	t.Parallel()
 	conn, m := lab(t, time.Now())
 	if err := errors.Join(m.SetResults(fortigate.PathPolicies, fortios.GeneratePolicies(1234)),
 		m.SetResults(fortigate.PathPolicyHits, fortios.GeneratePolicyHits(1234))); err != nil {

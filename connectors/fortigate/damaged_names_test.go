@@ -14,6 +14,7 @@ import (
 // In a damaged file, a word can stand where it doesn't belong. Here one stands behind each line that the relay reads,
 // and in place of its value. It is never in the report or in an error.
 func TestDamagedValues(t *testing.T) {
+	t.Parallel()
 	good := labBackup(t)
 	lines, fields := strings.Split(good, "\n"), fortigate.FieldsForTest()
 	var parts []string

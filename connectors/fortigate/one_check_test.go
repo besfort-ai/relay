@@ -24,6 +24,7 @@ import (
 
 // Somebody can ask for one kind of finding, and thousands of policies nobody can judge don't fill every page.
 func TestReviewOneCheck(t *testing.T) {
+	t.Parallel()
 	const policies = 300
 	conn, m := lab(t, time.Now())
 	hits := fortios.GeneratePolicyHits(policies)

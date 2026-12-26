@@ -247,6 +247,7 @@ FGT-012 setting password policy 3582669b74ba29c0650ce6c6ec1d50e1
 
 // A change opens exactly the findings whose check looked at it. Every other fingerprint stays.
 func TestObjectsFollowTheChange(t *testing.T) {
+	t.Parallel()
 	const (
 		policies  = "firewall_policy.json"
 		ifcs      = "system_interface.json"
@@ -456,6 +457,7 @@ func refsTo(names ...string) []map[string]string {
 // country or another DNS name opens the finding again. When the relay can't say everything about it,
 // there is no fingerprint.
 func TestObjectsBehindTheNames(t *testing.T) {
+	t.Parallel()
 	const same, other, none = "same", "other", "none"
 	conn, m := lab(t, objectsDay)
 	policies, rule := table(t, "firewall_policy.json", "policyid")

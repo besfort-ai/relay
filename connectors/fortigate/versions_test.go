@@ -75,6 +75,7 @@ func TestUntestedVersionIsNamed(t *testing.T) {
 // A field that the FortiGate leaves out is unknown. The checks that need it say so and find nothing
 // about these entries. Every other finding stays as it was.
 func TestMissingField(t *testing.T) {
+	t.Parallel()
 	who := "FGT-001 FGT-002 FGT-003 FGT-006 FGT-011"
 	all := "FGT-001 FGT-002 FGT-003 FGT-004 FGT-005 FGT-006 FGT-007 FGT-008 FGT-009 FGT-011"
 	type missing struct{ path, field, checks string }

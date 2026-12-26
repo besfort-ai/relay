@@ -172,6 +172,7 @@ func TestBackupLikeTheDevice(t *testing.T) {
 // Only names in lists count for the limit of all names, so a large file with every default written
 // out is read.
 func TestBackupWithEveryDefault(t *testing.T) {
+	t.Parallel()
 	text := backupHead + "config system interface\nend\nconfig firewall policy\nedit 1\n" + strings.Repeat("set status enable\n", 500_001) + "next\nend\n"
 	if _, err := fortigate.ReadBackup("backup", strings.NewReader(text)); err != nil {
 		t.Error(err)
@@ -645,6 +646,7 @@ func TestBackupSchedule(t *testing.T) {
 
 // A file that can't be read completely gives no report at all, and the reason holds nothing of it.
 func TestBackupRefused(t *testing.T) {
+	t.Parallel()
 	good := labBackup(t)
 	if _, err := reviewBackup(t, strings.ReplaceAll(good, "\n", "\r\n")); err != nil {
 		t.Errorf("a file with the line ends of Windows: %v", err)

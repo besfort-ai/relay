@@ -15,6 +15,7 @@ import (
 // A backup of a newer version gives the same findings and the same gaps as the FortiGate itself, also when a
 // policy has one of the new limits. Each one is once as FortiOS writes it into a file, and once as it sends it.
 func TestNewerBackupLikeTheDevice(t *testing.T) {
+	t.Parallel()
 	const lists = `"srcintf":[{"name":"port1"}],"dstintf":[{"name":"port2"}],"srcaddr":[{"name":"all"}],"dstaddr":[{"name":"all"}],"service":[{"name":"ALL"}],"schedule":"always","action":"accept","logtraffic":"all"`
 	const text = `config firewall policy
     edit 1

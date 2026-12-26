@@ -82,10 +82,10 @@ func ask(ctx context.Context, c *link.Conn, tool, args string) (link.Result, err
 	return c.Call(ctx, link.Call{Tool: tool, Args: json.RawMessage(args), Person: link.Party{ID: "p1", Name: "Alice"}, Connection: link.Party{ID: "c1", Name: "Claude"}})
 }
 
-// last waits for the audit line of the call that just ended.
+// last waits for the audit line of the call that just ended. A busy computer can need some seconds for it.
 func (m *memAudit) last(t *testing.T, want int) audit.Event {
 	t.Helper()
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		m.mu.Lock()
 		n := len(m.events)
 		m.mu.Unlock()
