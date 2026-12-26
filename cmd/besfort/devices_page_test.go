@@ -4,7 +4,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +18,34 @@ import (
 	"github.com/besfort-ai/relay/connectors/veeam"
 	"github.com/besfort-ai/relay/internal/tried"
 )
+
+var toolRE = regexp.MustCompile(`\b(list|get|find|review|test|trace|explain|check|search|compare|show)_[a-z_]+\b`)
+
+// An AI client goes by the texts of the tools. So each tool that one of them names must be there.
+func TestTextsNameToolsThatExist(t *testing.T) {
+	d := devices{fortigate: new(fortigate.Connector), switches: new(switches.Connector), directory: new(activedirectory.Connector), opnsense: new(opnsense.Connector), veeam: new(veeam.Connector), unifi: new(unifi.Connector)}
+	names, texts := map[string]bool{"list_devices": true}, map[string]string{} // that one is made by the server
+	for _, c := range d.all() {
+		for _, tool := range c.Tools() {
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names[tool.Name], texts[tool.Name] = true, texts[tool.Name]+tool.Description+string(schema)
+		}
+	}
+	found := 0
+	for tool, text := range texts {
+		for _, name := range toolRE.FindAllString(text, -1) {
+			if found++; !names[name] {
+				t.Errorf("the text of %s names %s, and there is no such tool", tool, name)
+			}
+		}
+	}
+	if found < 10 {
+		t.Errorf("only %d names found", found)
+	}
+}
 
 // The page about devices and versions is made from the connectors that the relay really has.
 func TestDevicesPage(t *testing.T) {

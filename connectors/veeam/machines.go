@@ -197,8 +197,8 @@ func (c *Client) machines(ctx context.Context, search string, offset, limit int)
 // errOther means that the server answered another question than the one for this machine.
 var errOther = errors.New("the answer of Veeam doesn't fit this machine")
 
-// newest asks for the newest good copy of one machine. The answer of Veeam names only the backup of a copy, and a backup can
-// hold many machines. So one list for all of them could not say whose copy it is.
+// newest asks for the newest copy of one machine that isn't corrupted or incomplete. The answer of Veeam names only the
+// backup of a copy, and a backup can hold many machines. So one list for all of them could not say whose copy it is.
 func (c *Client) newest(ctx context.Context, k *clock, o object, m *Machine) error {
 	var answer struct {
 		Data *[]struct {

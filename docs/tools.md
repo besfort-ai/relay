@@ -234,8 +234,9 @@ was read yet.
 | `list_backup_runs` | `/api/v1/taskSessions`, only the type "Backup" | Did last night's backups run? Each machine with its result, for 2 days or up to 14. Copies, backups of logs and other kinds of runs are counted on their own |
 | `list_backed_up_machines` | `/api/v1/backupObjects`, and `/api/v1/restorePoints` once for each machine in the answer | How old is the newest copy of each machine, is it a good one, and which machine has none? |
 | `list_backup_storage` | `/api/v1/backupInfrastructure/repositories/states` | How full are the places for backups, which of them is offline, and which is part of a larger one? Not external repositories, and not those for backups of applications |
+| `find_machines_without_backup` | `/api/v1/backupObjects` | Which of these computers does Veeam have in no backup? For up to 100 names, for example those of `list_directory_computers` |
 
-Before each list but the last, the relay reads the clock of the server from `/api/v1/serverTime`.
+Before the lists of jobs, runs and machines, the relay reads the clock of the server from `/api/v1/serverTime`.
 
 **A good result doesn't prove that a restore works,** and a machine that nobody added to a job is in none of the lists. "No run
 found" doesn't mean that there is no backup. Space that Veeam doesn't name is "not known", which is neither full nor fine. What the relay can't read as a whole is an error and not a shorter list.

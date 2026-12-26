@@ -358,6 +358,8 @@ func TestNoOtherConnection(t *testing.T) {
 		for _, device := range []string{"lab", "sw1", "sw2", "office", "edge", "backup", "home"} {
 			args := map[string]any{"device": device}
 			switch tool.Name {
+			case "find_machines_without_backup":
+				args["names"] = []string{"mail"}
 			case "list_devices":
 				args = nil
 			case "get_directory_group_members":
